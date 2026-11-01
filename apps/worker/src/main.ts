@@ -5,6 +5,7 @@ import { Pool } from '#db';
 import { relayOnce } from '#outbox';
 import type { OutboxMessage } from '#outbox';
 import { log, startTracing } from '#observability';
+import { startIdentityConsumer } from './identity-consumer.ts';
 
 const env = process.env;
 const relayUrl =
@@ -17,6 +18,7 @@ const tracing = startTracing('agro360-worker');
 const pool = new Pool({ connectionString: relayUrl, max: 2 });
 const connection = new Redis({ host: redisUrl.hostname, port: Number(redisUrl.port || 6379), maxRetriesPerRequest: null });
 const queue = new Queue('domain-events', { connection });
+const identityConsumer = startIdentityConsumer(connection, env);
 
 /** jobId (BullMQ forbids ':' in it) makes the publish idempotent: re-relaying a message that was already queued does not create a second job. */
 const publish = async (m: OutboxMessage) => {
@@ -40,6 +42,7 @@ while (!stopping) {
     await new Promise((res) => setTimeout(res, intervalMs * 5));
   }
 }
+await identityConsumer?.close();
 await queue.close();
 connection.disconnect();
 await pool.end();

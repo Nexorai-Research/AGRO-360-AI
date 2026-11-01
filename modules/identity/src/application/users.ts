@@ -330,3 +330,11 @@ export async function linkIdentity(tx: Tx, userId: string, sub: string): Promise
   await writeAudit(tx, { action: 'identity.user.link', targetType: 'identity.user', targetId: userId });
   return getUser(tx, userId);
 }
+
+/** The IdP subject of a directory user (null until the account is linked). Used by IdP-backed admin actions (unlock, MFA reset, sessions). */
+export async function getIdpSubject(tx: Tx, userId: string): Promise<string | null> {
+  if (!UUID_RE.test(userId)) throw new DomainError('NOT_FOUND', 'user not found');
+  const r = await tx.query<{ keycloak_sub: string | null }>(`SELECT keycloak_sub FROM identity.user_account WHERE id = $1`, [userId]);
+  if (!r.rows[0]) throw new DomainError('NOT_FOUND', 'user not found');
+  return r.rows[0].keycloak_sub;
+}

@@ -7,7 +7,7 @@ import { decide } from '#authz';
 import type { Subject } from '#authz';
 import type { JwtVerifier } from '#auth';
 import { acceptCorrelationId, log } from '#observability';
-import { ACCESS_RESOLVER, TENANT_GATE } from './tokens.ts';
+import { ACCESS_RESOLVER, TENANT_GATE, TOKEN_ROLE_FALLBACK } from './tokens.ts';
 import type { AccessResolver } from './access-resolver.ts';
 import type { TenantGate } from './tenant-gate.ts';
 
@@ -43,12 +43,15 @@ export class AuthGuard implements CanActivate {
   private readonly verifier: JwtVerifier;
   private readonly gate: TenantGate;
   private readonly access: AccessResolver;
+  private readonly fallback: boolean;
   constructor(
     @Inject(Reflector) reflector: Reflector,
     @Inject(VERIFIER) verifier: JwtVerifier,
     @Inject(TENANT_GATE) gate: TenantGate,
     @Inject(ACCESS_RESOLVER) access: AccessResolver,
+    @Inject(TOKEN_ROLE_FALLBACK) fallback: boolean,
   ) {
+    this.fallback = fallback;
     this.reflector = reflector;
     this.verifier = verifier;
     this.gate = gate;
@@ -72,14 +75,35 @@ export class AuthGuard implements CanActivate {
       if (acc) {
         if (acc.status === 'DEACTIVATED') throw new DomainError('USER_DEACTIVATED', 'this user account is deactivated');
         if (acc.status !== 'ACTIVE') throw new DomainError('USER_NOT_ACTIVE', 'this user account is not active');
-        subject = { ...subject, permissions: acc.permissions, branchScope: acc.branchScope };
+        let permissions = acc.permissions;
+        // Device-bound requests (UC-398/399): the header pair must match a REGISTERED device of THIS user; a device allow-list can only narrow the user's permissions.
+        const devId = headerValue(req.headers['x-device-id']);
+        if (devId !== undefined) {
+          const dc = await this.access.device(subject.tenantId, acc.userId, devId, headerValue(req.headers['x-device-key']) ?? '');
+          if (!dc.ok) throw new DomainError(dc.reason === 'REVOKED' ? 'DEVICE_REVOKED' : 'DEVICE_INVALID', 'this device is not allowed');
+          if (dc.permissions) permissions = permissions.filter((p) => dc.permissions!.includes(p));
+        }
+        subject = { ...subject, permissions, branchScope: acc.branchScope };
         req.subject = subject;
+      } else if (!this.fallback) {
+        // Strict mode: a tenant token whose subject has no directory entry gets nothing (token roles are not trusted for authorization).
+        throw new DomainError('USER_NOT_PROVISIONED', 'this account is not set up in the franchise directory');
       }
     }
     const d = decide(subject, permission);
     if (!d.allow) throw new DomainError('FORBIDDEN', 'not permitted');
     return true;
   }
+}
+
+/** First value of a possibly repeated header. */
+function headerValue(h: string | string[] | undefined): string | undefined {
+  return Array.isArray(h) ? h[0] : h;
+}
+
+/** BranchScopeGuard primitive (UC-030): call with the branch a request targets. Empty scope = unrestricted; a foreign-franchise branch id never gets here (RLS -> 404). */
+export function assertBranchAllowed(subject: Subject, branchId: string): void {
+  if (subject.branchScope.length > 0 && !subject.branchScope.includes(branchId)) throw new DomainError('FORBIDDEN', 'branch is outside your scope');
 }
 
 const STATUS: Record<string, number> = {
@@ -110,6 +134,12 @@ const STATUS: Record<string, number> = {
   FRANCHISE_TERMINATED: 403,
   FRANCHISE_NOT_ACTIVE: 403,
   USER_DEACTIVATED: 403,
+  USER_NOT_PROVISIONED: 403,
+  DEVICE_REVOKED: 403,
+  DEVICE_INVALID: 403,
+  DEVICE_LIMIT_REACHED: 409,
+  IDP_NOT_CONFIGURED: 503,
+  USER_NOT_LINKED: 409,
   USER_NOT_ACTIVE: 403,
   SELF_APPROVAL_FORBIDDEN: 403,
   ROLE_IN_USE: 409,

@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "AGRO 360 AI \u2014 multi-tenant agro-retail ERP (modular monolith). R0 walking skeleton.",
+  "description": "AGRO 360 AI — multi-tenant agro-retail ERP (modular monolith). R0 walking skeleton.",
   "engines": {
     "node": ">=24"
   },
@@ -15,6 +15,7 @@
     "#outbox": "./packages/outbox/src/index.ts",
     "#observability": "./packages/observability/src/index.ts",
     "#platform": "./modules/platform/src/public/index.ts",
+    "#keycloak": "./packages/keycloak/src/index.ts",
     "#identity": "./modules/identity/src/public/index.ts",
     "#org": "./modules/org/src/public/index.ts",
     "#inventory": "./modules/inventory/src/public/index.ts",
@@ -47,7 +48,8 @@
     "evidence": "node scripts/evidence.ts",
     "api:dev": "node --import ./scripts/dev/register.mjs apps/api/src/main.ts",
     "worker:dev": "node apps/worker/src/main.ts",
-    "e2e:foundation": "node scripts/env/e2e-foundation.ts"
+    "e2e:foundation": "node scripts/env/e2e-foundation.ts",
+    "env:directory": "node scripts/env/seed-directory.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.3.2",

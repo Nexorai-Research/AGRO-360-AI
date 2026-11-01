@@ -42,6 +42,7 @@ for (;;) {
 
 step('Keycloak realm, clients, roles, dev users', node, ['scripts/env/keycloak-bootstrap.ts']);
 step('Dev database: migrate + seed demo tenants', node, ['scripts/env/seed-dev.ts']);
+step('Franchise directory: demo plan, system roles, users linked to Keycloak', node, ['scripts/env/seed-directory.ts']);
 
 const venvPython = join(
   root,

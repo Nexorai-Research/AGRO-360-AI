@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { UUID_RE, withTenant } from '#kernel';
 import type { Pool } from '#db';
-import { resolveSubjectAccess } from '#identity';
-import type { SubjectAccess } from '#identity';
+import { resolveSubjectAccess, verifyDevice } from '#identity';
+import type { DeviceCheck, SubjectAccess } from '#identity';
 import { PG_POOL } from './tokens.ts';
 
 export const ACCESS_TTL_MS = 'ACCESS_TTL_MS';
@@ -34,6 +34,11 @@ export class AccessResolver {
       this.cache.set(key, { value, until: now + this.ttlMs });
     }
     return value;
+  }
+
+  /** Device-bound request check (UC-398/399). Never cached: a revoked device must stop on the very next request. */
+  device(tenantId: string, userId: string, deviceId: string, key: string): Promise<DeviceCheck> {
+    return withTenant(this.pool, { tenantId, actorId: null, correlationId: 'device-check' }, (tx) => verifyDevice(tx, userId, deviceId, key));
   }
 
   invalidateTenant(tenantId: string): void {
