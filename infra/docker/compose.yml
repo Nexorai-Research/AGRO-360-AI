@@ -19,6 +19,25 @@ services:
       timeout: 3s
       retries: 20
 
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    container_name: agro360-pgbouncer
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_USER: agro_app
+      DB_PASSWORD: agro_app_dev
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: '2' # tiny on purpose: many clients must share 2 server connections (proves RLS is pool-safe)
+      MAX_CLIENT_CONN: '200'
+      ADMIN_USERS: agro_app
+    ports:
+      - '6433:5432'
+
   redis:
     image: redis:7.4-alpine
     container_name: agro360-redis

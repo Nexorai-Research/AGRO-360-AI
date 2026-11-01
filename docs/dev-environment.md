@@ -30,14 +30,15 @@ Not installed on purpose: **Bun** (Technology Spec V2 names it; npm is used for 
 
 ## Services (docker compose, project `agro360`)
 
-| Service               | Host port(s)                 | URL / connection                                         | Notes                                                                   |
-| --------------------- | ---------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| PostgreSQL 16         | 5433                         | `postgres://postgres:postgres@localhost:5433/agro360`    | App role `agro_app` / `agro_app_dev` (non-superuser, no BYPASSRLS)      |
-| Redis 7.4             | 6380                         | `redis://localhost:6380`                                 | Queues, cache, rate limits (never a source of truth)                    |
-| S3-compatible storage | 9000                         | `http://localhost:9000` (Adobe S3Mock)                   | Buckets: `agro360-documents`, `agro360-exports`, `agro360-ai-artefacts` |
-| Keycloak 26           | 8081                         | `http://localhost:8081` (admin / admin), realm `agro360` | Single realm, tenant as a claim (ADR-A2)                                |
-| Mailpit               | 1025 (SMTP), 8025 (UI)       | `http://localhost:8025`                                  | Catches all outgoing mail in dev                                        |
-| Jaeger                | 16686 (UI), 4317/4318 (OTLP) | `http://localhost:16686`                                 | Traces; OTLP HTTP at `http://localhost:4318`                            |
+| Service               | Host port(s)                 | URL / connection                                          | Notes                                                                   |
+| --------------------- | ---------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| PostgreSQL 16         | 5433                         | `postgres://postgres:postgres@localhost:5433/agro360`     | App role `agro_app` / `agro_app_dev` (non-superuser, no BYPASSRLS)      |
+| PgBouncer 1.26        | 6433                         | `postgres://agro_app:agro_app_dev@localhost:6433/agro360` | Transaction pooling, pool size 2 (spike #21: proves RLS is pool-safe)   |
+| Redis 7.4             | 6380                         | `redis://localhost:6380`                                  | Queues, cache, rate limits (never a source of truth)                    |
+| S3-compatible storage | 9000                         | `http://localhost:9000` (Adobe S3Mock)                    | Buckets: `agro360-documents`, `agro360-exports`, `agro360-ai-artefacts` |
+| Keycloak 26           | 8081                         | `http://localhost:8081` (admin / admin), realm `agro360`  | Single realm, tenant as a claim (ADR-A2)                                |
+| Mailpit               | 1025 (SMTP), 8025 (UI)       | `http://localhost:8025`                                   | Catches all outgoing mail in dev                                        |
+| Jaeger                | 16686 (UI), 4317/4318 (OTLP) | `http://localhost:16686`                                  | Traces; OTLP HTTP at `http://localhost:4318`                            |
 
 Planned application ports: API `4000`, Web `5173`. Ports 3000 (Grafana) and 9090 (Prometheus) may be used by other local projects, so they are deliberately avoided.
 
@@ -65,15 +66,17 @@ Token (dev): `POST http://localhost:8081/realms/agro360/protocol/openid-connect/
 
 `env:seed` migrates `agro360` and loads two tenants with deterministic ids (`scripts/env/dev-constants.ts`): `demo-a` and `demo-b`, each with a branch, godown, KG unit, one batch-tracked SKU with two batches (50 + 50 units), a 2026-27 invoice series, an open fiscal period and a basic chart of accounts. Tenant ids equal the `tid` claims in the Keycloak users, so API work can use real tokens against real seeded data.
 
-## Running a NestJS app in dev
+## Running the API and the worker
 
-Decorators/DI need a transform that Node's type stripping does not provide, so decorator-using code (only `apps/api/**`) goes through an SWC loader; everything else (kernel, modules, scripts, tests) is stripped natively:
+Decorator code (only `apps/api/**`) goes through an SWC loader; everything else is type-stripped natively by Node.
 
 ```bash
-node --import ./scripts/dev/register.mjs apps/api/src/main.ts
+npm run api:dev        # http://localhost:4000/api/v1  (docs: /api/docs, OpenAPI: /api/v1/openapi.json)
+npm run worker:dev     # outbox relay -> BullMQ queue "domain-events"
+npm run e2e:foundation # live proof: Keycloak token -> API, outbox row -> worker -> queue (needs both running)
 ```
 
-The toolchain was proven with a throw-away app (DI, OpenAPI generation, HTTP 200, `#kernel` import). A production build (compile to JS) is part of the API slice.
+The platform foundation (decisions in `docs/adr/0002-platform-foundation.md`) currently exposes only `GET /health/live`, `GET /health/ready` and `GET /me`. The worker connects as database role `agro_relay` (dev password `agro_relay_dev`, set by `env:seed`).
 
 ## Commands
 
@@ -81,6 +84,7 @@ The toolchain was proven with a throw-away app (DI, OpenAPI generation, HTTP 200
 | --------------------------------------------------------- | --------------------------------------------------------------- |
 | `npm run env:setup` / `env:doctor`                        | Provision / verify everything                                   |
 | `npm run env:up` / `env:down` / `env:reset` / `env:logs`  | Start / stop / stop and DELETE all volumes / tail logs          |
+| `npm run api:dev` / `worker:dev` / `e2e:foundation`       | Run the API / the outbox relay / the live foundation proof      |
 | `npm run env:keycloak` / `env:seed`                       | Re-run only the Keycloak or the database bootstrap              |
 | `npm run db:psql`                                         | psql shell into the dev database                                |
 | `npm test` / `test:unit` / `test:integration` / `test:ai` | Test suites (integration uses a throw-away database per file)   |

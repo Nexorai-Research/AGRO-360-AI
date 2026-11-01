@@ -21,7 +21,16 @@ const dirty = sh('git', ['status', '--porcelain']).length > 0;
 
 const run = spawnSync(
   process.execPath,
-  ['--test', '--test-concurrency=1', '--test-reporter=junit', `--test-reporter-destination=${junit}`, 'tests/**/*.test.ts'],
+  [
+    '--import',
+    './scripts/dev/register.mjs',
+    '--test',
+    '--test-concurrency=1',
+    '--test-reporter=junit',
+    `--test-reporter-destination=${junit}`,
+    'tests/**/*.test.ts',
+    'apps/*/test/**/*.test.ts',
+  ],
   { cwd: root, encoding: 'utf8' },
 );
 const xml = readFileSync(junit, 'utf8');
@@ -51,7 +60,7 @@ const record = {
   commit: sha,
   workingTreeDirty: dirty,
   versions: { node: process.version, typescript: sh('npx', ['tsc', '--version']), postgres: pgVersion },
-  command: 'node --test --test-concurrency=1 tests/**/*.test.ts',
+  command: 'node --import ./scripts/dev/register.mjs --test --test-concurrency=1 tests/**/*.test.ts apps/*/test/**/*.test.ts',
   exitCode: run.status,
   totals: { tests: cases.length, passed: cases.filter((c) => c.status === 'PASSED').length, failed: cases.filter((c) => c.status === 'FAILED').length },
   cases,
