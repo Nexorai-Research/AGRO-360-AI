@@ -8,3 +8,10 @@ coverage/
 Thumbs.db
 # generated evidence runs are committed deliberately under docs/evidence; temp junit output is not
 docs/evidence/junit.xml
+
+# Python / tooling
+.venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+.tmp-smoke/

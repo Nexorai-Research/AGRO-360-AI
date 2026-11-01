@@ -12,7 +12,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
+        ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -26,6 +26,8 @@ jobs:
       - run: npm ci
       - name: Type check
         run: npm run typecheck
+      - name: Lint and format
+        run: npm run lint && npm run format:check
       - name: Architecture + unit tests
         run: npm run test:unit
       - name: Integration tests (real PostgreSQL)

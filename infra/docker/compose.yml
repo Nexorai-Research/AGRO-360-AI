@@ -1,4 +1,7 @@
-# Local development stack. Production topology is defined in the documentation (D3601); this is not it.
+# Local development stack ONLY. Credentials here are throw-away dev values. Production topology: documentation D3601.
+# Ports are chosen to avoid common local clashes (Grafana 3000, Prometheus 9090 may already be running on this machine).
+name: agro360
+
 services:
   db:
     image: postgres:16
@@ -6,25 +9,73 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: agro360
-    ports:
-      - "5433:5432"
+    ports: ['5433:5432']
     volumes:
-      - agro360-pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
       - ./initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
       interval: 3s
       timeout: 3s
       retries: 20
 
-  # Identity provider (ADR-A2: Keycloak OIDC, single realm, tenant claim). Enabled when the auth slice starts.
-  # keycloak:
-  #   image: quay.io/keycloak/keycloak:26.0
-  #   command: start-dev
-  #   environment:
-  #     KC_BOOTSTRAP_ADMIN_USERNAME: admin
-  #     KC_BOOTSTRAP_ADMIN_PASSWORD: admin
-  #   ports: ["8081:8080"]
+  redis:
+    image: redis:7.4-alpine
+    container_name: agro360-redis
+    command: ['redis-server', '--appendonly', 'no', '--maxmemory', '128mb', '--maxmemory-policy', 'noeviction']
+    ports: ['6380:6379']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # S3-compatible object storage for DEV (MinIO no longer publishes public images). Provider stays abstract (ADR/TECH-019).
+  # Limitation: S3Mock does not enforce request signatures, so signed-URL expiry must be verified against a real provider in staging.
+  s3:
+    image: adobe/s3mock:latest
+    container_name: agro360-s3
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: 'agro360-documents,agro360-exports,agro360-ai-artefacts'
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: 'true'
+    ports: ['9000:9090']
+    volumes: ['s3data:/tmp/s3mockFileStore']
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: agro360-keycloak
+    command: ['start-dev']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: 'true'
+      JAVA_OPTS_KC_HEAP: '-Xms256m -Xmx640m'
+    ports: ['8081:8080']
+    volumes: ['kcdata:/opt/keycloak/data']
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: agro360-mailpit
+    ports: ['1025:1025', '8025:8025']
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: agro360-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+    ports: ['16686:16686', '4317:4317', '4318:4318']
 
 volumes:
-  agro360-pgdata:
+  pgdata:
+  s3data:
+  kcdata:

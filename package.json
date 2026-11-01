@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "AGRO 360 AI — multi-tenant agro-retail ERP (modular monolith). R0 walking skeleton.",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "imports": {
     "#kernel": "./packages/kernel/src/index.ts",
     "#db": "./packages/db/src/index.ts",
@@ -14,21 +16,52 @@
     "#sales": "./modules/sales/src/public/index.ts"
   },
   "scripts": {
+    "env:setup": "node scripts/env/setup.ts",
+    "env:up": "docker compose -f infra/docker/compose.yml up -d",
+    "env:down": "docker compose -f infra/docker/compose.yml down",
+    "env:reset": "docker compose -f infra/docker/compose.yml down -v",
+    "env:logs": "docker compose -f infra/docker/compose.yml logs -f --tail=100",
+    "env:keycloak": "node scripts/env/keycloak-bootstrap.ts",
+    "env:seed": "node scripts/env/seed-dev.ts",
+    "env:doctor": "node scripts/env/doctor.ts",
     "db:up": "docker compose -f infra/docker/compose.yml up -d db",
-    "db:down": "docker compose -f infra/docker/compose.yml down",
+    "db:down": "docker compose -f infra/docker/compose.yml stop db",
     "db:migrate": "node scripts/migrate.ts",
+    "db:psql": "docker exec -it agro360-db psql -U postgres -d agro360",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.ts\"",
     "test:unit": "node --test \"tests/unit/**/*.test.ts\" \"tests/architecture/**/*.test.ts\"",
     "test:integration": "node --test --test-concurrency=1 \"tests/integration/**/*.test.ts\"",
+    "test:ai": "node -e \"const {spawnSync}=require('child_process');const py=process.platform==='win32'?'services/ai/.venv/Scripts/python.exe':'services/ai/.venv/bin/python';process.exit(spawnSync(py,['-m','pytest','services/ai/tests','-q'],{stdio:'inherit'}).status??1)\"",
+    "verify": "npm run typecheck && npm run lint && npm test",
     "evidence": "node scripts/evidence.ts"
   },
   "dependencies": {
-    "pg": "^8.13.1"
+    "@nestjs/common": "^12.3.2",
+    "@nestjs/core": "^12.3.2",
+    "@nestjs/platform-express": "^12.3.2",
+    "@nestjs/swagger": "^12.0.5",
+    "bullmq": "^6.5.3",
+    "ioredis": "^6.0.0",
+    "jose": "^6.2.14",
+    "pg": "^8.13.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/testing": "^12.3.2",
+    "@swc/core": "^1.16.21",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
-    "typescript": "^5.8.3"
+    "eslint": "^10.14.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.9.10",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.72.1"
   }
 }

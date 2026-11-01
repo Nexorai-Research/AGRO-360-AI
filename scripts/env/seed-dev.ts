@@ -1,0 +1,82 @@
+// Idempotent DEV seed: migrates the dev database and loads two demo tenants (A and B) with deterministic ids.
+// Safe to re-run. Never run against a non-dev database.
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { Pool, migrate } from '#db';
+import { PG, TENANTS } from './dev-constants.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const pool = new Pool({ connectionString: PG.adminUrl, max: 2 });
+try {
+  const guard = await pool.query<{ current_database: string }>('select current_database()');
+  if (guard.rows[0]?.current_database !== 'agro360') throw new Error('refusing to seed: not the dev database "agro360"');
+
+  await pool.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${PG.appUser}') THEN
+        CREATE ROLE ${PG.appUser} LOGIN PASSWORD '${PG.appPassword}' NOSUPERUSER NOBYPASSRLS;
+      ELSE ALTER ROLE ${PG.appUser} LOGIN PASSWORD '${PG.appPassword}' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
+  const m = await migrate(pool, join(here, '..', '..', 'database', 'migrations'));
+  console.log(`migrations applied: ${m.applied.length}, already: ${m.alreadyApplied.length}`);
+
+  for (const t of TENANTS) {
+    const q = (sql: string, v: unknown[] = []) => pool.query(sql, v);
+    await q(`INSERT INTO platform.tenant (id, code, name, status) VALUES ($1, $2, $3, 'ACTIVE') ON CONFLICT DO NOTHING`, [t.tenant, t.code, t.name]);
+    await q(`INSERT INTO org.branch (tenant_id, id, code, name) VALUES ($1, $2, 'MAIN', 'Main branch') ON CONFLICT DO NOTHING`, [t.tenant, t.branch]);
+    await q(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'WH1', 'Main godown') ON CONFLICT DO NOTHING`, [
+      t.tenant,
+      t.warehouse,
+      t.branch,
+    ]);
+    await q(
+      `INSERT INTO org.document_series (tenant_id, id, branch_id, doc_type, fy, prefix) VALUES ($1, $2, $3, 'TAX_INVOICE', '2026-27', 'INV/2627/') ON CONFLICT DO NOTHING`,
+      [t.tenant, t.series, t.branch],
+    );
+    await q(`INSERT INTO catalogue.uom (tenant_id, id, code, name) VALUES ($1, $2, 'KG', 'Kilogram') ON CONFLICT DO NOTHING`, [t.tenant, t.uom]);
+    await q(
+      `INSERT INTO catalogue.sku (tenant_id, id, code, name, base_uom_id, batch_tracked, expiry_tracked) VALUES ($1, $2, 'FERT-1', 'NPK 10-26-26 50kg', $3, true, true) ON CONFLICT DO NOTHING`,
+      [t.tenant, t.sku, t.uom],
+    );
+    await q(
+      `INSERT INTO inventory.batch (tenant_id, id, sku_id, batch_no, expiry_date) VALUES ($1, $2, $3, 'B-OLD', '2027-03-31'), ($1, $4, $3, 'B-NEW', '2028-03-31') ON CONFLICT DO NOTHING`,
+      [t.tenant, t.batchOld, t.sku, t.batchNew],
+    );
+    for (const [batch, qty, cost] of [
+      [t.batchOld, '50', '100'],
+      [t.batchNew, '50', '110'],
+    ] as const) {
+      const ins = await q(
+        `INSERT INTO inventory.stock_balance (tenant_id, warehouse_id, sku_id, batch_id, on_hand, avg_cost) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+        [t.tenant, t.warehouse, t.sku, batch, qty, cost],
+      );
+      if (ins.rowCount) {
+        await q(
+          `INSERT INTO inventory.stock_movement (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type)
+                 VALUES ($1, gen_random_uuid(), $2, $3, $4, 'OPENING', $5, $6, 'seed')`,
+          [t.tenant, t.warehouse, t.sku, batch, qty, cost],
+        );
+      }
+    }
+    await q(
+      `INSERT INTO finance.fiscal_period (tenant_id, id, start_date, end_date, status) VALUES ($1, $2, '2026-04-01', '2027-03-31', 'OPEN') ON CONFLICT DO NOTHING`,
+      [t.tenant, t.period],
+    );
+    for (const [c, n, ty] of [
+      ['1010', 'Cash in hand', 'ASSET'],
+      ['1020', 'Bank', 'ASSET'],
+      ['1200', 'Inventory', 'ASSET'],
+      ['4010', 'Sales', 'INCOME'],
+      ['5010', 'Cost of goods sold', 'EXPENSE'],
+    ] as const) {
+      await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, gen_random_uuid(), $2, $3, $4) ON CONFLICT DO NOTHING`, [
+        t.tenant,
+        c,
+        n,
+        ty,
+      ]);
+    }
+  }
+  const n = await pool.query<{ n: string }>('select count(*)::text as n from platform.tenant');
+  console.log(`dev seed complete: ${n.rows[0]?.n} tenants (${TENANTS.map((x) => x.code).join(', ')})`);
+} finally {
+  await pool.end();
+}

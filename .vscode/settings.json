@@ -1,0 +1,18 @@
+{
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "[sql]": { "editor.formatOnSave": false },
+  "[markdown]": { "files.trimTrailingWhitespace": false },
+  "[python]": { "editor.defaultFormatter": "charliermarsh.ruff" },
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.preferences.importModuleSpecifierEnding": "js",
+  "eslint.useFlatConfig": true,
+  "python.defaultInterpreterPath": "${workspaceFolder}/services/ai/.venv/Scripts/python.exe",
+  "python.testing.pytestEnabled": true,
+  "python.testing.pytestArgs": ["services/ai/tests"],
+  "search.exclude": { "**/node_modules": true, "**/.venv": true, "docs/evidence": true, "package-lock.json": true },
+  "files.watcherExclude": { "**/node_modules/**": true, "**/.venv/**": true }
+}

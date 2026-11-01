@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "env: setup (everything)", "type": "shell", "command": "npm run env:setup", "problemMatcher": [] },
+    { "label": "env: up", "type": "shell", "command": "npm run env:up", "problemMatcher": [] },
+    { "label": "env: doctor", "type": "shell", "command": "npm run env:doctor", "problemMatcher": [] },
+    { "label": "env: down", "type": "shell", "command": "npm run env:down", "problemMatcher": [] },
+    { "label": "verify (typecheck + lint + tests)", "type": "shell", "command": "npm run verify", "group": "test", "problemMatcher": [] }
+  ]
+}

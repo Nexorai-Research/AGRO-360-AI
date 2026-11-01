@@ -1,0 +1,99 @@
+# Developer environment
+
+Everything needed to start implementing is provisioned by **one command** and verified by a **doctor** that exits non-zero when anything is wrong.
+
+```bash
+npm install
+npm run env:setup     # containers -> wait healthy -> Keycloak realm/users -> dev DB migrate + seed -> Python venv -> doctor
+npm run env:doctor    # re-check at any time (24 checks)
+npm run verify        # typecheck + lint + all tests
+```
+
+`env:setup` is idempotent: re-running it is always safe.
+
+## Toolchain (what is installed and verified)
+
+| Tool                                  | Version                         | Used for                                                                |
+| ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------- |
+| Node.js                               | 24 (`.nvmrc`)                   | TypeScript is run directly (native type stripping); `node:test`         |
+| npm                                   | 11                              | Package manager (single `package.json`; see ADR 0001)                   |
+| TypeScript                            | 5.9                             | `npm run typecheck` (strict, `erasableSyntaxOnly`)                      |
+| NestJS                                | 12                              | API tier (decorators compiled by SWC at dev time, see below)            |
+| BullMQ + ioredis                      | 6 / 6                           | Queues, outbox relay                                                    |
+| jose                                  | 6                               | JWT/JWKS verification for Keycloak tokens                               |
+| ESLint / Prettier                     | 10 / 3                          | `npm run lint`, `npm run format:check`                                  |
+| Docker Desktop (WSL2)                 | 4.73 / engine 29                | Local services                                                          |
+| Python + FastAPI/pydantic/pytest/ruff | 3.12 (venv `services/ai/.venv`) | AI tier toolchain (`npm run test:ai`)                                   |
+| Git                                   | 2.49                            | `.gitattributes` forces LF (migration checksums must match on all OSes) |
+
+Not installed on purpose: **Bun** (Technology Spec V2 names it; npm is used for now — ADR 0001, CR-013) and a local **psql** (use `npm run db:psql`, which runs psql inside the database container).
+
+## Services (docker compose, project `agro360`)
+
+| Service               | Host port(s)                 | URL / connection                                         | Notes                                                                   |
+| --------------------- | ---------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------- |
+| PostgreSQL 16         | 5433                         | `postgres://postgres:postgres@localhost:5433/agro360`    | App role `agro_app` / `agro_app_dev` (non-superuser, no BYPASSRLS)      |
+| Redis 7.4             | 6380                         | `redis://localhost:6380`                                 | Queues, cache, rate limits (never a source of truth)                    |
+| S3-compatible storage | 9000                         | `http://localhost:9000` (Adobe S3Mock)                   | Buckets: `agro360-documents`, `agro360-exports`, `agro360-ai-artefacts` |
+| Keycloak 26           | 8081                         | `http://localhost:8081` (admin / admin), realm `agro360` | Single realm, tenant as a claim (ADR-A2)                                |
+| Mailpit               | 1025 (SMTP), 8025 (UI)       | `http://localhost:8025`                                  | Catches all outgoing mail in dev                                        |
+| Jaeger                | 16686 (UI), 4317/4318 (OTLP) | `http://localhost:16686`                                 | Traces; OTLP HTTP at `http://localhost:4318`                            |
+
+Planned application ports: API `4000`, Web `5173`. Ports 3000 (Grafana) and 9090 (Prometheus) may be used by other local projects, so they are deliberately avoided.
+
+Why S3Mock and not MinIO: MinIO no longer publishes pullable public images. Storage stays provider-neutral (TECH-019). **Limitation:** S3Mock does not enforce request signatures, so signed-URL expiry must be verified against a real S3-compatible provider in staging.
+
+## Identity (Keycloak, dev only)
+
+Password for every dev user: `Agro360#dev`. Access tokens carry `tid` (tenant id), `roles`, `branch_scope`, and `aud` = `agro360-api`.
+
+| User             | Role             | Tenant               |
+| ---------------- | ---------------- | -------------------- |
+| `platform.admin` | platform_admin   | — (platform)         |
+| `a.owner`        | franchise_admin  | demo-a               |
+| `a.manager`      | branch_manager   | demo-a (MAIN branch) |
+| `a.cashier`      | cashier          | demo-a (MAIN branch) |
+| `a.keeper`       | inventory_keeper | demo-a (MAIN branch) |
+| `a.accountant`   | accountant       | demo-a               |
+| `b.owner`        | franchise_admin  | demo-b               |
+| `b.cashier`      | cashier          | demo-b (MAIN branch) |
+
+Token (dev): `POST http://localhost:8081/realms/agro360/protocol/openid-connect/token` with `grant_type=password`, `client_id=agro360-web`, `username`, `password`, `scope=openid`.
+**Dev-only conveniences that must never reach another environment:** the password grant (`directAccessGrantsEnabled`), `http`, simple passwords, admin/admin.
+
+## Dev data
+
+`env:seed` migrates `agro360` and loads two tenants with deterministic ids (`scripts/env/dev-constants.ts`): `demo-a` and `demo-b`, each with a branch, godown, KG unit, one batch-tracked SKU with two batches (50 + 50 units), a 2026-27 invoice series, an open fiscal period and a basic chart of accounts. Tenant ids equal the `tid` claims in the Keycloak users, so API work can use real tokens against real seeded data.
+
+## Running a NestJS app in dev
+
+Decorators/DI need a transform that Node's type stripping does not provide, so decorator-using code (only `apps/api/**`) goes through an SWC loader; everything else (kernel, modules, scripts, tests) is stripped natively:
+
+```bash
+node --import ./scripts/dev/register.mjs apps/api/src/main.ts
+```
+
+The toolchain was proven with a throw-away app (DI, OpenAPI generation, HTTP 200, `#kernel` import). A production build (compile to JS) is part of the API slice.
+
+## Commands
+
+| Command                                                   | Purpose                                                         |
+| --------------------------------------------------------- | --------------------------------------------------------------- |
+| `npm run env:setup` / `env:doctor`                        | Provision / verify everything                                   |
+| `npm run env:up` / `env:down` / `env:reset` / `env:logs`  | Start / stop / stop and DELETE all volumes / tail logs          |
+| `npm run env:keycloak` / `env:seed`                       | Re-run only the Keycloak or the database bootstrap              |
+| `npm run db:psql`                                         | psql shell into the dev database                                |
+| `npm test` / `test:unit` / `test:integration` / `test:ai` | Test suites (integration uses a throw-away database per file)   |
+| `npm run lint` / `format` / `format:check` / `typecheck`  | Static checks                                                   |
+| `npm run verify`                                          | typecheck + lint + all tests                                    |
+| `npm run evidence`                                        | Writes a machine-readable test-run record under `docs/evidence` |
+
+VS Code: open **this folder** (`agro360-ai`). Recommended extensions are listed in `.vscode/extensions.json`; tasks and debug launch configs are provided.
+
+## Troubleshooting
+
+- **Doctor says Docker is not running:** start Docker Desktop, then `npm run env:setup`.
+- **Docker commands hang / "no space left on device":** free disk space; Docker's data disk is a single `docker_data.vhdx`. On the primary development machine it was moved to `D:\Docker\wsl\disk` (a directory junction at `%LOCALAPPDATA%\Docker\wsl\disk`), so do not delete that junction.
+- **Integration tests cannot connect:** `npm run db:up` (the tests create and drop their own databases on the dev PostgreSQL server).
+- **Keycloak not ready:** the first start takes ~40 s; `env:setup` waits for it.
+- **S3 check slow once:** S3Mock initialises lazily on the first request.
