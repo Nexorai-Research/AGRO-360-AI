@@ -43,4 +43,4 @@ infra/docker        local stack                                    apps/*, servi
 5. Modules never import database drivers or vendor SDKs; they use kernel ports.
 
 ## Documentation
-The specification pack lives outside this repository (`D:\Medhavya Systems\AGRO 360 AI`): Software Architecture Document V3.0, Architecture Registers, 79 specifications (D2701–D3804), use-case specs, Approval Record. Start with `Master/AGRO360_Software_Architecture_Document_V3.0.docx`.
+The specification pack lives outside this repository (`D:\Medhavya Systems\AGRO 360 AI`): Software Architecture Document V3.0, Architecture Registers, 79 specifications (D2701–D3804), use-case specs, Approval Record. Start with `README.md` in that folder, then `03_Architecture/Software_Architecture_Document_V3.0.docx`.
