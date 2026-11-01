@@ -22,9 +22,11 @@ const get = (path: string, headers: Record<string, string> = {}) => fetch(`${bas
 
 before(async () => {
   db = await createTestDb();
+  // Tenant-scope tokens are only admitted for an existing ACTIVE franchise (lifecycle gate), so the token's tenant must exist.
+  await db.admin.query(`INSERT INTO platform.tenant (id, code, name, status) VALUES ($1, 'apitest', 'API test franchise', 'ACTIVE')`, [TID]);
   const pair = await generateKeyPair('RS256');
   priv = pair.privateKey;
-  app = await createApp({ pool: db.app, auth: { issuer: ISS, audience: AUD, keyResolver: pair.publicKey } });
+  app = await createApp({ pool: db.app, platformPool: db.platform, tenantGateTtlMs: 0, auth: { issuer: ISS, audience: AUD, keyResolver: pair.publicKey } });
   await app.listen(0);
   base = (await app.getUrl()).replace('[::1]', 'localhost');
 });

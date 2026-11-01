@@ -6,12 +6,14 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
+import { ProvisionerRegistry } from '#platform';
 import { RATE_LIMIT, RateLimitGuard } from './rate-limit.ts';
 import type { RateLimitConfig } from './rate-limit.ts';
 import { AuthGuard, ProblemFilter, Public, RequirePermission, VERIFIER, correlationMiddleware } from './http.ts';
 import type { AuthedRequest } from './http.ts';
-
-const PG_POOL = 'PG_POOL';
+import { PlatformController } from './platform.controller.ts';
+import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
+import { PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
 
 @Controller('health')
 export class HealthController {
@@ -45,17 +47,28 @@ export class SessionController {
 }
 
 export interface AppDeps {
+  /** Tenant-scope connection (role agro_app, RLS). */
   pool: Pool;
+  /** Platform-scope connection (role agro_platform: NOBYPASSRLS, privileges only on platform.*). Never the same credentials as `pool`. */
+  platformPool: Pool;
   auth: AuthConfig;
   /** Default 300 requests per minute per client. */
   rateLimit?: RateLimitConfig;
+  /** Day-one default provisioners registered by the owning modules (M02/M03/M10/...). Default: none registered yet. */
+  provisioners?: ProvisionerRegistry;
+  /** How long a franchise's lifecycle status may be cached per API instance. Default 15 s; 0 disables caching (tests). Must stay well under 60 s (UC-008). */
+  tenantGateTtlMs?: number;
 }
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController],
+    controllers: [HealthController, SessionController, PlatformController],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
+      { provide: PLATFORM_POOL, useValue: deps.platformPool },
+      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry() },
+      { provide: GATE_TTL_MS, useValue: deps.tenantGateTtlMs ?? 15_000 },
+      { provide: TENANT_GATE, useClass: TenantGate },
       { provide: VERIFIER, useValue: new JwtVerifier(deps.auth) },
       { provide: RATE_LIMIT, useValue: deps.rateLimit ?? { windowMs: 60_000, max: 300 } },
       { provide: APP_GUARD, useClass: RateLimitGuard },

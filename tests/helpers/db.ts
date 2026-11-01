@@ -13,6 +13,8 @@ export interface TestDb {
   app: Pool;
   /** Outbox relay connection: login role agro_relay (BYPASSRLS, privileges only on shared.outbox_message). */
   relay: Pool;
+  /** Platform-scope connection: login role agro_platform (NOBYPASSRLS, privileges only on platform.* + INSERT on the outbox). */
+  platform: Pool;
   name: string;
   drop(): Promise<void>;
 }
@@ -34,14 +36,25 @@ export async function createTestDb(): Promise<TestDb> {
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
   await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
   const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });
+  await maint.query(`ALTER ROLE agro_platform LOGIN PASSWORD 'agro_platform_dev'`);
+  const platform = new Pool({
+    host: url.hostname,
+    port: Number(url.port || 5432),
+    user: 'agro_platform',
+    password: 'agro_platform_dev',
+    database: name,
+    max: 6,
+  });
   return {
     admin,
     app,
     relay,
+    platform,
     name,
     async drop() {
       await app.end();
       await relay.end();
+      await platform.end();
       await admin.end();
       // pool.end() only asks clients to close; the server-side sessions can outlive it for a moment. Dropping with FORCE in that window
       // kills a session whose client no longer has an error listener -> uncaughtException (flaky on fast Linux CI). Wait until they are gone.

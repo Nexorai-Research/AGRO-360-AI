@@ -6,7 +6,8 @@ import { loadConfig } from './config.ts';
 const cfg = loadConfig();
 const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
-const app = await createApp({ pool, auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri } });
+const platformPool = new Pool({ connectionString: cfg.platformDatabaseUrl, max: 4 });
+const app = await createApp({ pool, platformPool, auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri } });
 await app.listen(cfg.port);
 log('info', 'api listening', { port: cfg.port });
 
@@ -14,6 +15,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, async () => {
     await app.close();
     await pool.end();
+    await platformPool.end();
     await tracing.shutdown();
     process.exit(0);
   });

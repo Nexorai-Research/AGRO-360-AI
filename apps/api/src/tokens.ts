@@ -1,0 +1,5 @@
+// Dependency-injection tokens shared by the API shell. Kept in one file so guards, filters and controllers never import each other just for a token.
+export const PG_POOL = 'PG_POOL'; // agro_app (tenant scope, RLS)
+export const PLATFORM_POOL = 'PLATFORM_POOL'; // agro_platform (platform scope)
+export const PROVISIONERS = 'PROVISIONER_REGISTRY';
+export const TENANT_GATE = 'TENANT_GATE';

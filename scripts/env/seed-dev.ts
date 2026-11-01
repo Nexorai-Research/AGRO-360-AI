@@ -19,6 +19,8 @@ try {
   console.log(`migrations applied: ${m.applied.length}, already: ${m.alreadyApplied.length}`);
   // Outbox relay role (created NOLOGIN by migration 0006): dev gets a login; other environments set their own credential.
   await pool.query(`ALTER ROLE ${PG.relayUser} LOGIN PASSWORD '${PG.relayPassword}'`);
+  // Platform-scope role (created NOLOGIN by migration 0008): dev gets a login; other environments set their own credential.
+  await pool.query(`ALTER ROLE ${PG.platformUser} LOGIN PASSWORD '${PG.platformPassword}'`);
 
   for (const t of TENANTS) {
     const q = (sql: string, v: unknown[] = []) => pool.query(sql, v);

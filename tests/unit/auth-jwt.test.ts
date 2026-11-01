@@ -2,7 +2,7 @@ import type { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPair, SignJWT } from 'jose';
-import { JwtVerifier, toRequestContext } from '#auth';
+import { JwtVerifier, toPlatformContext, toRequestContext } from '#auth';
 
 type CryptoKey = webcrypto.CryptoKey;
 const ISS = 'http://issuer.test/realms/agro360';
@@ -69,4 +69,22 @@ test('the failure message never reveals why the token was rejected', async () =>
     verifier.verify(`Bearer ${await sign(priv, good, { exp: '-1m' })}`),
     (e: Error) => e.message === 'UNAUTHENTICATED: invalid or expired token',
   );
+});
+
+test('mixed-scope tokens (franchise claim + platform role) are rejected at verification', async () => {
+  const { verifier, priv } = await setup();
+  await assert.rejects(verifier.verify(`Bearer ${await sign(priv, { tid: TID, roles: ['platform_admin'] })}`), /UNAUTHENTICATED/);
+  await assert.rejects(verifier.verify(`Bearer ${await sign(priv, { tid: TID, roles: ['cashier', 'platform_support'] })}`), /UNAUTHENTICATED/);
+});
+test('platform context: only a tenant-less platform operator with a UUID subject; franchise users and anonymous ids are refused', async () => {
+  const { verifier, priv } = await setup();
+  const OP = '0193aaaa-0000-7000-8000-0000000000aa';
+  const signAs = (claims: Record<string, unknown>, sub: string) =>
+    new SignJWT(claims).setProtectedHeader({ alg: 'RS256' }).setIssuer(ISS).setAudience(AUD).setSubject(sub).setIssuedAt().setExpirationTime('5m').sign(priv);
+  const platform = (await verifier.verify(`Bearer ${await signAs({ roles: ['platform_admin'] }, OP)}`)).subject;
+  assert.deepEqual(toPlatformContext(platform, 'corr-12345678'), { actorId: OP, correlationId: 'corr-12345678' });
+  const anonymous = (await verifier.verify(`Bearer ${await signAs({ roles: ['platform_admin'] }, 'user-1')}`)).subject;
+  assert.throws(() => toPlatformContext(anonymous, 'corr-12345678'), /FORBIDDEN/);
+  const tenantUser = (await verifier.verify(`Bearer ${await signAs(good, OP)}`)).subject;
+  assert.throws(() => toPlatformContext(tenantUser, 'corr-12345678'), /FORBIDDEN/);
 });

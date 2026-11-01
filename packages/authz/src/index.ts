@@ -24,8 +24,23 @@ export type Role = (typeof ROLES)[number];
  * A role not listed here, or a permission not granted, is denied.
  */
 export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> = {
-  platform_admin: ['platform.tenant.view', 'platform.tenant.manage', 'platform.diagnostics.use'],
-  platform_support: ['platform.tenant.view'],
+  platform_admin: [
+    'platform.tenant.view',
+    'platform.tenant.manage',
+    'platform.diagnostics.use',
+    // M01 (UC-001..011, 018, 422). `.pii` unmasks franchise contact data; support does NOT hold it (UC-005/006).
+    'platform.franchise.create',
+    'platform.franchise.read',
+    'platform.franchise.update',
+    'platform.franchise.suspend',
+    'platform.franchise.pii',
+    'platform.plan.read',
+    'platform.plan.manage',
+    'platform.subscription.manage',
+    'platform.entitlement.manage',
+    'platform.audit.read',
+  ],
+  platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
   franchise_admin: ['identity.session.view', 'platform.diagnostics.use'],
   branch_manager: ['identity.session.view'],
   cashier: ['identity.session.view'],
@@ -68,6 +83,8 @@ export function decide(subject: Subject, permission: Permission, resource: Resou
   if (!granted) return deny(`permission ${permission} is not granted to roles [${subject.roles.join(', ')}]`);
 
   const isPlatform = subject.roles.some((r) => PLATFORM_ROLES.has(r));
+  // Mixed scope is never valid: a platform operator acts in PLATFORM scope only; a tenant-bound token must not carry platform roles (UC spec §2).
+  if (isPlatform && subject.tenantId !== null) return deny('mixed scope: platform roles cannot be used with a tenant-bound token');
   if (isPlatform && subject.tenantId === null) {
     if (!permission.startsWith('platform.')) return deny('platform staff may only use platform.* permissions');
     return { allow: true, reason: 'platform permission' };

@@ -100,6 +100,7 @@ test('rate limit: requests beyond the window budget get 429 with Retry-After, in
   const pair = await generateKeyPair('RS256');
   const app = await createApp({
     pool: db.app,
+    platformPool: db.platform,
     auth: { issuer: 'http://issuer.test', audience: 'agro360-api', keyResolver: pair.publicKey },
     rateLimit: { windowMs: 60_000, max: 5 },
   });

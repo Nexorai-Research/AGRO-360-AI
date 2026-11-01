@@ -42,3 +42,28 @@ test('maker-checker: creator cannot approve own request', () => {
   assert.equal(assertNotSelfApproval('a', 'a').allow, false);
   assert.equal(assertNotSelfApproval('a', 'b').allow, true);
 });
+
+test('mixed scope is never valid: a platform role on a tenant-bound subject is denied every permission', () => {
+  const mixed = u({ tenantId: T1, roles: ['platform_admin'] });
+  assert.equal(decide(mixed, 'platform.franchise.read').allow, false);
+  assert.match(decide(mixed, 'platform.franchise.read').reason, /mixed scope/);
+  assert.equal(decide(u({ tenantId: T1, roles: ['platform_admin', 'franchise_admin'] }), 'identity.session.view').allow, false);
+});
+test('platform support is read-only: it holds franchise.read but no create/suspend/pii/audit/plan.manage', () => {
+  const s = u({ tenantId: null, roles: ['platform_support'] });
+  assert.equal(decide(s, 'platform.franchise.read').allow, true);
+  for (const p of [
+    'platform.franchise.create',
+    'platform.franchise.suspend',
+    'platform.franchise.update',
+    'platform.franchise.pii',
+    'platform.audit.read',
+    'platform.plan.manage',
+    'platform.subscription.manage',
+  ]) {
+    assert.equal(decide(s, p).allow, false, p);
+  }
+  const a = u({ tenantId: null, roles: ['platform_admin'] });
+  for (const p of ['platform.franchise.create', 'platform.franchise.suspend', 'platform.franchise.pii', 'platform.audit.read', 'platform.plan.manage'])
+    assert.equal(decide(a, p).allow, true, p);
+});

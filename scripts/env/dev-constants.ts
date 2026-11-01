@@ -43,6 +43,8 @@ export const PG = {
   appPassword: 'agro_app_dev',
   relayUser: 'agro_relay',
   relayPassword: 'agro_relay_dev',
+  platformUser: 'agro_platform',
+  platformPassword: 'agro_platform_dev',
 };
 export const REDIS = { host: 'localhost', port: 6380 };
 export const S3 = { url: 'http://localhost:9000', buckets: ['agro360-documents', 'agro360-exports', 'agro360-ai-artefacts'] };

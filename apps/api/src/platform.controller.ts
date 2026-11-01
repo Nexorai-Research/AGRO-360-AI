@@ -1,0 +1,273 @@
+// Platform Console API (M01). PLATFORM scope only: every route requires a tenant-less platform token (mixed-scope tokens are rejected at verification) and an
+// explicit permission. Controllers are thin adapters: parse HTTP -> call the #platform module -> map the result. No business rule lives here.
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { DomainError } from '#kernel';
+import type { PlatformContext } from '#kernel';
+import { decide } from '#authz';
+import { toPlatformContext } from '#auth';
+import type { Pool } from '#db';
+import {
+  assignSubscription,
+  createFranchise,
+  createPlan,
+  createVersion,
+  getFranchise,
+  getPlan,
+  listFranchises,
+  listPlans,
+  parseAssignSubscription,
+  parseCreateFranchise,
+  parseExpectedVersion,
+  publishVersion,
+  queryAudit,
+  reactivateFranchise,
+  retirePlan,
+  retireVersion,
+  runProvisioning,
+  suspendFranchise,
+  updateDraftVersion,
+  updateFranchise,
+} from '#platform';
+import type { AuditQuery, ListQuery, ProvisionerRegistry } from '#platform';
+import { RequirePermission } from './http.ts';
+import type { AuthedRequest } from './http.ts';
+import { readIdempotencyKey, requestHash } from './idempotency.ts';
+import type { TenantGate } from './tenant-gate.ts';
+import { PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+
+interface Res {
+  status(n: number): unknown;
+  setHeader(k: string, v: string): void;
+}
+
+const pathOf = (req: AuthedRequest): string => req.url.split('?')[0] ?? req.url;
+
+/**
+ * Query parameters are allow-listed (AB-12): unknown names are refused, not ignored, and every value must be a single string, so `?status=a&status=b`,
+ * `?q[x]=1` or `?__proto__=x` never reach the query builders.
+ */
+function singleValued<T>(q: unknown, allowed: readonly string[]): T {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries((q ?? {}) as Record<string, unknown>)) {
+    if (!allowed.includes(k))
+      throw new DomainError('VALIDATION_FAILED', `${k}: is not an accepted parameter`, { errors: [{ field: k, message: 'is not an accepted parameter' }] });
+    if (typeof v !== 'string')
+      throw new DomainError('VALIDATION_FAILED', `${k}: must be a single value`, { errors: [{ field: k, message: 'must be a single value' }] });
+    out[k] = v;
+  }
+  return out as T;
+}
+
+@Controller('platform')
+export class PlatformController {
+  private readonly platform: Pool;
+  private readonly app: Pool;
+  private readonly registry: ProvisionerRegistry;
+  private readonly gate: TenantGate;
+  constructor(
+    @Inject(PLATFORM_POOL) platform: Pool,
+    @Inject(PG_POOL) app: Pool,
+    @Inject(PROVISIONERS) registry: ProvisionerRegistry,
+    @Inject(TENANT_GATE) gate: TenantGate,
+  ) {
+    this.platform = platform;
+    this.app = app;
+    this.registry = registry;
+    this.gate = gate;
+  }
+
+  // ---- helpers -------------------------------------------------------------------------------------------------------------------------------
+  private ctx(req: AuthedRequest): PlatformContext {
+    return toPlatformContext(req.subject!, req.correlationId ?? 'unknown');
+  }
+  private idem(req: AuthedRequest, extra?: unknown) {
+    return {
+      key: readIdempotencyKey(req.headers),
+      requestHash: requestHash(req.method, pathOf(req), extra === undefined ? req.body : { body: req.body, extra }),
+    };
+  }
+  private pii(req: AuthedRequest): boolean {
+    return decide(req.subject!, 'platform.franchise.pii').allow;
+  }
+  private replay(res: Res, replayed: boolean): void {
+    if (replayed) res.setHeader('Idempotent-Replay', 'true');
+  }
+
+  // ---- franchises (UC-001..008) -------------------------------------------------------------------------------------------------------------
+  /** UC-001 + UC-002 + UC-003. 201 when the franchise is ACTIVE; 202 when provisioning has not completed (franchise stays DRAFT and unusable; retry resumes). */
+  @Post('franchises')
+  @RequirePermission('platform.franchise.create')
+  async create(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const ctx = this.ctx(req);
+    const idem = this.idem(req);
+    const input = parseCreateFranchise(body);
+    const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry);
+    this.replay(res, r.replayed);
+    const detail = await getFranchise(this.platform, ctx, r.created.tenantId, this.registry, { pii: this.pii(req) });
+    res.setHeader('ETag', `"${detail.version}"`);
+    res.setHeader('Location', `/api/v1/platform/franchises/${r.created.tenantId}`);
+    res.status(r.provisioning.status === 'READY' ? (r.replayed ? 200 : 201) : 202);
+    return detail;
+  }
+
+  @Get('franchises')
+  @RequirePermission('platform.franchise.read')
+  async list(@Req() req: AuthedRequest, @Query() query: ListQuery) {
+    return listFranchises(this.platform, this.ctx(req), singleValued<ListQuery>(query, ['status', 'plan', 'state', 'q', 'sort', 'limit', 'cursor']), {
+      pii: this.pii(req),
+    });
+  }
+
+  @Get('franchises/:id')
+  @RequirePermission('platform.franchise.read')
+  async detail(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    const d = await getFranchise(this.platform, this.ctx(req), id, this.registry, { pii: this.pii(req) });
+    res.setHeader('ETag', `"${d.version}"`);
+    return d;
+  }
+
+  /** UC-007. Optimistic locking is mandatory: send the version you read as `If-Match` (or `expectedVersion` in the body). */
+  @Patch('franchises/:id')
+  @RequirePermission('platform.franchise.update')
+  async update(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const header = req.headers['if-match'];
+    const fromBody = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).expectedVersion : undefined;
+    const expected = parseExpectedVersion(Array.isArray(header) ? header[0] : (header ?? fromBody));
+    const { expectedVersion: _drop, ...patch } = (typeof body === 'object' && body !== null && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+    const r = await updateFranchise(this.platform, this.ctx(req), this.idem(req, { expected }), id, patch, expected);
+    this.replay(res, r.replayed);
+    res.setHeader('ETag', `"${r.result.version}"`);
+    return r.result;
+  }
+
+  @Post('franchises/:id\\:suspend')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.suspend')
+  async suspend(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await suspendFranchise(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.gate.invalidate(id);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  @Post('franchises/:id\\:reactivate')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.suspend')
+  async reactivate(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await reactivateFranchise(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.gate.invalidate(id);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  /** UC-003 reprovision / resume: runs only the steps that are not DONE yet; never overwrites tenant customisation. */
+  @Post('franchises/:id\\:reprovision')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.create')
+  async reprovision(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    readIdempotencyKey(req.headers); // required on every mutating call (D2709); the operation itself is naturally idempotent
+    const ctx = this.ctx(req);
+    const outcome = await runProvisioning({ platform: this.platform, app: this.app }, ctx, id, this.registry);
+    this.gate.invalidate(id);
+    const detail = await getFranchise(this.platform, ctx, id, this.registry, { pii: this.pii(req) });
+    res.status(outcome.status === 'READY' ? 200 : 202);
+    return detail;
+  }
+
+  // ---- subscription & entitlements (UC-011, UC-422) -----------------------------------------------------------------------------------------
+  @Put('franchises/:id/subscription')
+  @RequirePermission('platform.subscription.manage')
+  async assign(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const input = parseAssignSubscription(body);
+    if (input.overrides.length > 0 && !decide(req.subject!, 'platform.entitlement.manage').allow) throw new DomainError('FORBIDDEN', 'not permitted');
+    const r = await assignSubscription(this.platform, this.ctx(req), this.idem(req), id, input);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  @Get('franchises/:id/entitlements')
+  @RequirePermission('platform.franchise.read')
+  async entitlements(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const d = await getFranchise(this.platform, this.ctx(req), id, this.registry, { pii: false });
+    return { subscription: d.subscription, entitlements: d.entitlements };
+  }
+
+  // ---- plans (UC-010) -----------------------------------------------------------------------------------------------------------------------
+  @Get('plans')
+  @RequirePermission('platform.plan.read')
+  async plans(@Req() req: AuthedRequest) {
+    return { items: await listPlans(this.platform, this.ctx(req)) };
+  }
+
+  @Get('plans/:id')
+  @RequirePermission('platform.plan.read')
+  async plan(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return getPlan(this.platform, this.ctx(req), id);
+  }
+
+  @Post('plans')
+  @RequirePermission('platform.plan.manage')
+  async planCreate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await createPlan(this.platform, this.ctx(req), this.idem(req), body);
+    this.replay(res, r.replayed);
+    if (r.replayed) res.status(200);
+    return r.result;
+  }
+
+  @Post('plans/:id/versions')
+  @RequirePermission('platform.plan.manage')
+  async versionCreate(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await createVersion(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.replay(res, r.replayed);
+    if (r.replayed) res.status(200);
+    return r.result;
+  }
+
+  @Put('plans/:id/versions/:versionId')
+  @RequirePermission('platform.plan.manage')
+  async versionUpdate(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const r = await updateDraftVersion(this.platform, this.ctx(req), this.idem(req), id, versionId, body);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  @Post('plans/:id/versions/:versionId\\:publish')
+  @HttpCode(200)
+  @RequirePermission('platform.plan.manage')
+  async versionPublish(@Req() req: AuthedRequest, @Param('id') id: string, @Param('versionId') versionId: string, @Res({ passthrough: true }) res: Res) {
+    const r = await publishVersion(this.platform, this.ctx(req), this.idem(req), id, versionId);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  @Post('plans/:id/versions/:versionId\\:retire')
+  @HttpCode(200)
+  @RequirePermission('platform.plan.manage')
+  async versionRetire(@Req() req: AuthedRequest, @Param('id') id: string, @Param('versionId') versionId: string, @Res({ passthrough: true }) res: Res) {
+    const r = await retireVersion(this.platform, this.ctx(req), this.idem(req), id, versionId);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  @Post('plans/:id\\:retire')
+  @HttpCode(200)
+  @RequirePermission('platform.plan.manage')
+  async planRetire(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    const r = await retirePlan(this.platform, this.ctx(req), this.idem(req), id);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+
+  // ---- audit (UC-018) -----------------------------------------------------------------------------------------------------------------------
+  @Get('audit')
+  @RequirePermission('platform.audit.read')
+  async audit(@Req() req: AuthedRequest, @Query() query: AuditQuery) {
+    return queryAudit(this.platform, this.ctx(req), singleValued<AuditQuery>(query, ['actor', 'action', 'franchiseId', 'from', 'to', 'limit', 'cursor']));
+  }
+}
