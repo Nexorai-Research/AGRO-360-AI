@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+# generated evidence runs are committed deliberately under docs/evidence; temp junit output is not
+docs/evidence/junit.xml

@@ -1,0 +1,30 @@
+# Local development stack. Production topology is defined in the documentation (D3601); this is not it.
+services:
+  db:
+    image: postgres:16
+    container_name: agro360-db
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agro360
+    ports:
+      - "5433:5432"
+    volumes:
+      - agro360-pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # Identity provider (ADR-A2: Keycloak OIDC, single realm, tenant claim). Enabled when the auth slice starts.
+  # keycloak:
+  #   image: quay.io/keycloak/keycloak:26.0
+  #   command: start-dev
+  #   environment:
+  #     KC_BOOTSTRAP_ADMIN_USERNAME: admin
+  #     KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+  #   ports: ["8081:8080"]
+
+volumes:
+  agro360-pgdata:
