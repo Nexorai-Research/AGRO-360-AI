@@ -2,7 +2,7 @@
 import type { webcrypto } from 'node:crypto';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { JWTPayload, JWTVerifyGetKey } from 'jose';
-import type { RequestContext } from '#kernel';
+import type { PlatformContext, RequestContext } from '#kernel';
 import { DomainError, UUID_RE } from '#kernel';
 import type { Subject } from '#authz';
 
@@ -59,9 +59,22 @@ export function toSubject(p: JWTPayload): Subject {
   const isPlatform = roles.includes('platform_admin') || roles.includes('platform_support');
   if (tid !== null && !UUID_RE.test(tid)) throw new DomainError('UNAUTHENTICATED', 'token carries an invalid tenant claim');
   if (tid === null && !isPlatform) throw new DomainError('UNAUTHENTICATED', 'token carries no tenant');
+  // Mixed-scope tokens are rejected outright (UC spec §2): platform operators have no franchise context, franchise users have no platform role.
+  if (tid !== null && isPlatform) throw new DomainError('UNAUTHENTICATED', 'token mixes platform and franchise scope');
   if (!p.sub) throw new DomainError('UNAUTHENTICATED', 'token has no subject');
   const branches = Array.isArray(p.branch_scope) ? p.branch_scope.filter((b): b is string => typeof b === 'string' && UUID_RE.test(b)) : [];
   return { userId: p.sub, tenantId: tid, roles, branchScope: branches };
+}
+
+/**
+ * Context for PLATFORM-scope operations. Requires a tenant-less platform operator with an attributable (UUID) subject; anything else is refused,
+ * so a franchise user can never obtain one and platform actions are never anonymous.
+ */
+export function toPlatformContext(subject: Subject, correlationId: string): PlatformContext {
+  const isPlatform = subject.roles.includes('platform_admin') || subject.roles.includes('platform_support');
+  if (subject.tenantId !== null || !isPlatform) throw new DomainError('FORBIDDEN', 'this operation requires platform scope');
+  if (!UUID_RE.test(subject.userId)) throw new DomainError('FORBIDDEN', 'platform operations require an attributable operator id');
+  return { actorId: subject.userId, correlationId };
 }
 
 export function toRequestContext(subject: Subject, correlationId: string): RequestContext {

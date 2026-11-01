@@ -1,6 +1,8 @@
 export interface ApiConfig {
   port: number;
   databaseUrl: string;
+  /** Platform-scope database connection (role agro_platform). */
+  platformDatabaseUrl: string;
   oidcIssuer: string;
   oidcAudience: string;
   oidcJwksUri: string;
@@ -13,10 +15,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const db = env.PG_DATABASE ?? 'agro360';
   const user = env.PG_APP_USER ?? 'agro_app';
   const pass = env.PG_APP_PASSWORD ?? 'agro_app_dev';
+  const platformUser = env.PG_PLATFORM_USER ?? 'agro_platform';
+  const platformPass = env.PG_PLATFORM_PASSWORD ?? 'agro_platform_dev';
   const issuer = env.OIDC_ISSUER ?? 'http://localhost:8081/realms/agro360';
   return {
     port: Number(env.API_PORT ?? 4000),
     databaseUrl: env.DATABASE_URL ?? `postgres://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}/${db}`,
+    platformDatabaseUrl:
+      env.PLATFORM_DATABASE_URL ?? `postgres://${encodeURIComponent(platformUser)}:${encodeURIComponent(platformPass)}@${host}:${port}/${db}`,
     oidcIssuer: issuer,
     oidcAudience: env.OIDC_AUDIENCE ?? 'agro360-api',
     oidcJwksUri: env.OIDC_JWKS_URI ?? `${issuer}/protocol/openid-connect/certs`,

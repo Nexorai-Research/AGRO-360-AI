@@ -7,6 +7,8 @@ import { decide } from '#authz';
 import type { Subject } from '#authz';
 import type { JwtVerifier } from '#auth';
 import { acceptCorrelationId, log } from '#observability';
+import { TENANT_GATE } from './tokens.ts';
+import type { TenantGate } from './tenant-gate.ts';
 
 export const VERIFIER = 'JWT_VERIFIER';
 const PUBLIC_KEY = 'public';
@@ -23,6 +25,7 @@ export interface AuthedRequest {
   subject?: Subject;
   method: string;
   url: string;
+  body?: unknown;
 }
 
 /** Assigns a correlation id to every request (accepts a safe caller-supplied one) and returns it in X-Correlation-Id. */
@@ -37,9 +40,11 @@ export function correlationMiddleware(req: AuthedRequest, res: { setHeader(k: st
 export class AuthGuard implements CanActivate {
   private readonly reflector: Reflector;
   private readonly verifier: JwtVerifier;
-  constructor(@Inject(Reflector) reflector: Reflector, @Inject(VERIFIER) verifier: JwtVerifier) {
+  private readonly gate: TenantGate;
+  constructor(@Inject(Reflector) reflector: Reflector, @Inject(VERIFIER) verifier: JwtVerifier, @Inject(TENANT_GATE) gate: TenantGate) {
     this.reflector = reflector;
     this.verifier = verifier;
+    this.gate = gate;
   }
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
@@ -52,6 +57,8 @@ export class AuthGuard implements CanActivate {
     if (!permission) throw new DomainError('FORBIDDEN', 'endpoint declares no permission'); // default deny
     const d = decide(subject, permission);
     if (!d.allow) throw new DomainError('FORBIDDEN', 'not permitted');
+    // Franchise lifecycle gate (UC-008): tenant-scope tokens are admitted only while their franchise is ACTIVE. Platform tokens have no franchise.
+    if (subject.tenantId !== null) await this.gate.assertActive(subject.tenantId);
     return true;
   }
 }
@@ -71,7 +78,30 @@ const STATUS: Record<string, number> = {
   NO_PERIOD: 422,
   JOURNAL_UNBALANCED: 422,
   REFERENCE_NOT_FOUND: 422,
+  // D2709 contract codes used by M01
+  VALIDATION_FAILED: 400,
+  INVALID_TRANSITION: 409,
+  STALE_VERSION: 409,
+  IMMUTABLE_RECORD: 409,
+  IMMUTABLE_IDENTIFIER: 422,
+  PLAN_NOT_ASSIGNABLE: 422,
+  PLAN_LIMIT_REACHED: 402,
+  MODULE_NOT_ENABLED: 403,
+  FRANCHISE_SUSPENDED: 403,
+  FRANCHISE_TERMINATED: 403,
+  FRANCHISE_NOT_ACTIVE: 403,
 };
+
+/** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */
+function publicDetails(err: DomainError): Record<string, unknown> {
+  const d = err.details ?? {};
+  const out: Record<string, unknown> = {};
+  if (Array.isArray(d.errors)) out.errors = d.errors;
+  else if (typeof d.field === 'string') out.errors = [{ field: d.field, message: err.message.replace(`${err.code}: `, '') }];
+  if (typeof d.currentVersion === 'number') out.currentVersion = d.currentVersion;
+  if (err.code === 'PLAN_LIMIT_REACHED') for (const k of ['metric', 'limit', 'used']) if (k in d) out[k] = d[k];
+  return out;
+}
 
 /** One error shape for every failure (RFC 7807 style). Internal errors never leak their message or stack to the client. */
 @Catch()
@@ -83,16 +113,18 @@ export class ProblemFilter implements ExceptionFilter {
     let status = 500;
     let code = 'INTERNAL';
     let detail = 'internal error';
+    let extra: Record<string, unknown> = {};
     if (err instanceof DomainError) {
       status = STATUS[err.code] ?? 422;
       code = err.code;
       detail = err.message.replace(`${err.code}: `, '');
+      extra = publicDetails(err);
     } else if (err instanceof HttpException) {
       status = err.getStatus();
       code = status === 404 ? 'NOT_FOUND' : status === 400 ? 'VALIDATION' : 'HTTP_ERROR';
       detail = status >= 500 ? 'internal error' : err.message;
     }
     if (status >= 500) log('error', 'unhandled error', { path: req.url, correlationId: req.correlationId, error: String((err as Error)?.message ?? err) });
-    res.status(status).json({ type: `urn:agro360:error:${code}`, title: code, status, detail, correlationId: req.correlationId });
+    res.status(status).json({ type: `urn:agro360:error:${code}`, title: code, status, detail, correlationId: req.correlationId, ...extra });
   }
 }
