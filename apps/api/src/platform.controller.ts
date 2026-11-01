@@ -29,7 +29,7 @@ import {
   updateFranchise,
 } from '#platform';
 import type { AuditQuery, ListQuery, ProvisionerRegistry } from '#platform';
-import { RequirePermission } from './http.ts';
+import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { readIdempotencyKey, requestHash } from './idempotency.ts';
 import type { TenantGate } from './tenant-gate.ts';
@@ -41,22 +41,6 @@ interface Res {
 }
 
 const pathOf = (req: AuthedRequest): string => req.url.split('?')[0] ?? req.url;
-
-/**
- * Query parameters are allow-listed (AB-12): unknown names are refused, not ignored, and every value must be a single string, so `?status=a&status=b`,
- * `?q[x]=1` or `?__proto__=x` never reach the query builders.
- */
-function singleValued<T>(q: unknown, allowed: readonly string[]): T {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries((q ?? {}) as Record<string, unknown>)) {
-    if (!allowed.includes(k))
-      throw new DomainError('VALIDATION_FAILED', `${k}: is not an accepted parameter`, { errors: [{ field: k, message: 'is not an accepted parameter' }] });
-    if (typeof v !== 'string')
-      throw new DomainError('VALIDATION_FAILED', `${k}: must be a single value`, { errors: [{ field: k, message: 'must be a single value' }] });
-    out[k] = v;
-  }
-  return out as T;
-}
 
 @Controller('platform')
 export class PlatformController {

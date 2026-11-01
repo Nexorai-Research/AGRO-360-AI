@@ -7,13 +7,18 @@ import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
 import { ProvisionerRegistry } from '#platform';
+import { identityProvisioner } from '#identity';
+import type { BranchDirectory } from '#identity';
+import { allBranchesExist } from '#org';
 import { RATE_LIMIT, RateLimitGuard } from './rate-limit.ts';
 import type { RateLimitConfig } from './rate-limit.ts';
 import { AuthGuard, ProblemFilter, Public, RequirePermission, VERIFIER, correlationMiddleware } from './http.ts';
 import type { AuthedRequest } from './http.ts';
+import { ACCESS_TTL_MS, AccessResolver } from './access-resolver.ts';
+import { IdentityController } from './identity.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
-import { PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+import { ACCESS_RESOLVER, BRANCH_DIRECTORY, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
 
 @Controller('health')
 export class HealthController {
@@ -58,15 +63,22 @@ export interface AppDeps {
   provisioners?: ProvisionerRegistry;
   /** How long a franchise's lifecycle status may be cached per API instance. Default 15 s; 0 disables caching (tests). Must stay well under 60 s (UC-008). */
   tenantGateTtlMs?: number;
+  /** How long a user's resolved permissions may be cached per instance (M02). Default 10 s; 0 disables caching (tests). */
+  accessTtlMs?: number;
+  /** Branch lookup for user branch assignments (M03 owns branches). Default: the org module. */
+  branches?: BranchDirectory;
 }
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController, PlatformController],
+    controllers: [HealthController, SessionController, PlatformController, IdentityController],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
       { provide: PLATFORM_POOL, useValue: deps.platformPool },
-      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry() },
+      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner) },
+      { provide: BRANCH_DIRECTORY, useValue: deps.branches ?? { allExist: allBranchesExist } },
+      { provide: ACCESS_TTL_MS, useValue: deps.accessTtlMs ?? 10_000 },
+      { provide: ACCESS_RESOLVER, useClass: AccessResolver },
       { provide: GATE_TTL_MS, useValue: deps.tenantGateTtlMs ?? 15_000 },
       { provide: TENANT_GATE, useClass: TenantGate },
       { provide: VERIFIER, useValue: new JwtVerifier(deps.auth) },

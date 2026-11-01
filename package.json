@@ -15,6 +15,7 @@
     "#outbox": "./packages/outbox/src/index.ts",
     "#observability": "./packages/observability/src/index.ts",
     "#platform": "./modules/platform/src/public/index.ts",
+    "#identity": "./modules/identity/src/public/index.ts",
     "#org": "./modules/org/src/public/index.ts",
     "#inventory": "./modules/inventory/src/public/index.ts",
     "#finance": "./modules/finance/src/public/index.ts",

@@ -41,7 +41,14 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'platform.audit.read',
   ],
   platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
-  franchise_admin: ['identity.session.view', 'platform.diagnostics.use'],
+  franchise_admin: [
+    'identity.session.view',
+    'identity.user.manage',
+    'identity.role.manage',
+    'identity.security.manage',
+    'identity.approval.review',
+    'platform.diagnostics.use',
+  ],
   branch_manager: ['identity.session.view'],
   cashier: ['identity.session.view'],
   inventory_keeper: ['identity.session.view'],
@@ -59,6 +66,11 @@ export interface Subject {
   readonly roles: readonly string[];
   /** Branch ids the user is restricted to. Empty = all branches of the tenant. */
   readonly branchScope: readonly string[];
+  /**
+   * Permissions resolved SERVER-SIDE from the franchise's role assignments (M02). When present they are authoritative and the static role map is not
+   * consulted; absent only for subjects with no directory entry yet (transitional, CR-025) and for platform staff.
+   */
+  readonly permissions?: readonly string[];
 }
 export interface Resource {
   readonly tenantId?: string | null;
@@ -79,7 +91,7 @@ const deny = (reason: string): Decision => ({ allow: false, reason });
  *  3) branch scope: a branch-restricted user may only touch their branches.
  */
 export function decide(subject: Subject, permission: Permission, resource: Resource = {}, rolePermissions = ROLE_PERMISSIONS): Decision {
-  const granted = subject.roles.some((r) => rolePermissions[r]?.includes(permission));
+  const granted = subject.permissions ? subject.permissions.includes(permission) : subject.roles.some((r) => rolePermissions[r]?.includes(permission));
   if (!granted) return deny(`permission ${permission} is not granted to roles [${subject.roles.join(', ')}]`);
 
   const isPlatform = subject.roles.some((r) => PLATFORM_ROLES.has(r));
