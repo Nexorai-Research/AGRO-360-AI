@@ -43,6 +43,13 @@ export async function createTestDb(): Promise<TestDb> {
       await app.end();
       await relay.end();
       await admin.end();
+      // pool.end() only asks clients to close; the server-side sessions can outlive it for a moment. Dropping with FORCE in that window
+      // kills a session whose client no longer has an error listener -> uncaughtException (flaky on fast Linux CI). Wait until they are gone.
+      for (let i = 0; i < 200; i++) {
+        const r = await maint.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [name]);
+        if (r.rows[0]?.n === 0) break;
+        await new Promise((res) => setTimeout(res, 25));
+      }
       await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await maint.end();
     },
