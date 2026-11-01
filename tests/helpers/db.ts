@@ -11,6 +11,8 @@ const ADMIN_URL = process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@loca
 export interface TestDb {
   admin: Pool;
   app: Pool;
+  /** Outbox relay connection: login role agro_relay (BYPASSRLS, privileges only on shared.outbox_message). */
+  relay: Pool;
   name: string;
   drop(): Promise<void>;
 }
@@ -30,12 +32,16 @@ export async function createTestDb(): Promise<TestDb> {
   const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
   await migrate(admin, MIGRATIONS_DIR);
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
+  await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
+  const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });
   return {
     admin,
     app,
+    relay,
     name,
     async drop() {
       await app.end();
+      await relay.end();
       await admin.end();
       await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await maint.end();

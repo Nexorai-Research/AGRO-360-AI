@@ -16,5 +16,6 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["packages", "modules", "scripts", "tests", "apps"]
+  "include": ["packages", "modules", "scripts", "tests", "apps"],
+  "exclude": ["apps/api", "node_modules"]
 }

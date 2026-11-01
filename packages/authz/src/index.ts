@@ -1,0 +1,86 @@
+// Authorization library (SAD V3.0 §10): default-deny RBAC + tenant isolation + branch scope + maker-checker.
+// Pure functions, no framework or database access, so the same rules run in the API, workers and tests.
+
+/** Permission codes follow `<domain>.<resource>.<verb>` (ruling CF-05). Business modules register theirs as they are built. */
+export type Permission = string;
+
+export const ROLES = [
+  'platform_admin',
+  'platform_support',
+  'franchise_admin',
+  'branch_manager',
+  'cashier',
+  'inventory_keeper',
+  'purchase_officer',
+  'accountant',
+  'hr_manager',
+  'field_officer',
+  'auditor',
+] as const;
+export type Role = (typeof ROLES)[number];
+
+/**
+ * Role -> permissions. The foundation defines only the platform permissions; modules extend this map when they are implemented.
+ * A role not listed here, or a permission not granted, is denied.
+ */
+export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> = {
+  platform_admin: ['platform.tenant.view', 'platform.tenant.manage', 'platform.diagnostics.use'],
+  platform_support: ['platform.tenant.view'],
+  franchise_admin: ['identity.session.view', 'platform.diagnostics.use'],
+  branch_manager: ['identity.session.view'],
+  cashier: ['identity.session.view'],
+  inventory_keeper: ['identity.session.view'],
+  purchase_officer: ['identity.session.view'],
+  accountant: ['identity.session.view'],
+  hr_manager: ['identity.session.view'],
+  field_officer: ['identity.session.view'],
+  auditor: ['identity.session.view'],
+};
+
+export interface Subject {
+  readonly userId: string;
+  /** Tenant of the verified token. Null only for platform staff. */
+  readonly tenantId: string | null;
+  readonly roles: readonly string[];
+  /** Branch ids the user is restricted to. Empty = all branches of the tenant. */
+  readonly branchScope: readonly string[];
+}
+export interface Resource {
+  readonly tenantId?: string | null;
+  readonly branchId?: string | null;
+}
+export interface Decision {
+  allow: boolean;
+  reason: string;
+}
+
+const PLATFORM_ROLES = new Set(['platform_admin', 'platform_support']);
+const deny = (reason: string): Decision => ({ allow: false, reason });
+
+/**
+ * decide(): the single place that answers "may this subject do this?". Order of checks matters:
+ *  1) the permission must be granted by one of the subject's roles (default deny);
+ *  2) tenant boundary: tenant users may only touch their own tenant; platform staff may only use `platform.*` permissions across tenants;
+ *  3) branch scope: a branch-restricted user may only touch their branches.
+ */
+export function decide(subject: Subject, permission: Permission, resource: Resource = {}, rolePermissions = ROLE_PERMISSIONS): Decision {
+  const granted = subject.roles.some((r) => rolePermissions[r]?.includes(permission));
+  if (!granted) return deny(`permission ${permission} is not granted to roles [${subject.roles.join(', ')}]`);
+
+  const isPlatform = subject.roles.some((r) => PLATFORM_ROLES.has(r));
+  if (isPlatform && subject.tenantId === null) {
+    if (!permission.startsWith('platform.')) return deny('platform staff may only use platform.* permissions');
+    return { allow: true, reason: 'platform permission' };
+  }
+
+  if (subject.tenantId === null) return deny('subject has no tenant');
+  if (resource.tenantId && resource.tenantId !== subject.tenantId) return deny('resource belongs to another tenant');
+  if (resource.branchId && subject.branchScope.length > 0 && !subject.branchScope.includes(resource.branchId))
+    return deny("branch is outside the subject's scope");
+  return { allow: true, reason: 'granted' };
+}
+
+/** Maker-checker (INV-07): the creator of a request can never approve it. */
+export function assertNotSelfApproval(actorId: string, creatorId: string): Decision {
+  return actorId === creatorId ? deny('requester cannot approve their own request') : { allow: true, reason: 'different approver' };
+}

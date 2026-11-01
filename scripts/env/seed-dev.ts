@@ -17,6 +17,8 @@ try {
       ELSE ALTER ROLE ${PG.appUser} LOGIN PASSWORD '${PG.appPassword}' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
   const m = await migrate(pool, join(here, '..', '..', 'database', 'migrations'));
   console.log(`migrations applied: ${m.applied.length}, already: ${m.alreadyApplied.length}`);
+  // Outbox relay role (created NOLOGIN by migration 0006): dev gets a login; other environments set their own credential.
+  await pool.query(`ALTER ROLE ${PG.relayUser} LOGIN PASSWORD '${PG.relayPassword}'`);
 
   for (const t of TENANTS) {
     const q = (sql: string, v: unknown[] = []) => pool.query(sql, v);
