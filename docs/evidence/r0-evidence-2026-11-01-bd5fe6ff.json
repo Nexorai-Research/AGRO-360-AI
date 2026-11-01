@@ -1,0 +1,145 @@
+{
+  "kind": "R0 walking-skeleton test run",
+  "note": "Evidence input only. Not a Phase 2.6 acceptance decision (D2603 requires named approvers).",
+  "generatedAt": "2026-11-01T15:16:20.901Z",
+  "commit": "bd5fe6ff1fb61f35efac50f3428ac200405ec867",
+  "workingTreeDirty": false,
+  "versions": {
+    "node": "v24.19.0",
+    "typescript": "Version 5.9.3",
+    "postgres": "PostgreSQL 16.15 (Debian 16.15-1.pgdg13+2) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit"
+  },
+  "command": "node --test --test-concurrency=1 tests/**/*.test.ts",
+  "exitCode": 0,
+  "totals": {
+    "tests": 31,
+    "passed": 31,
+    "failed": 0
+  },
+  "cases": [
+    {
+      "name": "module DAG is acyclic",
+      "status": "PASSED"
+    },
+    {
+      "name": "nothing in the core may depend on consumer modules (M13, M15, M16)",
+      "status": "PASSED"
+    },
+    {
+      "name": "modules import other modules only through their public alias and only along allowed DAG edges",
+      "status": "PASSED"
+    },
+    {
+      "name": "modules do not import vendor SDKs or database drivers directly (they use kernel ports)",
+      "status": "PASSED"
+    },
+    {
+      "name": "kernel never imports from modules",
+      "status": "PASSED"
+    },
+    {
+      "name": "golden path: sale issues FEFO stock, writes invoice, posts balanced journals, audit and outbox — atomically",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-06: replaying the same command with the same key returns the original result with no second effect",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-06: the same key with a different body is rejected",
+      "status": "PASSED"
+    },
+    {
+      "name": "atomicity: a failure after stock was issued rolls back EVERYTHING (stock, number, invoice, journals)",
+      "status": "PASSED"
+    },
+    {
+      "name": "closed period: the whole sale is rejected and nothing is persisted",
+      "status": "PASSED"
+    },
+    {
+      "name": "expired and quarantined batches are never sold (FEFO eligibility)",
+      "status": "PASSED"
+    },
+    {
+      "name": "cross-tenant: tenant B cannot sell tenant A's SKU or use tenant A's branch",
+      "status": "PASSED"
+    },
+    {
+      "name": "Q1 concurrency: 10 parallel sales of the last 3 units — exactly 3 succeed, no oversell, numbers gapless",
+      "status": "PASSED"
+    },
+    {
+      "name": "concurrent replay: parallel requests with the SAME key produce exactly one invoice",
+      "status": "PASSED"
+    },
+    {
+      "name": "AB-01: every table with tenant_id has RLS enabled, forced, and a policy (introspection)",
+      "status": "PASSED"
+    },
+    {
+      "name": "application role is neither superuser nor BYPASSRLS",
+      "status": "PASSED"
+    },
+    {
+      "name": "AB-01: tenant A cannot read tenant B rows; no tenant context returns zero rows",
+      "status": "PASSED"
+    },
+    {
+      "name": "AB-02: a forged tenant_id on insert is rejected by the RLS WITH CHECK policy",
+      "status": "PASSED"
+    },
+    {
+      "name": "composite foreign keys: a row cannot reference another tenant's parent",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-03: a balanced journal posts",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-03: an unbalanced journal is rejected before and AT COMMIT by the database even if the application is bypassed",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-09: posting into a LOCKED period is rejected",
+      "status": "PASSED"
+    },
+    {
+      "name": "NO_PERIOD: a date outside any fiscal period is rejected",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-03: one journal per (source, purpose) — double posting is blocked",
+      "status": "PASSED"
+    },
+    {
+      "name": "INV-02/03: ledgers are append-only — app role lacks UPDATE/DELETE, and triggers block even the superuser",
+      "status": "PASSED"
+    },
+    {
+      "name": "negative stock is blocked by database CHECK constraints (ADR-A7 default)",
+      "status": "PASSED"
+    },
+    {
+      "name": "decimal: exact arithmetic, no floating point error",
+      "status": "PASSED"
+    },
+    {
+      "name": "decimal: rounds half away from zero at the requested precision",
+      "status": "PASSED"
+    },
+    {
+      "name": "decimal: rejects malformed input and excess precision",
+      "status": "PASSED"
+    },
+    {
+      "name": "requestHash: key order does not matter, content does",
+      "status": "PASSED"
+    },
+    {
+      "name": "uuidv7: valid, version 7, time-ordered",
+      "status": "PASSED"
+    }
+  ]
+}
