@@ -10,7 +10,8 @@ export async function allocateNumber(tx: Tx, p: { branchId: string; docType: str
     `UPDATE org.document_series SET next_no = next_no + 1
       WHERE tenant_id = shared.current_tenant() AND branch_id = $1 AND doc_type = $2 AND fy = $3
       RETURNING prefix, (next_no - 1)::text AS n`,
-    [p.branchId, p.docType, p.fy]);
+    [p.branchId, p.docType, p.fy],
+  );
   const row = r.rows[0];
   if (!row) throw new DomainError('SERIES_NOT_CONFIGURED', `no ${p.docType} series for branch ${p.branchId} and FY ${p.fy}`);
   return `${row.prefix}${row.n.padStart(6, '0')}`;

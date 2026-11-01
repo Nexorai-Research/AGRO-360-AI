@@ -7,11 +7,18 @@ import { createTestDb, seedWorld } from '../helpers/db.ts';
 import type { TestDb, World } from '../helpers/db.ts';
 
 let db: TestDb;
-before(async () => { db = await createTestDb(); });
-after(async () => { await db.drop(); });
+before(async () => {
+  db = await createTestDb();
+});
+after(async () => {
+  await db.drop();
+});
 
 const cmd = (w: World, key: string, qty: string, price = '250'): FinalizeInvoiceCommand => ({
-  idempotencyKey: key, branchId: w.branchId, invoiceDate: '2026-06-15', tenderMode: 'CASH',
+  idempotencyKey: key,
+  branchId: w.branchId,
+  invoiceDate: '2026-06-15',
+  tenderMode: 'CASH',
   lines: [{ skuId: w.skuId, warehouseId: w.warehouseId, qty, unitPrice: price }],
 });
 const count = async (w: World, sql: string) =>
@@ -24,20 +31,31 @@ test('golden path: sale issues FEFO stock, writes invoice, posts balanced journa
   assert.equal(replayed, false);
   assert.equal(result.number, 'INV/2627/000001');
   assert.equal(result.subtotal, '1750.0000');
-  assert.equal(result.costOfSales, '720.0000');   // 5*100 + 2*110
+  assert.equal(result.costOfSales, '720.0000'); // 5*100 + 2*110
   assert.equal(result.lineCount, 2);
 
-  const bal = await withTenant(db.app, w.ctx, (tx) => tx.query<{ batch_id: string; on_hand: string }>(`SELECT batch_id::text, on_hand::text FROM inventory.stock_balance ORDER BY batch_id`));
+  const bal = await withTenant(db.app, w.ctx, (tx) =>
+    tx.query<{ batch_id: string; on_hand: string }>(`SELECT batch_id::text, on_hand::text FROM inventory.stock_balance ORDER BY batch_id`),
+  );
   const byBatch = new Map(bal.rows.map((r) => [r.batch_id, r.on_hand]));
   assert.equal(byBatch.get(w.batchOld), '0.000000');
   assert.equal(byBatch.get(w.batchNew), '3.000000');
 
-  const j = await withTenant(db.app, w.ctx, (tx) => tx.query<{ purpose: string; d: string; c: string }>(
-    `SELECT j.purpose, sum(l.debit)::text AS d, sum(l.credit)::text AS c FROM finance.journal j JOIN finance.journal_line l ON l.journal_id = j.id GROUP BY j.purpose ORDER BY j.purpose`));
-  assert.deepEqual(j.rows.map((r) => [r.purpose, r.d, r.c]), [['COGS', '720.0000', '720.0000'], ['SALE', '1750.0000', '1750.0000']]);
-  assert.equal(await count(w, 'shared.audit_event WHERE action = \'sales.invoice.finalize\''), 1);
-  assert.equal(await count(w, 'shared.outbox_message WHERE event_type = \'InvoiceCommitted\''), 1);
-  assert.equal(await count(w, 'inventory.stock_movement WHERE movement_type = \'SALE_ISSUE\''), 2);
+  const j = await withTenant(db.app, w.ctx, (tx) =>
+    tx.query<{ purpose: string; d: string; c: string }>(
+      `SELECT j.purpose, sum(l.debit)::text AS d, sum(l.credit)::text AS c FROM finance.journal j JOIN finance.journal_line l ON l.journal_id = j.id GROUP BY j.purpose ORDER BY j.purpose`,
+    ),
+  );
+  assert.deepEqual(
+    j.rows.map((r) => [r.purpose, r.d, r.c]),
+    [
+      ['COGS', '720.0000', '720.0000'],
+      ['SALE', '1750.0000', '1750.0000'],
+    ],
+  );
+  assert.equal(await count(w, "shared.audit_event WHERE action = 'sales.invoice.finalize'"), 1);
+  assert.equal(await count(w, "shared.outbox_message WHERE event_type = 'InvoiceCommitted'"), 1);
+  assert.equal(await count(w, "inventory.stock_movement WHERE movement_type = 'SALE_ISSUE'"), 2);
 });
 
 test('INV-06: replaying the same command with the same key returns the original result with no second effect', async () => {
@@ -47,7 +65,7 @@ test('INV-06: replaying the same command with the same key returns the original 
   assert.equal(again.replayed, true);
   assert.equal(again.result.invoiceId, first.result.invoiceId);
   assert.equal(await count(w, 'sales.invoice'), 1);
-  assert.equal(await count(w, 'inventory.stock_movement WHERE movement_type = \'SALE_ISSUE\''), 1);
+  assert.equal(await count(w, "inventory.stock_movement WHERE movement_type = 'SALE_ISSUE'"), 1);
   assert.equal(await count(w, 'finance.journal'), 2);
 });
 
@@ -63,8 +81,10 @@ test('atomicity: a failure after stock was issued rolls back EVERYTHING (stock, 
   await db.admin.query(`DELETE FROM finance.account WHERE tenant_id = $1 AND code = '4010'`, [w.tenantId]);
   await assert.rejects(finalizeInvoice(db.app, w.ctx, cmd(w, 'fail-1', '2')), (e: unknown) => e instanceof DomainError && e.code === 'ACCOUNT_NOT_FOUND');
   assert.equal(await count(w, 'sales.invoice'), 0);
-  assert.equal(await count(w, 'inventory.stock_movement WHERE movement_type = \'SALE_ISSUE\''), 0);
-  const bal = await withTenant(db.app, w.ctx, (tx) => tx.query<{ on_hand: string }>(`SELECT on_hand::text FROM inventory.stock_balance WHERE batch_id = $1`, [w.batchOld]));
+  assert.equal(await count(w, "inventory.stock_movement WHERE movement_type = 'SALE_ISSUE'"), 0);
+  const bal = await withTenant(db.app, w.ctx, (tx) =>
+    tx.query<{ on_hand: string }>(`SELECT on_hand::text FROM inventory.stock_balance WHERE batch_id = $1`, [w.batchOld]),
+  );
   assert.equal(bal.rows[0]?.on_hand, '5.000000');
   // numbering stayed gapless: restore the account and the next sale gets number 1
   await db.admin.query(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, gen_random_uuid(), '4010', 'Sales', 'INCOME')`, [w.tenantId]);
@@ -76,20 +96,26 @@ test('closed period: the whole sale is rejected and nothing is persisted', async
   const w = await seedWorld(db, { code: 'gp5', periodStatus: 'LOCKED' });
   await assert.rejects(finalizeInvoice(db.app, w.ctx, cmd(w, 'p-1', '1')), (e: unknown) => e instanceof DomainError && e.code === 'PERIOD_LOCKED');
   assert.equal(await count(w, 'sales.invoice'), 0);
-  assert.equal(await count(w, 'inventory.stock_movement WHERE movement_type = \'SALE_ISSUE\''), 0);
+  assert.equal(await count(w, "inventory.stock_movement WHERE movement_type = 'SALE_ISSUE'"), 0);
 });
 
 test('expired and quarantined batches are never sold (FEFO eligibility)', async () => {
   const w = await seedWorld(db, { code: 'gp6', stockOld: '5', stockNew: '5' });
-  await db.admin.query(`UPDATE inventory.batch SET expiry_date = '2026-06-01' WHERE tenant_id = $1 AND id = $2`, [w.tenantId, w.batchOld]);   // expired before sale date
+  await db.admin.query(`UPDATE inventory.batch SET expiry_date = '2026-06-01' WHERE tenant_id = $1 AND id = $2`, [w.tenantId, w.batchOld]); // expired before sale date
   await db.admin.query(`UPDATE inventory.batch SET status = 'QUARANTINED' WHERE tenant_id = $1 AND id = $2`, [w.tenantId, w.batchNew]);
   await assert.rejects(finalizeInvoice(db.app, w.ctx, cmd(w, 'e-1', '1')), (e: unknown) => e instanceof DomainError && e.code === 'STOCK_INSUFFICIENT');
 });
 
-test('cross-tenant: tenant B cannot sell tenant A\'s SKU or use tenant A\'s branch', async () => {
+test("cross-tenant: tenant B cannot sell tenant A's SKU or use tenant A's branch", async () => {
   const a = await seedWorld(db, { code: 'xa' });
   const b = await seedWorld(db, { code: 'xb' });
-  const forged: FinalizeInvoiceCommand = { idempotencyKey: 'x-1', branchId: a.branchId, invoiceDate: '2026-06-15', tenderMode: 'CASH', lines: [{ skuId: a.skuId, warehouseId: a.warehouseId, qty: '1', unitPrice: '10' }] };
+  const forged: FinalizeInvoiceCommand = {
+    idempotencyKey: 'x-1',
+    branchId: a.branchId,
+    invoiceDate: '2026-06-15',
+    tenderMode: 'CASH',
+    lines: [{ skuId: a.skuId, warehouseId: a.warehouseId, qty: '1', unitPrice: '10' }],
+  };
   await assert.rejects(finalizeInvoice(db.app, b.ctx, forged), (e: unknown) => e instanceof DomainError);
   assert.equal(await count(a, 'sales.invoice'), 0);
 });
@@ -104,20 +130,28 @@ test('Q1 concurrency: 10 parallel sales of the last 3 units — exactly 3 succee
   for (const r of bad) assert.ok(r.reason instanceof DomainError && r.reason.code === 'STOCK_INSUFFICIENT', String(r.reason));
   const numbers = ok.map((r) => r.value.result.number).sort();
   assert.deepEqual(numbers, ['INV/2627/000001', 'INV/2627/000002', 'INV/2627/000003']);
-  const bal = await withTenant(db.app, w.ctx, (tx) => tx.query<{ on_hand: string }>(`SELECT on_hand::text FROM inventory.stock_balance WHERE batch_id = $1`, [w.batchOld]));
+  const bal = await withTenant(db.app, w.ctx, (tx) =>
+    tx.query<{ on_hand: string }>(`SELECT on_hand::text FROM inventory.stock_balance WHERE batch_id = $1`, [w.batchOld]),
+  );
   assert.equal(bal.rows[0]?.on_hand, '0.000000');
   // reconciliation: Σ movements == on_hand for every balance row
-  const drift = await db.admin.query(`SELECT b.sku_id FROM inventory.stock_balance b
+  const drift = await db.admin.query(
+    `SELECT b.sku_id FROM inventory.stock_balance b
       LEFT JOIN (SELECT tenant_id, warehouse_id, sku_id, batch_id, sum(qty_base) q FROM inventory.stock_movement GROUP BY 1,2,3,4) m
         ON m.tenant_id = b.tenant_id AND m.warehouse_id = b.warehouse_id AND m.sku_id = b.sku_id AND m.batch_id = b.batch_id
-      WHERE b.tenant_id = $1 AND b.on_hand <> coalesce(m.q, 0)`, [w.tenantId]);
+      WHERE b.tenant_id = $1 AND b.on_hand <> coalesce(m.q, 0)`,
+    [w.tenantId],
+  );
   assert.equal(drift.rowCount, 0, 'stock balance must equal the sum of its movements');
 });
 
 test('concurrent replay: parallel requests with the SAME key produce exactly one invoice', async () => {
   const w = await seedWorld(db, { code: 'cr', stockOld: '10', stockNew: '0' });
   const rs = await Promise.allSettled(Array.from({ length: 5 }, () => finalizeInvoice(db.app, w.ctx, cmd(w, 'dup', '1'))));
-  assert.ok(rs.every((r) => r.status === 'fulfilled'), rs.map((r) => (r.status === 'rejected' ? String(r.reason) : 'ok')).join('; '));
+  assert.ok(
+    rs.every((r) => r.status === 'fulfilled'),
+    rs.map((r) => (r.status === 'rejected' ? String(r.reason) : 'ok')).join('; '),
+  );
   assert.equal(await count(w, 'sales.invoice'), 1);
-  assert.equal(await count(w, 'inventory.stock_movement WHERE movement_type = \'SALE_ISSUE\''), 1);
+  assert.equal(await count(w, "inventory.stock_movement WHERE movement_type = 'SALE_ISSUE'"), 1);
 });

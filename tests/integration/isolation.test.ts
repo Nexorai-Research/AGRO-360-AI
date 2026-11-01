@@ -4,9 +4,17 @@ import { withTenant, uuidv7 } from '#kernel';
 import { createTestDb, seedWorld } from '../helpers/db.ts';
 import type { TestDb, World } from '../helpers/db.ts';
 
-let db: TestDb; let A: World; let B: World;
-before(async () => { db = await createTestDb(); A = await seedWorld(db, { code: 'ta' }); B = await seedWorld(db, { code: 'tb' }); });
-after(async () => { await db.drop(); });
+let db: TestDb;
+let A: World;
+let B: World;
+before(async () => {
+  db = await createTestDb();
+  A = await seedWorld(db, { code: 'ta' });
+  B = await seedWorld(db, { code: 'tb' });
+});
+after(async () => {
+  await db.drop();
+});
 
 test('AB-01: every table with tenant_id has RLS enabled, forced, and a policy (introspection)', async () => {
   const r = await db.admin.query<{ tbl: string; rls: boolean; forced: boolean; pol: number }>(`
@@ -29,7 +37,10 @@ test('application role is neither superuser nor BYPASSRLS', async () => {
 test('AB-01: tenant A cannot read tenant B rows; no tenant context returns zero rows', async () => {
   const seenByA = await withTenant(db.app, A.ctx, (tx) => tx.query<{ tenant_id: string }>(`SELECT tenant_id::text FROM inventory.stock_balance`));
   assert.ok(seenByA.rows.length > 0);
-  assert.ok(seenByA.rows.every((r) => r.tenant_id === A.tenantId), 'only tenant A rows visible');
+  assert.ok(
+    seenByA.rows.every((r) => r.tenant_id === A.tenantId),
+    'only tenant A rows visible',
+  );
   const direct = await withTenant(db.app, A.ctx, (tx) => tx.query(`SELECT 1 FROM org.branch WHERE id = $1`, [B.branchId]));
   assert.equal(direct.rowCount, 0, 'tenant B branch is invisible even when its id is known (IDOR)');
   const none = await db.app.query(`SELECT 1 FROM org.branch`);
@@ -39,11 +50,17 @@ test('AB-01: tenant A cannot read tenant B rows; no tenant context returns zero 
 test('AB-02: a forged tenant_id on insert is rejected by the RLS WITH CHECK policy', async () => {
   await assert.rejects(
     withTenant(db.app, A.ctx, (tx) => tx.query(`INSERT INTO org.branch (tenant_id, id, code, name) VALUES ($1, $2, 'EVIL', 'Forged')`, [B.tenantId, uuidv7()])),
-    /row-level security/i);
+    /row-level security/i,
+  );
 });
 
-test('composite foreign keys: a row cannot reference another tenant\'s parent', async () => {
+test("composite foreign keys: a row cannot reference another tenant's parent", async () => {
   await assert.rejects(
-    db.admin.query(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'X', 'cross-tenant')`, [A.tenantId, uuidv7(), B.branchId]),
-    /foreign key/i);
+    db.admin.query(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'X', 'cross-tenant')`, [
+      A.tenantId,
+      uuidv7(),
+      B.branchId,
+    ]),
+    /foreign key/i,
+  );
 });

@@ -1,10 +1,15 @@
 import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
 
-export interface IssueRequest { lineId: string; warehouseId: string; skuId: string; qty: string }
+export interface IssueRequest {
+  lineId: string;
+  warehouseId: string;
+  skuId: string;
+  qty: string;
+}
 export interface Allocation {
-  allocationId: string;   // becomes the invoice_line id and the movement source_line_id
-  lineId: string;         // the requested line this allocation fulfils
+  allocationId: string; // becomes the invoice_line id and the movement source_line_id
+  lineId: string; // the requested line this allocation fulfils
   warehouseId: string;
   skuId: string;
   batchId: string;
@@ -18,9 +23,7 @@ export interface Allocation {
  *  - the conditional UPDATE is the authoritative guard (on_hand - reserved >= qty) even if a caller bypassed FEFO;
  *  - every issue appends a SALE_ISSUE movement stamped with the average cost at issue.
  */
-export async function issueForSale(
-  tx: Tx, p: { lines: IssueRequest[]; sourceType: string; sourceId: string; asOf: string },
-): Promise<Allocation[]> {
+export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceType: string; sourceId: string; asOf: string }): Promise<Allocation[]> {
   const lines = [...p.lines].sort((a, b) => (a.warehouseId + a.skuId).localeCompare(b.warehouseId + b.skuId) || a.lineId.localeCompare(b.lineId));
   const out: Allocation[] = [];
   for (const line of lines) {
@@ -35,7 +38,8 @@ export async function issueForSale(
           AND (bal.batch_id = $3 OR (b.status = 'ACTIVE' AND (b.expiry_date IS NULL OR b.expiry_date >= $4::date)))
         ORDER BY b.expiry_date ASC NULLS LAST, bal.batch_id
           FOR UPDATE OF bal`,
-      [line.warehouseId, line.skuId, ZERO_UUID, p.asOf]);
+      [line.warehouseId, line.skuId, ZERO_UUID, p.asOf],
+    );
     let available = 0n;
     for (const c of cand.rows) {
       if (remaining === 0n) break;
@@ -48,7 +52,8 @@ export async function issueForSale(
           WHERE tenant_id = shared.current_tenant() AND warehouse_id = $1 AND sku_id = $2 AND batch_id = $3
             AND on_hand - reserved >= $4::numeric
         RETURNING avg_cost::text`,
-        [line.warehouseId, line.skuId, c.batch_id, qty]);
+        [line.warehouseId, line.skuId, c.batch_id, qty],
+      );
       const row = upd.rows[0];
       if (!row) throw new DomainError('STOCK_INSUFFICIENT', `insufficient stock for sku ${line.skuId}`, { skuId: line.skuId });
       const allocationId = uuidv7();
@@ -56,24 +61,37 @@ export async function issueForSale(
         `INSERT INTO inventory.stock_movement
            (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type, source_id, source_line_id, posted_by)
          VALUES (shared.current_tenant(), $1, $2, $3, $4, 'SALE_ISSUE', ($5::numeric * -1), $6::numeric, $7, $8, $9, $10)`,
-        [uuidv7(), line.warehouseId, line.skuId, c.batch_id, qty, row.avg_cost, p.sourceType, p.sourceId, allocationId, tx.ctx.actorId]);
+        [uuidv7(), line.warehouseId, line.skuId, c.batch_id, qty, row.avg_cost, p.sourceType, p.sourceId, allocationId, tx.ctx.actorId],
+      );
       out.push({ allocationId, lineId: line.lineId, warehouseId: line.warehouseId, skuId: line.skuId, batchId: c.batch_id, qty, unitCost: row.avg_cost });
       remaining = sub(remaining, take);
     }
     if (cmp(remaining, 0n) > 0) {
-      throw new DomainError('STOCK_INSUFFICIENT', `requested ${line.qty}, available ${toFixed(available, 6)} for sku ${line.skuId}`,
-        { skuId: line.skuId, requested: line.qty, available: toFixed(available, 6) });
+      throw new DomainError('STOCK_INSUFFICIENT', `requested ${line.qty}, available ${toFixed(available, 6)} for sku ${line.skuId}`, {
+        skuId: line.skuId,
+        requested: line.qty,
+        available: toFixed(available, 6),
+      });
     }
   }
   return out;
 }
 
 /** StockPoster.receive — adds stock, recomputes weighted-average cost (ADR-A8 pending confirmation), appends a movement. */
-export async function receiveStock(tx: Tx, p: {
-  warehouseId: string; skuId: string; batchId?: string; qty: string; unitCost: string;
-  movementType: 'OPENING' | 'GRN_RECEIPT' | 'SALE_RETURN_IN' | 'ADJUST_PLUS';
-  sourceType?: string; sourceId?: string; sourceLineId?: string;
-}): Promise<void> {
+export async function receiveStock(
+  tx: Tx,
+  p: {
+    warehouseId: string;
+    skuId: string;
+    batchId?: string;
+    qty: string;
+    unitCost: string;
+    movementType: 'OPENING' | 'GRN_RECEIPT' | 'SALE_RETURN_IN' | 'ADJUST_PLUS';
+    sourceType?: string;
+    sourceId?: string;
+    sourceLineId?: string;
+  },
+): Promise<void> {
   const batchId = p.batchId ?? ZERO_UUID;
   if (dec(p.qty) <= 0n) throw new DomainError('VALIDATION_FAILED', 'receipt quantity must be > 0');
   await tx.query(
@@ -85,10 +103,24 @@ export async function receiveStock(tx: Tx, p: {
                        / (inventory.stock_balance.on_hand + EXCLUDED.on_hand) END,
        on_hand = inventory.stock_balance.on_hand + EXCLUDED.on_hand,
        updated_at = now()`,
-    [p.warehouseId, p.skuId, batchId, p.qty, p.unitCost]);
+    [p.warehouseId, p.skuId, batchId, p.qty, p.unitCost],
+  );
   await tx.query(
     `INSERT INTO inventory.stock_movement
        (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type, source_id, source_line_id, posted_by)
      VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8, $9, $10, $11)`,
-    [uuidv7(), p.warehouseId, p.skuId, batchId, p.movementType, p.qty, p.unitCost, p.sourceType ?? null, p.sourceId ?? null, p.sourceLineId ?? null, tx.ctx.actorId]);
+    [
+      uuidv7(),
+      p.warehouseId,
+      p.skuId,
+      batchId,
+      p.movementType,
+      p.qty,
+      p.unitCost,
+      p.sourceType ?? null,
+      p.sourceId ?? null,
+      p.sourceLineId ?? null,
+      tx.ctx.actorId,
+    ],
+  );
 }

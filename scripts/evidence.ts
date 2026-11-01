@@ -19,12 +19,19 @@ const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root, en
 const sha = head.status === 0 ? head.stdout.trim() : 'uncommitted';
 const dirty = sh('git', ['status', '--porcelain']).length > 0;
 
-const run = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=junit', `--test-reporter-destination=${junit}`, 'tests/**/*.test.ts'],
-  { cwd: root, encoding: 'utf8' });
+const run = spawnSync(
+  process.execPath,
+  ['--test', '--test-concurrency=1', '--test-reporter=junit', `--test-reporter-destination=${junit}`, 'tests/**/*.test.ts'],
+  { cwd: root, encoding: 'utf8' },
+);
 const xml = readFileSync(junit, 'utf8');
-const attr = (name: string): number => Number(new RegExp(`<testsuites[^>]*\\b${name}="(\\d+)"`).exec(xml)?.[1] ?? 0);
 const cases = [...xml.matchAll(/<testcase name="([^"]+)"[^>]*?(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map((m) => ({
-  name: m[1]!.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>'),
+  name: m[1]!
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>'),
   status: m[2]?.includes('<failure') ? 'FAILED' : 'PASSED',
 }));
 
@@ -33,13 +40,16 @@ try {
   const pool = new Pool({ connectionString: process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/postgres', max: 1 });
   pgVersion = (await pool.query<{ version: string }>('select version()')).rows[0]?.version ?? pgVersion;
   await pool.end();
-} catch { /* database not reachable */ }
+} catch {
+  /* database not reachable */
+}
 
 const record = {
   kind: 'R0 walking-skeleton test run',
   note: 'Evidence input only. Not a Phase 2.6 acceptance decision (D2603 requires named approvers).',
   generatedAt: new Date().toISOString(),
-  commit: sha, workingTreeDirty: dirty,
+  commit: sha,
+  workingTreeDirty: dirty,
   versions: { node: process.version, typescript: sh('npx', ['tsc', '--version']), postgres: pgVersion },
   command: 'node --test --test-concurrency=1 tests/**/*.test.ts',
   exitCode: run.status,
@@ -48,5 +58,7 @@ const record = {
 };
 const file = join(outDir, `r0-evidence-${record.generatedAt.slice(0, 10)}-${sha.slice(0, 8)}.json`);
 writeFileSync(file, JSON.stringify(record, null, 2));
-console.log(`evidence written: ${file}\ntests=${record.totals.tests} passed=${record.totals.passed} failed=${record.totals.failed} exit=${run.status} commit=${sha.slice(0, 8)}${dirty ? ' (dirty)' : ''}`);
+console.log(
+  `evidence written: ${file}\ntests=${record.totals.tests} passed=${record.totals.passed} failed=${record.totals.failed} exit=${run.status} commit=${sha.slice(0, 8)}${dirty ? ' (dirty)' : ''}`,
+);
 process.exit(run.status ?? 1);

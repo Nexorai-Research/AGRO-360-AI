@@ -29,7 +29,11 @@ export async function withTenant<T>(pool: Pool, ctx: RequestContext, fn: (tx: Tx
     await client.query('COMMIT');
     return result;
   } catch (e) {
-    try { await client.query('ROLLBACK'); } catch { /* connection already broken */ }
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      /* connection already broken */
+    }
     throw mapDbError(e);
   } finally {
     client.release();

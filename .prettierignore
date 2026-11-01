@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+docs/evidence
+package-lock.json
+database/migrations
+services/ai/.venv
+.tmp-smoke
+*.sql

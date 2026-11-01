@@ -18,7 +18,8 @@ function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
     if (e === 'node_modules') continue;
-    if (statSync(p).isDirectory()) walk(p, out); else if (p.endsWith('.ts')) out.push(p);
+    if (statSync(p).isDirectory()) walk(p, out);
+    else if (p.endsWith('.ts')) out.push(p);
   }
   return out;
 }
@@ -46,8 +47,12 @@ test('nothing in the core may depend on consumer modules (M13, M15, M16)', () =>
 test('modules import other modules only through their public alias and only along allowed DAG edges', () => {
   const violations: string[] = [];
   for (const [dir, id] of Object.entries(dag.directories)) {
-    let files: string[] = [];
-    try { files = walk(join(root, 'modules', dir)); } catch { continue; } // module not created yet
+    let files: string[];
+    try {
+      files = walk(join(root, 'modules', dir));
+    } catch {
+      continue;
+    } // module not created yet
     for (const f of files) {
       for (const spec of importsOf(f)) {
         const rel = relative(root, f).split(sep).join('/');
@@ -58,7 +63,7 @@ test('modules import other modules only through their public alias and only alon
           // relative imports must stay inside this module's own tree
           const resolved = join(dirname(f), spec);
           if (!resolved.startsWith(join(root, 'modules', dir))) violations.push(`${rel}: relative import escapes module (${spec})`);
-        } else if (/modules\/[a-z]+\//.test(spec) || spec.startsWith('#') && !spec.startsWith('#kernel')) {
+        } else if (/modules\/[a-z]+\//.test(spec) || (spec.startsWith('#') && !spec.startsWith('#kernel'))) {
           if (!aliasToModule[spec]) violations.push(`${rel}: deep or unknown module import (${spec})`);
         }
       }
@@ -71,7 +76,11 @@ test('modules do not import vendor SDKs or database drivers directly (they use k
   const banned = ['pg', 'pg-pool', 'drizzle-orm', 'ioredis', 'bullmq', 'axios'];
   const violations: string[] = [];
   let files: string[] = [];
-  try { files = walk(join(root, 'modules')); } catch { /* none */ }
+  try {
+    files = walk(join(root, 'modules'));
+  } catch {
+    /* none */
+  }
   for (const f of files) {
     for (const spec of importsOf(f)) {
       if (banned.some((b) => spec === b || spec.startsWith(`${b}/`))) violations.push(`${relative(root, f)}: imports ${spec}`);

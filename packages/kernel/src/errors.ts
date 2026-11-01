@@ -11,9 +11,7 @@ export class DomainError extends Error {
 }
 
 // Database-enforced invariants surface as exceptions whose message starts with a known code (see database/migrations).
-const DB_MESSAGE_CODES = [
-  'PERIOD_LOCKED', 'NO_PERIOD', 'PERIOD_MISMATCH', 'JOURNAL_UNBALANCED', 'JOURNAL_TOO_FEW_LINES', 'IMMUTABLE_RECORD',
-] as const;
+const DB_MESSAGE_CODES = ['PERIOD_LOCKED', 'NO_PERIOD', 'PERIOD_MISMATCH', 'JOURNAL_UNBALANCED', 'JOURNAL_TOO_FEW_LINES', 'IMMUTABLE_RECORD'] as const;
 
 export function mapDbError(e: unknown): unknown {
   if (e instanceof DomainError) return e;
@@ -23,7 +21,11 @@ export function mapDbError(e: unknown): unknown {
     if (err.message.startsWith(c)) return new DomainError(c, err.message);
   }
   if (err.code === '23514' && err.constraint === 'stock_non_negative') return new DomainError('STOCK_INSUFFICIENT', 'stock would become negative');
-  if (err.code === '23505') return new DomainError('DUPLICATE', `unique violation${err.constraint ? ` on ${err.constraint}` : ''}`, { constraint: err.constraint });
-  if (err.code === '23503') return new DomainError('REFERENCE_NOT_FOUND', `referenced record not found in this tenant${err.constraint ? ` (${err.constraint})` : ''}`, { constraint: err.constraint });
+  if (err.code === '23505')
+    return new DomainError('DUPLICATE', `unique violation${err.constraint ? ` on ${err.constraint}` : ''}`, { constraint: err.constraint });
+  if (err.code === '23503')
+    return new DomainError('REFERENCE_NOT_FOUND', `referenced record not found in this tenant${err.constraint ? ` (${err.constraint})` : ''}`, {
+      constraint: err.constraint,
+    });
   return e;
 }

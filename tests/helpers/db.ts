@@ -8,7 +8,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, '..', '..', 'database', 'migrations');
 const ADMIN_URL = process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/postgres';
 
-export interface TestDb { admin: Pool; app: Pool; name: string; drop(): Promise<void> }
+export interface TestDb {
+  admin: Pool;
+  app: Pool;
+  name: string;
+  drop(): Promise<void>;
+}
 
 /** Fresh database per test file: migrated by the admin role, accessed by the non-superuser, non-BYPASSRLS app role. */
 export async function createTestDb(): Promise<TestDb> {
@@ -20,14 +25,18 @@ export async function createTestDb(): Promise<TestDb> {
       ELSE ALTER ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
   const name = `agro_test_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   await maint.query(`CREATE DATABASE ${name}`);
-  const adminDbUrl = new URL(ADMIN_URL); adminDbUrl.pathname = `/${name}`;
+  const adminDbUrl = new URL(ADMIN_URL);
+  adminDbUrl.pathname = `/${name}`;
   const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
   await migrate(admin, MIGRATIONS_DIR);
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
   return {
-    admin, app, name,
+    admin,
+    app,
+    name,
     async drop() {
-      await app.end(); await admin.end();
+      await app.end();
+      await admin.end();
       await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       await maint.end();
     },
@@ -35,35 +44,88 @@ export async function createTestDb(): Promise<TestDb> {
 }
 
 export interface World {
-  tenantId: string; branchId: string; warehouseId: string; skuId: string; uomId: string; batchOld: string; batchNew: string;
-  periodId: string; ctx: RequestContext;
+  tenantId: string;
+  branchId: string;
+  warehouseId: string;
+  skuId: string;
+  uomId: string;
+  batchOld: string;
+  batchNew: string;
+  periodId: string;
+  ctx: RequestContext;
 }
 
 /** Seed one tenant with branch, warehouse, SKU, two batches (FEFO), chart of accounts, an open period and a document series. */
-export async function seedWorld(db: TestDb, opts: { code?: string; stockOld?: string; stockNew?: string; periodStatus?: 'OPEN' | 'LOCKED' } = {}): Promise<World> {
+export async function seedWorld(
+  db: TestDb,
+  opts: { code?: string; stockOld?: string; stockNew?: string; periodStatus?: 'OPEN' | 'LOCKED' } = {},
+): Promise<World> {
   const code = opts.code ?? 't' + Math.random().toString(36).slice(2, 7);
   const w: World = {
-    tenantId: uuidv7(), branchId: uuidv7(), warehouseId: uuidv7(), skuId: uuidv7(), uomId: uuidv7(),
-    batchOld: uuidv7(), batchNew: uuidv7(), periodId: uuidv7(),
+    tenantId: uuidv7(),
+    branchId: uuidv7(),
+    warehouseId: uuidv7(),
+    skuId: uuidv7(),
+    uomId: uuidv7(),
+    batchOld: uuidv7(),
+    batchNew: uuidv7(),
+    periodId: uuidv7(),
     ctx: { tenantId: '', actorId: uuidv7(), correlationId: 'test-' + code },
   };
   (w.ctx as { tenantId: string }).tenantId = w.tenantId;
   const q = (t: string, v: unknown[] = []) => db.admin.query(t, v);
   await q(`INSERT INTO platform.tenant (id, code, name, status) VALUES ($1, $2, $3, 'ACTIVE')`, [w.tenantId, code, `Tenant ${code}`]);
   await q(`INSERT INTO org.branch (tenant_id, id, code, name) VALUES ($1, $2, 'MAIN', 'Main branch')`, [w.tenantId, w.branchId]);
-  await q(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'WH1', 'Main godown')`, [w.tenantId, w.warehouseId, w.branchId]);
-  await q(`INSERT INTO org.document_series (tenant_id, id, branch_id, doc_type, fy, prefix) VALUES ($1, $2, $3, 'TAX_INVOICE', '2026-27', 'INV/2627/')`, [w.tenantId, uuidv7(), w.branchId]);
+  await q(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'WH1', 'Main godown')`, [
+    w.tenantId,
+    w.warehouseId,
+    w.branchId,
+  ]);
+  await q(`INSERT INTO org.document_series (tenant_id, id, branch_id, doc_type, fy, prefix) VALUES ($1, $2, $3, 'TAX_INVOICE', '2026-27', 'INV/2627/')`, [
+    w.tenantId,
+    uuidv7(),
+    w.branchId,
+  ]);
   await q(`INSERT INTO catalogue.uom (tenant_id, id, code, name) VALUES ($1, $2, 'KG', 'Kilogram')`, [w.tenantId, w.uomId]);
-  await q(`INSERT INTO catalogue.sku (tenant_id, id, code, name, base_uom_id, batch_tracked, expiry_tracked) VALUES ($1, $2, 'FERT-1', 'NPK 10-26-26 50kg', $3, true, true)`, [w.tenantId, w.skuId, w.uomId]);
-  await q(`INSERT INTO inventory.batch (tenant_id, id, sku_id, batch_no, expiry_date) VALUES ($1, $2, $3, 'B-OLD', '2027-03-31'), ($1, $4, $3, 'B-NEW', '2028-03-31')`, [w.tenantId, w.batchOld, w.skuId, w.batchNew]);
-  for (const [batch, qty, cost] of [[w.batchOld, opts.stockOld ?? '5', '100'], [w.batchNew, opts.stockNew ?? '5', '110']] as const) {
-    await q(`INSERT INTO inventory.stock_balance (tenant_id, warehouse_id, sku_id, batch_id, on_hand, avg_cost) VALUES ($1, $2, $3, $4, $5, $6)`, [w.tenantId, w.warehouseId, w.skuId, batch, qty, cost]);
+  await q(
+    `INSERT INTO catalogue.sku (tenant_id, id, code, name, base_uom_id, batch_tracked, expiry_tracked) VALUES ($1, $2, 'FERT-1', 'NPK 10-26-26 50kg', $3, true, true)`,
+    [w.tenantId, w.skuId, w.uomId],
+  );
+  await q(
+    `INSERT INTO inventory.batch (tenant_id, id, sku_id, batch_no, expiry_date) VALUES ($1, $2, $3, 'B-OLD', '2027-03-31'), ($1, $4, $3, 'B-NEW', '2028-03-31')`,
+    [w.tenantId, w.batchOld, w.skuId, w.batchNew],
+  );
+  for (const [batch, qty, cost] of [
+    [w.batchOld, opts.stockOld ?? '5', '100'],
+    [w.batchNew, opts.stockNew ?? '5', '110'],
+  ] as const) {
+    await q(`INSERT INTO inventory.stock_balance (tenant_id, warehouse_id, sku_id, batch_id, on_hand, avg_cost) VALUES ($1, $2, $3, $4, $5, $6)`, [
+      w.tenantId,
+      w.warehouseId,
+      w.skuId,
+      batch,
+      qty,
+      cost,
+    ]);
     if (Number(qty) > 0) {
-      await q(`INSERT INTO inventory.stock_movement (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type) VALUES ($1, $2, $3, $4, $5, 'OPENING', $6, $7, 'opening')`, [w.tenantId, uuidv7(), w.warehouseId, w.skuId, batch, qty, cost]);
+      await q(
+        `INSERT INTO inventory.stock_movement (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type) VALUES ($1, $2, $3, $4, $5, 'OPENING', $6, $7, 'opening')`,
+        [w.tenantId, uuidv7(), w.warehouseId, w.skuId, batch, qty, cost],
+      );
     }
   }
-  await q(`INSERT INTO finance.fiscal_period (tenant_id, id, start_date, end_date, status) VALUES ($1, $2, '2026-04-01', '2027-03-31', $3)`, [w.tenantId, w.periodId, opts.periodStatus ?? 'OPEN']);
-  for (const [c, n, t] of [['1010', 'Cash in hand', 'ASSET'], ['1020', 'Bank', 'ASSET'], ['1200', 'Inventory', 'ASSET'], ['4010', 'Sales', 'INCOME'], ['5010', 'Cost of goods sold', 'EXPENSE']] as const) {
+  await q(`INSERT INTO finance.fiscal_period (tenant_id, id, start_date, end_date, status) VALUES ($1, $2, '2026-04-01', '2027-03-31', $3)`, [
+    w.tenantId,
+    w.periodId,
+    opts.periodStatus ?? 'OPEN',
+  ]);
+  for (const [c, n, t] of [
+    ['1010', 'Cash in hand', 'ASSET'],
+    ['1020', 'Bank', 'ASSET'],
+    ['1200', 'Inventory', 'ASSET'],
+    ['4010', 'Sales', 'INCOME'],
+    ['5010', 'Cost of goods sold', 'EXPENSE'],
+  ] as const) {
     await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, $2, $3, $4, $5)`, [w.tenantId, uuidv7(), c, n, t]);
   }
   void ZERO_UUID;

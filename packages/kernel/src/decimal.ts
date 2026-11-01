@@ -13,23 +13,35 @@ export function dec(s: string): Dec {
   return m[1] === '-' ? -v : v;
 }
 
-export function add(a: Dec, b: Dec): Dec { return a + b; }
-export function sub(a: Dec, b: Dec): Dec { return a - b; }
+export function add(a: Dec, b: Dec): Dec {
+  return a + b;
+}
+export function sub(a: Dec, b: Dec): Dec {
+  return a - b;
+}
 
 function roundDiv(n: bigint, d: bigint): bigint {
   // round half away from zero
-  const neg = (n < 0n) !== (d < 0n);
+  const neg = n < 0n !== d < 0n;
   const an = n < 0n ? -n : n;
   const ad = d < 0n ? -d : d;
   const q = (an * 2n + ad) / (ad * 2n);
   return neg ? -q : q;
 }
 
-export function mul(a: Dec, b: Dec): Dec { return roundDiv(a * b, ONE); }
+export function mul(a: Dec, b: Dec): Dec {
+  return roundDiv(a * b, ONE);
+}
 
-export function cmp(a: Dec, b: Dec): -1 | 0 | 1 { return a < b ? -1 : a > b ? 1 : 0; }
-export function isZero(a: Dec): boolean { return a === 0n; }
-export function min(a: Dec, b: Dec): Dec { return a < b ? a : b; }
+export function cmp(a: Dec, b: Dec): -1 | 0 | 1 {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+export function isZero(a: Dec): boolean {
+  return a === 0n;
+}
+export function min(a: Dec, b: Dec): Dec {
+  return a < b ? a : b;
+}
 
 /** Format with exactly `dp` decimals, rounding half away from zero. */
 export function toFixed(a: Dec, dp: number): string {

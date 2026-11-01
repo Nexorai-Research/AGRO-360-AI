@@ -1,9 +1,22 @@
 {
   "_comment": "Approved module dependency DAG (SAD V3.0 §6.3, ADR-C3). Synchronous calls only via public ports, lower layers only. Source: Architecture Registers V1.0.",
   "directories": {
-    "platform": "M01", "identity": "M02", "org": "M03", "catalogue": "M04", "inventory": "M05", "procurement": "M06",
-    "sales": "M07", "customer": "M08", "credit": "M09", "finance": "M10", "compliance": "M11", "hr": "M12",
-    "reporting": "M13", "comms": "M14", "ai": "M15", "integration": "M16"
+    "platform": "M01",
+    "identity": "M02",
+    "org": "M03",
+    "catalogue": "M04",
+    "inventory": "M05",
+    "procurement": "M06",
+    "sales": "M07",
+    "customer": "M08",
+    "credit": "M09",
+    "finance": "M10",
+    "compliance": "M11",
+    "hr": "M12",
+    "reporting": "M13",
+    "comms": "M14",
+    "ai": "M15",
+    "integration": "M16"
   },
   "allowedImports": {
     "M01": [],
