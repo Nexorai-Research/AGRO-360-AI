@@ -1,20 +1,14 @@
-# Secret scan configuration (CI job "security"). The default gitleaks rules stay fully ON; only the throw-away credentials of the LOCAL development stack are allowed,
-# each for a stated reason. Nothing here may ever be a credential of a shared, staging or production system.
+# Secret scan configuration (CI jobs "Security" and "security-scheduled"). The default gitleaks rules stay fully ON. Only the throw-away passwords of the LOCAL
+# development stack are allowed, as exact values (no whole file or directory is skipped, so a real secret added to any file is still reported).
+# Reviewed false positives are silenced one by one, by fingerprint, in .gitleaksignore. Nothing here may ever be a credential of a shared, staging or production system.
 title = "agro360-ai"
 
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Local development stack only (docker compose on a developer machine / CI service containers)"
+[[allowlists]]
+description = "Throw-away credentials of the local development stack (docker compose on a developer machine / CI service containers)"
 regexes = [
-  '''Agro360#dev''',                      # password of the seeded Keycloak DEV users (scripts/env/dev-constants.ts)
-  '''agro_(app|relay|platform)_dev''',    # passwords of the local PostgreSQL roles created by infra/docker/initdb and the test helpers
-]
-paths = [
-  '''infra/docker/compose\.yml''',        # compose file with the dev-only admin/postgres passwords
-  '''scripts/env/dev-constants\.ts''',
-  '''\.env\.example''',
-  '''package-lock\.json''',                # integrity hashes look like high-entropy strings
-  '''docs/evidence/.*''',                 # recorded test runs
+  '''Agro360#dev''',                   # password of the seeded Keycloak DEV users (scripts/env/dev-constants.ts)
+  '''agro_(app|relay|platform)_dev''', # passwords of the local PostgreSQL roles created by infra/docker/initdb and the test helpers
 ]

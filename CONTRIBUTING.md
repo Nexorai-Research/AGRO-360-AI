@@ -9,7 +9,7 @@ Short rules that keep the pipeline (docs/ci.md) green. Work in a branch, open a 
    - API route or service change -> an integration test (real PostgreSQL) under `tests/integration/` or `apps/api/test/`.
    - UI screen / component -> a test next to the web code; until the browser suite (Playwright) exists, cover the API calls the screen makes in `e2e/`.
    - Pure logic (validators, parsers, domain rules) -> a unit test under `tests/unit/`.
-   - A new module -> add `e2e/<module>.mjs` for the live flow and a `docs/modules/Mxx-status.md` tracker.
+   - A new module -> add `e2e/specs/<module>.mjs` for the live flow and a `docs/modules/Mxx-status.md` tracker.
 3. **Unit tests never touch a real service** - no database, Redis, Keycloak or network. The standards job fails a unit test that imports the database helper. Anything that needs a service is an integration or e2e test.
 4. **Name test files after the screen or feature they cover** (`identity-security.test.ts`, `org-api.test.ts`), so results can be grouped by feature later.
 5. **No `.only`** in committed tests. Skips need a reason string, for example `{ skip: !reachable && 'PgBouncer not running' }`.
@@ -26,7 +26,7 @@ Codes follow `<domain>.<resource>.<verb>`. A route may only require a code that 
 
 ## Commits and pull requests
 
-- Small, focused commits with a clear message. Do not add AI attribution (no "Co-Authored-By" for assistants, no "generated with" lines) to commit messages or PR text; the standards job checks new commits.
+- Small, focused commits with a clear message. Do not add AI attribution (no "Co-Authored-By" for assistants, no "generated with" lines) to commit messages or to the pull-request title and description; the standards job checks both.
 - Never commit secrets. Local development credentials are throw-away values documented in `infra/docker/compose.yml`.
 - Updating documentation is part of the change: status rows in `docs/modules/`, an ADR for a design decision, a conformance-register line for a known gap.
 

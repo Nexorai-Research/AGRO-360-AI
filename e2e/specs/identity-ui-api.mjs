@@ -1,11 +1,12 @@
 // The API calls the web screens make (users, roles, security centre, my account, platform console), exercised with real Keycloak tokens, CORS included.
-// A browser-driven suite (Playwright) is still pending; this proves the contract the screens rely on.
-import { API, api, ck, finish, login } from './lib.mjs';
+// A browser-driven suite (Playwright) is still pending; this proves the contract the screens rely on. It changes the franchise security policy and puts it back at the end.
+// Assumes the API runs with the default (non-production) CORS_ORIGINS, which allows the dev web origin below.
+import { API, api, ck, finish, mustLogin } from '../lib.mjs';
 
 const ORIGIN = 'http://localhost:5173';
-const owner = (await login('a.owner')).access_token;
-const cashier = (await login('a.cashier')).access_token;
-const platform = (await login('platform.admin')).access_token;
+const owner = (await mustLogin('a.owner')).access_token;
+const cashier = (await mustLogin('a.cashier')).access_token;
+const platform = (await mustLogin('platform.admin')).access_token;
 
 let r = await api(owner, 'GET', '/me', undefined, { Origin: ORIGIN });
 ck('/me returns directory permissions', r.s === 200 && r.j.permissions.includes('identity.user.manage'), `${r.j?.permissions?.length} permissions`);
@@ -13,12 +14,17 @@ ck('CORS allows the web origin', r.headers.get('access-control-allow-origin') ==
 const pre = await fetch(`${API}/users`, {
   method: 'OPTIONS',
   headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization,idempotency-key' },
+  signal: AbortSignal.timeout(15_000),
 });
 ck(
   'CORS pre-flight answers 204 for the web origin',
   pre.status === 204 && (pre.headers.get('access-control-allow-headers') ?? '').toLowerCase().includes('idempotency-key'),
 );
-const evil = await fetch(`${API}/users`, { method: 'OPTIONS', headers: { Origin: 'http://evil.example', 'Access-Control-Request-Method': 'GET' } });
+const evil = await fetch(`${API}/users`, {
+  method: 'OPTIONS',
+  headers: { Origin: 'http://evil.example', 'Access-Control-Request-Method': 'GET' },
+  signal: AbortSignal.timeout(15_000),
+});
 ck('CORS does not echo an unknown origin', evil.headers.get('access-control-allow-origin') === null);
 
 for (const p of [
@@ -39,17 +45,31 @@ r = await api(owner, 'PUT', '/me/preferences', { theme: 'dark', language: 'mr' }
 ck('PUT /me/preferences', r.s === 200 && r.j.theme === 'dark');
 await api(owner, 'PUT', '/me/preferences', { theme: 'light', language: 'en' });
 
-const policy = (await api(owner, 'GET', '/settings/security')).j;
-r = await api(
-  owner,
-  'PUT',
-  '/settings/security',
-  { minLength: 10, historyCount: 5, mfaRequiredRoles: ['franchise_admin'] },
-  { 'If-Match': `"${policy.version}"` },
-);
-ck('PUT /settings/security with If-Match', r.s === 200 && r.j.minLength === 10);
-r = await api(owner, 'PUT', '/settings/security', { minLength: 4 }, { 'If-Match': `"${r.j.version}"` });
-ck('the password policy cannot be weakened below the platform minimum (400)', r.s === 400);
+const original = (await api(owner, 'GET', '/settings/security')).j;
+try {
+  r = await api(
+    owner,
+    'PUT',
+    '/settings/security',
+    { minLength: 10, historyCount: 5, mfaRequiredRoles: ['franchise_admin'] },
+    { 'If-Match': `"${original.version}"` },
+  );
+  ck('PUT /settings/security with If-Match', r.s === 200 && r.j.minLength === 10);
+  r = await api(owner, 'PUT', '/settings/security', { minLength: 4 }, { 'If-Match': `"${r.j.version}"` });
+  ck('the password policy cannot be weakened below the platform minimum (400)', r.s === 400);
+} finally {
+  // put the franchise policy back as it was, so repeated runs and other scripts see the same state
+  const current = (await api(owner, 'GET', '/settings/security')).j;
+  await api(
+    owner,
+    'PUT',
+    '/settings/security',
+    { minLength: original.minLength, historyCount: original.historyCount, mfaRequiredRoles: original.mfaRequiredRoles },
+    { 'If-Match': `"${current.version}"` },
+  );
+}
+const restored = (await api(owner, 'GET', '/settings/security')).j;
+ck('the security policy was restored', restored.minLength === original.minLength && restored.historyCount === original.historyCount);
 
 const roles = (await api(owner, 'GET', '/roles')).j.items;
 const clone = await api(owner, 'POST', '/roles', { name: `UI clone ${Date.now() % 100000}`, cloneFromRoleId: roles.find((x) => x.systemKey === 'cashier').id });

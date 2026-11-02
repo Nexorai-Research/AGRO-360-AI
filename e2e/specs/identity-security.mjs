@@ -1,18 +1,18 @@
 // M02 live end-to-end: directory-authorised tokens, single-use refresh rotation, lockout + unlock, own sessions, user creation -> IdP account -> invite mail ->
 // deactivation disables the IdP account. Needs: Keycloak, API (with KEYCLOAK_ADMIN_PASSWORD), worker, Mailpit.
-import { MAIL, REALM, KC, api, ck, finish, get, keycloakAdmin, login, refresh, until } from './lib.mjs';
+import { KC, MAIL, REALM, api, ck, finish, get, keycloakAdmin, login, mustLogin, refresh, until } from '../lib.mjs';
 
 const BRANCH_A = '01930000-0000-7000-8000-0000000000a1';
 
 console.log('== directory-authorised tokens (strict mode: token roles are NOT trusted)');
-const owner1 = await login('a.owner');
+const owner1 = await mustLogin('a.owner');
 let r = await api(owner1.access_token, 'GET', '/me');
 ck('a.owner /me answers 200 via the directory', r.s === 200, r.j?.tenantId);
 r = await api(owner1.access_token, 'GET', '/users');
 ck('a.owner can list users (identity.user.manage from the directory)', r.s === 200 && r.j.items.length >= 5, r.j?.items?.length);
-const cashier1 = await login('a.cashier');
+const cashier1 = await mustLogin('a.cashier');
 ck('a.cashier cannot list users', (await api(cashier1.access_token, 'GET', '/users')).s === 403);
-const bOwner = await login('b.owner');
+const bOwner = await mustLogin('b.owner');
 ck(
   'franchise B owner does not see franchise A users',
   (await api(bOwner.access_token, 'GET', '/users')).j.items.every((u) => u.username !== 'a.cashier'),
@@ -28,23 +28,28 @@ const child = await refresh(rotated.refresh_token);
 ck('after reuse the whole session family is revoked (descendant also fails)', child.status === 400, child.error);
 
 console.log('== UC-032 lockout, UC-031 sessions, admin unlock');
-const owner = (await login('a.owner')).access_token;
+const owner = (await mustLogin('a.owner')).access_token;
 const cashId = (await api(owner, 'GET', '/users?q=a.cashier')).j.items[0].id;
-for (let i = 0; i < 6; i++) await login('a.cashier', `wrong-password-${i}`);
-const locked = await login('a.cashier');
-ck('correct password is refused while the account is locked', locked.status !== 200, locked.error_description);
-const sessions = await api(owner, 'GET', '/auth/sessions');
-ck(
-  'own sessions are listed with a masked IP',
-  sessions.s === 200 && sessions.j.items.length >= 1 && (sessions.j.items[0].ip ?? '*').includes('*'),
-  sessions.j?.items?.[0]?.ip,
-);
-ck('admin unlock via the API', (await api(owner, 'POST', `/users/${cashId}:unlock`, { reason: 'identity verified by phone, ticket 1042' })).s === 200);
-ck('cashier can sign in again after the unlock', (await login('a.cashier')).status === 200);
-ck(
-  'franchise B owner cannot unlock a franchise A user (404)',
-  (await api(bOwner.access_token, 'POST', `/users/${cashId}:unlock`, { reason: 'cross franchise attempt' })).s === 404,
-);
+try {
+  for (let i = 0; i < 6; i++) await login('a.cashier', `wrong-password-${i}`);
+  const locked = await login('a.cashier');
+  ck('correct password is refused while the account is locked', locked.status !== 200, locked.error_description);
+  const sessions = await api(owner, 'GET', '/auth/sessions');
+  ck(
+    'own sessions are listed with a masked IP',
+    sessions.s === 200 && sessions.j.items.length >= 1 && (sessions.j.items[0].ip ?? '*').includes('*'),
+    sessions.j?.items?.[0]?.ip,
+  );
+  ck('admin unlock via the API', (await api(owner, 'POST', `/users/${cashId}:unlock`, { reason: 'identity verified by phone, ticket 1042' })).s === 200);
+  ck('cashier can sign in again after the unlock', (await login('a.cashier')).status === 200);
+  ck(
+    'franchise B owner cannot unlock a franchise A user (404)',
+    (await api(bOwner.access_token, 'POST', `/users/${cashId}:unlock`, { reason: 'cross franchise attempt' })).s === 404,
+  );
+} finally {
+  // never leave the shared dev user locked for the next run (the Keycloak lock lasts 15 minutes)
+  await api(owner, 'POST', `/users/${cashId}:unlock`, { reason: 'e2e cleanup after the lockout scenario' });
+}
 
 console.log('== UC-027/004/022 create -> IdP account + invite -> deactivate -> IdP account disabled');
 const roles = (await api(owner, 'GET', '/roles')).j;

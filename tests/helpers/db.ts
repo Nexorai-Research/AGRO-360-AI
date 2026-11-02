@@ -1,8 +1,10 @@
+import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Pool, migrate } from '#db';
 import { ZERO_UUID, uuidv7 } from '#kernel';
 import type { RequestContext } from '#kernel';
+import { assertThrowawayDbName } from '../../scripts/ci/db-names.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, '..', '..', 'database', 'migrations');
@@ -26,11 +28,12 @@ const ensureAppRole = (maint: Pool): Promise<unknown> =>
       ELSE ALTER ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
 
 /**
- * CI speed-up: creates (or recreates) a TEMPLATE database that already has every migration applied. With PG_TEMPLATE_DB set, createTestDb clones it
- * (a file copy, milliseconds) instead of replaying all migrations for every test file. Used by scripts/ci/template-db.ts; never needed locally.
+ * Creates (or recreates) a throw-away database with every migration applied. Used for the CI TEMPLATE database (scripts/ci/template-db.ts: with PG_TEMPLATE_DB
+ * set, createTestDb clones it - a file copy, milliseconds - instead of replaying all migrations for every test file) and for the migrations smoke test.
+ * It DROPS a database of that name first, so the name must be a throw-away one (agro_ci_* / agro_test_*): never agro360 or postgres.
  */
-export async function createTemplateDb(templateName: string): Promise<void> {
-  if (!/^[a-z][a-z0-9_]{2,40}$/.test(templateName)) throw new Error(`invalid template database name "${templateName}"`);
+export async function createMigratedDb(templateName: string): Promise<void> {
+  assertThrowawayDbName(templateName, 'template database');
   const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
   try {
     await ensureAppRole(maint);
@@ -51,16 +54,31 @@ export async function createTemplateDb(templateName: string): Promise<void> {
 
 /** Fresh database per test file: migrated by the admin role (or cloned from PG_TEMPLATE_DB), accessed by the non-superuser, non-BYPASSRLS app role. */
 export async function createTestDb(): Promise<TestDb> {
+  // validated first: a bad PG_TEMPLATE_DB must fail before any connection is opened
+  const template = process.env.PG_TEMPLATE_DB ? assertThrowawayDbName(process.env.PG_TEMPLATE_DB, 'PG_TEMPLATE_DB') : undefined;
   const url = new URL(ADMIN_URL);
   const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
   await ensureAppRole(maint);
   const name = `agro_test_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const template = process.env.PG_TEMPLATE_DB;
   await maint.query(template ? `CREATE DATABASE ${name} TEMPLATE ${template}` : `CREATE DATABASE ${name}`);
   const adminDbUrl = new URL(ADMIN_URL);
   adminDbUrl.pathname = `/${name}`;
   const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
   if (!template) await migrate(admin, MIGRATIONS_DIR);
+  else {
+    // A template made from an older checkout would silently give every test file the OLD schema; compare it with the migrations on disk.
+    const have = new Set((await admin.query<{ version: string }>('SELECT version FROM public.schema_migrations')).rows.map((r) => r.version));
+    const want = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+    const missing = want.filter((f) => !have.has(f));
+    if (missing.length || have.size !== want.length) {
+      await admin.end();
+      await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await maint.end();
+      throw new Error(
+        `template database "${template}" is stale (it lacks ${missing.join(', ') || 'nothing but has extra migrations'}); recreate it: node --import ./scripts/dev/register.mjs scripts/ci/template-db.ts ${template}`,
+      );
+    }
+  }
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
   await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
   const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });

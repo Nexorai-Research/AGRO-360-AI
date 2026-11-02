@@ -62,7 +62,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'org.payment_mode.manage',
     'org.settings.manage',
   ],
-  branch_manager: ['identity.session.view', 'org.config.view', 'org.licence.manage', 'org.warehouse.manage'],
+  branch_manager: ['identity.session.view', 'identity.approval.review', 'org.config.view', 'org.licence.manage', 'org.warehouse.manage'],
   cashier: ['identity.session.view', 'org.config.view'],
   inventory_keeper: ['identity.session.view', 'org.config.view'],
   purchase_officer: ['identity.session.view', 'org.config.view'],
