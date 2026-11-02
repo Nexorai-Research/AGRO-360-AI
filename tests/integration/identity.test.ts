@@ -31,7 +31,26 @@ import { franchiseBody, fullEntitlements, operator, idem, pools, publishedPlan }
 
 let db: TestDb;
 const deps = { branches: { allExist: allBranchesExist } };
-const ALL = new Set(['identity.session.view', 'identity.user.manage', 'identity.role.manage', 'identity.security.manage', 'identity.approval.review']);
+// Franchise Admin's permissions: identity (M02) plus organisation configuration (M03).
+const ALL = new Set([
+  'identity.session.view',
+  'identity.user.manage',
+  'identity.role.manage',
+  'identity.security.manage',
+  'identity.approval.review',
+  'org.config.view',
+  'org.company.manage',
+  'org.licence.manage',
+  'org.licence.override',
+  'org.branch.manage',
+  'org.warehouse.manage',
+  'org.financial_year.manage',
+  'org.tax.manage',
+  'org.numbering.manage',
+  'org.print.manage',
+  'org.payment_mode.manage',
+  'org.settings.manage',
+]);
 const registry = new ProvisionerRegistry().register(identityProvisioner);
 
 interface T {
@@ -76,7 +95,7 @@ test('provisioner: system roles with default permissions are created per franchi
   const roles = await tx(t, (x) => listRoles(x));
   assert.equal(roles.filter((r) => r.isSystem).length, 9);
   assert.deepEqual((await roleByKey(t, 'franchise_admin')).permissions.sort(), [...ALL].sort());
-  assert.deepEqual((await roleByKey(t, 'cashier')).permissions, ['identity.session.view']);
+  assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), ['identity.session.view', 'org.config.view']);
   await tx(t, (x) => createRole(x, ALL, { name: 'My custom role' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
@@ -148,7 +167,7 @@ test('users: branch scope is validated (foreign branch, default outside the list
   );
   const all = await tx(t, (x) => createUser(x, deps, ALL, body(t, [cashier.id], { allBranches: true, branchIds: undefined })));
   assert.equal(all.allBranches, true);
-  const limited = new Set(['identity.session.view', 'identity.user.manage']);
+  const limited = new Set(['identity.session.view', 'identity.user.manage', 'org.config.view']);
   await assert.rejects(
     tx(t, (x) => createUser(x, deps, limited, body(t, [admin.id]))),
     (e: unknown) => e instanceof DomainError && e.code === 'FORBIDDEN',
@@ -308,7 +327,7 @@ test('access resolution: permissions come from the directory, role changes apply
   assert.equal(await tx(t, (x) => resolveSubjectAccess(x, sub)), null, 'no directory entry yet');
   assert.equal((await tx(t, (x) => linkIdentity(x, u.id, sub))).status, 'ACTIVE');
   let acc = (await tx(t, (x) => resolveSubjectAccess(x, sub)))!;
-  assert.deepEqual(acc.permissions, ['identity.session.view']);
+  assert.deepEqual([...acc.permissions].sort(), ['identity.session.view', 'org.config.view']);
   assert.deepEqual(acc.branchScope, [t.branch]);
 
   const cur = (await tx(t, (x) => listUsers(x, {}))).items[0]!;

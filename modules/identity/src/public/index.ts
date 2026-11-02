@@ -33,3 +33,4 @@ export {
   RULES as ANOMALY_RULES,
 } from '../application/security.ts';
 export type { IncidentView, SecurityEventView } from '../application/security.ts';
+export { isActiveUser } from '../application/directory.ts';

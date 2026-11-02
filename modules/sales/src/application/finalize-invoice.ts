@@ -1,6 +1,6 @@
 import { DomainError, UUID_RE, add, dec, idempotent, mul, requestHash, toFixed, uuidv7, withTenant, writeAudit, writeOutbox } from '#kernel';
 import type { Pool, RequestContext, Tx } from '#kernel';
-import { allocateNumber, fyLabel } from '#org';
+import { allocateNumber, assertBranchActive, assertPostingDateOpen, assertWarehousesUsable, requireEnabledPaymentMode, salesDocumentType } from '#org';
 import { issueForSale } from '#inventory';
 import type { Allocation } from '#inventory';
 import { postJournal } from '#finance';
@@ -23,13 +23,14 @@ export interface FinalizeInvoiceResult {
   lineCount: number;
 }
 
-const TENDER_ACCOUNT: Record<TenderMode, string> = { CASH: '1010', UPI_MANUAL: '1020', CARD_SLIP: '1020' };
+/** Which M03 payment mode a tender is posted through. The ledger comes from the franchise's configuration (UC-044), never from a hardcoded account. */
+const TENDER_MODE: Record<TenderMode, string> = { CASH: 'CASH', UPI_MANUAL: 'UPI', CARD_SLIP: 'CARD' };
 
 function validate(cmd: FinalizeInvoiceCommand): void {
   if (!cmd.idempotencyKey) throw new DomainError('VALIDATION_FAILED', 'idempotencyKey is required');
   if (!UUID_RE.test(cmd.branchId)) throw new DomainError('VALIDATION_FAILED', 'branchId must be a uuid');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.invoiceDate)) throw new DomainError('VALIDATION_FAILED', 'invoiceDate must be YYYY-MM-DD');
-  if (!(cmd.tenderMode in TENDER_ACCOUNT))
+  if (!(cmd.tenderMode in TENDER_MODE))
     throw new DomainError('NOT_SUPPORTED', `tender ${String(cmd.tenderMode)} is not available in R0 (credit sales arrive with the credit module)`);
   if (!cmd.lines?.length) throw new DomainError('VALIDATION_FAILED', 'at least one line is required');
   for (const [i, l] of cmd.lines.entries()) {
@@ -57,7 +58,18 @@ export async function finalizeInvoice(
 
 async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoiceResult> {
   const invoiceId = uuidv7();
-  const number = await allocateNumber(tx, { branchId: cmd.branchId, docType: 'TAX_INVOICE', fy: fyLabel(cmd.invoiceDate) });
+  // M03 rules, checked before anything is consumed: the branch is active, the date falls in an OPEN period of a configured financial year (which also decides the
+  // numbering year), every warehouse is an active sellable warehouse of this branch, the tender is an enabled payment mode, and a composition dealer issues a bill of supply.
+  await assertBranchActive(tx, cmd.branchId);
+  const period = await assertPostingDateOpen(tx, cmd.invoiceDate);
+  await assertWarehousesUsable(
+    tx,
+    cmd.lines.map((l) => l.warehouseId),
+    { sellable: true, branchId: cmd.branchId },
+  );
+  const mode = await requireEnabledPaymentMode(tx, TENDER_MODE[cmd.tenderMode]);
+  const docType = await salesDocumentType(tx);
+  const number = await allocateNumber(tx, { branchId: cmd.branchId, docType, fy: period.fyLabel });
 
   const requested = cmd.lines.map((l) => ({ ...l, lineId: uuidv7() }));
   const allocations: Allocation[] = await issueForSale(tx, {
@@ -81,8 +93,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
   const total = add(subtotal, taxTotal);
 
   await tx.query(
-    `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by)
-     VALUES (shared.current_tenant(), $1, $2, $3, $4::date, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10)`,
+    `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, doc_type, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by)
+     VALUES (shared.current_tenant(), $1, $2, $3, $11, $4::date, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10)`,
     [
       invoiceId,
       cmd.branchId,
@@ -94,6 +106,7 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
       cmd.tenderMode,
       cmd.idempotencyKey,
       tx.ctx.actorId,
+      docType,
     ],
   );
   for (const r of rows) {
@@ -110,7 +123,7 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
     sourceId: invoiceId,
     purpose: 'SALE',
     lines: [
-      { accountCode: TENDER_ACCOUNT[cmd.tenderMode], debit: toFixed(total, 4), branchId: cmd.branchId },
+      { accountId: mode.ledgerAccountId, debit: toFixed(total, 4), branchId: cmd.branchId },
       { accountCode: '4010', credit: toFixed(subtotal, 4), branchId: cmd.branchId },
     ],
   });
@@ -141,7 +154,7 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
     aggregateType: 'Invoice',
     aggregateId: invoiceId,
     eventType: 'InvoiceCommitted',
-    payload: { invoiceId, number, branchId: cmd.branchId, total: result.total, tenderMode: cmd.tenderMode },
+    payload: { invoiceId, number, docType, branchId: cmd.branchId, total: result.total, tenderMode: cmd.tenderMode },
   });
   return result;
 }

@@ -7,9 +7,12 @@ import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
 import { ProvisionerRegistry } from '#platform';
-import { identityProvisioner } from '#identity';
+import { identityProvisioner, isActiveUser } from '#identity';
+import { warehouseHasStock } from '#inventory';
+import { allActiveAccounts } from '#finance';
 import type { BranchDirectory, IdentityProvider } from '#identity';
-import { allBranchesExist } from '#org';
+import { allBranchesExist, orgProvisioner } from '#org';
+import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
 import { RATE_LIMIT, RateLimitGuard } from './rate-limit.ts';
 import type { RateLimitConfig } from './rate-limit.ts';
 import { AuthGuard, ProblemFilter, Public, RequirePermission, VERIFIER, correlationMiddleware } from './http.ts';
@@ -18,8 +21,21 @@ import { ACCESS_TTL_MS, AccessResolver } from './access-resolver.ts';
 import { IdentityController } from './identity.controller.ts';
 import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
+import { OrgController } from './org.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
-import { ACCESS_RESOLVER, BRANCH_DIRECTORY, IDP, TOKEN_ROLE_FALLBACK, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+import {
+  ACCESS_RESOLVER,
+  BRANCH_DIRECTORY,
+  IDP,
+  LEDGER_DIRECTORY,
+  STOCK_PROBE,
+  TOKEN_ROLE_FALLBACK,
+  USER_DIRECTORY,
+  PG_POOL,
+  PLATFORM_POOL,
+  PROVISIONERS,
+  TENANT_GATE,
+} from './tokens.ts';
 
 @Controller('health')
 export class HealthController {
@@ -69,6 +85,10 @@ export interface AppDeps {
   accessTtlMs?: number;
   /** Branch lookup for user branch assignments (M03 owns branches). Default: the org module. */
   branches?: BranchDirectory;
+  /** Ports M03 needs from modules above it (INV-08). Defaults are the real implementations; tests may substitute. */
+  stockProbe?: StockProbe;
+  ledger?: LedgerDirectory;
+  userDirectory?: UserDirectory;
   /** IdP adapter for sessions / unlock / MFA reset (Keycloak). Absent => those endpoints answer 503 IDP_NOT_CONFIGURED. */
   idp?: IdentityProvider;
   /**
@@ -82,11 +102,14 @@ export interface AppDeps {
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController],
+    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController, OrgController],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
       { provide: PLATFORM_POOL, useValue: deps.platformPool },
-      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner) },
+      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner) },
+      { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
+      { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },
+      { provide: USER_DIRECTORY, useValue: deps.userDirectory ?? { isActiveUser } },
       { provide: BRANCH_DIRECTORY, useValue: deps.branches ?? { allExist: allBranchesExist } },
       { provide: ACCESS_TTL_MS, useValue: deps.accessTtlMs ?? 10_000 },
       { provide: ACCESS_RESOLVER, useClass: AccessResolver },
