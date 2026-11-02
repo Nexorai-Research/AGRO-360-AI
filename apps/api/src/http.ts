@@ -147,6 +147,25 @@ const STATUS: Record<string, number> = {
   LAST_ADMIN: 409,
   APPROVAL_STALE: 409,
   APPROVAL_ALREADY_PENDING: 409,
+  // M03
+  INVALID_STATE: 409,
+  FY_OVERLAP: 409,
+  NO_FINANCIAL_YEAR: 422,
+  SERIES_NOT_CONFIGURED: 422,
+  SERIES_EXHAUSTED: 409,
+  SERIES_LOCKED: 409,
+  LAST_SELLABLE_WAREHOUSE: 409,
+  WAREHOUSE_HAS_STOCK: 409,
+  LICENCE_INVALID: 422,
+  TAX_RATE_NOT_FOUND: 422,
+  HSN_NOT_MAPPED: 422,
+  COSTING_CHANGE_NOT_ALLOWED: 409,
+  WAREHOUSE_INACTIVE: 409,
+  WAREHOUSE_NOT_SELLABLE: 422,
+  WAREHOUSE_BRANCH_MISMATCH: 422,
+  BRANCH_INACTIVE: 409,
+  PAYMENT_MODE_DISABLED: 422,
+  ACCOUNT_NOT_FOUND: 422,
 };
 
 /** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */
@@ -156,6 +175,7 @@ function publicDetails(err: DomainError): Record<string, unknown> {
   if (Array.isArray(d.errors)) out.errors = d.errors;
   else if (typeof d.field === 'string') out.errors = [{ field: d.field, message: err.message.replace(`${err.code}: `, '') }];
   if (typeof d.currentVersion === 'number') out.currentVersion = d.currentVersion;
+  if (err.code === 'LICENCE_INVALID') for (const k of ['state', 'categoryCode']) if (k in d) out[k] = d[k];
   if (err.code === 'PLAN_LIMIT_REACHED') for (const k of ['metric', 'limit', 'used']) if (k in d) out[k] = d[k];
   return out;
 }

@@ -1,8 +1,11 @@
 import { DomainError, add, dec, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
+import { assertPostingDateOpen } from '#org';
 
 export interface PostingLine {
-  accountCode: string;
+  /** Either the chart code or, for payment-mode ledgers configured in M03, the account id. Exactly one is required. */
+  accountCode?: string;
+  accountId?: string;
   debit?: string;
   credit?: string;
   branchId?: string;
@@ -30,21 +33,28 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
   if (req.lines.length < 2 || d !== c) {
     throw new DomainError('JOURNAL_UNBALANCED', `debit ${toFixed(d, 4)} credit ${toFixed(c, 4)}`);
   }
-  const period = await tx.query<{ id: string }>(
-    `SELECT id::text AS id FROM finance.fiscal_period
-      WHERE tenant_id = shared.current_tenant() AND $1::date BETWEEN start_date AND end_date`,
-    [req.journalDate],
+  // M03 is the authority for financial years and period locks (CR-027): NO_FINANCIAL_YEAR / PERIOD_LOCKED come from there. finance.fiscal_period remains only as the
+  // journal's anchor row (and the database's last line of defence, INV-09), so it mirrors the M03 period under the same id and is always created OPEN.
+  const period = await assertPostingDateOpen(tx, req.journalDate);
+  await tx.query(
+    `INSERT INTO finance.fiscal_period (tenant_id, id, start_date, end_date, status) VALUES (shared.current_tenant(), $1, $2::date, $3::date, 'OPEN') ON CONFLICT (tenant_id, id) DO NOTHING`,
+    [period.periodId, period.startDate, period.endDate],
   );
-  const periodId = period.rows[0]?.id;
-  if (!periodId) throw new DomainError('NO_PERIOD', `no fiscal period contains ${req.journalDate}`);
+  const periodId = period.periodId;
 
-  const codes = [...new Set(req.lines.map((l) => l.accountCode))];
+  for (const l of req.lines)
+    if ((l.accountCode === undefined) === (l.accountId === undefined))
+      throw new DomainError('VALIDATION_FAILED', 'a journal line needs exactly one of accountCode / accountId');
+  const codes = [...new Set(req.lines.flatMap((l) => (l.accountCode ? [l.accountCode] : [])))];
+  const ids = [...new Set(req.lines.flatMap((l) => (l.accountId ? [l.accountId] : [])))];
   const accts = await tx.query<{ code: string; id: string }>(
-    `SELECT code, id::text AS id FROM finance.account WHERE tenant_id = shared.current_tenant() AND active AND code = ANY($1::text[])`,
-    [codes],
+    `SELECT code, id::text AS id FROM finance.account WHERE tenant_id = shared.current_tenant() AND active AND (code = ANY($1::text[]) OR id = ANY($2::uuid[]))`,
+    [codes, ids],
   );
-  const byCode = new Map(accts.rows.map((a) => [a.code, a.id]));
+  const byCode = new Map(accts.rows.map((x) => [x.code, x.id]));
+  const knownIds = new Set(accts.rows.map((x) => x.id));
   for (const code of codes) if (!byCode.has(code)) throw new DomainError('ACCOUNT_NOT_FOUND', `account ${code} not found or inactive`);
+  for (const id of ids) if (!knownIds.has(id)) throw new DomainError('ACCOUNT_NOT_FOUND', `account ${id} not found or inactive`);
 
   const journalId = uuidv7();
   await tx.query(
@@ -56,7 +66,14 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
     await tx.query(
       `INSERT INTO finance.journal_line (tenant_id, id, journal_id, account_id, debit, credit, branch_id)
        VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6)`,
-      [uuidv7(), journalId, byCode.get(l.accountCode), toFixed(dec(l.debit ?? '0'), 4), toFixed(dec(l.credit ?? '0'), 4), l.branchId ?? null],
+      [
+        uuidv7(),
+        journalId,
+        l.accountId ?? byCode.get(l.accountCode as string),
+        toFixed(dec(l.debit ?? '0'), 4),
+        toFixed(dec(l.credit ?? '0'), 4),
+        l.branchId ?? null,
+      ],
     );
   }
   return { journalId };

@@ -20,6 +20,29 @@ export function h(tag, attrs = {}, ...children) {
 
 export const clear = (el) => el.replaceChildren();
 
+/**
+ * Shows server-rendered document HTML (print preview) inside a shadow root. The HTML is parsed by DOMParser (inert), scripts are dropped, and its CSS is applied
+ * through a constructable stylesheet - so the strict page CSP (no inline styles, no inline scripts) stays in force and nothing in the preview can run code.
+ */
+export function htmlPreview(host, html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const s of doc.querySelectorAll('script')) s.remove();
+  const shadow = host.attachShadow({ mode: 'open' });
+  const css = [...doc.querySelectorAll('style')]
+    .map((s) => s.textContent)
+    .join('\n')
+    .replace(/@page[^{]*\{[^}]*\}/g, '')
+    .replace(/(^|\})\s*body\s*\{/g, '$1:host{');
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    shadow.adoptedStyleSheets = [sheet];
+  } catch {
+    /* very old browser: the preview is shown unstyled */
+  }
+  for (const n of doc.body.childNodes) shadow.append(document.importNode(n, true));
+}
+
 export function toast(message, kind = 'ok') {
   const box = document.getElementById('toasts') ?? document.body.appendChild(h('div', { id: 'toasts', 'aria-live': 'polite' }));
   const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status' }, message);
