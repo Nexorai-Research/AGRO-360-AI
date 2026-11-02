@@ -8,6 +8,7 @@ export interface ApiConfig {
   oidcJwksUri: string;
   keycloak: { baseUrl: string; realm: string; adminUser: string; adminPassword: string } | null;
   tokenRoleFallback: boolean;
+  corsOrigins: string[];
 }
 
 /** All settings come from the environment (12-factor); defaults match the local docker stack only. */
@@ -38,5 +39,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
         }
       : null,
     tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',
+    // Local development serves the web app on 5173; production must list its own origins explicitly (CORS_ORIGINS, comma separated).
+    corsOrigins: (env.CORS_ORIGINS ?? (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'))
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
   };
 }

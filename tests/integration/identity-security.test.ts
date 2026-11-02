@@ -367,3 +367,30 @@ test('IdP sync consumer: UserCreated creates + links + invites; UserDeactivated 
   assert.equal(await handleIdentityEvent(db.app, idp, { tenant_id: t.id, id: uuidv7(), event_type: 'InvoiceCommitted', payload: {} }), 'ignored');
   void linkIdentity;
 });
+
+test('FranchiseSuspended (M01 UC-008): live IdP sessions of every linked user are revoked once; accounts stay enabled; other franchises untouched', async () => {
+  const t = await franchise();
+  const other = await franchise();
+  const idp = new FakeIdp();
+  const mk = async (f: T, username: string, mobile: string) => {
+    const u = await run(f, (x) =>
+      createUser(x, deps, ALL, { username, fullName: 'Suspend Test', mobile, email: null, roleIds: [f.cashier], branchIds: [f.branch] }),
+    );
+    await run(f, (x) => linkIdentity(x, u.id, uuidv7()));
+  };
+  await mk(t, 'susp.one', '9133333331');
+  await mk(t, 'susp.two', '9133333332');
+  await mk(other, 'susp.other', '9133333333');
+  const msg = { tenant_id: t.id, id: uuidv7(), event_type: 'FranchiseSuspended', payload: {} };
+  assert.equal(await handleIdentityEvent(db.app, idp, msg), 'handled');
+  assert.equal(idp.calls.filter((c) => c === 'revoke').length, 2, "only this franchise's two linked users");
+  assert.ok(!idp.calls.some((c) => c.startsWith('enabled:')), 'accounts are not disabled, so reactivation needs no IdP work');
+  assert.equal(await handleIdentityEvent(db.app, idp, msg), 'duplicate');
+  assert.equal(idp.calls.filter((c) => c === 'revoke').length, 2);
+});
+
+test('devices: malformed ids match nothing instead of raising a database error', async () => {
+  const t = await franchise();
+  assert.deepEqual(await run(t, (x) => listDevices(x, { deviceId: 'undefined' })), []);
+  assert.deepEqual(await run(t, (x) => listDevices(x, { userId: 'not-a-uuid' })), []);
+});

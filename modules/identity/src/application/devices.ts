@@ -69,6 +69,8 @@ export async function registerDevice(tx: Tx, userId: string, body: unknown): Pro
 }
 
 export async function listDevices(tx: Tx, f: { userId?: string; deviceId?: string }): Promise<DeviceView[]> {
+  // A malformed id can match nothing; answering [] (-> 404 / empty list) instead of letting PostgreSQL raise a 500.
+  if ((f.userId !== undefined && !UUID_RE.test(f.userId)) || (f.deviceId !== undefined && !UUID_RE.test(f.deviceId))) return [];
   const where: string[] = [];
   const p: unknown[] = [];
   if (f.userId) {

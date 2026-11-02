@@ -21,4 +21,5 @@ export default tseslint.config(
       'no-restricted-imports': ['error', { paths: ['pg', 'pg-pool', 'ioredis', 'bullmq', 'axios'], patterns: ['**/modules/*/src/**', '**/packages/**'] }],
     },
   },
+  { files: ['apps/web/**/*.js'], languageOptions: { globals: globals.browser } },
 );

@@ -12,6 +12,7 @@ const app = await createApp({
   pool,
   platformPool,
   tokenRoleFallback: cfg.tokenRoleFallback,
+  corsOrigins: cfg.corsOrigins,
   ...(cfg.keycloak ? { idp: new KeycloakAdmin(cfg.keycloak) } : {}),
   auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri },
 });

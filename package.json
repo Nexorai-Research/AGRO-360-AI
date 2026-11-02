@@ -49,7 +49,8 @@
     "api:dev": "node --import ./scripts/dev/register.mjs apps/api/src/main.ts",
     "worker:dev": "node apps/worker/src/main.ts",
     "e2e:foundation": "node scripts/env/e2e-foundation.ts",
-    "env:directory": "node scripts/env/seed-directory.ts"
+    "env:directory": "node scripts/env/seed-directory.ts",
+    "web:dev": "node scripts/dev/web-serve.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.3.2",

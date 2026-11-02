@@ -1,6 +1,6 @@
 # M02 Identity, Access & Security - status tracker
 
-Updated: 2026-11-02. Evidence = automated tests (`npm run verify`) plus a live end-to-end run against the dev Keycloak, API and worker (`scripts` run recorded in the commit message). Nothing is ACCEPTED. Design records: ADR 0004 (+ addendum). Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is needed) / IdP (enforced by Keycloak, configured by `env:keycloak`).
+Updated: 2026-11-02 (UI added). Evidence = automated tests (`npm run verify`) plus a live end-to-end run against the dev Keycloak, API and worker (`scripts` run recorded in the commit message). Nothing is ACCEPTED. Design records: ADR 0004 (+ addendum). Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is needed) / IdP (enforced by Keycloak, configured by `env:keycloak`).
 
 | UC     | Title                               | Rel. | Status            | What exists / what remains                                                                                                                                                                                                                                                      |
 | ------ | ----------------------------------- | ---- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,7 +30,9 @@ Updated: 2026-11-02. Evidence = automated tests (`npm run verify`) plus a live e
 - Demo tenants now get a demo plan, system roles and directory users linked to the Keycloak dev users (`npm run env:directory`, also part of `env:setup`).
 - Keycloak realm security settings are applied by `env:keycloak` on every run.
 - Franchise creation registers `identityProvisioner` by default; M03/M10 provisioners are still PENDING (M01 CR-021).
-- UI (login, users, roles, matrix, security centre): PENDING.
+- UI: **first cut in `apps/web`** (see below). Sign-in is Keycloak (OIDC code + PKCE); screens: My account (preferences, sessions, devices), Users (create/edit/deactivate/unlock/reset 2FA/sessions), Roles & permissions (matrix, clone, limits), Security centre (policy, incidents, events). Approvals inbox, user-device allow-list editor and photo upload screens are PENDING.
+- Suspended franchise: the worker revokes live IdP sessions of all linked users on `FranchiseSuspended` (M01 UC-008).
+- Hardening found while testing the UI: a malformed device id returned HTTP 500; now 404.
 
 ## Needs another module or a decision (cannot be finished inside M02)
 

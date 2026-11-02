@@ -48,7 +48,8 @@ export class SessionController {
   /** Who am I, according to the verified token. Never echoes the token itself. */
   @Get() @RequirePermission('identity.session.view') me(@Req() req: AuthedRequest) {
     const s = req.subject!;
-    return { userId: s.userId, tenantId: s.tenantId, roles: s.roles, branchScope: s.branchScope };
+    // `permissions` (directory-resolved) lets the UI hide menus; the server still enforces every call.
+    return { userId: s.userId, tenantId: s.tenantId, roles: s.roles, branchScope: s.branchScope, permissions: s.permissions ? [...s.permissions] : undefined };
   }
 }
 
@@ -75,6 +76,8 @@ export interface AppDeps {
    * entrypoint (main.ts) turns it OFF unless IDENTITY_TOKEN_ROLE_FALLBACK=true.
    */
   tokenRoleFallback?: boolean;
+  /** Browser origins allowed to call the API (CORS). Default none: the API is same-origin only unless configured. */
+  corsOrigins?: string[];
 }
 
 export function buildAppModule(deps: AppDeps) {
@@ -111,6 +114,14 @@ export async function createApp(deps: AppDeps) {
   const app = await NestFactory.create(buildAppModule(deps), { logger: ['error', 'warn'] });
   app.setGlobalPrefix('api/v1'); // ADR-C1
   app.enableShutdownHooks();
+  if (deps.corsOrigins?.length) {
+    app.enableCors({
+      origin: deps.corsOrigins,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'If-Match', 'X-Device-Id', 'X-Device-Key', 'X-Correlation-Id'],
+      maxAge: 600,
+    });
+  }
   const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('AGRO 360 AI API').setVersion('0.1.0').addBearerAuth().build());
   SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/v1/openapi.json' });
   return app;

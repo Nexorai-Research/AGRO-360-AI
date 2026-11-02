@@ -43,6 +43,7 @@ export interface OutboxEnvelope {
  * transaction as the local change; if the IdP call fails the transaction rolls back and the relay's retry runs it again (IdP calls are idempotent).
  */
 export async function handleIdentityEvent(pool: Pool, idp: IdentityProvider, msg: OutboxEnvelope): Promise<'handled' | 'duplicate' | 'ignored'> {
+  if (msg.event_type === 'FranchiseSuspended') return revokeFranchiseSessions(pool, idp, msg);
   if (!['UserCreated', 'UserDeactivated', 'UserReactivated'].includes(msg.event_type)) return 'ignored';
   const userId = msg.payload.userId;
   if (typeof userId !== 'string' || !UUID_RE.test(userId)) throw new DomainError('VALIDATION_FAILED', 'event without a valid userId');
@@ -83,6 +84,25 @@ export async function handleIdentityEvent(pool: Pool, idp: IdentityProvider, msg
       await idp.setEnabled(row.keycloak_sub, !off);
       if (off) await idp.revokeSessions(row.keycloak_sub);
     }
+    return 'handled' as const;
+  });
+}
+
+/**
+ * M01 UC-008 / CR-022: a suspended franchise loses its live sessions at the IdP (the request gate already refuses its tokens within seconds; this ends
+ * refresh as well). Accounts stay enabled, so reactivation needs no IdP work. Same exactly-once-effect pattern as above.
+ */
+async function revokeFranchiseSessions(pool: Pool, idp: IdentityProvider, msg: OutboxEnvelope): Promise<'handled' | 'duplicate'> {
+  return withTenant(pool, { tenantId: msg.tenant_id, actorId: null, correlationId: `idp-suspend-${msg.id}` }, async (tx) => {
+    const seen = await tx.query(
+      `INSERT INTO shared.processed_event (tenant_id, consumer, event_id) VALUES (shared.current_tenant(), 'identity.idp-suspend', $1) ON CONFLICT DO NOTHING RETURNING event_id`,
+      [msg.id],
+    );
+    if (seen.rowCount === 0) return 'duplicate' as const;
+    const subs = await tx.query<{ keycloak_sub: string }>(
+      `SELECT keycloak_sub FROM identity.user_account WHERE keycloak_sub IS NOT NULL AND status <> 'DEACTIVATED'`,
+    );
+    for (const r of subs.rows) await idp.revokeSessions(r.keycloak_sub);
     return 'handled' as const;
   });
 }
