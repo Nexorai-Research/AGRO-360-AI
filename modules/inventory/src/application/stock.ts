@@ -1,5 +1,6 @@
 import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
+import { assertWarehousesUsable } from '#org';
 
 export interface IssueRequest {
   lineId: string;
@@ -24,6 +25,12 @@ export interface Allocation {
  *  - every issue appends a SALE_ISSUE movement stamped with the average cost at issue.
  */
 export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceType: string; sourceId: string; asOf: string }): Promise<Allocation[]> {
+  // UC-039: quarantine / damaged / in-transit stock is never sold, and an inactive warehouse holds nothing sellable.
+  await assertWarehousesUsable(
+    tx,
+    p.lines.map((l) => l.warehouseId),
+    { sellable: true },
+  );
   const lines = [...p.lines].sort((a, b) => (a.warehouseId + a.skuId).localeCompare(b.warehouseId + b.skuId) || a.lineId.localeCompare(b.lineId));
   const out: Allocation[] = [];
   for (const line of lines) {
@@ -94,6 +101,7 @@ export async function receiveStock(
 ): Promise<void> {
   const batchId = p.batchId ?? ZERO_UUID;
   if (dec(p.qty) <= 0n) throw new DomainError('VALIDATION_FAILED', 'receipt quantity must be > 0');
+  await assertWarehousesUsable(tx, [p.warehouseId], { sellable: false }); // stock may be received into any ACTIVE warehouse (quarantine included), never an inactive one
   await tx.query(
     `INSERT INTO inventory.stock_balance (tenant_id, warehouse_id, sku_id, batch_id, on_hand, avg_cost)
      VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric)
