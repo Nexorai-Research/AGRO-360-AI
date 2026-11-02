@@ -6,6 +6,9 @@ export interface ApiConfig {
   oidcIssuer: string;
   oidcAudience: string;
   oidcJwksUri: string;
+  keycloak: { baseUrl: string; realm: string; adminUser: string; adminPassword: string } | null;
+  tokenRoleFallback: boolean;
+  corsOrigins: string[];
 }
 
 /** All settings come from the environment (12-factor); defaults match the local docker stack only. */
@@ -26,5 +29,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     oidcIssuer: issuer,
     oidcAudience: env.OIDC_AUDIENCE ?? 'agro360-api',
     oidcJwksUri: env.OIDC_JWKS_URI ?? `${issuer}/protocol/openid-connect/certs`,
+    // IdP admin access is optional: without KEYCLOAK_ADMIN_PASSWORD the IdP-backed endpoints answer 503 instead of guessing credentials.
+    keycloak: env.KEYCLOAK_ADMIN_PASSWORD
+      ? {
+          baseUrl: env.KEYCLOAK_URL ?? 'http://localhost:8081',
+          realm: env.KEYCLOAK_REALM ?? 'agro360',
+          adminUser: env.KEYCLOAK_ADMIN_USER ?? 'admin',
+          adminPassword: env.KEYCLOAK_ADMIN_PASSWORD,
+        }
+      : null,
+    tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',
+    // Local development serves the web app on 5173; production must list its own origins explicitly (CORS_ORIGINS, comma separated).
+    corsOrigins: (env.CORS_ORIGINS ?? (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'))
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
   };
 }

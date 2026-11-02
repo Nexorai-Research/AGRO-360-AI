@@ -77,6 +77,34 @@ async function ensureRealm(t: string): Promise<void> {
   console.log('realm: created');
 }
 
+/**
+ * Realm security settings that implement UC-021/023/032 in the IdP (re-applied on every run, so an existing realm is brought in line):
+ * 15-minute access tokens, 7-day sessions, ROTATING single-use refresh tokens (reuse revokes the session), brute-force lockout after 5 failures
+ * within a 15-minute window for 15 minutes. Dev uses http; production must also set sslRequired to external or all.
+ */
+async function ensureRealmSecurity(t: string): Promise<void> {
+  const cur = (await http('GET', R, t)).data as Json;
+  await http('PUT', R, t, {
+    ...cur,
+    accessTokenLifespan: 900,
+    ssoSessionMaxLifespan: 7 * 24 * 3600,
+    ssoSessionIdleTimeout: 7 * 24 * 3600,
+    revokeRefreshToken: true,
+    refreshTokenMaxReuse: 0,
+    bruteForceProtected: true,
+    permanentLockout: false,
+    failureFactor: 5,
+    maxFailureWaitSeconds: 900,
+    waitIncrementSeconds: 900,
+    minimumQuickLoginWaitSeconds: 900,
+    quickLoginCheckMilliSeconds: 1000,
+    maxDeltaTimeSeconds: 900,
+    // DEV ONLY: invitation / reset e-mails go to the local Mailpit container (http://localhost:8025). Production configures a real, authenticated SMTP relay.
+    smtpServer: { host: 'mailpit', port: '1025', from: 'no-reply@agro360.local', fromDisplayName: 'AGRO 360 AI (dev)' },
+  });
+  console.log('realm security: access 15m, refresh rotating single-use, session 7d, lockout 5 failures/15m for 15m');
+}
+
 async function ensureUserProfile(t: string): Promise<void> {
   const cur = (await http('GET', `${R}/users/profile`, t)).data as Json;
   const attrs: Json[] = cur.attributes ?? [];
@@ -187,6 +215,7 @@ async function ensureUsers(t: string): Promise<void> {
 await waitForKeycloak();
 const t = await adminToken();
 await ensureRealm(t);
+await ensureRealmSecurity(t);
 await ensureUserProfile(t);
 await ensureRoles(t);
 const scopeId = await ensureClaimsScope(t);

@@ -7,7 +7,8 @@ import { decide } from '#authz';
 import type { Subject } from '#authz';
 import type { JwtVerifier } from '#auth';
 import { acceptCorrelationId, log } from '#observability';
-import { TENANT_GATE } from './tokens.ts';
+import { ACCESS_RESOLVER, TENANT_GATE, TOKEN_ROLE_FALLBACK } from './tokens.ts';
+import type { AccessResolver } from './access-resolver.ts';
 import type { TenantGate } from './tenant-gate.ts';
 
 export const VERIFIER = 'JWT_VERIFIER';
@@ -41,26 +42,68 @@ export class AuthGuard implements CanActivate {
   private readonly reflector: Reflector;
   private readonly verifier: JwtVerifier;
   private readonly gate: TenantGate;
-  constructor(@Inject(Reflector) reflector: Reflector, @Inject(VERIFIER) verifier: JwtVerifier, @Inject(TENANT_GATE) gate: TenantGate) {
+  private readonly access: AccessResolver;
+  private readonly fallback: boolean;
+  constructor(
+    @Inject(Reflector) reflector: Reflector,
+    @Inject(VERIFIER) verifier: JwtVerifier,
+    @Inject(TENANT_GATE) gate: TenantGate,
+    @Inject(ACCESS_RESOLVER) access: AccessResolver,
+    @Inject(TOKEN_ROLE_FALLBACK) fallback: boolean,
+  ) {
+    this.fallback = fallback;
     this.reflector = reflector;
     this.verifier = verifier;
     this.gate = gate;
+    this.access = access;
   }
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
     const req = context.switchToHttp().getRequest<AuthedRequest>();
     const header = req.headers.authorization;
-    const { subject } = await this.verifier.verify(Array.isArray(header) ? header[0] : header);
+    const verified = (await this.verifier.verify(Array.isArray(header) ? header[0] : header)).subject;
+    let subject: Subject = verified;
     req.subject = subject;
     const permission = this.reflector.getAllAndOverride<string | undefined>(PERMISSION_KEY, targets);
     if (!permission) throw new DomainError('FORBIDDEN', 'endpoint declares no permission'); // default deny
+    if (subject.tenantId !== null) {
+      // Franchise lifecycle gate (UC-008): tenant-scope tokens are admitted only while their franchise is ACTIVE. Platform tokens have no franchise.
+      await this.gate.assertActive(subject.tenantId);
+      // Directory (UC-027..030): a known user must be ACTIVE; permissions and branch scope then come from the franchise's own role assignments.
+      const acc = await this.access.resolve(subject.tenantId, subject.userId);
+      if (acc) {
+        if (acc.status === 'DEACTIVATED') throw new DomainError('USER_DEACTIVATED', 'this user account is deactivated');
+        if (acc.status !== 'ACTIVE') throw new DomainError('USER_NOT_ACTIVE', 'this user account is not active');
+        let permissions = acc.permissions;
+        // Device-bound requests (UC-398/399): the header pair must match a REGISTERED device of THIS user; a device allow-list can only narrow the user's permissions.
+        const devId = headerValue(req.headers['x-device-id']);
+        if (devId !== undefined) {
+          const dc = await this.access.device(subject.tenantId, acc.userId, devId, headerValue(req.headers['x-device-key']) ?? '');
+          if (!dc.ok) throw new DomainError(dc.reason === 'REVOKED' ? 'DEVICE_REVOKED' : 'DEVICE_INVALID', 'this device is not allowed');
+          if (dc.permissions) permissions = permissions.filter((p) => dc.permissions!.includes(p));
+        }
+        subject = { ...subject, permissions, branchScope: acc.branchScope };
+        req.subject = subject;
+      } else if (!this.fallback) {
+        // Strict mode: a tenant token whose subject has no directory entry gets nothing (token roles are not trusted for authorization).
+        throw new DomainError('USER_NOT_PROVISIONED', 'this account is not set up in the franchise directory');
+      }
+    }
     const d = decide(subject, permission);
     if (!d.allow) throw new DomainError('FORBIDDEN', 'not permitted');
-    // Franchise lifecycle gate (UC-008): tenant-scope tokens are admitted only while their franchise is ACTIVE. Platform tokens have no franchise.
-    if (subject.tenantId !== null) await this.gate.assertActive(subject.tenantId);
     return true;
   }
+}
+
+/** First value of a possibly repeated header. */
+function headerValue(h: string | string[] | undefined): string | undefined {
+  return Array.isArray(h) ? h[0] : h;
+}
+
+/** BranchScopeGuard primitive (UC-030): call with the branch a request targets. Empty scope = unrestricted; a foreign-franchise branch id never gets here (RLS -> 404). */
+export function assertBranchAllowed(subject: Subject, branchId: string): void {
+  if (subject.branchScope.length > 0 && !subject.branchScope.includes(branchId)) throw new DomainError('FORBIDDEN', 'branch is outside your scope');
 }
 
 const STATUS: Record<string, number> = {
@@ -90,6 +133,20 @@ const STATUS: Record<string, number> = {
   FRANCHISE_SUSPENDED: 403,
   FRANCHISE_TERMINATED: 403,
   FRANCHISE_NOT_ACTIVE: 403,
+  USER_DEACTIVATED: 403,
+  USER_NOT_PROVISIONED: 403,
+  DEVICE_REVOKED: 403,
+  DEVICE_INVALID: 403,
+  DEVICE_LIMIT_REACHED: 409,
+  IDP_NOT_CONFIGURED: 503,
+  USER_NOT_LINKED: 409,
+  USER_NOT_ACTIVE: 403,
+  SELF_APPROVAL_FORBIDDEN: 403,
+  ROLE_IN_USE: 409,
+  SYSTEM_ROLE_IMMUTABLE: 409,
+  LAST_ADMIN: 409,
+  APPROVAL_STALE: 409,
+  APPROVAL_ALREADY_PENDING: 409,
 };
 
 /** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */
@@ -127,4 +184,20 @@ export class ProblemFilter implements ExceptionFilter {
     if (status >= 500) log('error', 'unhandled error', { path: req.url, correlationId: req.correlationId, error: String((err as Error)?.message ?? err) });
     res.status(status).json({ type: `urn:agro360:error:${code}`, title: code, status, detail, correlationId: req.correlationId, ...extra });
   }
+}
+
+/**
+ * Query parameters are allow-listed (AB-12): unknown names are refused, not ignored, and every value must be a single string, so `?status=a&status=b`,
+ * `?q[x]=1` or `?__proto__=x` never reach the query builders.
+ */
+export function singleValued<T>(q: unknown, allowed: readonly string[]): T {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries((q ?? {}) as Record<string, unknown>)) {
+    if (!allowed.includes(k))
+      throw new DomainError('VALIDATION_FAILED', `${k}: is not an accepted parameter`, { errors: [{ field: k, message: 'is not an accepted parameter' }] });
+    if (typeof v !== 'string')
+      throw new DomainError('VALIDATION_FAILED', `${k}: must be a single value`, { errors: [{ field: k, message: 'must be a single value' }] });
+    out[k] = v;
+  }
+  return out as T;
 }
