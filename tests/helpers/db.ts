@@ -19,20 +19,48 @@ export interface TestDb {
   drop(): Promise<void>;
 }
 
-/** Fresh database per test file: migrated by the admin role, accessed by the non-superuser, non-BYPASSRLS app role. */
-export async function createTestDb(): Promise<TestDb> {
-  const url = new URL(ADMIN_URL);
-  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
-  await maint.query(`DO $$ BEGIN
+const ensureAppRole = (maint: Pool): Promise<unknown> =>
+  maint.query(`DO $$ BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'agro_app') THEN
         CREATE ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS;
       ELSE ALTER ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
+
+/**
+ * CI speed-up: creates (or recreates) a TEMPLATE database that already has every migration applied. With PG_TEMPLATE_DB set, createTestDb clones it
+ * (a file copy, milliseconds) instead of replaying all migrations for every test file. Used by scripts/ci/template-db.ts; never needed locally.
+ */
+export async function createTemplateDb(templateName: string): Promise<void> {
+  if (!/^[a-z][a-z0-9_]{2,40}$/.test(templateName)) throw new Error(`invalid template database name "${templateName}"`);
+  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
+  try {
+    await ensureAppRole(maint);
+    await maint.query(`DROP DATABASE IF EXISTS ${templateName} WITH (FORCE)`);
+    await maint.query(`CREATE DATABASE ${templateName}`);
+    const u = new URL(ADMIN_URL);
+    u.pathname = `/${templateName}`;
+    const admin = new Pool({ connectionString: u.toString(), max: 2 });
+    try {
+      await migrate(admin, MIGRATIONS_DIR);
+    } finally {
+      await admin.end();
+    }
+  } finally {
+    await maint.end();
+  }
+}
+
+/** Fresh database per test file: migrated by the admin role (or cloned from PG_TEMPLATE_DB), accessed by the non-superuser, non-BYPASSRLS app role. */
+export async function createTestDb(): Promise<TestDb> {
+  const url = new URL(ADMIN_URL);
+  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
+  await ensureAppRole(maint);
   const name = `agro_test_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  await maint.query(`CREATE DATABASE ${name}`);
+  const template = process.env.PG_TEMPLATE_DB;
+  await maint.query(template ? `CREATE DATABASE ${name} TEMPLATE ${template}` : `CREATE DATABASE ${name}`);
   const adminDbUrl = new URL(ADMIN_URL);
   adminDbUrl.pathname = `/${name}`;
   const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
-  await migrate(admin, MIGRATIONS_DIR);
+  if (!template) await migrate(admin, MIGRATIONS_DIR);
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
   await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
   const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });
