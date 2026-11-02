@@ -19,6 +19,8 @@ try {
   console.log(`migrations applied: ${m.applied.length}, already: ${m.alreadyApplied.length}`);
   // Outbox relay role (created NOLOGIN by migration 0006): dev gets a login; other environments set their own credential.
   await pool.query(`ALTER ROLE ${PG.relayUser} LOGIN PASSWORD '${PG.relayPassword}'`);
+  // Platform-scope role (created NOLOGIN by migration 0008): dev gets a login; other environments set their own credential.
+  await pool.query(`ALTER ROLE ${PG.platformUser} LOGIN PASSWORD '${PG.platformPassword}'`);
 
   for (const t of TENANTS) {
     const q = (sql: string, v: unknown[] = []) => pool.query(sql, v);
@@ -76,6 +78,12 @@ try {
         ty,
       ]);
     }
+    // Payment modes the sales slice posts through (M03 UC-044): cash and UPI/card mapped to the demo ledger accounts. Idempotent and dev-only.
+    await q(
+      `INSERT INTO org.payment_mode (tenant_id, code, enabled, ledger_account_id) SELECT $1, v.code, true, a.id FROM (VALUES ('CASH','1010'),('UPI','1020'),('CARD','1020')) v(code, acct) JOIN finance.account a ON a.tenant_id = $1 AND a.code = v.acct
+         ON CONFLICT (tenant_id, code) DO UPDATE SET enabled = true, ledger_account_id = EXCLUDED.ledger_account_id WHERE org.payment_mode.ledger_account_id IS NULL`,
+      [t.tenant],
+    );
   }
   const n = await pool.query<{ n: string }>('select count(*)::text as n from platform.tenant');
   console.log(`dev seed complete: ${n.rows[0]?.n} tenants (${TENANTS.map((x) => x.code).join(', ')})`);

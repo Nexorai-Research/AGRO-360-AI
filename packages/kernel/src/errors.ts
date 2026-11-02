@@ -11,7 +11,17 @@ export class DomainError extends Error {
 }
 
 // Database-enforced invariants surface as exceptions whose message starts with a known code (see database/migrations).
-const DB_MESSAGE_CODES = ['PERIOD_LOCKED', 'NO_PERIOD', 'PERIOD_MISMATCH', 'JOURNAL_UNBALANCED', 'JOURNAL_TOO_FEW_LINES', 'IMMUTABLE_RECORD'] as const;
+const DB_MESSAGE_CODES = [
+  'PERIOD_LOCKED',
+  'NO_PERIOD',
+  'PERIOD_MISMATCH',
+  'JOURNAL_UNBALANCED',
+  'JOURNAL_TOO_FEW_LINES',
+  'IMMUTABLE_RECORD',
+  'IMMUTABLE_IDENTIFIER',
+  'INVALID_TRANSITION',
+  'FY_OVERLAP',
+] as const;
 
 export function mapDbError(e: unknown): unknown {
   if (e instanceof DomainError) return e;

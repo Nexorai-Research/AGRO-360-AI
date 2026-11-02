@@ -24,17 +24,52 @@ export type Role = (typeof ROLES)[number];
  * A role not listed here, or a permission not granted, is denied.
  */
 export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> = {
-  platform_admin: ['platform.tenant.view', 'platform.tenant.manage', 'platform.diagnostics.use'],
-  platform_support: ['platform.tenant.view'],
-  franchise_admin: ['identity.session.view', 'platform.diagnostics.use'],
-  branch_manager: ['identity.session.view'],
-  cashier: ['identity.session.view'],
-  inventory_keeper: ['identity.session.view'],
-  purchase_officer: ['identity.session.view'],
-  accountant: ['identity.session.view'],
-  hr_manager: ['identity.session.view'],
-  field_officer: ['identity.session.view'],
-  auditor: ['identity.session.view'],
+  platform_admin: [
+    'platform.tenant.view',
+    'platform.tenant.manage',
+    'platform.diagnostics.use',
+    // M01 (UC-001..011, 018, 422). `.pii` unmasks franchise contact data; support does NOT hold it (UC-005/006).
+    'platform.franchise.create',
+    'platform.franchise.read',
+    'platform.franchise.update',
+    'platform.franchise.suspend',
+    'platform.franchise.pii',
+    'platform.plan.read',
+    'platform.plan.manage',
+    'platform.subscription.manage',
+    'platform.entitlement.manage',
+    'platform.audit.read',
+  ],
+  platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
+  franchise_admin: [
+    'identity.session.view',
+    'identity.user.manage',
+    'identity.role.manage',
+    'identity.security.manage',
+    'identity.approval.review',
+    'platform.diagnostics.use',
+    // M03 (UC-036..045)
+    'org.config.view',
+    'org.company.manage',
+    'org.licence.manage',
+    'org.licence.override',
+    'org.branch.manage',
+    'org.warehouse.manage',
+    'org.financial_year.manage',
+    'org.tax.manage',
+    'org.numbering.manage',
+    'org.print.manage',
+    'org.payment_mode.manage',
+    'org.settings.manage',
+  ],
+  branch_manager: ['identity.session.view', 'org.config.view', 'org.licence.manage', 'org.warehouse.manage'],
+  cashier: ['identity.session.view', 'org.config.view'],
+  inventory_keeper: ['identity.session.view', 'org.config.view'],
+  purchase_officer: ['identity.session.view', 'org.config.view'],
+  accountant: ['identity.session.view', 'org.config.view', 'org.financial_year.manage', 'org.tax.manage', 'org.payment_mode.manage'],
+  hr_manager: ['identity.session.view', 'org.config.view'],
+  field_officer: ['identity.session.view', 'org.config.view'],
+  auditor: ['identity.session.view', 'org.config.view'],
 };
 
 export interface Subject {
@@ -44,6 +79,11 @@ export interface Subject {
   readonly roles: readonly string[];
   /** Branch ids the user is restricted to. Empty = all branches of the tenant. */
   readonly branchScope: readonly string[];
+  /**
+   * Permissions resolved SERVER-SIDE from the franchise's role assignments (M02). When present they are authoritative and the static role map is not
+   * consulted; absent only for subjects with no directory entry yet (transitional, CR-025) and for platform staff.
+   */
+  readonly permissions?: readonly string[];
 }
 export interface Resource {
   readonly tenantId?: string | null;
@@ -64,10 +104,12 @@ const deny = (reason: string): Decision => ({ allow: false, reason });
  *  3) branch scope: a branch-restricted user may only touch their branches.
  */
 export function decide(subject: Subject, permission: Permission, resource: Resource = {}, rolePermissions = ROLE_PERMISSIONS): Decision {
-  const granted = subject.roles.some((r) => rolePermissions[r]?.includes(permission));
+  const granted = subject.permissions ? subject.permissions.includes(permission) : subject.roles.some((r) => rolePermissions[r]?.includes(permission));
   if (!granted) return deny(`permission ${permission} is not granted to roles [${subject.roles.join(', ')}]`);
 
   const isPlatform = subject.roles.some((r) => PLATFORM_ROLES.has(r));
+  // Mixed scope is never valid: a platform operator acts in PLATFORM scope only; a tenant-bound token must not carry platform roles (UC spec §2).
+  if (isPlatform && subject.tenantId !== null) return deny('mixed scope: platform roles cannot be used with a tenant-bound token');
   if (isPlatform && subject.tenantId === null) {
     if (!permission.startsWith('platform.')) return deny('platform staff may only use platform.* permissions');
     return { allow: true, reason: 'platform permission' };

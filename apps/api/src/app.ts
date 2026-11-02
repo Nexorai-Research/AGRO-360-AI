@@ -6,12 +6,36 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
+import { ProvisionerRegistry } from '#platform';
+import { identityProvisioner, isActiveUser } from '#identity';
+import { warehouseHasStock } from '#inventory';
+import { allActiveAccounts } from '#finance';
+import type { BranchDirectory, IdentityProvider } from '#identity';
+import { allBranchesExist, orgProvisioner } from '#org';
+import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
 import { RATE_LIMIT, RateLimitGuard } from './rate-limit.ts';
 import type { RateLimitConfig } from './rate-limit.ts';
 import { AuthGuard, ProblemFilter, Public, RequirePermission, VERIFIER, correlationMiddleware } from './http.ts';
 import type { AuthedRequest } from './http.ts';
-
-const PG_POOL = 'PG_POOL';
+import { ACCESS_TTL_MS, AccessResolver } from './access-resolver.ts';
+import { IdentityController } from './identity.controller.ts';
+import { SecurityController } from './security.controller.ts';
+import { PlatformController } from './platform.controller.ts';
+import { OrgController } from './org.controller.ts';
+import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
+import {
+  ACCESS_RESOLVER,
+  BRANCH_DIRECTORY,
+  IDP,
+  LEDGER_DIRECTORY,
+  STOCK_PROBE,
+  TOKEN_ROLE_FALLBACK,
+  USER_DIRECTORY,
+  PG_POOL,
+  PLATFORM_POOL,
+  PROVISIONERS,
+  TENANT_GATE,
+} from './tokens.ts';
 
 @Controller('health')
 export class HealthController {
@@ -40,22 +64,59 @@ export class SessionController {
   /** Who am I, according to the verified token. Never echoes the token itself. */
   @Get() @RequirePermission('identity.session.view') me(@Req() req: AuthedRequest) {
     const s = req.subject!;
-    return { userId: s.userId, tenantId: s.tenantId, roles: s.roles, branchScope: s.branchScope };
+    // `permissions` (directory-resolved) lets the UI hide menus; the server still enforces every call.
+    return { userId: s.userId, tenantId: s.tenantId, roles: s.roles, branchScope: s.branchScope, permissions: s.permissions ? [...s.permissions] : undefined };
   }
 }
 
 export interface AppDeps {
+  /** Tenant-scope connection (role agro_app, RLS). */
   pool: Pool;
+  /** Platform-scope connection (role agro_platform: NOBYPASSRLS, privileges only on platform.*). Never the same credentials as `pool`. */
+  platformPool: Pool;
   auth: AuthConfig;
   /** Default 300 requests per minute per client. */
   rateLimit?: RateLimitConfig;
+  /** Day-one default provisioners registered by the owning modules (M02/M03/M10/...). Default: none registered yet. */
+  provisioners?: ProvisionerRegistry;
+  /** How long a franchise's lifecycle status may be cached per API instance. Default 15 s; 0 disables caching (tests). Must stay well under 60 s (UC-008). */
+  tenantGateTtlMs?: number;
+  /** How long a user's resolved permissions may be cached per instance (M02). Default 10 s; 0 disables caching (tests). */
+  accessTtlMs?: number;
+  /** Branch lookup for user branch assignments (M03 owns branches). Default: the org module. */
+  branches?: BranchDirectory;
+  /** Ports M03 needs from modules above it (INV-08). Defaults are the real implementations; tests may substitute. */
+  stockProbe?: StockProbe;
+  ledger?: LedgerDirectory;
+  userDirectory?: UserDirectory;
+  /** IdP adapter for sessions / unlock / MFA reset (Keycloak). Absent => those endpoints answer 503 IDP_NOT_CONFIGURED. */
+  idp?: IdentityProvider;
+  /**
+   * Transitional (CR-025): accept the token's roles for tenant users with no directory entry. Default true so existing callers keep working; the production
+   * entrypoint (main.ts) turns it OFF unless IDENTITY_TOKEN_ROLE_FALLBACK=true.
+   */
+  tokenRoleFallback?: boolean;
+  /** Browser origins allowed to call the API (CORS). Default none: the API is same-origin only unless configured. */
+  corsOrigins?: string[];
 }
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController],
+    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController, OrgController],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
+      { provide: PLATFORM_POOL, useValue: deps.platformPool },
+      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner) },
+      { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
+      { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },
+      { provide: USER_DIRECTORY, useValue: deps.userDirectory ?? { isActiveUser } },
+      { provide: BRANCH_DIRECTORY, useValue: deps.branches ?? { allExist: allBranchesExist } },
+      { provide: ACCESS_TTL_MS, useValue: deps.accessTtlMs ?? 10_000 },
+      { provide: ACCESS_RESOLVER, useClass: AccessResolver },
+      { provide: IDP, useValue: deps.idp ?? null },
+      { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
+      { provide: GATE_TTL_MS, useValue: deps.tenantGateTtlMs ?? 15_000 },
+      { provide: TENANT_GATE, useClass: TenantGate },
       { provide: VERIFIER, useValue: new JwtVerifier(deps.auth) },
       { provide: RATE_LIMIT, useValue: deps.rateLimit ?? { windowMs: 60_000, max: 300 } },
       { provide: APP_GUARD, useClass: RateLimitGuard },
@@ -76,6 +137,14 @@ export async function createApp(deps: AppDeps) {
   const app = await NestFactory.create(buildAppModule(deps), { logger: ['error', 'warn'] });
   app.setGlobalPrefix('api/v1'); // ADR-C1
   app.enableShutdownHooks();
+  if (deps.corsOrigins?.length) {
+    app.enableCors({
+      origin: deps.corsOrigins,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'If-Match', 'X-Device-Id', 'X-Device-Key', 'X-Correlation-Id'],
+      maxAge: 600,
+    });
+  }
   const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('AGRO 360 AI API').setVersion('0.1.0').addBearerAuth().build());
   SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/v1/openapi.json' });
   return app;
