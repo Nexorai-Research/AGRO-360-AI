@@ -33,3 +33,5 @@ Codes follow `<domain>.<resource>.<verb>`. A route may only require a code that 
 ## Security findings
 
 The dependency audit fails on high and critical advisories. If a finding cannot be fixed immediately, add it to `.github/audit-ignore.json` **with a written reason** (and an `until` date when it is temporary). Never lower the severity bar.
+
+A secret-scan false positive (a test value that merely looks like a key) is silenced with one exact line in `.gitleaksignore` (`<commit>:<file>:<rule>:<line>`, copied from the finding) and a comment saying why it is not a secret. Never allowlist a whole file or rule.
