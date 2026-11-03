@@ -1,0 +1,245 @@
+import { DomainError, UUID_RE } from '#kernel';
+import type { Tx } from '#kernel';
+import { listAllProducts } from '#catalogue';
+import { Reader, invalid, parseReorderRules } from '../domain/inventory.ts';
+import type { ReorderRuleInput } from '../domain/inventory.ts';
+import { assertInScope, audit, businessToday, inScope, notFound } from './common.ts';
+import type { StockAccess } from './common.ts';
+import { refreshLowStock } from './alerts.ts';
+
+// UC-075 Reorder levels per product and branch (min <= reorder level <= max, plus a reorder quantity). A branch without its own rule falls back to the product's default
+// rule (branch = null). The rules feed the low-stock alerts (UC-076). UC-302 adds a SUGGESTED reorder point computed from real sales history - a suggestion only, never saved
+// automatically: the formula's service level and lead time are business decisions (M05-OD-04).
+
+const ZERO = '00000000-0000-0000-0000-000000000000';
+
+export interface ReorderRuleView {
+  skuId: string;
+  skuCode: string;
+  skuName: string;
+  /** null = the product default that every branch without its own rule uses. */
+  branchId: string | null;
+  branchName: string | null;
+  minQty: string;
+  reorderLevel: string;
+  maxQty: string;
+  reorderQty: string;
+  updatedAt: string;
+}
+export async function listReorderRules(
+  tx: Tx,
+  a: StockAccess,
+  f: { skuId?: string | undefined; branchId?: string | undefined; limit?: number | undefined; offset?: number | undefined },
+): Promise<{ items: ReorderRuleView[]; total: number }> {
+  const p: unknown[] = [];
+  const where: string[] = [];
+  const bind = (v: unknown): string => {
+    p.push(v);
+    return `$${p.length}`;
+  };
+  if (f.skuId !== undefined) {
+    if (!UUID_RE.test(f.skuId)) throw invalid([{ field: 'skuId', message: 'must be an id' }]);
+    where.push(`r.sku_id = ${bind(f.skuId.toLowerCase())}`);
+  }
+  if (f.branchId !== undefined) {
+    if (!UUID_RE.test(f.branchId)) throw invalid([{ field: 'branchId', message: 'must be an id' }]);
+    where.push(`r.branch_id = ${bind(f.branchId.toLowerCase())}`);
+  }
+  // A branch-scoped user sees the product defaults and the rules of their own branches only.
+  if (a.scope.length > 0) where.push(`(r.branch_id = '${ZERO}' OR r.branch_id = ANY(${bind([...a.scope])}::uuid[]))`);
+  const W = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const FROM = `inventory.reorder_rule r JOIN catalogue.sku s ON s.tenant_id = r.tenant_id AND s.id = r.sku_id LEFT JOIN org.branch br ON br.tenant_id = r.tenant_id AND br.id = r.branch_id`;
+  const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${FROM} ${W}`, p)).rows[0]!.n);
+  const r = await tx.query(
+    `SELECT r.sku_id, s.code AS sku_code, s.name AS sku_name, r.branch_id, br.name AS branch_name, r.min_qty::text, r.reorder_level::text, r.max_qty::text, r.reorder_qty::text, r.updated_at
+       FROM ${FROM} ${W} ORDER BY lower(s.name), s.code, br.name NULLS FIRST LIMIT ${Math.min(Math.max(f.limit ?? 200, 1), 500)} OFFSET ${Math.max(f.offset ?? 0, 0)}`,
+    p,
+  );
+  return {
+    total,
+    items: r.rows.map((x) => ({
+      skuId: x.sku_id,
+      skuCode: x.sku_code,
+      skuName: x.sku_name,
+      branchId: x.branch_id === ZERO ? null : x.branch_id,
+      branchName: x.branch_id === ZERO ? null : (x.branch_name ?? null),
+      minQty: x.min_qty,
+      reorderLevel: x.reorder_level,
+      maxQty: x.max_qty,
+      reorderQty: x.reorder_qty,
+      updatedAt: (x.updated_at as Date).toISOString(),
+    })),
+  };
+}
+
+/** The rule that applies to a product at a branch, and where it came from. */
+export async function effectiveRule(
+  tx: Tx,
+  skuId: string,
+  branchId: string,
+): Promise<{
+  source: 'BRANCH' | 'DEFAULT' | 'PRODUCT' | 'NONE';
+  minQty: string | null;
+  reorderLevel: string | null;
+  maxQty: string | null;
+  reorderQty: string | null;
+}> {
+  const r = await tx.query(
+    `SELECT r.branch_id, r.min_qty::text, r.reorder_level::text, r.max_qty::text, r.reorder_qty::text FROM inventory.reorder_rule r
+      WHERE r.sku_id = $1 AND r.branch_id IN ($2, '${ZERO}') ORDER BY (r.branch_id = $2) DESC LIMIT 1`,
+    [skuId, branchId],
+  );
+  const x = r.rows[0];
+  if (x)
+    return {
+      source: x.branch_id === ZERO ? 'DEFAULT' : 'BRANCH',
+      minQty: x.min_qty,
+      reorderLevel: x.reorder_level,
+      maxQty: x.max_qty,
+      reorderQty: x.reorder_qty,
+    };
+  const s = await tx.query<{ reorder_level: string | null }>(`SELECT reorder_level::text FROM catalogue.sku WHERE id = $1`, [skuId]);
+  if (!s.rows[0]) throw notFound('product');
+  return s.rows[0].reorder_level
+    ? { source: 'PRODUCT', minQty: null, reorderLevel: s.rows[0].reorder_level, maxQty: null, reorderQty: null }
+    : { source: 'NONE', minQty: null, reorderLevel: null, maxQty: null, reorderQty: null };
+}
+
+async function save(tx: Tx, a: StockAccess, rules: readonly ReorderRuleInput[]): Promise<void> {
+  const skuIds = [...new Set(rules.map((r) => r.skuId))];
+  const found = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM catalogue.sku WHERE id = ANY($1::uuid[])`, [skuIds]);
+  if (Number(found.rows[0]!.n) !== skuIds.length) throw new DomainError('NOT_FOUND', 'one or more products were not found');
+  const branchIds = [...new Set(rules.flatMap((r) => (r.branchId ? [r.branchId] : [])))];
+  if (branchIds.length > 0) {
+    const b = await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM org.branch WHERE id = ANY($1::uuid[])`, [branchIds]);
+    if (Number(b.rows[0]!.n) !== branchIds.length) throw new DomainError('NOT_FOUND', 'one or more branches were not found');
+  }
+  for (const r of rules) {
+    if (r.branchId) assertInScope(a.scope, r.branchId);
+    else if (a.scope.length > 0) throw new DomainError('FORBIDDEN', 'the product default rule applies to every branch; it needs access to all branches');
+    await tx.query(
+      `INSERT INTO inventory.reorder_rule (tenant_id, sku_id, branch_id, min_qty, reorder_level, max_qty, reorder_qty, updated_by)
+       VALUES (shared.current_tenant(), $1, $2, $3::numeric, $4::numeric, $5::numeric, $6::numeric, $7)
+       ON CONFLICT (tenant_id, sku_id, branch_id) DO UPDATE SET min_qty = EXCLUDED.min_qty, reorder_level = EXCLUDED.reorder_level, max_qty = EXCLUDED.max_qty,
+                                                                  reorder_qty = EXCLUDED.reorder_qty, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [r.skuId, r.branchId ?? ZERO, r.minQty, r.reorderLevel, r.maxQty, r.reorderQty, tx.ctx.actorId],
+    );
+  }
+  await audit(tx, 'inventory.reorder.save', 'inventory.reorder_rule', undefined, { rules: rules.length });
+  await refreshLowStock(tx, { skuIds, ...(branchIds.length > 0 && rules.every((r) => r.branchId) ? { branchIds } : {}) });
+}
+
+export async function saveReorderRules(tx: Tx, a: StockAccess, body: unknown): Promise<{ saved: number }> {
+  const { rules } = parseReorderRules(body);
+  const seen = new Set<string>();
+  for (const r of rules) {
+    const k = `${r.skuId}|${r.branchId ?? ''}`;
+    if (seen.has(k)) throw invalid([{ field: 'rules', message: 'the same product and branch appears twice' }]);
+    seen.add(k);
+  }
+  await save(tx, a, rules);
+  return { saved: rules.length };
+}
+
+/** Bulk edit by category (UC-075 step 2): applies one rule to every product of the category (including sub-categories) for a branch, or as the default when no branch is given. */
+export async function bulkReorderByCategory(tx: Tx, a: StockAccess, body: unknown): Promise<{ saved: number }> {
+  const r = new Reader(body, ['categoryId', 'branchId', 'minQty', 'reorderLevel', 'maxQty', 'reorderQty']);
+  const categoryId = r.uuid('categoryId');
+  const branchId = r.uuid('branchId', true);
+  r.done();
+  const one = parseReorderRules({
+    rules: [
+      {
+        skuId: categoryId,
+        ...(branchId ? { branchId } : {}),
+        minQty: r.body.minQty,
+        reorderLevel: r.body.reorderLevel,
+        maxQty: r.body.maxQty,
+        reorderQty: r.body.reorderQty,
+      },
+    ],
+  }).rules[0]!;
+  const products = await listAllProducts(tx, { categoryId: categoryId!, status: 'ACTIVE' }, { canSeeCost: false, canRegulate: false }, 5000);
+  if (products.length === 0) throw new DomainError('NOT_FOUND', 'no active products in that category');
+  if (products.length > 5000) throw invalid([{ field: 'categoryId', message: 'too many products; narrow the category' }]);
+  await save(
+    tx,
+    a,
+    products.map((p) => ({ ...one, skuId: p.id })),
+  );
+  return { saved: products.length };
+}
+
+export async function deleteReorderRule(tx: Tx, a: StockAccess, skuId: string, branchId: string): Promise<void> {
+  if (!UUID_RE.test(skuId) || !UUID_RE.test(branchId)) throw notFound('reorder rule');
+  if (!inScope(a.scope, branchId)) throw notFound('reorder rule');
+  const r = await tx.query(`DELETE FROM inventory.reorder_rule WHERE sku_id = $1 AND branch_id = $2`, [skuId, branchId]);
+  if (!r.rowCount) throw notFound('reorder rule');
+  await audit(tx, 'inventory.reorder.delete', 'inventory.reorder_rule', skuId, { branchId });
+  await refreshLowStock(tx, { skuIds: [skuId], branchIds: [branchId] });
+}
+
+// ---- UC-302 suggested reorder point ------------------------------------------------------------------------------------------------------------
+export interface ReorderSuggestion {
+  skuId: string;
+  branchId: string;
+  windowDays: number;
+  leadTimeDays: number;
+  safetyDays: number;
+  soldQty: string;
+  avgDailyDemand: string;
+  suggestedMinQty: string;
+  suggestedReorderLevel: string;
+  suggestedMaxQty: string;
+  suggestedReorderQty: string;
+  basis: string;
+}
+/**
+ * Suggested reorder point from the product's own sales issues at a branch over the last `windowDays` days: demand/day x (lead time + safety days). It is derived from the
+ * stock ledger (SALE_ISSUE movements), so it needs no sales tables. Returns zeros when there were no sales. Nothing is saved - the user accepts it into the rules (UC-075).
+ */
+export async function suggestReorder(
+  tx: Tx,
+  a: StockAccess,
+  q: { skuId: string; branchId: string; windowDays?: number | undefined; leadTimeDays?: number | undefined; safetyDays?: number | undefined },
+): Promise<ReorderSuggestion> {
+  if (!UUID_RE.test(q.skuId) || !UUID_RE.test(q.branchId)) throw invalid([{ field: 'skuId', message: 'skuId and branchId must be ids' }]);
+  assertInScope(a.scope, q.branchId);
+  const windowDays = q.windowDays ?? 90;
+  const leadTimeDays = q.leadTimeDays ?? 7;
+  const safetyDays = q.safetyDays ?? 3;
+  const errs = [];
+  if (!Number.isInteger(windowDays) || windowDays < 7 || windowDays > 365) errs.push({ field: 'windowDays', message: 'must be a whole number from 7 to 365' });
+  if (!Number.isInteger(leadTimeDays) || leadTimeDays < 0 || leadTimeDays > 180)
+    errs.push({ field: 'leadTimeDays', message: 'must be a whole number from 0 to 180' });
+  if (!Number.isInteger(safetyDays) || safetyDays < 0 || safetyDays > 90) errs.push({ field: 'safetyDays', message: 'must be a whole number from 0 to 90' });
+  if (errs.length) throw invalid(errs);
+  const today = await businessToday(tx);
+  const r = await tx.query<{ sold: string; per_day: string; lvl: string; mn: string; mx: string; qty: string }>(
+    `WITH s AS (
+       SELECT coalesce(sum(-m.qty_base), 0) AS sold
+         FROM inventory.stock_movement m JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id
+        WHERE m.sku_id = $1 AND w.branch_id = $2 AND m.movement_type = 'SALE_ISSUE' AND m.business_date > $3::date - $4::int AND m.business_date <= $3::date
+     ), d AS (SELECT sold, sold / $4::numeric AS per_day FROM s)
+     SELECT sold::text AS sold, round(per_day, 6)::text AS per_day,
+            round(per_day * ($5::int + $6::int), 3)::text AS lvl, round(per_day * $6::int, 3)::text AS mn,
+            round(per_day * ($5::int + $6::int) + per_day * ($5::int + $6::int), 3)::text AS mx, round(per_day * ($5::int + $6::int), 3)::text AS qty
+       FROM d`,
+    [q.skuId, q.branchId, today, windowDays, leadTimeDays, safetyDays],
+  );
+  const x = r.rows[0]!;
+  return {
+    skuId: q.skuId,
+    branchId: q.branchId,
+    windowDays,
+    leadTimeDays,
+    safetyDays,
+    soldQty: x.sold,
+    avgDailyDemand: x.per_day,
+    suggestedMinQty: x.mn,
+    suggestedReorderLevel: x.lvl,
+    suggestedMaxQty: x.mx,
+    suggestedReorderQty: x.qty,
+    basis: `reorder level = daily demand x (lead time + safety days); minimum = daily demand x safety days; reorder quantity = one cycle of demand over lead time + safety days; maximum = level + reorder quantity. Demand is the average of SALE_ISSUE over ${windowDays} days. A suggestion only (M05-OD-04).`,
+  };
+}

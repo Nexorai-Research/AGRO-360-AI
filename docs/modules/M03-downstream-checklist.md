@@ -22,14 +22,14 @@ Legend: DONE (implemented + tested) | PARTIAL | BLOCKED.
 
 ## Stock (M05)
 
-| #   | Dependency                                                                            | Status  | Evidence                                                                                                |
-| --- | ------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| 12  | Issue for sale refuses non-sellable / inactive warehouses (quarantine never sellable) | DONE    | enforced inside `issueForSale`, not only in sales                                                       |
-| 13  | Receipt refused into an inactive warehouse; allowed into quarantine                   | DONE    | test                                                                                                    |
-| 14  | A warehouse holding stock cannot be deactivated (UC-039)                              | DONE    | live `StockProbe` (M05 `warehouseHasStock`) wired in the API                                            |
-| 15  | Negative-stock policy (`inventory.allow_negative_stock`)                              | PARTIAL | default "No" is enforced by the database; turning it ON is not supported yet (needs an ADR-A7 decision) |
-| 16  | Costing method from policy / FY start                                                 | BLOCKED | CR-020 (method not confirmed); `getCostingMethod` ready                                                 |
-| 17  | FEFO enforcement flag, near-expiry days                                               | BLOCKED | `getSetting` ready; M05 does not read it yet                                                            |
+| #   | Dependency                                                                            | Status  | Evidence                                                                                                                   |
+| --- | ------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 12  | Issue for sale refuses non-sellable / inactive warehouses (quarantine never sellable) | DONE    | enforced inside `issueForSale`, not only in sales                                                                          |
+| 13  | Receipt refused into an inactive warehouse; allowed into quarantine                   | DONE    | test                                                                                                                       |
+| 14  | A warehouse holding stock cannot be deactivated (UC-039)                              | DONE    | live `StockProbe` (M05 `warehouseHasStock`) wired in the API                                                               |
+| 15  | Negative-stock policy (`inventory.allow_negative_stock`)                              | PARTIAL | default "No" is enforced by the database; turning it ON is not supported yet (needs an ADR-A7 decision: M05-OD-06 / CR-36) |
+| 16  | Costing method from policy / FY start                                                 | BLOCKED | CR-020 (method not confirmed); `getCostingMethod` ready                                                                    |
+| 17  | FEFO enforcement flag, near-expiry days                                               | DONE    | M05 reads both: FEFO override needs reason + permission, near-expiry alerts use the window (tested)                        |
 
 ## Finance (M10)
 
@@ -60,3 +60,17 @@ M04 catalogue (regulated flags, HSN), M06 procurement (PO/GRN numbering, warehou
 - `npm run verify`: typecheck, lint, format clean; all tests pass (see status report).
 - Dev database: migration 0012 applied; demo tenants provisioned; payment modes seeded; a live sale (`INV/2627/000001`, UPI) posted through the new rules and replayed idempotently.
 - Existing tests changed because the contract changed on purpose: ledger "no period" now reports `NO_FINANCIAL_YEAR`; the shared test world seeds an M03 financial year and payment modes.
+
+## Purchasing (M06)
+
+Checked 2026-11-03. Evidence = `tests/integration/procurement.test.ts` and `apps/api/test/procurement-api.test.ts`.
+
+| #   | Dependency                                                                                            | Status | Evidence                                                                                                  |
+| --- | ----------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------- |
+| 21  | Order, receipt, bill, debit note and payment are numbered from the M03 series of the document type    | DONE   | PURCHASE_ORDER / GRN / PURCHASE_BILL / DEBIT_NOTE / PAYMENT numbers in the tests; `SERIES_NOT_CONFIGURED` |
+| 22  | A bill, receipt, return or payment dated in a locked period or outside a financial year is refused    | DONE   | `assertPostingDateOpen` before anything is posted                                                         |
+| 23  | Duplicate supplier invoice is checked per financial year of the M03 year table                        | DONE   | `financialYearLabelFor` + unique index                                                                    |
+| 24  | Supplier payment posts to the ledger of the enabled payment mode; a disabled mode is refused          | DONE   | `requireEnabledPaymentMode`; cash ledger credited in the test                                             |
+| 25  | Intra / inter-state GST split uses the branch state, then the company profile state                   | DONE   | CGST+SGST vs IGST tests; `BRANCH_STATE_MISSING` when neither is set                                       |
+| 26  | Inactive branch / warehouse cannot order or receive; receipts into quarantine only for rejected goods | DONE   | `assertBranchActive`, `assertWarehousesUsable`, `WAREHOUSE_SELLABLE`                                      |
+| 27  | Tax rate and HSN come from M03 through M04 `taxFor` on the document date                              | DONE   | `HSN_MISSING` refuses an unmapped product; rate effective on the order / bill date                        |

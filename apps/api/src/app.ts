@@ -8,11 +8,12 @@ import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
 import { ProvisionerRegistry, assertWithinLimit } from '#platform';
-import { identityProvisioner, isActiveUser } from '#identity';
+import { identityProvisioner, isActiveUser, getEffectiveLimit } from '#identity';
 import { skuActivityProbe, warehouseHasStock } from '#inventory';
 import { catalogueProvisioner } from '#catalogue';
 import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
-import { allActiveAccounts } from '#finance';
+import { allActiveAccounts, financeProvisioner } from '#finance';
+import type { ProcurementDeps } from '#procurement';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
@@ -26,6 +27,8 @@ import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
+import { InventoryController } from './inventory.controller.ts';
+import { ProcurementController } from './procurement.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
   ACCESS_RESOLVER,
@@ -39,6 +42,7 @@ import {
   USER_DIRECTORY,
   PG_POOL,
   PLATFORM_POOL,
+  PROCUREMENT_DEPS,
   PROVISIONERS,
   TENANT_GATE,
 } from './tokens.ts';
@@ -98,6 +102,8 @@ export interface AppDeps {
   /** Ports M04 needs from modules above it. Defaults are the real implementations; tests may substitute. */
   skuProbe?: SkuActivityProbe;
   skuLimit?: SkuLimitGate;
+  /** Ports M06 needs from modules above it (the approval limit lives in M02). Default: the real implementation; tests may substitute. */
+  procurement?: ProcurementDeps;
   /** IdP adapter for sessions / unlock / MFA reset (Keycloak). Absent => those endpoints answer 503 IDP_NOT_CONFIGURED. */
   idp?: IdentityProvider;
   /**
@@ -111,16 +117,32 @@ export interface AppDeps {
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController, OrgController, CatalogueController],
+    controllers: [
+      HealthController,
+      SessionController,
+      PlatformController,
+      IdentityController,
+      SecurityController,
+      OrgController,
+      CatalogueController,
+      InventoryController,
+      ProcurementController,
+    ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
       { provide: PLATFORM_POOL, useValue: deps.platformPool },
       {
         provide: PROVISIONERS,
-        useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner),
+        useValue:
+          deps.provisioners ??
+          new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner).register(financeProvisioner),
       },
       { provide: SKU_ACTIVITY_PROBE, useValue: deps.skuProbe ?? skuActivityProbe },
       { provide: SKU_LIMIT, useValue: deps.skuLimit ?? ({ assertCanAdd: (tx, n) => assertWithinLimit(tx, 'limit.skus', n) } satisfies SkuLimitGate) },
+      {
+        provide: PROCUREMENT_DEPS,
+        useValue: deps.procurement ?? ({ approvalLimit: (tx, userId) => getEffectiveLimit(tx, userId, 'po_value_without_approval') } satisfies ProcurementDeps),
+      },
       { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
       { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },
       { provide: USER_DIRECTORY, useValue: deps.userDirectory ?? { isActiveUser } },

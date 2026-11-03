@@ -6,7 +6,9 @@ import { claims, init, login, logout, signedIn } from './auth.js';
 import { clear, h, toast } from './ui.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
+import { inventoryPage } from './pages/inventory.js';
 import { productsPage } from './pages/products.js';
+import { purchasePage } from './pages/purchase.js';
 import { rolesPage } from './pages/roles.js';
 import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
@@ -20,6 +22,8 @@ const TENANT_ROUTES = [
   { path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
   { path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
   { path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
+  { path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
+  { path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
   { path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
 ];
 const PLATFORM_ROUTES = [
