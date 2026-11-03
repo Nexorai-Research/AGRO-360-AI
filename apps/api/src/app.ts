@@ -2,14 +2,17 @@
 import { Controller, Get, Inject, Module, Req } from '@nestjs/common';
 import type { NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
-import { ProvisionerRegistry } from '#platform';
+import { ProvisionerRegistry, assertWithinLimit } from '#platform';
 import { identityProvisioner, isActiveUser } from '#identity';
-import { warehouseHasStock } from '#inventory';
-import { allActiveAccounts } from '#finance';
+import { skuActivityProbe, warehouseHasStock } from '#inventory';
+import { catalogueProvisioner } from '#catalogue';
+import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
+import { allActiveAccounts, financeProvisioner } from '#finance';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
@@ -22,12 +25,16 @@ import { IdentityController } from './identity.controller.ts';
 import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
+import { CatalogueController } from './catalogue.controller.ts';
+import { InventoryController } from './inventory.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
   ACCESS_RESOLVER,
   BRANCH_DIRECTORY,
   IDP,
   LEDGER_DIRECTORY,
+  SKU_ACTIVITY_PROBE,
+  SKU_LIMIT,
   STOCK_PROBE,
   TOKEN_ROLE_FALLBACK,
   USER_DIRECTORY,
@@ -89,6 +96,9 @@ export interface AppDeps {
   stockProbe?: StockProbe;
   ledger?: LedgerDirectory;
   userDirectory?: UserDirectory;
+  /** Ports M04 needs from modules above it. Defaults are the real implementations; tests may substitute. */
+  skuProbe?: SkuActivityProbe;
+  skuLimit?: SkuLimitGate;
   /** IdP adapter for sessions / unlock / MFA reset (Keycloak). Absent => those endpoints answer 503 IDP_NOT_CONFIGURED. */
   idp?: IdentityProvider;
   /**
@@ -102,11 +112,27 @@ export interface AppDeps {
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController, OrgController],
+    controllers: [
+      HealthController,
+      SessionController,
+      PlatformController,
+      IdentityController,
+      SecurityController,
+      OrgController,
+      CatalogueController,
+      InventoryController,
+    ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
       { provide: PLATFORM_POOL, useValue: deps.platformPool },
-      { provide: PROVISIONERS, useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner) },
+      {
+        provide: PROVISIONERS,
+        useValue:
+          deps.provisioners ??
+          new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner).register(financeProvisioner),
+      },
+      { provide: SKU_ACTIVITY_PROBE, useValue: deps.skuProbe ?? skuActivityProbe },
+      { provide: SKU_LIMIT, useValue: deps.skuLimit ?? ({ assertCanAdd: (tx, n) => assertWithinLimit(tx, 'limit.skus', n) } satisfies SkuLimitGate) },
       { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
       { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },
       { provide: USER_DIRECTORY, useValue: deps.userDirectory ?? { isActiveUser } },
@@ -134,7 +160,9 @@ export function buildAppModule(deps: AppDeps) {
 
 /** Creates (but does not listen) the HTTP app. Used by main.ts and by integration tests. */
 export async function createApp(deps: AppDeps) {
-  const app = await NestFactory.create(buildAppModule(deps), { logger: ['error', 'warn'] });
+  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'] });
+  // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
+  app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api/v1'); // ADR-C1
   app.enableShutdownHooks();
   if (deps.corsOrigins?.length) {

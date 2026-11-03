@@ -166,6 +166,34 @@ const STATUS: Record<string, number> = {
   BRANCH_INACTIVE: 409,
   PAYMENT_MODE_DISABLED: 422,
   ACCOUNT_NOT_FOUND: 422,
+  // M04
+  PRICE_ABOVE_MRP: 422,
+  CATEGORY_TREE_INVALID: 422,
+  CATEGORY_IN_USE: 409,
+  DUPLICATE_WARNING: 409,
+  STOCK_ON_HAND_WARNING: 409,
+  UNIT_LOCKED: 409,
+  // M05
+  DUPLICATE_OPENING: 409,
+  REASON_REQUIRED: 400,
+  BATCH_EXPIRY_CONFLICT: 409,
+  EXTENSION_ALREADY_PENDING: 409,
+  APPROVAL_LIMIT_EXCEEDED: 403,
+  APPROVAL_REQUIRED: 403,
+  INTER_BRANCH_NOT_SUPPORTED: 501,
+  TRACKING_LOCKED: 409,
+  BANNED_INGREDIENT: 422,
+  PRODUCT_NOT_SELLABLE: 422,
+  HSN_MISSING: 422,
+  HSN_NOT_IN_LIBRARY: 422,
+  BATCH_REQUIRED: 422,
+  EXPIRY_REQUIRED: 422,
+  QUANTITY_PRECISION: 422,
+  EXPORT_TOO_LARGE: 422,
+  IMPORT_ALREADY_COMMITTED: 409,
+  PRICE_LIST_NOT_DRAFT: 409,
+  PRODUCT_INACTIVE: 409,
+  PRICE_NOT_FOUND: 422,
 };
 
 /** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */
@@ -177,6 +205,10 @@ function publicDetails(err: DomainError): Record<string, unknown> {
   if (typeof d.currentVersion === 'number') out.currentVersion = d.currentVersion;
   if (err.code === 'LICENCE_INVALID') for (const k of ['state', 'categoryCode']) if (k in d) out[k] = d[k];
   if (err.code === 'PLAN_LIMIT_REACHED') for (const k of ['metric', 'limit', 'used']) if (k in d) out[k] = d[k];
+  // M04: a warning the caller can acknowledge (confirmDuplicate / confirmStock) carries what it must show the user.
+  if (err.code === 'DUPLICATE_WARNING' && 'matches' in d) out.matches = d.matches;
+  if (err.code === 'STOCK_ON_HAND_WARNING' && 'stockByBranch' in d) out.stockByBranch = d.stockByBranch;
+  if (err.code === 'BANNED_INGREDIENT' && 'ingredients' in d) out.ingredients = d.ingredients;
   return out;
 }
 

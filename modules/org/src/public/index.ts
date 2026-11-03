@@ -15,8 +15,9 @@ export {
   updateBin,
   assertWarehousesUsable,
   assertBranchActive,
+  warehouseFacts,
 } from '../application/warehouses.ts';
-export type { WarehouseView, BinView } from '../application/warehouses.ts';
+export type { WarehouseView, BinView, WarehouseFacts } from '../application/warehouses.ts';
 export { getCompanyProfile, getCompanyProfileAsOf, updateCompanyProfile } from '../application/profile.ts';
 export type { CompanyProfile } from '../application/profile.ts';
 export { listLicences, getLicence, createLicence, updateLicence, checkLicenceForSale, assertLicenceAllowsSale } from '../application/licences.ts';

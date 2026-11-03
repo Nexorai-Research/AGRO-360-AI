@@ -21,6 +21,8 @@ const DB_MESSAGE_CODES = [
   'IMMUTABLE_IDENTIFIER',
   'INVALID_TRANSITION',
   'FY_OVERLAP',
+  'PRICE_ABOVE_MRP',
+  'CATEGORY_TREE_INVALID',
 ] as const;
 
 export function mapDbError(e: unknown): unknown {

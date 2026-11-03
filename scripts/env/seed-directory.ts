@@ -4,6 +4,7 @@ import { Pool } from '#db';
 import { withTenant } from '#kernel';
 import { identityProvisioner, SYSTEM_ROLES } from '#identity';
 import { orgProvisioner } from '#org';
+import { catalogueProvisioner } from '#catalogue';
 import { DEV_USERS, KEYCLOAK as KC, PG, TENANTS } from './dev-constants.ts';
 
 const base = KC.baseUrl;
@@ -97,6 +98,7 @@ try {
     await withTenant(pool, ctx, (tx) => identityProvisioner.run(tx, { tenantId: t.tenant, franchiseId: t.code, code: t.code }));
     // M03 day-one configuration (profile, financial year, series, tax categories, payment modes) for franchises created before M03 existed.
     await withTenant(pool, ctx, (tx) => orgProvisioner.run(tx, { tenantId: t.tenant, franchiseId: t.code, code: t.code }));
+    await withTenant(pool, ctx, (tx) => catalogueProvisioner.run(tx));
     for (const du of DEV_USERS.filter((u) => u.tenant === t.tenant)) {
       const sub = await kcUser(du.username);
       await withTenant(pool, ctx, async (tx) => {

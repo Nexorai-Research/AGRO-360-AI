@@ -46,6 +46,8 @@ const MODULE_NAMES: Record<string, string> = {
   M01: 'Platform & Franchise Management',
   M02: 'Identity, Access & Security',
   M03: 'Organisation & Configuration',
+  M04: 'Product Catalogue & Pricing',
+  M05: 'Inventory, Batch & Warehouse',
 };
 
 export function build(): string {
@@ -80,7 +82,11 @@ export function build(): string {
   }
   out.push(`| **Tracked so far** | **${tot.n}** | **${tot.d}** | **${tot.p}** | **${tot.e}** | **${tot.b}** | |`);
   out.push('');
-  out.push('Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).');
+  const started = new Set(modules.map((m) => m.id));
+  const notStarted = Array.from({ length: 16 }, (_, i) => `M${String(i + 1).padStart(2, '0')}`).filter((id) => !started.has(id));
+  out.push(
+    `Modules without a tracker yet (not started): ${notStarted.join(', ')}. The full scope is in \`06_Modules/README.md\` of the documentation pack (445 use cases).`,
+  );
   out.push('');
 
   for (const m of modules) {

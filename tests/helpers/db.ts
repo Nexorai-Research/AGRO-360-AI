@@ -149,8 +149,11 @@ export async function seedWorld(
     ['1010', 'Cash in hand', 'ASSET'],
     ['1020', 'Bank', 'ASSET'],
     ['1200', 'Inventory', 'ASSET'],
+    ['3020', 'Opening balance equity', 'EQUITY'],
     ['4010', 'Sales', 'INCOME'],
     ['5010', 'Cost of goods sold', 'EXPENSE'],
+    ['5020', 'Inventory write-off / damage', 'EXPENSE'],
+    ['5030', 'Inventory adjustment', 'EXPENSE'],
   ] as const) {
     await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, $2, $3, $4, $5)`, [w.tenantId, uuidv7(), c, n, t]);
   }

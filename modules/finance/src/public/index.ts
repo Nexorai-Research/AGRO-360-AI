@@ -2,3 +2,4 @@
 export { postJournal } from '../application/posting.ts';
 export type { PostJournalRequest, PostingLine } from '../application/posting.ts';
 export { allActiveAccounts } from '../application/accounts.ts';
+export { financeProvisioner, DEFAULT_CHART } from '../application/provision.ts';
