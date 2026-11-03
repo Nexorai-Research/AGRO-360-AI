@@ -51,6 +51,13 @@ test('0008 upgrades a database with pre-existing franchises: backfills ids, keep
     await pool.query(`UPDATE platform.tenant SET status = 'SUSPENDED', status_reason = 'a documented reason' WHERE code = 'old'`);
   } finally {
     await pool.end();
+    // pool.end() only asks clients to close; dropping with FORCE while the server-side sessions linger kills one whose client has no error
+    // listener -> uncaughtException (flaky on fast CI). Same wait as tests/helpers/db.ts.
+    for (let i = 0; i < 200; i++) {
+      const r = await maint.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [name]);
+      if (r.rows[0]?.n === 0) break;
+      await new Promise((res) => setTimeout(res, 25));
+    }
     await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await maint.end();
   }
