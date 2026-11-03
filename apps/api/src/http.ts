@@ -194,6 +194,49 @@ const STATUS: Record<string, number> = {
   PRICE_LIST_NOT_DRAFT: 409,
   PRODUCT_INACTIVE: 409,
   PRICE_NOT_FOUND: 422,
+  // M06 (conflicts with the current state are 409, bad input 422)
+  SUPPLIER_BLOCKED: 409,
+  SUPPLIER_INACTIVE: 409,
+  PO_INVALID_TRANSITION: 409,
+  PO_SELF_APPROVAL: 403,
+  SELF_APPROVAL: 403,
+  PO_APPROVAL_STALE: 409,
+  PO_APPROVAL_LIMIT: 422,
+  PO_HAS_RECEIPTS: 409,
+  PO_NOTHING_RECEIVED: 409,
+  PO_REVISION_OPEN: 409,
+  PO_NOT_APPROVED: 409,
+  PO_QTY_BELOW_RECEIVED: 422,
+  PO_REQUIRED: 409,
+  GRN_INVALID_STATE: 409,
+  GRN_OVER_RECEIPT: 409,
+  GRN_SELF_APPROVAL: 403,
+  GRN_NO_EXCEPTION: 409,
+  GRN_PO_CLOSED: 409,
+  GRN_BILLED: 409,
+  GRN_NOT_POSTED: 409,
+  GRN_REVERSAL_BLOCKED: 409,
+  GRN_BATCH_REQUIRED: 422,
+  GRN_EXPIRY_REQUIRED: 422,
+  GRN_EXPIRY_INVALID: 422,
+  GRN_SUBSTITUTION: 422,
+  GRN_QUANTITY_MISMATCH: 422,
+  BATCH_CLOSED: 409,
+  WAREHOUSE_SELLABLE: 422,
+  DIRECT_PURCHASE_DISABLED: 409,
+  DUPLICATE_INVOICE: 409,
+  BILL_BLOCKED: 409,
+  BILL_VARIANCE_UNAPPROVED: 409,
+  BILL_INVALID_STATE: 409,
+  BILL_NO_VARIANCE: 409,
+  BILL_NOT_POSTED: 409,
+  RETURN_EXCEEDS_BILLED: 409,
+  PAYMENT_EXCEEDS_OUTSTANDING: 409,
+  ALLOCATION_EXCEEDS_PAYMENT: 409,
+  ALLOCATION_INVALID: 422,
+  NO_ADVANCE: 409,
+  BANK_NOT_VERIFIED: 409,
+  BRANCH_STATE_MISSING: 422,
 };
 
 /** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */
@@ -208,6 +251,8 @@ function publicDetails(err: DomainError): Record<string, unknown> {
   // M04: a warning the caller can acknowledge (confirmDuplicate / confirmStock) carries what it must show the user.
   if (err.code === 'DUPLICATE_WARNING' && 'matches' in d) out.matches = d.matches;
   if (err.code === 'STOCK_ON_HAND_WARNING' && 'stockByBranch' in d) out.stockByBranch = d.stockByBranch;
+  if (err.code === 'DUPLICATE_INVOICE' && typeof d.billId === 'string') out.billId = d.billId;
+  if (['GRN_OVER_RECEIPT', 'BILL_BLOCKED', 'BILL_VARIANCE_UNAPPROVED'].includes(err.code)) for (const k of ['lines', 'notes']) if (k in d) out[k] = d[k];
   if (err.code === 'BANNED_INGREDIENT' && 'ingredients' in d) out.ingredients = d.ingredients;
   return out;
 }

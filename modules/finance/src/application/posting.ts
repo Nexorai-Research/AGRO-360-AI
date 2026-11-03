@@ -9,6 +9,9 @@ export interface PostingLine {
   debit?: string;
   credit?: string;
   branchId?: string;
+  /** Sub-ledger party (supplier now, customer with M08): the ledger and ageing of a party are queries over the lines that carry it. */
+  partyType?: 'SUPPLIER' | 'CUSTOMER';
+  partyId?: string;
 }
 export interface PostJournalRequest {
   journalDate: string; // business date (YYYY-MM-DD)
@@ -43,6 +46,9 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
   const periodId = period.periodId;
 
   for (const l of req.lines)
+    if ((l.partyType === undefined) !== (l.partyId === undefined))
+      throw new DomainError('VALIDATION_FAILED', 'a journal line needs both partyType and partyId, or neither');
+  for (const l of req.lines)
     if ((l.accountCode === undefined) === (l.accountId === undefined))
       throw new DomainError('VALIDATION_FAILED', 'a journal line needs exactly one of accountCode / accountId');
   const codes = [...new Set(req.lines.flatMap((l) => (l.accountCode ? [l.accountCode] : [])))];
@@ -64,8 +70,8 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
   );
   for (const l of req.lines) {
     await tx.query(
-      `INSERT INTO finance.journal_line (tenant_id, id, journal_id, account_id, debit, credit, branch_id)
-       VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6)`,
+      `INSERT INTO finance.journal_line (tenant_id, id, journal_id, account_id, debit, credit, branch_id, party_type, party_id)
+       VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6, $7, $8)`,
       [
         uuidv7(),
         journalId,
@@ -73,6 +79,8 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
         toFixed(dec(l.debit ?? '0'), 4),
         toFixed(dec(l.credit ?? '0'), 4),
         l.branchId ?? null,
+        l.partyType ?? null,
+        l.partyId ?? null,
       ],
     );
   }
