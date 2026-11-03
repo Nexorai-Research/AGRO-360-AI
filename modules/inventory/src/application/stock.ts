@@ -2,6 +2,9 @@ import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv
 import type { Tx } from '#kernel';
 import { assertWarehousesUsable } from '#org';
 import { getTracking } from '#catalogue';
+import { fefoCandidates } from './movements.ts';
+import { refreshLowStock } from './alerts.ts';
+import { warehouseFacts } from './common.ts';
 
 export interface IssueRequest {
   lineId: string;
@@ -37,19 +40,9 @@ export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceTyp
   for (const line of lines) {
     let remaining = dec(line.qty);
     if (remaining <= 0n) throw new DomainError('VALIDATION_FAILED', `quantity must be > 0 for line ${line.lineId}`);
-    const cand = await tx.query<{ batch_id: string; available: string }>(
-      `SELECT bal.batch_id::text AS batch_id, (bal.on_hand - bal.reserved)::text AS available
-         FROM inventory.stock_balance bal
-         LEFT JOIN inventory.batch b ON b.tenant_id = bal.tenant_id AND b.id = bal.batch_id
-        WHERE bal.tenant_id = shared.current_tenant() AND bal.warehouse_id = $1 AND bal.sku_id = $2
-          AND bal.on_hand - bal.reserved > 0
-          AND (bal.batch_id = $3 OR (b.status = 'ACTIVE' AND (b.expiry_date IS NULL OR b.expiry_date >= $4::date)))
-        ORDER BY b.expiry_date ASC NULLS LAST, bal.batch_id
-          FOR UPDATE OF bal`,
-      [line.warehouseId, line.skuId, ZERO_UUID, p.asOf],
-    );
+    const cand = await fefoCandidates(tx, { warehouseId: line.warehouseId, skuId: line.skuId, asOf: p.asOf, lock: true });
     let available = 0n;
-    for (const c of cand.rows) {
+    for (const c of cand) {
       if (remaining === 0n) break;
       const take = min(remaining, dec(c.available));
       available = add(available, dec(c.available));
@@ -60,18 +53,18 @@ export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceTyp
           WHERE tenant_id = shared.current_tenant() AND warehouse_id = $1 AND sku_id = $2 AND batch_id = $3
             AND on_hand - reserved >= $4::numeric
         RETURNING avg_cost::text`,
-        [line.warehouseId, line.skuId, c.batch_id, qty],
+        [line.warehouseId, line.skuId, c.batchId, qty],
       );
       const row = upd.rows[0];
       if (!row) throw new DomainError('STOCK_INSUFFICIENT', `insufficient stock for sku ${line.skuId}`, { skuId: line.skuId });
       const allocationId = uuidv7();
       await tx.query(
         `INSERT INTO inventory.stock_movement
-           (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type, source_id, source_line_id, posted_by)
-         VALUES (shared.current_tenant(), $1, $2, $3, $4, 'SALE_ISSUE', ($5::numeric * -1), $6::numeric, $7, $8, $9, $10)`,
-        [uuidv7(), line.warehouseId, line.skuId, c.batch_id, qty, row.avg_cost, p.sourceType, p.sourceId, allocationId, tx.ctx.actorId],
+           (tenant_id, id, warehouse_id, sku_id, batch_id, movement_type, qty_base, unit_cost, source_type, source_id, source_line_id, posted_by, business_date)
+         VALUES (shared.current_tenant(), $1, $2, $3, $4, 'SALE_ISSUE', ($5::numeric * -1), $6::numeric, $7, $8, $9, $10, $11::date)`,
+        [uuidv7(), line.warehouseId, line.skuId, c.batchId, qty, row.avg_cost, p.sourceType, p.sourceId, allocationId, tx.ctx.actorId, p.asOf],
       );
-      out.push({ allocationId, lineId: line.lineId, warehouseId: line.warehouseId, skuId: line.skuId, batchId: c.batch_id, qty, unitCost: row.avg_cost });
+      out.push({ allocationId, lineId: line.lineId, warehouseId: line.warehouseId, skuId: line.skuId, batchId: c.batchId, qty, unitCost: row.avg_cost });
       remaining = sub(remaining, take);
     }
     if (cmp(remaining, 0n) > 0) {
@@ -82,6 +75,12 @@ export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceTyp
       });
     }
   }
+  // UC-076: a sale can take a product below its reorder level; the alert opens in the same transaction (once per product and branch).
+  const facts = await warehouseFacts(
+    tx,
+    out.map((a) => a.warehouseId),
+  );
+  await refreshLowStock(tx, { skuIds: out.map((a) => a.skuId), branchIds: [...facts.values()].map((f) => f.branchId) });
   return out;
 }
 
@@ -145,4 +144,6 @@ export async function receiveStock(
       tx.ctx.actorId,
     ],
   );
+  const wf = (await warehouseFacts(tx, [p.warehouseId])).get(p.warehouseId)!;
+  await refreshLowStock(tx, { skuIds: [p.skuId], branchIds: [wf.branchId] }); // UC-076: a receipt can close an open low-stock alert
 }

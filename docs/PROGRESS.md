@@ -11,10 +11,11 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M01 Platform & Franchise Management | 24 | 8 | 6 | 6 | 4 | [M01-status.md](modules/M01-status.md) |
 | M02 Identity, Access & Security | 19 | 11 | 8 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
 | M03 Organisation & Configuration | 10 | 4 | 6 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
-| M04  | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
-| **Tracked so far** | **82** | **31** | **28** | **19** | **4** | |
+| M04 Product Catalogue & Pricing | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
+| M05 Inventory, Batch & Warehouse | 39 | 5 | 11 | 22 | 1 | [M05-status.md](modules/M05-status.md) |
+| **Tracked so far** | **121** | **36** | **39** | **41** | **5** | |
 
-Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -22,7 +23,7 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 
 **Pending / partial / blocked (16):**
 
-- **UC-003 Auto-provision defaults** - PARTIAL: Orchestration, leasing, resume and readiness gate done. M02 (identity.defaults) and M03 (org.defaults) provisioners now registered by default and tested; M10 chart of accounts / fiscal defaults still missing (D2708)
+- **UC-003 Auto-provision defaults** - PARTIAL: Orchestration, leasing, resume and readiness gate done. M02 (identity.defaults) and M03 (org.defaults) provisioners now registered by default and tested; M04 and M10 (default chart of accounts, D2708) provisioners now registered;...
 - **UC-004 Admin user + invite** - PARTIAL: FranchiseCreated + the M02 worker create the IdP account and send the Keycloak invite (verified live for ordinary users). Delivery via M14 channels (SMS) and invite expiry (M02-OD-09) pending
 - **UC-006 Detail and health** - PARTIAL: Profile, plan, entitlements, provisioning, audit done; usage figures unavailable (same reason)
 - **UC-008 Suspend / reactivate** - PARTIAL: API gate + events done. IdP session revocation on FranchiseSuspended now done (M02 consumer, tested). Job skipping (M16) pending (CR-022); read-only mode not decided
@@ -49,9 +50,9 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - **UC-025 Password policy** - PARTIAL: Per-franchise policy stored with source floors (8 chars, letters+numbers, last 3), GET/PUT /settings/security. Applying it inside Keycloak per franchise is not possible in one realm (policy is realm-wide) - needs a custom authent...
 - **UC-026 TOTP 2FA** - PARTIAL: Admin MFA reset (audited, reason, sessions revoked) and per-role requirement stored. Enrolment/challenge is Keycloak; mandating MFA per franchise role needs the same custom authenticator
 - **UC-029 Permission matrix** - PARTIAL: Catalogue (5 identity codes), licence-aware matrix, server enforcement, default-deny on every route. Other modules' codes arrive with their modules
-- **UC-030 Branch scoping** - PARTIAL: Directory scope resolved and fail-closed; assertBranchAllowed primitive tested. Applied to every M03 endpoint (branches, warehouses, licences, number series) and tested over HTTP; M05/M07 business endpoints still to apply it
+- **UC-030 Branch scoping** - PARTIAL: Directory scope resolved and fail-closed; assertBranchAllowed primitive tested. Applied to every M03 endpoint (branches, warehouses, licences, number series) and tested over HTTP; M05 inventory endpoints now apply it on every rea...
 - **UC-033 Profile / preferences** - PARTIAL: GET/PUT /me/preferences (language en/hi/mr with English fallback, date format, theme, printer, default branch, display name). Photo upload pending storage decision M02-OD-14
-- **UC-034 Approval limits** - PARTIAL: Role limits, maker-checker approvals done. Domain services (sales/purchase/inventory) must call requestApproval/getEffectiveLimit when they exist; expiry/escalation open (M02-OD-15)
+- **UC-034 Approval limits** - PARTIAL: Role limits, maker-checker approvals done. Inventory adjustments now apply the stock_adjustment_value limit to the approver (M05, passed in by the API); sales/purchase must still call requestApproval/getEffectiveLimit; expiry/esc...
 - **UC-404 Session / device anomaly monitoring** - PARTIAL: Event ingestion + two rules (many failures from several addresses; token reuse). No automatic feed from Keycloak events yet (needs the Keycloak event listener); AI-based anomaly scoring belongs to M15
 
 ## M03 Organisation & Configuration
@@ -67,7 +68,7 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - **UC-044 Payment modes** - PARTIAL: Seven modes, ledger required to enable (DB + LedgerDirectory), VPA check. "UPI posts to the mapped ledger" needs M07/M10 posting
 - **UC-045 General business policies** - PARTIAL: Typed settings with defaults, validation, audit, costing method scheduled at FY start. Business rules must read them (getSetting): negative stock (M05), edit window (M07), etc. Several defaults are PROPOSED (M03-OD-07)
 
-## M04 
+## M04 Product Catalogue & Pricing
 
 **Completed (8):** UC-046 Product category hierarchy; UC-047 Create product (SKU); UC-048 Edit product with change history; UC-049 Deactivate or archive product; UC-050 Brand and manufacturer master; UC-051 Units of measure and conversions; UC-052 Product variants and pack sizes; UC-054 Technical composition and grade
 
@@ -95,6 +96,47 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - **UC-322 Product label and instruction versioning** - PENDING: Not in this slice
 - **UC-334 Product substitution compatibility constraints** - PENDING: Not in this slice
 
+## M05 Inventory, Batch & Warehouse
+
+**Completed (5):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History
+
+**Pending / partial / blocked (34):**
+
+- **UC-068 Stock Inquiry by Branch, Warehouse, Batch** - PARTIAL: GET /inventory/stock: on hand, reserved, available, batch + expiry, value only with inventory.value.view, branch scope in SQL. In-transit is always 0 until inter-branch transfers (UC-072); the POS quick-stock popup belongs to M07
+- **UC-069 FEFO Batch Selection** - PARTIAL: One allocator (expiry first, expired/blocked skipped, split across batches) used by sales, transfers, write-offs; batch picker API GET /inventory/batches; manual later batch needs reason + permission when inventory.fefo_enforced...
+- **UC-070 Stock Adjustment with Approval** - PARTIAL: Create / submit / approve / reject / cancel; reason mandatory; approver differs from creator and must be within their own limit; movements + journal on approval; decrease beyond available refused. Photo pending storage (CR-40); a...
+- **UC-072 Inter-Branch Stock Transfer** - PENDING: Refused with INTER_BRANCH_NOT_SUPPORTED. Needs in-transit warehouse, dispatch / receive / discrepancy flow, e-way bill (M11)
+- **UC-073 Physical Stock Count** - PENDING: Not started
+- **UC-074 Count Variance Approval and Posting** - PENDING: Not started
+- **UC-076 Low Stock Alerts** - PARTIAL: One open alert per product and branch (DB unique index), opens in the sale / receipt transaction, closes itself, GET /alerts?type=LOW_STOCK, event LowStockRaised. Delivery channels (M14), hourly scheduler (M16), one-click Create...
+- **UC-077 Near-Expiry Alerts** - PARTIAL: Window from inventory.near_expiry_days (default 60), zero-stock batches ignored, value at risk from batch cost, suggested actions, event BatchNearExpiry. Scheduler / delivery pending (CR-37)
+- **UC-078 Expired Stock Quarantine** - PARTIAL: Job marks expired batches; block, release (admin permission), extension request approved by a different user; expired stock moves to quarantine and is written off with a GL loss; expired batches are never sold. Document upload pe...
+- **UC-079 Stock Valuation** - PARTIAL: GET /inventory/valuation?asOn= at weighted average from the ledger (any past date), by product or warehouse, COGS stamped on invoice lines. FIFO layers, landed cost (UC-107), reconciliation to the GL (UC-090) pending; cost kept p...
+- **UC-080 Damaged and Return-to-Vendor Stock** - PARTIAL: Move to the damaged warehouse with a reason; write-off with Dr 5020 / Cr 1200; damaged stock is not sellable and not available. Over-limit write-off must go through an adjustment. Return to vendor needs M06 (UC-103); damage value...
+- **UC-081 Negative Stock Prevention** - PARTIAL: Strict mode is enforced by an atomic guard plus a database CHECK, with the available quantity in the error; parallel race test. The allow-negative mode with a daily report is not built (CR-36, M05-OD-06)
+- **UC-082 Stock Reservation** - PENDING: reserved already reduces availability, but no reservation documents or expiry exist
+- **UC-083 Serial Number Tracking** - PENDING: Not started
+- **UC-085 Slow-Moving and Dead Stock Analysis** - PENDING: Not started
+- **UC-086 Stock Aging Report** - PENDING: Not started (batches already carry a received date)
+- **UC-087 Goods in Transit Tracking** - PENDING: Needs UC-072
+- **UC-088 Stock Freeze During Audit** - PENDING: Not started
+- **UC-089 Barcode Scanning in Stock Operations** - PENDING: M04 holds barcodes and GET /products/by-barcode; stock screens do not scan yet
+- **UC-090 Inventory to Accounts Reconciliation** - PENDING: Valuation and journals exist and agree in tests; the reconciliation report is not built
+- **UC-299 Stock Reservation and Allocation** - PENDING: See UC-082
+- **UC-300 In-Transit Stock Management** - PENDING: See UC-072 / UC-087
+- **UC-302 Reorder Point Calculation** - PARTIAL: GET /inventory/reorder-suggestion: demand per day from SALE_ISSUE x (lead time + safety days), a suggestion only (M05-OD-04). Supplier lead times (M06) and seasonality (M15) pending
+- **UC-303 Safety Stock Policy Management** - PENDING: Not started
+- **UC-304 Economic Order Quantity and Lot Sizing** - PENDING: Not started
+- **UC-306 Inventory Valuation Method Configuration** - PARTIAL: M03 stores the method with an effective date (UC-045); valuation reads it and states plainly when FIFO is selected but not built (CR-35)
+- **UC-307 Negative-Stock Policy Management** - BLOCKED: Needs the owner's decision on classes and period (D2705-OD-04 / M05-OD-06); stock stays blocked until then (CR-36)
+- **UC-308 Stock Movement Genealogy** - PENDING: Not started (movements already carry source document and reversal link)
+- **UC-309 Inventory Ageing Buckets** - PENDING: Not started
+- **UC-310 Stock Discrepancy Investigation** - PENDING: Integrity check exists (GET /inventory/integrity); the investigation workflow does not
+- **UC-312 Reservation Expiry Management** - PENDING: See UC-082
+- **UC-313 Stock Transfer Approval Matrix** - PENDING: Not started (D2902-OD-01 thresholds undecided)
+- **UC-314 Warehouse Capacity Management** - PENDING: Not started
+- **UC-315 Cycle-Count Scheduling** - PENDING: Not started
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -103,8 +145,9 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - [ADR 0004 - M02 Identity, Access & Security, slice 1 (directory, roles, access resolution)](adr/0004-m02-identity-access-slice-1.md) - PROPOSED - implementation decisions awaiting owner approval. Refines SAD V3.0 §6.3 (L1), §10, ADR-A2 (Keycloa...
 - [ADR 0005 - M03 Organisation & Configuration (UC-036..045)](adr/0005-m03-organisation-configuration.md) - PROPOSED - implementation decisions awaiting owner approval. Refines SAD V3.0 §6.3 (L2), ADR-A9 (numbering),...
 - [ADR 0006 - M04 Product Catalogue & Pricing (UC-046..065)](adr/0006-m04-product-catalogue-pricing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2901, D3103, D3104 and the refined UC s...
+- [ADR 0007 - M05 Inventory, Batch & Warehouse, R1 slice (UC-066..071, 075..079, 081, 084, 302, 306, 307)](adr/0007-m05-inventory-batch-warehouse.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2705, D2804, D2902, D2704 and the refin...
 
-## Conformance register: 15 open or partly mitigated of 22
+## Conformance register: 15 open or partly mitigated of 29
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
@@ -114,7 +157,7 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - **CR-018** (Low) Audit rows carry a per-row hash but no chain - Open
 - **CR-019** (Low) Fiscal-year label function uses April–March convention - Open
 - **CR-020** (Medium) Costing = weighted average per batch balance row (not per SKU/warehouse across batches) - Open
-- **CR-021** (Medium) M01 provisioning has no registered provisioners yet: M02 (roles), M03 (branch/warehouse/series), M10 (chart of accounts, fiscal year) must register t... - Partly mitigated: M02 and M03 provisioners are registered by default; M10 (chart of accounts, D2708) still missing
+- **CR-021** (Medium) M01 provisioning has no registered provisioners yet: M02 (roles), M03 (branch/warehouse/series), M10 (chart of accounts, fiscal year) must register t... - Partly mitigated: M02, M03, M04 and M10 (default chart of accounts: D2708 template plus 3020 PROPOSED) provisioners are...
 - **CR-022** (Medium) Franchise lifecycle is enforced at the API gate (15 s per-instance cache); Keycloak login / refresh-token revocation (M02) and scheduled-job skipping... - Partly mitigated: M02 revokes IdP sessions on FranchiseSuspended (live-verified); job skipping (M16) pending
 - **CR-023** (Low) Error codes differ from D2709: header problems use VALIDATION (422) and permission failures FORBIDDEN where D2709 lists VALIDATION_FAILED (400) / PER... - Open
 - **CR-024** (Low) Platform audit has a per-row hash only (no chain); denied platform attempts (401/403) are neither audited nor logged (only the HTTP response exists);... - Open

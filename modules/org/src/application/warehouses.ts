@@ -228,6 +228,28 @@ export async function assertWarehousesUsable(tx: Tx, ids: readonly string[], opt
     if (opts.branchId && x.branch_id !== opts.branchId) throw new DomainError('WAREHOUSE_BRANCH_MISMATCH', 'the warehouse does not belong to the branch');
   }
 }
+/** Facts other modules need to apply their stock rules (branch for scope, kind for the movement type). Port for M05; throws NOT_FOUND when an id is unknown. */
+export interface WarehouseFacts {
+  id: string;
+  branchId: string;
+  kind: string;
+  sellable: boolean;
+  status: string;
+  code: string;
+  name: string;
+}
+export async function warehouseFacts(tx: Tx, ids: readonly string[]): Promise<Map<string, WarehouseFacts>> {
+  const unique = [...new Set(ids)];
+  const r = await tx.query<{ id: string; branch_id: string; kind: string; sellable: boolean; status: string; code: string; name: string }>(
+    `SELECT id, branch_id, kind, sellable, status, code, name FROM org.warehouse WHERE id = ANY($1::uuid[])`,
+    [unique],
+  );
+  const out = new Map(
+    r.rows.map((x) => [x.id, { id: x.id, branchId: x.branch_id, kind: x.kind, sellable: x.sellable, status: x.status, code: x.code, name: x.name }]),
+  );
+  for (const id of unique) if (!out.has(id)) throw notFound('warehouse');
+  return out;
+}
 /** Port for document modules: a deactivated branch cannot transact (UC-038 "deactivated branch hidden from the POS"). */
 export async function assertBranchActive(tx: Tx, branchId: string): Promise<void> {
   const r = await tx.query<{ status: string }>(`SELECT status FROM org.branch WHERE id = $1`, [branchId]);

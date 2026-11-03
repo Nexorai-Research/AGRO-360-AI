@@ -22,14 +22,14 @@ Legend: DONE (implemented + tested) | PARTIAL | BLOCKED.
 
 ## Stock (M05)
 
-| #   | Dependency                                                                            | Status  | Evidence                                                                                                |
-| --- | ------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| 12  | Issue for sale refuses non-sellable / inactive warehouses (quarantine never sellable) | DONE    | enforced inside `issueForSale`, not only in sales                                                       |
-| 13  | Receipt refused into an inactive warehouse; allowed into quarantine                   | DONE    | test                                                                                                    |
-| 14  | A warehouse holding stock cannot be deactivated (UC-039)                              | DONE    | live `StockProbe` (M05 `warehouseHasStock`) wired in the API                                            |
-| 15  | Negative-stock policy (`inventory.allow_negative_stock`)                              | PARTIAL | default "No" is enforced by the database; turning it ON is not supported yet (needs an ADR-A7 decision) |
-| 16  | Costing method from policy / FY start                                                 | BLOCKED | CR-020 (method not confirmed); `getCostingMethod` ready                                                 |
-| 17  | FEFO enforcement flag, near-expiry days                                               | BLOCKED | `getSetting` ready; M05 does not read it yet                                                            |
+| #   | Dependency                                                                            | Status  | Evidence                                                                                                                   |
+| --- | ------------------------------------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 12  | Issue for sale refuses non-sellable / inactive warehouses (quarantine never sellable) | DONE    | enforced inside `issueForSale`, not only in sales                                                                          |
+| 13  | Receipt refused into an inactive warehouse; allowed into quarantine                   | DONE    | test                                                                                                                       |
+| 14  | A warehouse holding stock cannot be deactivated (UC-039)                              | DONE    | live `StockProbe` (M05 `warehouseHasStock`) wired in the API                                                               |
+| 15  | Negative-stock policy (`inventory.allow_negative_stock`)                              | PARTIAL | default "No" is enforced by the database; turning it ON is not supported yet (needs an ADR-A7 decision: M05-OD-06 / CR-36) |
+| 16  | Costing method from policy / FY start                                                 | BLOCKED | CR-020 (method not confirmed); `getCostingMethod` ready                                                                    |
+| 17  | FEFO enforcement flag, near-expiry days                                               | DONE    | M05 reads both: FEFO override needs reason + permission, near-expiry alerts use the window (tested)                        |
 
 ## Finance (M10)
 

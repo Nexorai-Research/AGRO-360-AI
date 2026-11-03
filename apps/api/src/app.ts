@@ -12,7 +12,7 @@ import { identityProvisioner, isActiveUser } from '#identity';
 import { skuActivityProbe, warehouseHasStock } from '#inventory';
 import { catalogueProvisioner } from '#catalogue';
 import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
-import { allActiveAccounts } from '#finance';
+import { allActiveAccounts, financeProvisioner } from '#finance';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
@@ -26,6 +26,7 @@ import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
+import { InventoryController } from './inventory.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
   ACCESS_RESOLVER,
@@ -111,13 +112,24 @@ export interface AppDeps {
 
 export function buildAppModule(deps: AppDeps) {
   @Module({
-    controllers: [HealthController, SessionController, PlatformController, IdentityController, SecurityController, OrgController, CatalogueController],
+    controllers: [
+      HealthController,
+      SessionController,
+      PlatformController,
+      IdentityController,
+      SecurityController,
+      OrgController,
+      CatalogueController,
+      InventoryController,
+    ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
       { provide: PLATFORM_POOL, useValue: deps.platformPool },
       {
         provide: PROVISIONERS,
-        useValue: deps.provisioners ?? new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner),
+        useValue:
+          deps.provisioners ??
+          new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner).register(financeProvisioner),
       },
       { provide: SKU_ACTIVITY_PROBE, useValue: deps.skuProbe ?? skuActivityProbe },
       { provide: SKU_LIMIT, useValue: deps.skuLimit ?? ({ assertCanAdd: (tx, n) => assertWithinLimit(tx, 'limit.skus', n) } satisfies SkuLimitGate) },

@@ -48,6 +48,19 @@ const ADMIN_PERMS = new Set([
   'product.regulated',
   'pricing.manage',
   'inventory.value.view',
+  'inventory.view',
+  'inventory.opening',
+  'inventory.opening.late',
+  'inventory.adjust.create',
+  'inventory.adjust.approve',
+  'inventory.transfer',
+  'inventory.reorder.manage',
+  'inventory.batch.manage',
+  'inventory.batch.unblock',
+  'inventory.batch.extend.approve',
+  'inventory.damage',
+  'inventory.fefo.override',
+  'inventory.jobs.run',
 ]);
 
 let db: TestDb;
