@@ -77,6 +77,26 @@ const ALL = new Set([
   'inventory.damage',
   'inventory.fefo.override',
   'inventory.jobs.run',
+  'purchase.view',
+  'purchase.supplier.manage',
+  'purchase.supplier.bank.manage',
+  'purchase.supplier.bank.verify',
+  'purchase.supplier.bank.view',
+  'purchase.supplier.ledger.view',
+  'purchase.order.create',
+  'purchase.order.approve',
+  'purchase.order.approve.unlimited',
+  'purchase.order.send',
+  'purchase.grn.create',
+  'purchase.grn.approve_exception',
+  'purchase.grn.reverse',
+  'purchase.bill.create',
+  'purchase.bill.direct',
+  'purchase.bill.override',
+  'purchase.return.create',
+  'purchase.payment.create',
+  'purchase.settings.manage',
+  'reports.purchase',
 ]);
 const registry = new ProvisionerRegistry().register(identityProvisioner);
 
@@ -373,6 +393,8 @@ test('access resolution: permissions come from the directory, role changes apply
     'product.uom.manage',
     'product.update',
     'product.view',
+    'purchase.grn.create',
+    'purchase.view',
   ]);
   assert.deepEqual(acc.branchScope, [t.branch]);
 

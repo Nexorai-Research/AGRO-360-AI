@@ -13,9 +13,10 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M03 Organisation & Configuration | 10 | 4 | 6 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
 | M04 Product Catalogue & Pricing | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
 | M05 Inventory, Batch & Warehouse | 39 | 5 | 11 | 22 | 1 | [M05-status.md](modules/M05-status.md) |
-| **Tracked so far** | **121** | **36** | **39** | **41** | **5** | |
+| M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
+| **Tracked so far** | **147** | **45** | **48** | **49** | **5** | |
 
-Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M07, M08, M09, M10, M11, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -75,8 +76,8 @@ Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, 
 **Pending / partial / blocked (21):**
 
 - **UC-053 HSN and GST mapping** - PARTIAL: Effective-dated HSN/tax category per product, HSN-library check or explicit confirm, bulk update by category/HSN/products with dry run, missing-HSN report, taxFor(sku, date) port. Sales tax is still 0: needs the tax engine (M11)...
-- **UC-055 Batch and lot tracking settings** - PARTIAL: Flags with category defaults; stock receipts refuse a missing batch (BATCH_REQUIRED). GRN screens and batch uniqueness per supplier need M06
-- **UC-056 Expiry and shelf-life rules** - PARTIAL: Expiry flag, shelf life, computeExpiry, receipts refuse a batch without expiry (EXPIRY_REQUIRED), expired batches not issued (M05). GRN auto-compute and germination-test validity need M06/M11
+- **UC-055 Batch and lot tracking settings** - PARTIAL: Flags with category defaults; stock receipts refuse a missing batch (BATCH_REQUIRED). The M06 receipt refuses a missing batch (GRN_BATCH_REQUIRED) and a clashing expiry for a batch number (BATCH_EXPIRY_CONFLICT); batch numbers ar...
+- **UC-056 Expiry and shelf-life rules** - PARTIAL: Expiry flag, shelf life, computeExpiry, receipts refuse a batch without expiry (EXPIRY_REQUIRED), expired batches not issued (M05). The M06 receipt computes the expiry from the manufacturing date and shelf life and refuses a past...
 - **UC-057 Pricing and price lists** - PARTIAL: Draft/publish/revise/end lists, fixed or percent lines, MRP check, deterministic priceFor (customer > category > default) returning list and revision. Sale now resolves the price when a line has no typed price (customer > categor...
 - **UC-058 Branch-specific pricing** - PENDING: Not in this slice; priceFor has room for a branch level
 - **UC-059 Barcode generation and label printing** - PARTIAL: Internal EAN-13 (2-prefix range), manufacturer barcodes validated, unique per franchise, lookup by barcode, label data + SVG symbol and browser print sheet. Server PDF and batch/expiry labels pending (library decision M04-OD-09)
@@ -112,7 +113,7 @@ Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, 
 - **UC-077 Near-Expiry Alerts** - PARTIAL: Window from inventory.near_expiry_days (default 60), zero-stock batches ignored, value at risk from batch cost, suggested actions, event BatchNearExpiry. Scheduler / delivery pending (CR-37)
 - **UC-078 Expired Stock Quarantine** - PARTIAL: Job marks expired batches; block, release (admin permission), extension request approved by a different user; expired stock moves to quarantine and is written off with a GL loss; expired batches are never sold. Document upload pe...
 - **UC-079 Stock Valuation** - PARTIAL: GET /inventory/valuation?asOn= at weighted average from the ledger (any past date), by product or warehouse, COGS stamped on invoice lines. FIFO layers, landed cost (UC-107), reconciliation to the GL (UC-090) pending; cost kept p...
-- **UC-080 Damaged and Return-to-Vendor Stock** - PARTIAL: Move to the damaged warehouse with a reason; write-off with Dr 5020 / Cr 1200; damaged stock is not sellable and not available. Over-limit write-off must go through an adjustment. Return to vendor needs M06 (UC-103); damage value...
+- **UC-080 Damaged and Return-to-Vendor Stock** - PARTIAL: Move to the damaged warehouse with a reason; write-off with Dr 5020 / Cr 1200; damaged stock is not sellable and not available. Over-limit write-off must go through an adjustment. Return to vendor now exists as the M06 purchase r...
 - **UC-081 Negative Stock Prevention** - PARTIAL: Strict mode is enforced by an atomic guard plus a database CHECK, with the available quantity in the error; parallel race test. The allow-negative mode with a daily report is not built (CR-36, M05-OD-06)
 - **UC-082 Stock Reservation** - PENDING: reserved already reduces availability, but no reservation documents or expiry exist
 - **UC-083 Serial Number Tracking** - PENDING: Not started
@@ -137,6 +138,30 @@ Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, 
 - **UC-314 Warehouse Capacity Management** - PENDING: Not started
 - **UC-315 Cycle-Count Scheduling** - PENDING: Not started
 
+## M06 Procurement & Suppliers
+
+**Completed (9):** UC-091 Supplier Master; UC-095 Create Purchase Order; UC-096 PO Approval by Value; UC-098 Goods Receipt Note (GRN); UC-099 Partial Receipt and Backorders; UC-101 Purchase Bill Entry with 3-Way Match; UC-102 Direct Purchase Without PO; UC-108 Purchase Price History; UC-297 PO-GRN-Invoice Three-Way Matching
+
+**Pending / partial / blocked (17):**
+
+- **UC-092 Supplier Contacts and Bank Details** - PARTIAL: Contacts; bank accounts with IFSC check, masked number (purchase.supplier.bank.view unmasks), PENDING until a different user verifies (DB CHECK), only a VERIFIED account can be paid, add / verify / retire audited. The notificatio...
+- **UC-093 Purchase Requisition** - PENDING: Not in this slice (low-stock alert -> requisition needs M05 UC-076 hook)
+- **UC-094 Requisition Approval** - PENDING: Not in this slice
+- **UC-097 Send PO to Supplier** - PARTIAL: Only approved orders; send log (channel, status, who, when) shown on the order; APPROVED -> SENT. No PDF is generated and email / WhatsApp are only QUEUED: delivery needs M14 and the PDF library decision (M06-OD-11, CR-42/43)
+- **UC-100 Quality Check and Rejection at Receipt** - PARTIAL: Received = accepted + rejected + damaged (DB CHECK), reasons, only accepted goes to sellable stock, rejected / damaged go to a non-sellable warehouse at zero cost. Printable rejection note and the discrepancy workflow (D2704 sect...
+- **UC-103 Purchase Return and Debit Note** - PARTIAL: Against a posted bill line, capped at billed - returned, stock out at batch cost (M05), numbered debit note (series DEBIT_NOTE) reducing payable and input GST. One-step only; printable document and the D2802 lifecycle are pending...
+- **UC-104 Supplier Payments** - PARTIAL: Voucher posts to the payment mode's ledger, FIFO or named allocation, cannot exceed outstanding, advance kept and allocated later, bank must be verified, bill status PAID / PART_PAID. TDS deduction (UC-206) is M11 (M06-OD-09)
+- **UC-105 Supplier Ledger and Outstanding** - PARTIAL: Ledger from M10 party sub-ledger (opening, bills, returns, payments, running balance) equals the books; ageing buckets from the due date with unallocated advances beside. PDF / Excel export pending (CR-42)
+- **UC-106 Company Schemes and Claims Tracking** - PENDING: Not in this slice (free quantity on a receipt is supported; slabs and claims are not)
+- **UC-107 Landed Cost Allocation** - PENDING: Not in this slice; needs M05 costing decision (CR-35)
+- **UC-109 Supplier Performance Rating** - PENDING: Not in this slice
+- **UC-110 Purchase Register** - PARTIAL: Posted bills and debit notes with CGST / SGST / IGST split, filters, status; totals equal the input-tax and stock ledgers (test); CSV export is formula-injection safe. Excel export pending (CR-42)
+- **UC-296 Goods Receipt Note (GRN) Management** - PARTIAL: As UC-098; discrepancy items (short, excess, wrong item, batch mismatch) and photo evidence are pending (D2704-OD-04, CR-40)
+- **UC-298 Supplier Return Settlement** - PARTIAL: The debit note reduces the payable. Supplier credit-note receipt, price difference on settlement and replacement tracking are pending (D2802)
+- **UC-301 Supplier Lead-Time History** - PENDING: Lead time is stored per supplier (stated); observed lead time from order -> receipt is not computed
+- **UC-305 Landed-Cost Allocation** - PENDING: Same as UC-107
+- **UC-311 Shortage and Damage Claims** - PENDING: Rejected / damaged quantities are recorded on the receipt; claims, ageing and write-off are not
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -146,8 +171,9 @@ Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, 
 - [ADR 0005 - M03 Organisation & Configuration (UC-036..045)](adr/0005-m03-organisation-configuration.md) - PROPOSED - implementation decisions awaiting owner approval. Refines SAD V3.0 §6.3 (L2), ADR-A9 (numbering),...
 - [ADR 0006 - M04 Product Catalogue & Pricing (UC-046..065)](adr/0006-m04-product-catalogue-pricing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2901, D3103, D3104 and the refined UC s...
 - [ADR 0007 - M05 Inventory, Batch & Warehouse, R1 slice (UC-066..071, 075..079, 081, 084, 302, 306, 307)](adr/0007-m05-inventory-batch-warehouse.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2705, D2804, D2902, D2704 and the refin...
+- [ADR 0008 - M06 Procurement & Suppliers, R2 slice (UC-091..092, 095..096, 098..099, 101..105, 108, 110; partly 097, 100, 107-adjacent)](adr/0008-m06-procurement-suppliers.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2703, D2704, D2802 (first step), the re...
 
-## Conformance register: 15 open or partly mitigated of 29
+## Conformance register: 21 open or partly mitigated of 35
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
@@ -164,6 +190,12 @@ Modules without a tracker yet (not started): M06, M07, M08, M09, M10, M11, M12, 
 - **CR-026** (Medium) Permission cache is per API instance (10 s); revocation on other replicas converges within the TTL; Keycloak sessions ARE revoked on deactivation by... - Open
 - **CR-028** (Medium) sales derives the FY label with fyLabel() (April-March) instead of financialYearLabelFor; tax is still a stub (0) and does not read org.tax_rate - Partly mitigated: sales now uses M03 for branch/warehouse state, financial year + period lock, numbering year, composit...
 - **CR-029** (High) Number-series design (ADR-A9) and the GST non-hideable print fields are PROPOSED; tax-advisor review pending - Open
+- **CR-42** (Low) M06 has no PDF output (purchase order, debit note, ledger) and no XLSX export of the ledger or register; the register exports CSV only (formula-injec... - Open
+- **CR-43** (Medium) Sending a purchase order only records the send and queues it (status QUEUED); no email / WhatsApp delivery exists, and bank-change, overdue-order and... - Open
+- **CR-44** (Medium) A bill rate that differs from the order is posted to purchase price variance (5040) as D2704 section 7 says, not into inventory cost / WAC as UC-101... - Open
+- **CR-45** (High) Input GST is booked in full on the bill: no reverse charge for unregistered suppliers (UC-205), no TDS on payments (UC-206), no blocked-credit / ITC... - Open
+- **CR-46** (Medium) A purchase return is posted in one step; the D2802 lifecycle (approve, dispatch, acknowledge, settle), supplier claims, credit-note receipt and repla... - Open
+- **CR-47** (Medium) The Purchases screens (apps/web/src/pages/purchase.js) were not exercised in a real browser; API behaviour is covered by tests - Open
 
 ## How to keep this current
 

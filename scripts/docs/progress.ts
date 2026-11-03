@@ -48,6 +48,7 @@ const MODULE_NAMES: Record<string, string> = {
   M03: 'Organisation & Configuration',
   M04: 'Product Catalogue & Pricing',
   M05: 'Inventory, Batch & Warehouse',
+  M06: 'Procurement & Suppliers',
 };
 
 export function build(): string {

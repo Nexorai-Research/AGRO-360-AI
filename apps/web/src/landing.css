@@ -1,0 +1,560 @@
+/* Landing page (signed-out): misty cinematic hero -> white surface. Self-contained palette (ink, lime accent, mono labels); identical in light and dark because it is a
+   marketing surface, not the app shell. */
+.landing {
+  --ink: #0d1a12;
+  --ink-2: #4c5a51;
+  --lime: #d9f26b;
+  --lime-ink: #1c2a06;
+  --forest: #0e2a1a;
+  --radius: 24px;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
+  color: var(--ink);
+  background: #fff;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI Variable',
+    'Segoe UI',
+    Roboto,
+    Arial,
+    sans-serif;
+}
+.landing h1,
+.landing h2,
+.landing h3 {
+  margin: 0;
+  letter-spacing: -0.035em;
+}
+.landing img {
+  display: block;
+  max-width: 100%;
+}
+.landing button {
+  font: inherit;
+}
+.lp-wrap {
+  width: min(1200px, calc(100% - 48px));
+  margin: 0 auto;
+}
+
+/* ---- shared bits ----------------------------------------------------------------------------------------------------------------- */
+.lp-mono-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.1em;
+  padding: 5px 9px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink);
+  border: 1px solid rgba(13, 26, 18, 0.12);
+}
+.lp-mono-tag.lime {
+  background: var(--lime);
+  color: var(--lime-ink);
+  border-color: transparent;
+}
+.lp-pillbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  padding: 11px 24px;
+  font-weight: 650;
+  color: #fff;
+  background: var(--ink);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.lp-pillbtn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(13, 26, 18, 0.25);
+}
+.lp-pillbtn-lime {
+  background: var(--lime);
+  color: var(--lime-ink);
+  padding: 12px 12px 12px 26px;
+  box-shadow: 0 10px 28px rgba(120, 160, 20, 0.35);
+}
+.lp-go {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--lime);
+  color: var(--lime-ink);
+  font-weight: 700;
+}
+.lp-go.dark {
+  background: var(--ink);
+  color: var(--lime);
+}
+.lp-pillbtn:focus-visible,
+.lp-links button:focus-visible,
+.lp-link:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+.lp-error {
+  background: #b4232a;
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* ---- hero: sticky, recedes under the white surface as you scroll ------------------------------------------------------------------------ */
+.lp-hero {
+  position: sticky;
+  top: 0;
+  z-index: 0;
+  height: 100vh;
+  min-height: 640px;
+  overflow: hidden;
+  background: #d7ddd9;
+  isolation: isolate;
+}
+.lp-hero-img {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: 50% 40%;
+  will-change: transform;
+}
+.lp-hero-in {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.lp-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 0;
+}
+.lp-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 750;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+  color: inherit;
+  text-decoration: none;
+}
+.lp-logo img {
+  width: 34px;
+  height: 34px;
+}
+.lp-links {
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+}
+.lp-links button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+.lp-links button:hover {
+  background: rgba(255, 255, 255, 0.8);
+}
+.lp-hero-copy {
+  margin-top: auto;
+  margin-bottom: 15vh;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+}
+.lp-hero h1 {
+  font-size: clamp(2.6rem, 6.4vw, 5.2rem);
+  line-height: 1.02;
+  font-weight: 700;
+  color: #0b150f;
+}
+.lp-hero-copy p {
+  margin: 0;
+  max-width: 540px;
+  font-size: 1.1rem;
+  line-height: 1.6;
+  color: #243229;
+}
+.lp-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 22px;
+  margin-top: 6px;
+}
+.lp-link {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  font-weight: 600;
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+.lp-specs {
+  position: absolute;
+  right: 0;
+  bottom: 12vh;
+  list-style: none;
+  margin: 0;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 270px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  color: var(--ink);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+}
+.lp-specs li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.lp-specs i {
+  font-style: normal;
+}
+.lp-scroll {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.3em;
+  color: var(--ink-2);
+}
+
+/* ---- the white surface that slides over the hero ------------------------------------------------------------------------------------------ */
+.lp-after {
+  position: relative;
+  z-index: 1;
+  background: #fff;
+  border-radius: 32px 32px 0 0;
+  margin-top: -32px;
+  box-shadow: 0 -30px 60px rgba(13, 26, 18, 0.18);
+}
+.lp-sec {
+  padding: clamp(64px, 9vw, 120px) 0;
+}
+.lp-soft {
+  background: #f4f6f3;
+}
+.lp-big {
+  font-size: clamp(2rem, 4.6vw, 3.4rem);
+  line-height: 1.06;
+  font-weight: 650;
+  margin: 22px 0 44px;
+}
+.lp-big.light {
+  color: #fff;
+}
+
+/* tiles */
+.lp-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+.lp-tile {
+  position: relative;
+  min-height: 380px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  color: #fff;
+  isolation: isolate;
+}
+.lp-tile > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+  transition: transform 0.7s ease;
+}
+.lp-tile:hover > img {
+  transform: scale(1.06);
+}
+.lp-tile-shade {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, rgba(3, 18, 8, 0.85), rgba(3, 18, 8, 0.05) 70%);
+}
+.lp-tile-copy {
+  position: absolute;
+  left: 26px;
+  right: 90px;
+  bottom: 26px;
+}
+.lp-tile-copy span {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+}
+.lp-tile-copy p {
+  margin: 10px 0 0;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.9);
+}
+.lp-tile-go {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--lime);
+  color: var(--lime-ink);
+  font-weight: 700;
+}
+
+/* modules */
+.lp-mods {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 20px;
+}
+.lp-mods article {
+  padding: 28px;
+  border-radius: var(--radius);
+  background: #fff;
+  border: 1px solid rgba(13, 26, 18, 0.1);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.lp-mods article:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 18px 40px rgba(13, 26, 18, 0.12);
+}
+.lp-mods small {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  color: var(--ink-2);
+}
+.lp-mods h3 {
+  font-size: 1.4rem;
+  margin: 14px 0 10px;
+}
+.lp-mods p {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+
+/* dark steps */
+.lp-dark {
+  background: radial-gradient(60% 80% at 90% 0%, rgba(120, 180, 60, 0.28) 0%, transparent 60%), var(--forest);
+  color: #fff;
+}
+.lp-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 18px;
+}
+.lp-steps li {
+  padding: 26px;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.lp-steps b {
+  color: var(--lime);
+  font-family: var(--mono);
+  font-size: 1.5rem;
+}
+.lp-steps h3 {
+  margin: 12px 0 8px;
+  font-size: 1.15rem;
+}
+.lp-steps p {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.8);
+  line-height: 1.55;
+  font-size: 0.95rem;
+}
+
+/* facts */
+.lp-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 18px;
+}
+.lp-facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 26px;
+  border-radius: var(--radius);
+  background: #f4f6f3;
+}
+.lp-facts strong {
+  font-size: 3rem;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+.lp-facts span {
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+
+/* final + footer */
+.lp-final {
+  background: var(--lime);
+  padding: 72px 0;
+  text-align: center;
+}
+.lp-final .lp-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 26px;
+}
+.lp-final h2 {
+  font-size: clamp(1.7rem, 3.8vw, 2.7rem);
+  font-weight: 650;
+  color: var(--lime-ink);
+}
+.lp-final .lp-pillbtn-lime {
+  background: var(--ink);
+  color: #fff;
+  box-shadow: none;
+}
+.lp-final .lp-go.dark {
+  background: var(--lime);
+  color: var(--lime-ink);
+}
+.lp-foot {
+  background: var(--forest);
+  color: #cbd9cf;
+  padding: 28px 0;
+}
+.lp-foot-in {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lp-foot .lp-logo {
+  color: #fff;
+  font-size: 1.05rem;
+}
+
+/* ---- motion: the hero recedes while the page scrolls (only where scroll-driven animation exists and motion is welcome) ----------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .lp-hero-copy > *,
+  .lp-specs {
+    animation: lp-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .lp-hero-copy > :nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .lp-hero-copy > :nth-child(3) {
+    animation-delay: 0.16s;
+  }
+  .lp-hero-copy > :nth-child(4) {
+    animation-delay: 0.24s;
+  }
+  .lp-specs {
+    animation-delay: 0.35s;
+  }
+  @keyframes lp-rise {
+    from {
+      opacity: 0;
+      transform: translateY(22px);
+    }
+  }
+  @supports (animation-timeline: scroll()) {
+    .lp-hero-img {
+      animation: lp-recede linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 100vh;
+    }
+    .lp-hero-copy,
+    .lp-specs {
+      animation: lp-fade linear both;
+      animation-timeline: scroll(root block);
+      animation-range: 0 70vh;
+    }
+    @keyframes lp-recede {
+      to {
+        transform: scale(1.08);
+      }
+    }
+    @keyframes lp-fade {
+      to {
+        opacity: 0;
+        transform: translateY(-40px);
+      }
+    }
+  }
+}
+
+@media (max-width: 900px) {
+  .lp-links {
+    display: none;
+  }
+  .lp-tiles {
+    grid-template-columns: 1fr;
+  }
+  .lp-specs {
+    display: none;
+  }
+  .lp-hero-copy {
+    margin-bottom: 12vh;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .lp-links,
+  .lp-specs {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(255, 255, 255, 0.92);
+  }
+  .lp-steps li {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: rgba(8, 30, 14, 0.9);
+  }
+}
+@media (forced-colors: active) {
+  .lp-pillbtn {
+    border: 2px solid ButtonText;
+  }
+}
