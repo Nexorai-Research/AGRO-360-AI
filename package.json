@@ -38,7 +38,7 @@
     "db:migrate": "node scripts/migrate.ts",
     "db:psql": "docker exec -it agro360-db psql -U postgres -d agro360",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/api/tsconfig.json",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -53,6 +53,9 @@
     "e2e:foundation": "node scripts/env/e2e-foundation.ts",
     "env:directory": "node scripts/env/seed-directory.ts",
     "web:dev": "node scripts/dev/web-serve.ts",
+    "ci:standards": "node scripts/ci/standards.ts",
+    "ci:audit": "node scripts/ci/audit.ts",
+    "e2e:live": "node e2e/run.mjs",
     "docs:progress": "node scripts/docs/progress.ts",
     "docs:check": "node scripts/docs/progress.ts --check"
   },
@@ -82,6 +85,7 @@
     "@types/pg": "^8.11.10",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
+    "js-yaml": "^5.5.0",
     "prettier": "^3.9.10",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.72.1"

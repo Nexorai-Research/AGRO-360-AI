@@ -112,6 +112,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   ],
   branch_manager: [
     'identity.session.view',
+    'identity.approval.review',
     'org.config.view',
     'org.licence.manage',
     'org.warehouse.manage',

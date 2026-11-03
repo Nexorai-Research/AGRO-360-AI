@@ -15,3 +15,5 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 .tmp-smoke/
+ci-out/
+junit-*.xml
