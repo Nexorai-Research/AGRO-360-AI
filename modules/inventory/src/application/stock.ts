@@ -1,6 +1,7 @@
 import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
 import { assertWarehousesUsable } from '#org';
+import { getTracking } from '#catalogue';
 
 export interface IssueRequest {
   lineId: string;
@@ -100,6 +101,19 @@ export async function receiveStock(
   },
 ): Promise<void> {
   const batchId = p.batchId ?? ZERO_UUID;
+  // M04 UC-055/056: a batch-tracked product is received into a batch, an expiring one with an expiry date; only a purchasable ACTIVE product may be bought (GRN).
+  const trk = await getTracking(tx, p.skuId);
+  if (p.movementType === 'GRN_RECEIPT' && (trk.status !== 'ACTIVE' || !trk.purchasable))
+    throw new DomainError(
+      'PRODUCT_INACTIVE',
+      `product ${trk.code} cannot be purchased (${trk.status.toLowerCase()}${trk.purchasable ? '' : ', not purchasable'})`,
+    );
+  if ((p.movementType === 'GRN_RECEIPT' || p.movementType === 'OPENING') && trk.batchTracked && !p.batchId)
+    throw new DomainError('BATCH_REQUIRED', `product ${trk.code} is batch tracked; a batch is required`);
+  if (trk.expiryTracked && p.batchId) {
+    const b = await tx.query<{ expiry_date: string | null }>(`SELECT expiry_date FROM inventory.batch WHERE id = $1`, [p.batchId]);
+    if (!b.rows[0]?.expiry_date) throw new DomainError('EXPIRY_REQUIRED', `product ${trk.code} expires; the batch needs an expiry date`);
+  }
   if (dec(p.qty) <= 0n) throw new DomainError('VALIDATION_FAILED', 'receipt quantity must be > 0');
   await assertWarehousesUsable(tx, [p.warehouseId], { sellable: false }); // stock may be received into any ACTIVE warehouse (quarantine included), never an inactive one
   await tx.query(

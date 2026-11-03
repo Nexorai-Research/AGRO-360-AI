@@ -50,6 +50,20 @@ const ALL = new Set([
   'org.print.manage',
   'org.payment_mode.manage',
   'org.settings.manage',
+  'product.view',
+  'product.create',
+  'product.update',
+  'product.deactivate',
+  'product.category.manage',
+  'product.brand.manage',
+  'product.uom.manage',
+  'product.tax.manage',
+  'product.barcode',
+  'product.import',
+  'product.export',
+  'product.regulated',
+  'pricing.manage',
+  'inventory.value.view',
 ]);
 const registry = new ProvisionerRegistry().register(identityProvisioner);
 
@@ -95,7 +109,7 @@ test('provisioner: system roles with default permissions are created per franchi
   const roles = await tx(t, (x) => listRoles(x));
   assert.equal(roles.filter((r) => r.isSystem).length, 9);
   assert.deepEqual((await roleByKey(t, 'franchise_admin')).permissions.sort(), [...ALL].sort());
-  assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), ['identity.session.view', 'org.config.view']);
+  assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), ['identity.session.view', 'org.config.view', 'product.view']);
   await tx(t, (x) => createRole(x, ALL, { name: 'My custom role' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
@@ -167,7 +181,7 @@ test('users: branch scope is validated (foreign branch, default outside the list
   );
   const all = await tx(t, (x) => createUser(x, deps, ALL, body(t, [cashier.id], { allBranches: true, branchIds: undefined })));
   assert.equal(all.allBranches, true);
-  const limited = new Set(['identity.session.view', 'identity.user.manage', 'org.config.view']);
+  const limited = new Set(['identity.session.view', 'identity.user.manage', 'org.config.view', 'product.view']);
   await assert.rejects(
     tx(t, (x) => createUser(x, deps, limited, body(t, [admin.id]))),
     (e: unknown) => e instanceof DomainError && e.code === 'FORBIDDEN',
@@ -327,7 +341,19 @@ test('access resolution: permissions come from the directory, role changes apply
   assert.equal(await tx(t, (x) => resolveSubjectAccess(x, sub)), null, 'no directory entry yet');
   assert.equal((await tx(t, (x) => linkIdentity(x, u.id, sub))).status, 'ACTIVE');
   let acc = (await tx(t, (x) => resolveSubjectAccess(x, sub)))!;
-  assert.deepEqual([...acc.permissions].sort(), ['identity.session.view', 'org.config.view']);
+  assert.deepEqual([...acc.permissions].sort(), [
+    'identity.session.view',
+    'org.config.view',
+    'product.barcode',
+    'product.brand.manage',
+    'product.category.manage',
+    'product.create',
+    'product.export',
+    'product.import',
+    'product.uom.manage',
+    'product.update',
+    'product.view',
+  ]);
   assert.deepEqual(acc.branchScope, [t.branch]);
 
   const cur = (await tx(t, (x) => listUsers(x, {}))).items[0]!;

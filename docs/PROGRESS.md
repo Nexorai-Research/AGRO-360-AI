@@ -11,7 +11,8 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M01 Platform & Franchise Management | 24 | 8 | 6 | 6 | 4 | [M01-status.md](modules/M01-status.md) |
 | M02 Identity, Access & Security | 19 | 11 | 8 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
 | M03 Organisation & Configuration | 10 | 4 | 6 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
-| **Tracked so far** | **53** | **23** | **20** | **6** | **4** | |
+| M04  | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
+| **Tracked so far** | **82** | **31** | **28** | **19** | **4** | |
 
 Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -66,6 +67,34 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - **UC-044 Payment modes** - PARTIAL: Seven modes, ledger required to enable (DB + LedgerDirectory), VPA check. "UPI posts to the mapped ledger" needs M07/M10 posting
 - **UC-045 General business policies** - PARTIAL: Typed settings with defaults, validation, audit, costing method scheduled at FY start. Business rules must read them (getSetting): negative stock (M05), edit window (M07), etc. Several defaults are PROPOSED (M03-OD-07)
 
+## M04 
+
+**Completed (8):** UC-046 Product category hierarchy; UC-047 Create product (SKU); UC-048 Edit product with change history; UC-049 Deactivate or archive product; UC-050 Brand and manufacturer master; UC-051 Units of measure and conversions; UC-052 Product variants and pack sizes; UC-054 Technical composition and grade
+
+**Pending / partial / blocked (21):**
+
+- **UC-053 HSN and GST mapping** - PARTIAL: Effective-dated HSN/tax category per product, HSN-library check or explicit confirm, bulk update by category/HSN/products with dry run, missing-HSN report, taxFor(sku, date) port. Sales tax is still 0: needs the tax engine (M11)...
+- **UC-055 Batch and lot tracking settings** - PARTIAL: Flags with category defaults; stock receipts refuse a missing batch (BATCH_REQUIRED). GRN screens and batch uniqueness per supplier need M06
+- **UC-056 Expiry and shelf-life rules** - PARTIAL: Expiry flag, shelf life, computeExpiry, receipts refuse a batch without expiry (EXPIRY_REQUIRED), expired batches not issued (M05). GRN auto-compute and germination-test validity need M06/M11
+- **UC-057 Pricing and price lists** - PARTIAL: Draft/publish/revise/end lists, fixed or percent lines, MRP check, deterministic priceFor (customer > category > default) returning list and revision. Sale now resolves the price when a line has no typed price (customer > categor...
+- **UC-058 Branch-specific pricing** - PENDING: Not in this slice; priceFor has room for a branch level
+- **UC-059 Barcode generation and label printing** - PARTIAL: Internal EAN-13 (2-prefix range), manufacturer barcodes validated, unique per franchise, lookup by barcode, label data + SVG symbol and browser print sheet. Server PDF and batch/expiry labels pending (library decision M04-OD-09)
+- **UC-060 Product images and documents** - PENDING: Needs the storage decision (M02-OD-14)
+- **UC-061 Bulk product import** - PARTIAL: CSV template, validate with row/column errors, commit all-or-nothing or row-wise, report, create/update by code. CSV only (no XLSX); DB-state errors (HSN library, duplicates, SKU limit) appear at commit
+- **UC-062 Bulk product export** - PARTIAL: Same columns as import, filter-aware, cost only with permission, formula-injection guard, export then re-import = unchanged. Synchronous up to 10,000 rows; background job pending
+- **UC-063 Regulated and restricted product flags** - PARTIAL: Regulated type (FERTILIZER/PESTICIDE/SEED/NONE), flags, banned/sale-blocked. Sales refuses non-sellable products and checks the M03 licence for the regulated type. Sale requires farmerRef (stored on the invoice) when a product ne...
+- **UC-064 Subsidized fertilizer configuration** - PENDING: Not in this slice
+- **UC-065 Crop-product mapping** - PENDING: Not in this slice
+- **UC-288 Customer-specific price lists** - PENDING: Needs M08; assignments already support customer ids
+- **UC-289 Wholesale and retail price tiers** - PENDING: Not in this slice
+- **UC-290 Product bundles and kits** - PENDING: Not in this slice
+- **UC-318 Fertilizer grade and nutrient attributes** - PENDING: Grade/NPK columns exist; data-driven attribute sets pending (D2901-OD-01)
+- **UC-319 Seed variety and crop attributes** - PENDING: Crop/variety columns exist; attribute sets pending
+- **UC-320 Pesticide active ingredient and classification** - PENDING: Ingredients exist; toxicity class and registration pending
+- **UC-321 Safety Data Sheet records** - PENDING: Needs storage decision
+- **UC-322 Product label and instruction versioning** - PENDING: Not in this slice
+- **UC-334 Product substitution compatibility constraints** - PENDING: Not in this slice
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -73,8 +102,9 @@ Modules M04-M16 have no tracker yet (not started); the full scope is in `06_Modu
 - [ADR 0003 - M01 Platform & Franchise Management, slice 1 (franchise core)](adr/0003-m01-platform-franchise-slice-1.md) - PROPOSED - implementation decisions awaiting owner approval (the owner chose the recommended option for items...
 - [ADR 0004 - M02 Identity, Access & Security, slice 1 (directory, roles, access resolution)](adr/0004-m02-identity-access-slice-1.md) - PROPOSED - implementation decisions awaiting owner approval. Refines SAD V3.0 §6.3 (L1), §10, ADR-A2 (Keycloa...
 - [ADR 0005 - M03 Organisation & Configuration (UC-036..045)](adr/0005-m03-organisation-configuration.md) - PROPOSED - implementation decisions awaiting owner approval. Refines SAD V3.0 §6.3 (L2), ADR-A9 (numbering),...
+- [ADR 0006 - M04 Product Catalogue & Pricing (UC-046..065)](adr/0006-m04-product-catalogue-pricing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2901, D3103, D3104 and the refined UC s...
 
-## Conformance register: 15 open or partly mitigated of 17
+## Conformance register: 15 open or partly mitigated of 22
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open

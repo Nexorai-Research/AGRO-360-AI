@@ -18,6 +18,7 @@
     "#keycloak": "./packages/keycloak/src/index.ts",
     "#identity": "./modules/identity/src/public/index.ts",
     "#org": "./modules/org/src/public/index.ts",
+    "#catalogue": "./modules/catalogue/src/public/index.ts",
     "#inventory": "./modules/inventory/src/public/index.ts",
     "#finance": "./modules/finance/src/public/index.ts",
     "#sales": "./modules/sales/src/public/index.ts"

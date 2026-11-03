@@ -33,6 +33,20 @@ const ADMIN_PERMS = new Set([
   'org.print.manage',
   'org.payment_mode.manage',
   'org.settings.manage',
+  'product.view',
+  'product.create',
+  'product.update',
+  'product.deactivate',
+  'product.category.manage',
+  'product.brand.manage',
+  'product.uom.manage',
+  'product.tax.manage',
+  'product.barcode',
+  'product.import',
+  'product.export',
+  'product.regulated',
+  'pricing.manage',
+  'inventory.value.view',
 ]);
 
 let db: TestDb;
