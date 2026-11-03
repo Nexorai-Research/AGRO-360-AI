@@ -231,6 +231,37 @@ nav a[aria-current='page'] {
   background: var(--field);
   border: 1px solid var(--line);
 }
+/* light / dark / auto */
+.theme-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+.theme-switch button {
+  flex: 1;
+  font: inherit;
+  font-size: 0.85em;
+  font-weight: 550;
+  cursor: pointer;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 5px 8px;
+  min-height: 30px;
+}
+.theme-switch button:hover {
+  color: var(--ink);
+}
+.theme-switch button[aria-pressed='true'] {
+  background: linear-gradient(135deg, var(--brand), var(--brand-2));
+  color: var(--brand-ink);
+  font-weight: 650;
+}
+
 main {
   min-width: 0;
   outline: none;
@@ -882,4 +913,71 @@ summary {
     display: block;
     padding: 0;
   }
+}
+
+/* home */
+.home-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 8px;
+}
+.home-stat,
+.home-card {
+  display: flex;
+  text-decoration: none;
+  color: var(--ink);
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow), var(--inner);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+}
+.home-stat {
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+}
+.home-stat span,
+.home-stat small,
+.home-card small {
+  color: var(--muted);
+}
+.home-stat strong {
+  font-size: 2rem;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--brand);
+}
+.home-h {
+  margin: 22px 0 12px;
+}
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.home-card {
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+}
+.home-card div {
+  display: flex;
+  flex-direction: column;
+}
+.home-ico {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  font-size: 1.4rem;
+  background: var(--brand-soft);
+}
+.home-stat:hover,
+.home-card:hover {
+  border-color: var(--brand);
+  transform: translateY(-2px);
 }

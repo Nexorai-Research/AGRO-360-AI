@@ -7,6 +7,8 @@ import { clear, h, toast } from './ui.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
 import { inventoryPage } from './pages/inventory.js';
+import { homePage } from './pages/home.js';
+import { landing } from './pages/landing.js';
 import { productsPage } from './pages/products.js';
 import { purchasePage } from './pages/purchase.js';
 import { rolesPage } from './pages/roles.js';
@@ -17,6 +19,7 @@ import { usersPage } from './pages/users.js';
 const app = document.getElementById('app');
 
 const TENANT_ROUTES = [
+  { path: 'home', label: 'Home', page: (ctx) => homePage(ctx, ctx.who), need: null },
   { path: 'account', label: 'My account', page: accountPage, need: null },
   { path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
   { path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
@@ -32,26 +35,42 @@ const PLATFORM_ROUTES = [
   { path: 'audit', label: 'Audit trail', page: auditPage, need: null },
 ];
 
-export function applyTheme(theme) {
-  document.documentElement.dataset.theme = theme === 'dark' ? 'dark' : 'light';
+const THEME_KEY = 'agro360.theme';
+const THEMES = [
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+  ['system', 'Auto'],
+];
+const stored = () => {
+  try {
+    return localStorage.getItem(THEME_KEY);
+  } catch {
+    return null; // private window / blocked storage: the choice just lasts for this page
+  }
+};
+/** Shows a theme. 'system' follows the operating system and keeps following it while the page is open. */
+function paint(theme) {
+  const t = theme === 'dark' || theme === 'light' ? theme : 'system';
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.documentElement.dataset.themeChoice = t;
+  for (const b of document.querySelectorAll('.theme-switch button')) b.setAttribute('aria-pressed', String(b.dataset.theme === t));
 }
+/** A user's choice: shown at once and remembered on this device. */
+export function applyTheme(theme) {
+  try {
+    localStorage.setItem(THEME_KEY, theme === 'dark' || theme === 'light' ? theme : 'system');
+  } catch {
+    /* not remembered */
+  }
+  paint(theme);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => paint(document.documentElement.dataset.themeChoice));
+paint(stored() ?? 'system');
 
 function signInScreen(message) {
   clear(app);
-  app.append(
-    h(
-      'main',
-      { class: 'signin' },
-      h('h1', {}, 'AGRO 360 AI'),
-      h(
-        'p',
-        { class: 'muted' },
-        'Sign in with your username followed by @ and your franchise code, for example asha@GANESH. Platform staff use their own login name.',
-      ),
-      message ? h('p', { class: 'form-error', role: 'alert' }, message) : null,
-      h('button', { class: 'btn primary big', onClick: () => login() }, 'Sign in'),
-    ),
-  );
+  app.append(landing({ message, onSignIn: () => login() }));
 }
 
 async function start() {
@@ -77,7 +96,7 @@ async function start() {
       routes = TENANT_ROUTES.filter((r) => r.need === null || perms.includes(r.need));
       const prefs = await api('GET', '/me/preferences').catch(() => null);
       if (prefs) {
-        applyTheme(prefs.theme);
+        if (!stored()) paint(prefs.theme); // the account preference is the default; a choice made on this device wins
         who = prefs.displayName || who;
       }
     } catch (e) {
@@ -87,7 +106,7 @@ async function start() {
 
   const nav = h('nav', { 'aria-label': 'Main' });
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms };
+  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who };
   clear(app);
   app.append(
     h(
@@ -98,6 +117,11 @@ async function start() {
         {},
         h('div', { class: 'brand' }, 'AGRO 360 AI', h('small', {}, isPlatform ? 'Platform console' : 'Franchise')),
         nav,
+        h(
+          'div',
+          { class: 'theme-switch', role: 'group', 'aria-label': 'Colour theme' },
+          THEMES.map(([v, l]) => h('button', { type: 'button', 'data-theme': v, 'aria-pressed': 'false', onClick: () => applyTheme(v) }, l)),
+        ),
         h('div', { class: 'who' }, h('span', {}, who), h('button', { class: 'btn small', onClick: () => logout() }, 'Sign out')),
       ),
       main,
@@ -119,6 +143,7 @@ async function start() {
     main.focus({ preventScroll: true });
   }
   window.addEventListener('hashchange', route);
+  paint(document.documentElement.dataset.themeChoice);
   await route();
 }
 
