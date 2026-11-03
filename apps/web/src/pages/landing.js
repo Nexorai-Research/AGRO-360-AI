@@ -1,245 +1,210 @@
-// Public landing page, shown before sign-in. Everything is built with the h() helper (text nodes only) and local SVG assets, so the strict CSP stays in force.
+// Public landing page, shown before sign-in: a cinematic misty hero that recedes as you scroll into a clean white "solutions" surface. Built with the h() helper
+// (text nodes only) and local SVG assets, so the strict CSP stays in force.
 import { h } from '../ui.js';
 
-const A = (name, alt = '', cls) => h('img', { src: `/src/assets/${name}`, alt, class: cls, loading: 'lazy', decoding: 'async' });
-const arrow = () => h('span', { class: 'lp-arrow', 'aria-hidden': 'true' }, '➜');
+const img = (name, alt = '', cls) => h('img', { src: `/src/assets/${name}`, alt, class: cls, decoding: 'async' });
+const arrow = (cls = 'lp-go') => h('span', { class: cls, 'aria-hidden': 'true' }, '→');
 const go = (id) =>
   document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 
 const MODULES = [
-  {
-    img: 'card-stock.svg',
-    tag: 'Stock & batches',
-    title: 'Inventory that knows every batch',
-    text: 'Batch and expiry on every bag, FEFO selling, quarantine for damaged goods, approved adjustments and live valuation.',
-  },
-  {
-    img: 'card-purchase.svg',
-    tag: 'Purchases',
-    title: 'Suppliers, orders and three-way match',
-    text: 'Approval-controlled orders, goods receipts with quality split, bill matching, returns with debit notes and a supplier ledger.',
-  },
-  {
-    img: 'card-sales.svg',
-    tag: 'Sales & GST',
-    title: 'Counter billing with the books built in',
-    text: 'Every invoice posts stock, cost and accounting in one transaction. Regulated products and licences are checked at the counter.',
-  },
+  [
+    '01',
+    'INVENTORY',
+    'Every batch, every expiry',
+    'Batch and expiry on every bag, FEFO selling, quarantine for damaged stock, approved adjustments and live valuation.',
+  ],
+  [
+    '02',
+    'PURCHASES',
+    'Order, receive, match, pay',
+    'Approval-controlled orders, goods receipts with a quality split, three-way bill matching, returns and a supplier ledger.',
+  ],
+  [
+    '03',
+    'SALES & GST',
+    'Counter billing, books included',
+    'An invoice posts stock, cost and accounting in one transaction. Licences for regulated products are checked at the counter.',
+  ],
+  ['04', 'FINANCE', 'Books that always balance', 'Balanced, immutable journals, period locks and sub-ledgers; corrections are reversals, never edits.'],
+  ['05', 'CATALOGUE', 'One master for every product', 'Categories, units and conversions, HSN and GST, price lists, barcodes and bulk import and export.'],
+  ['06', 'ACCESS', 'Roles, branches, approvals', 'Role-based access with branch scope, maker-checker approvals and an audit trail on every sensitive change.'],
 ];
 const STEPS = [
   ['01', 'Set up the franchise', 'Branches, warehouses, financial year, GST and number series are configured once and obeyed by every module.'],
-  ['02', 'Buy and receive', 'Raise an order, receive goods by batch, match the supplier bill, and the stock and payables update together.'],
-  ['03', 'Sell with confidence', 'Bill at the counter with FEFO batches, correct tax and licence checks; nothing half-posts.'],
+  ['02', 'Buy and receive', 'Raise an order, receive goods by batch, match the supplier bill; stock and payables update together.'],
+  ['03', 'Sell with confidence', 'Bill with FEFO batches, correct tax and licence checks. Nothing is ever half-posted.'],
   ['04', 'Know where you stand', 'Ledgers, ageing, stock valuation and registers that tie back to the books.'],
 ];
 const FACTS = [
   ['16', 'modules planned across the agro-retail chain'],
-  ['1', 'database transaction per sale or purchase posting'],
-  ['0', 'editing of posted ledgers: corrections are reversals'],
-  ['100%', 'tenant isolation enforced by the database'],
+  ['1', 'database transaction for every sale or purchase posting'],
+  ['0', 'edits to posted ledgers; corrections are reversals'],
+  ['100%', 'tenant isolation, enforced by the database'],
 ];
 
 export function landing({ message, onSignIn }) {
   const signIn = () => onSignIn();
-  const track = h('div', { class: 'lp-track', tabindex: '0', role: 'group', 'aria-label': 'Modules' }, MODULES.map(card));
-  const scroll = (dir) => track.scrollBy({ left: dir * Math.min(380, track.clientWidth), behavior: 'smooth' });
-
   return h(
     'div',
     { class: 'landing' },
-    // ---- hero ------------------------------------------------------------------------------------------------------------------
+
+    // ---- hero ---------------------------------------------------------------------------------------------------------------------
     h(
       'header',
       { class: 'lp-hero' },
-      A('hero.svg', '', 'lp-hero-img'),
-      h('div', { class: 'lp-hero-shade' }),
+      img('hero-mist.svg', '', 'lp-hero-img'),
       h(
         'div',
-        { class: 'lp-wrap' },
+        { class: 'lp-wrap lp-hero-in' },
         h(
           'nav',
           { class: 'lp-nav', 'aria-label': 'Site' },
-          h('a', { class: 'lp-logo', href: '/', 'aria-label': 'AGRO 360 AI home' }, A('logo.svg', ''), h('span', {}, 'AGRO 360 AI')),
+          h('a', { class: 'lp-logo', href: '/', 'aria-label': 'AGRO 360 AI home' }, img('logo.svg', ''), h('span', {}, 'AGRO 360 AI')),
           h(
             'div',
             { class: 'lp-links' },
-            h('button', { type: 'button', onClick: () => go('lp-modules') }, 'Modules'),
             h('button', { type: 'button', onClick: () => go('lp-solutions') }, 'Solutions'),
+            h('button', { type: 'button', onClick: () => go('lp-modules') }, 'Modules'),
             h('button', { type: 'button', onClick: () => go('lp-how') }, 'How it works'),
-            h('button', { type: 'button', onClick: () => go('lp-why') }, 'Why AGRO 360'),
+            h('button', { type: 'button', onClick: () => go('lp-why') }, 'Why us'),
           ),
-          h('button', { type: 'button', class: 'lp-btn lp-btn-green', onClick: signIn }, 'Sign in', arrow()),
+          h('button', { type: 'button', class: 'lp-pillbtn', onClick: signIn }, 'Sign in'),
         ),
         h(
           'div',
           { class: 'lp-hero-copy' },
-          h('span', { class: 'lp-pill' }, 'Built for agro-retail franchises'),
-          h('h1', {}, 'Run your agro business', h('br'), 'from seed to shelf'),
+          h('span', { class: 'lp-mono-tag' }, 'AGRO-RETAIL ERP'),
+          h('h1', {}, 'Run your agro business, from seed to shelf.'),
           h(
             'p',
             {},
-            'One system for stock, purchases, sales and accounts — with batch and expiry on every bag, GST-ready billing and books that always balance.',
+            'Stock, purchases, sales and accounts in one calm system — batch and expiry on every bag, GST-ready billing and books that always balance.',
           ),
           message ? h('p', { class: 'lp-error', role: 'alert' }, message) : null,
           h(
             'div',
             { class: 'lp-cta' },
-            h('button', { type: 'button', class: 'lp-btn lp-btn-green big', onClick: signIn }, 'Sign in to AGRO 360', arrow()),
-            h('button', { type: 'button', class: 'lp-btn lp-btn-ghost big', onClick: () => go('lp-modules') }, 'Explore modules', arrow()),
+            h('button', { type: 'button', class: 'lp-pillbtn lp-pillbtn-lime', onClick: signIn }, 'Sign in to AGRO 360', arrow('lp-go dark')),
+            h('button', { type: 'button', class: 'lp-link', onClick: () => go('lp-solutions') }, 'Explore the platform ↓'),
           ),
         ),
         h(
           'ul',
-          { class: 'lp-chips', 'aria-label': 'Highlights' },
-          h('li', {}, 'GST-ready invoicing'),
-          h('li', {}, 'Batch & expiry tracking'),
-          h('li', {}, 'Three-way purchase match'),
+          { class: 'lp-specs', 'aria-label': 'Highlights' },
+          h('li', {}, 'GST-READY INVOICING', h('i', {}, '+')),
+          h('li', {}, 'BATCH & EXPIRY TRACKING', h('i', {}, '+')),
+          h('li', {}, 'THREE-WAY PURCHASE MATCH', h('i', {}, '+')),
         ),
+        h('div', { class: 'lp-scroll', 'aria-hidden': 'true' }, 'SCROLL'),
       ),
     ),
 
-    // ---- yellow strip --------------------------------------------------------------------------------------------------------
+    // everything after the hero slides over it
     h(
-      'section',
-      { class: 'lp-strip', 'aria-label': 'At a glance' },
-      h(
-        'div',
-        { class: 'lp-wrap lp-strip-in' },
-        h(
-          'div',
-          { class: 'lp-strip-item' },
-          h('span', { class: 'lp-dots', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
-          h('p', {}, 'Every sale and purchase', h('br'), 'posts balanced books'),
-        ),
-        A('badge.svg', 'Stock, purchase, sales and finance', 'lp-badge'),
-        h(
-          'div',
-          { class: 'lp-strip-item right' },
-          h('p', {}, 'Healthy margins with', h('br'), 'fresh, traceable stock'),
-          h('span', { class: 'lp-mini' }, A('card-stock.svg', '')),
-        ),
-      ),
-    ),
+      'div',
+      { class: 'lp-after' },
 
-    // ---- modules -------------------------------------------------------------------------------------------------------------
-    h(
-      'section',
-      { class: 'lp-sec', id: 'lp-modules' },
       h(
-        'div',
-        { class: 'lp-wrap' },
+        'section',
+        { class: 'lp-sec', id: 'lp-solutions' },
         h(
           'div',
-          { class: 'lp-sec-head' },
-          h('div', {}, h('span', { class: 'lp-tag' }, 'Our modules'), h('h2', {}, 'Everything a franchise needs,', h('br'), 'connected end to end')),
+          { class: 'lp-wrap' },
+          h('span', { class: 'lp-mono-tag lime' }, 'OUR SOLUTIONS'),
+          h('h2', { class: 'lp-big' }, 'Validating what the', h('br'), 'shop floor does daily'),
           h(
             'div',
-            { class: 'lp-arrows' },
-            h('button', { type: 'button', 'aria-label': 'Previous modules', onClick: () => scroll(-1) }, '‹'),
-            h('button', { type: 'button', 'aria-label': 'Next modules', onClick: () => scroll(1) }, '›'),
+            { class: 'lp-tiles' },
+            tile(
+              'tile-leaf.svg',
+              '[ STOCK & EXPIRY ]',
+              'FEFO batches, near-expiry alerts and quarantine — old stock sells first and expired stock never does.',
+            ),
+            tile('tile-terrace.svg', '[ SUPPLY CHAIN ]', 'From purchase order to supplier payment: approvals, receipts, matching, returns and ledgers.'),
           ),
         ),
-        track,
       ),
-    ),
 
-    // ---- solutions -----------------------------------------------------------------------------------------------------------
-    h(
-      'section',
-      { class: 'lp-sec lp-solutions', id: 'lp-solutions' },
       h(
-        'div',
-        { class: 'lp-wrap' },
-        h('span', { class: 'lp-mono-tag' }, 'OUR SOLUTIONS'),
-        h('h2', { class: 'lp-big' }, 'Validating what the', h('br'), 'shop floor does daily'),
+        'section',
+        { class: 'lp-sec lp-soft', id: 'lp-modules' },
         h(
           'div',
-          { class: 'lp-tiles' },
-          tile(
-            'card-stock.svg',
-            '[ STOCK & EXPIRY ]',
-            'FEFO batches, near-expiry alerts and quarantine, so old stock sells first and expired stock never does.',
+          { class: 'lp-wrap' },
+          h('span', { class: 'lp-mono-tag lime' }, 'MODULES'),
+          h('h2', { class: 'lp-big' }, 'Everything a franchise needs,', h('br'), 'connected end to end'),
+          h(
+            'div',
+            { class: 'lp-mods' },
+            MODULES.map(([n, tag, title, text]) => h('article', {}, h('small', {}, `${n} / ${tag}`), h('h3', {}, title), h('p', {}, text))),
           ),
-          tile('card-purchase.svg', '[ SUPPLY CHAIN ]', 'From purchase order to supplier payment: approvals, receipts, matching, returns and ledgers.'),
         ),
       ),
-    ),
 
-    // ---- how it works --------------------------------------------------------------------------------------------------------
-    h(
-      'section',
-      { class: 'lp-sec lp-dark', id: 'lp-how' },
       h(
-        'div',
-        { class: 'lp-wrap' },
-        h('span', { class: 'lp-tag lp-tag-y' }, 'How it works'),
-        h('h2', { class: 'lp-light' }, 'Four steps from setup to insight'),
-        h(
-          'ol',
-          { class: 'lp-steps' },
-          STEPS.map(([n, t, d]) => h('li', {}, h('b', {}, n), h('h3', {}, t), h('p', {}, d))),
-        ),
-      ),
-    ),
-
-    // ---- why -----------------------------------------------------------------------------------------------------------------
-    h(
-      'section',
-      { class: 'lp-sec', id: 'lp-why' },
-      h(
-        'div',
-        { class: 'lp-wrap' },
-        h('span', { class: 'lp-tag' }, 'Why AGRO 360 AI'),
-        h('h2', {}, 'Built so the numbers can be trusted'),
+        'section',
+        { class: 'lp-sec lp-dark', id: 'lp-how' },
         h(
           'div',
-          { class: 'lp-facts' },
-          FACTS.map(([n, t]) => h('div', {}, h('strong', {}, n), h('span', {}, t))),
+          { class: 'lp-wrap' },
+          h('span', { class: 'lp-mono-tag lime' }, 'HOW IT WORKS'),
+          h('h2', { class: 'lp-big light' }, 'Four steps from setup to insight'),
+          h(
+            'ol',
+            { class: 'lp-steps' },
+            STEPS.map(([n, t, d]) => h('li', {}, h('b', {}, n), h('h3', {}, t), h('p', {}, d))),
+          ),
         ),
       ),
-    ),
 
-    // ---- final CTA + footer --------------------------------------------------------------------------------------------------
-    h(
-      'section',
-      { class: 'lp-final' },
       h(
-        'div',
-        { class: 'lp-wrap' },
-        h('h2', {}, 'Ready to run your shop on one system?'),
-        h('button', { type: 'button', class: 'lp-btn lp-btn-dark big', onClick: signIn }, 'Sign in', arrow()),
+        'section',
+        { class: 'lp-sec', id: 'lp-why' },
+        h(
+          'div',
+          { class: 'lp-wrap' },
+          h('span', { class: 'lp-mono-tag lime' }, 'WHY AGRO 360 AI'),
+          h('h2', { class: 'lp-big' }, 'Built so the numbers', h('br'), 'can be trusted'),
+          h(
+            'div',
+            { class: 'lp-facts' },
+            FACTS.map(([n, t]) => h('div', {}, h('strong', {}, n), h('span', {}, t))),
+          ),
+        ),
       ),
-    ),
-    h(
-      'footer',
-      { class: 'lp-foot' },
+
       h(
-        'div',
-        { class: 'lp-wrap lp-foot-in' },
-        h('span', { class: 'lp-logo' }, A('logo.svg', ''), h('span', {}, 'AGRO 360 AI')),
-        h('small', {}, 'Multi-tenant agro-retail ERP · Medhavya Systems'),
+        'section',
+        { class: 'lp-final' },
+        h(
+          'div',
+          { class: 'lp-wrap' },
+          h('h2', {}, 'Ready to run your shop on one system?'),
+          h('button', { type: 'button', class: 'lp-pillbtn lp-pillbtn-lime', onClick: signIn }, 'Sign in', arrow('lp-go dark')),
+        ),
+      ),
+      h(
+        'footer',
+        { class: 'lp-foot' },
+        h(
+          'div',
+          { class: 'lp-wrap lp-foot-in' },
+          h('span', { class: 'lp-logo' }, img('logo.svg', ''), h('span', {}, 'AGRO 360 AI')),
+          h('small', {}, 'Multi-tenant agro-retail ERP · Medhavya Systems'),
+        ),
       ),
     ),
   );
 }
 
-function card(m) {
-  return h(
-    'article',
-    { class: 'lp-card' },
-    h('div', { class: 'lp-card-img' }, A(m.img, '')),
-    h('span', { class: 'lp-card-tag' }, m.tag),
-    h('h3', {}, m.title),
-    h('p', {}, m.text),
-  );
-}
-function tile(img, label, text) {
+function tile(src, label, text) {
   return h(
     'article',
     { class: 'lp-tile' },
-    A(img, ''),
+    img(src, ''),
     h('div', { class: 'lp-tile-shade' }),
     h('div', { class: 'lp-tile-copy' }, h('span', {}, label), h('p', {}, text)),
-    h('span', { class: 'lp-tile-go', 'aria-hidden': 'true' }, '→'),
+    arrow('lp-tile-go'),
   );
 }
