@@ -438,3 +438,60 @@ dialog::backdrop {
     transition: border-color 0.15s;
   }
 }
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  color: var(--ink);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 8px 12px;
+}
+.tab.on {
+  border-bottom-color: var(--brand);
+  font-weight: 600;
+}
+.preview-host {
+  background: #e9ecea;
+  padding: 12px;
+  overflow: auto;
+  max-height: 60vh;
+}
+details {
+  margin-top: 12px;
+}
+.barcode {
+  width: 160px;
+  height: auto;
+  background: #fff;
+  fill: #000;
+}
+.label-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+.label {
+  border: 1px dashed var(--line);
+  padding: 6px;
+  font-size: 12px;
+  break-inside: avoid;
+}
+@media print {
+  aside,
+  .tabs,
+  .toolbar,
+  textarea,
+  .page-head {
+    display: none;
+  }
+}

@@ -15,7 +15,40 @@ import { franchiseBody, fullEntitlements, idem, operator, pools, publishedPlan }
 type CryptoKey = webcrypto.CryptoKey;
 const ISS = 'http://issuer.test/realms/agro360';
 const AUD = 'agro360-api';
-const ALL = new Set(['identity.session.view', 'identity.user.manage', 'identity.role.manage', 'identity.security.manage', 'identity.approval.review']);
+// Franchise Admin's permissions: identity (M02) plus organisation configuration (M03).
+const ALL = new Set([
+  'identity.session.view',
+  'identity.user.manage',
+  'identity.role.manage',
+  'identity.security.manage',
+  'identity.approval.review',
+  'org.config.view',
+  'org.company.manage',
+  'org.licence.manage',
+  'org.licence.override',
+  'org.branch.manage',
+  'org.warehouse.manage',
+  'org.financial_year.manage',
+  'org.tax.manage',
+  'org.numbering.manage',
+  'org.print.manage',
+  'org.payment_mode.manage',
+  'org.settings.manage',
+  'product.view',
+  'product.create',
+  'product.update',
+  'product.deactivate',
+  'product.category.manage',
+  'product.brand.manage',
+  'product.uom.manage',
+  'product.tax.manage',
+  'product.barcode',
+  'product.import',
+  'product.export',
+  'product.regulated',
+  'pricing.manage',
+  'inventory.value.view',
+]);
 
 let db: TestDb;
 let app: Awaited<ReturnType<typeof createApp>>;

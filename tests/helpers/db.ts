@@ -154,6 +154,25 @@ export async function seedWorld(
   ] as const) {
     await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, $2, $3, $4, $5)`, [w.tenantId, uuidv7(), c, n, t]);
   }
+  // M03 configuration the document modules now require: an open financial year with monthly periods (the authority for period locks, CR-027) and enabled
+  // payment modes mapped to the ledger accounts above (UC-044).
+  const fy = uuidv7();
+  const status = opts.periodStatus ?? 'OPEN';
+  await q(`INSERT INTO org.financial_year (tenant_id, id, label, start_date, end_date) VALUES ($1, $2, '2026-27', '2026-04-01', '2027-03-31')`, [
+    w.tenantId,
+    fy,
+  ]);
+  await q(
+    `INSERT INTO org.accounting_period (tenant_id, id, fy_id, label, start_date, end_date, status, locked_at, lock_reason)
+     SELECT $1, gen_random_uuid(), $2, to_char(d, 'YYYY-MM'), d::date, (d + interval '1 month' - interval '1 day')::date, $3::text,
+            CASE WHEN $3::text = 'LOCKED' THEN now() END, CASE WHEN $3::text = 'LOCKED' THEN 'seeded locked period for tests' END
+       FROM generate_series('2026-04-01'::date, '2027-03-01'::date, interval '1 month') d`,
+    [w.tenantId, fy, status],
+  );
+  await q(
+    `INSERT INTO org.payment_mode (tenant_id, code, enabled, ledger_account_id) SELECT $1, v.code, true, a.id FROM (VALUES ('CASH','1010'),('UPI','1020'),('CARD','1020')) v(code, acct) JOIN finance.account a ON a.tenant_id = $1 AND a.code = v.acct`,
+    [w.tenantId],
+  );
   void ZERO_UUID;
   return w;
 }

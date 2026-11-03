@@ -6,7 +6,9 @@ import { claims, init, login, logout, signedIn } from './auth.js';
 import { clear, h, toast } from './ui.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
+import { productsPage } from './pages/products.js';
 import { rolesPage } from './pages/roles.js';
+import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
 import { usersPage } from './pages/users.js';
 
@@ -17,6 +19,8 @@ const TENANT_ROUTES = [
   { path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
   { path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
   { path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
+  { path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
+  { path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
 ];
 const PLATFORM_ROUTES = [
   { path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
@@ -60,12 +64,13 @@ async function start() {
   const isPlatform = Array.isArray(c?.roles) && c.roles.some((r) => r === 'platform_admin' || r === 'platform_support');
   let routes = isPlatform ? PLATFORM_ROUTES : TENANT_ROUTES;
   let who = c?.preferred_username ?? c?.sub ?? 'user';
+  let perms = [];
 
   if (!isPlatform) {
     try {
       const me = await api('GET', '/me');
-      const perms = new Set(me.permissions ?? []);
-      routes = TENANT_ROUTES.filter((r) => r.need === null || perms.has(r.need));
+      perms = me.permissions ?? [];
+      routes = TENANT_ROUTES.filter((r) => r.need === null || perms.includes(r.need));
       const prefs = await api('GET', '/me/preferences').catch(() => null);
       if (prefs) {
         applyTheme(prefs.theme);
@@ -78,7 +83,7 @@ async function start() {
 
   const nav = h('nav', { 'aria-label': 'Main' });
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme };
+  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms };
   clear(app);
   app.append(
     h(

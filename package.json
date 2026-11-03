@@ -18,6 +18,7 @@
     "#keycloak": "./packages/keycloak/src/index.ts",
     "#identity": "./modules/identity/src/public/index.ts",
     "#org": "./modules/org/src/public/index.ts",
+    "#catalogue": "./modules/catalogue/src/public/index.ts",
     "#inventory": "./modules/inventory/src/public/index.ts",
     "#finance": "./modules/finance/src/public/index.ts",
     "#sales": "./modules/sales/src/public/index.ts"
@@ -50,7 +51,9 @@
     "worker:dev": "node apps/worker/src/main.ts",
     "e2e:foundation": "node scripts/env/e2e-foundation.ts",
     "env:directory": "node scripts/env/seed-directory.ts",
-    "web:dev": "node scripts/dev/web-serve.ts"
+    "web:dev": "node scripts/dev/web-serve.ts",
+    "docs:progress": "node scripts/docs/progress.ts",
+    "docs:check": "node scripts/docs/progress.ts --check"
   },
   "dependencies": {
     "@nestjs/common": "^12.3.2",

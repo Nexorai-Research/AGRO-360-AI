@@ -7,3 +7,4 @@ database/migrations
 services/ai/.venv
 .tmp-smoke
 *.sql
+docs/PROGRESS.md

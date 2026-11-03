@@ -72,10 +72,10 @@ test('INV-09: posting into a LOCKED period is rejected', async () => {
   );
 });
 
-test('NO_PERIOD: a date outside any fiscal period is rejected', async () => {
+test('NO_FINANCIAL_YEAR: a date outside every configured financial year (M03) is rejected', async () => {
   await assert.rejects(
     withTenant(db.app, W.ctx, (tx) => postJournal(tx, sample('2031-01-01'))),
-    /NO_PERIOD/,
+    /NO_FINANCIAL_YEAR/,
   );
 });
 
