@@ -104,6 +104,24 @@ function permissionDomains(root: string): string[] {
   return ['platform', 'identity', 'org'];
 }
 
+/** Domains that are not a module directory but are allowed, with the module(s) that own them (docs/architecture/module-dag.json permissionDomainAliases). */
+function permissionAliases(root: string): Record<string, string[]> {
+  const p = join(root, 'docs', 'architecture', 'module-dag.json');
+  if (existsSync(p)) {
+    try {
+      const a = (JSON.parse(read(p)) as { permissionDomainAliases?: Record<string, unknown> }).permissionDomainAliases ?? {};
+      return Object.fromEntries(
+        Object.entries(a)
+          .filter(([k, v]) => !k.startsWith('_') && Array.isArray(v))
+          .map(([k, v]) => [k, (v as unknown[]).map(String)]),
+      );
+    } catch {
+      /* no aliases */
+    }
+  }
+  return {};
+}
+
 const NAME_RULE = /^[a-z]+(\.[a-z_]+){1,3}$/;
 
 /** The text of every SQL statement that starts with `prefix`, up to its terminating semicolon (semicolons inside single-quoted strings do not end it). */
@@ -131,6 +149,7 @@ export function statementsStartingWith(sql: string, prefix: RegExp): string[] {
 export function checkPermissions(root: string): Problems {
   const out: Problems = [];
   const catalogue = new Set<string>();
+  const aliases = permissionAliases(root);
   const migDir = join(root, 'database', 'migrations');
   if (existsSync(migDir)) {
     for (const f of readdirSync(migDir).filter((x) => x.endsWith('.sql'))) {
@@ -142,13 +161,13 @@ export function checkPermissions(root: string): Problems {
           const module = m[2]!;
           if (!NAME_RULE.test(code))
             out.push(problem(RULES.permissions, `${f}: permission "${code}" does not follow <domain>.<resource>.<verb> (lower case, 2-4 dot-separated parts)`));
-          else if (code.split('.')[0] !== module)
+          else if (code.split('.')[0] !== module && !aliases[code.split('.')[0]!]?.includes(module))
             out.push(problem(RULES.permissions, `${f}: permission "${code}" is registered under module "${module}" (its domain must match)`));
           else catalogue.add(code);
         }
     }
   }
-  const domains = permissionDomains(root);
+  const domains = [...permissionDomains(root), ...Object.keys(aliases)];
   const authz = join(root, 'packages', 'authz', 'src', 'index.ts');
   const staticCodes = new Set<string>();
   if (existsSync(authz))

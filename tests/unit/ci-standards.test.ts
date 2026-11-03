@@ -131,6 +131,24 @@ test('permissions: a literal is required, domains come from the module DAG, syst
   assert.match(checkPermissions(badRole).join(), /system role grants "org\.ghost\.view"/);
 });
 
+test('permissions: a non-module domain is accepted only when the DAG file lists it as an alias of the owning module', () => {
+  const sql = (code: string, module: string) => `INSERT INTO identity.permission (code, module, description) VALUES ('${code}', '${module}', 'x');`;
+  const dag = (aliases: unknown) => JSON.stringify({ directories: { catalogue: 'M04', org: 'M03' }, permissionDomainAliases: aliases });
+  const withAlias = repo({
+    'docs/architecture/module-dag.json': dag({ product: ['catalogue'] }),
+    'database/migrations/0001_a.sql': sql('product.view', 'catalogue'),
+    'apps/api/src/x.controller.ts': `@RequirePermission('product.view')`,
+  });
+  assert.deepEqual(checkPermissions(withAlias), []);
+  const wrongOwner = repo({
+    'docs/architecture/module-dag.json': dag({ product: ['catalogue'] }),
+    'database/migrations/0001_a.sql': sql('product.view', 'org'),
+  });
+  assert.match(checkPermissions(wrongOwner).join(), /registered under module "org"/);
+  const noAlias = repo({ 'docs/architecture/module-dag.json': dag({}), 'database/migrations/0001_a.sql': sql('product.view', 'catalogue') });
+  assert.match(checkPermissions(noAlias).join(), /registered under module "catalogue"/);
+});
+
 test('role drift: SYSTEM_ROLES and the token-role fallback must grant the same tenant permissions', async () => {
   const mk = (fallback: string, roles: string) =>
     repo({
