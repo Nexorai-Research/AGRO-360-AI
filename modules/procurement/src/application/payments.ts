@@ -50,7 +50,7 @@ export async function getPayment(tx: Tx, id: string, scope?: readonly string[]):
   if (!h.rows[0]) throw notFound('payment');
   assertInScope(scope, h.rows[0].branch_id, 'payment');
   const a = await tx.query(
-    `SELECT a.id, a.bill_id, b.number AS bill_number, b.supplier_invoice_no, a.amount::text FROM procurement.payment_allocation a JOIN procurement.purchase_bill b ON b.tenant_id = a.tenant_id AND b.id = a.bill_id WHERE a.payment_id = $1 ORDER BY a.allocated_at, a.id`,
+    `SELECT a.id, a.bill_id, b.number AS bill_number, b.supplier_invoice_no, a.amount::text FROM procurement.payment_allocation a JOIN procurement.purchase_bill b ON b.tenant_id = a.tenant_id AND b.id = a.bill_id WHERE a.payment_id = $1 ORDER BY a.allocated_at, b.due_date, b.invoice_date, b.created_at, a.id`,
     [id],
   );
   return {
