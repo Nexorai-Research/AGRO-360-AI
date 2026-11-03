@@ -1,0 +1,20 @@
+# Single public entry point (HTTPS via Let's Encrypt; the web client needs a secure context for PKCE). Browser and OIDC issuer share one origin, so no CORS is needed.
+{$PUBLIC_HOST} {
+	# Never expose the Keycloak admin console / master realm publicly.
+	@blocked path /admin* /realms/master*
+	respond @blocked 403
+
+	# Web client runtime settings (replaces the localhost defaults in apps/web/src/config.js).
+	handle /src/config.js {
+		header Content-Type "text/javascript; charset=utf-8"
+		header Cache-Control "no-cache"
+		root * /srv
+		rewrite * /web-config.js
+		file_server
+	}
+
+	reverse_proxy /api/* localhost:4000
+	@keycloak path /realms/* /resources/*
+	reverse_proxy @keycloak localhost:8081
+	reverse_proxy localhost:5173
+}

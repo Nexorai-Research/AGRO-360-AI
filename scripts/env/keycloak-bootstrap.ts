@@ -226,7 +226,7 @@ await ensureClient(t, scopeId, {
   publicClient: true,
   standardFlowEnabled: true,
   directAccessGrantsEnabled: true, // DEV ONLY: lets scripts/tests obtain tokens; disable in every non-dev environment
-  redirectUris: ['http://localhost:5173/*', 'http://localhost:4000/*'],
+  redirectUris: ['http://localhost:5173/*', 'http://localhost:4000/*', ...(process.env.PUBLIC_URL ? [`${process.env.PUBLIC_URL}/*`] : [])],
   webOrigins: ['+'],
   protocol: 'openid-connect',
   attributes: { 'pkce.code.challenge.method': 'S256' },
