@@ -1,8 +1,10 @@
+import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Pool, migrate } from '#db';
 import { ZERO_UUID, uuidv7 } from '#kernel';
 import type { RequestContext } from '#kernel';
+import { assertThrowawayDbName } from '../../scripts/ci/db-names.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, '..', '..', 'database', 'migrations');
@@ -19,20 +21,64 @@ export interface TestDb {
   drop(): Promise<void>;
 }
 
-/** Fresh database per test file: migrated by the admin role, accessed by the non-superuser, non-BYPASSRLS app role. */
-export async function createTestDb(): Promise<TestDb> {
-  const url = new URL(ADMIN_URL);
-  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
-  await maint.query(`DO $$ BEGIN
+const ensureAppRole = (maint: Pool): Promise<unknown> =>
+  maint.query(`DO $$ BEGIN
       IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'agro_app') THEN
         CREATE ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS;
       ELSE ALTER ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
+
+/**
+ * Creates (or recreates) a throw-away database with every migration applied. Used for the CI TEMPLATE database (scripts/ci/template-db.ts: with PG_TEMPLATE_DB
+ * set, createTestDb clones it - a file copy, milliseconds - instead of replaying all migrations for every test file) and for the migrations smoke test.
+ * It DROPS a database of that name first, so the name must be a throw-away one (agro_ci_* / agro_test_*): never agro360 or postgres.
+ */
+export async function createMigratedDb(templateName: string): Promise<void> {
+  assertThrowawayDbName(templateName, 'template database');
+  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
+  try {
+    await ensureAppRole(maint);
+    await maint.query(`DROP DATABASE IF EXISTS ${templateName} WITH (FORCE)`);
+    await maint.query(`CREATE DATABASE ${templateName}`);
+    const u = new URL(ADMIN_URL);
+    u.pathname = `/${templateName}`;
+    const admin = new Pool({ connectionString: u.toString(), max: 2 });
+    try {
+      await migrate(admin, MIGRATIONS_DIR);
+    } finally {
+      await admin.end();
+    }
+  } finally {
+    await maint.end();
+  }
+}
+
+/** Fresh database per test file: migrated by the admin role (or cloned from PG_TEMPLATE_DB), accessed by the non-superuser, non-BYPASSRLS app role. */
+export async function createTestDb(): Promise<TestDb> {
+  // validated first: a bad PG_TEMPLATE_DB must fail before any connection is opened
+  const template = process.env.PG_TEMPLATE_DB ? assertThrowawayDbName(process.env.PG_TEMPLATE_DB, 'PG_TEMPLATE_DB') : undefined;
+  const url = new URL(ADMIN_URL);
+  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
+  await ensureAppRole(maint);
   const name = `agro_test_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  await maint.query(`CREATE DATABASE ${name}`);
+  await maint.query(template ? `CREATE DATABASE ${name} TEMPLATE ${template}` : `CREATE DATABASE ${name}`);
   const adminDbUrl = new URL(ADMIN_URL);
   adminDbUrl.pathname = `/${name}`;
   const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
-  await migrate(admin, MIGRATIONS_DIR);
+  if (!template) await migrate(admin, MIGRATIONS_DIR);
+  else {
+    // A template made from an older checkout would silently give every test file the OLD schema; compare it with the migrations on disk.
+    const have = new Set((await admin.query<{ version: string }>('SELECT version FROM public.schema_migrations')).rows.map((r) => r.version));
+    const want = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+    const missing = want.filter((f) => !have.has(f));
+    if (missing.length || have.size !== want.length) {
+      await admin.end();
+      await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await maint.end();
+      throw new Error(
+        `template database "${template}" is stale (it lacks ${missing.join(', ') || 'nothing but has extra migrations'}); recreate it: node --import ./scripts/dev/register.mjs scripts/ci/template-db.ts ${template}`,
+      );
+    }
+  }
   const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
   await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
   const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });

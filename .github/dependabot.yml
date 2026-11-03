@@ -1,0 +1,18 @@
+# Keeps the pinned references current. Pull requests are opened weekly; the CI runs on them like on any other change.
+version: 2
+updates:
+  - package-ecosystem: github-actions # actions are pinned to commit SHAs; Dependabot moves the SHA and the "# vN" comment together
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: pip # services/ai (constraints.txt + requirements)
+    directory: /services/ai
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

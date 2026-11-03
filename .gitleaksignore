@@ -1,0 +1,5 @@
+# Reviewed false positives for the gitleaks secret scan (CI job "Security"). One exact finding per line: <commit>:<file>:<rule>:<line>.
+# Fingerprints are narrow on purpose: they silence this one finding, not the file or the rule. Add a reason above every entry.
+
+# apps/api/test/hardening.test.ts: 'abcdef0123456789-ok' is a sample Idempotency-Key header value used to test header validation; it is not a credential.
+11f14cab488281ff85b2ee0cb419a2186ef74905:apps/api/test/hardening.test.ts:generic-api-key:33
