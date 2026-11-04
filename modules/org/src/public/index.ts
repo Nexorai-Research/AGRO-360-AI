@@ -54,3 +54,17 @@ export type { PolicyView } from '../application/settings.ts';
 export { orgProvisioner } from '../application/provision.ts';
 export type { StockProbe, LedgerDirectory, UserDirectory } from '../application/common.ts';
 export { isSellableKind, DOC_TYPES, GST_DOC_TYPES, PAYMENT_CODES, WAREHOUSE_KINDS, PAPERS, SETTINGS } from '../domain/org.ts';
+export { listConfigurableScreens, getFieldConfig, saveFieldConfig, getMenuConfig, saveMenuConfig } from '../application/platform-config.ts';
+export type { FieldConfigView, MenuConfigView } from '../application/platform-config.ts';
+export {
+  uploadDocument,
+  replaceDocument,
+  setDocumentActive,
+  getDocument,
+  listDocuments,
+  listDocumentVersions,
+  documentDashboard,
+  downloadDocument,
+} from '../application/documents.ts';
+export type { DocumentView, DocumentVersionView, DocumentFilter } from '../application/documents.ts';
+export { FIELD_REGISTRY, MENU_REGISTRY } from '../domain/platform-config.ts';

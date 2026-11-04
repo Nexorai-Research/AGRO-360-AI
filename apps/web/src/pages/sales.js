@@ -619,6 +619,6 @@ export async function salesPage(ctx) {
     await show();
   };
   root.append(page('Sales & billing', 'Counter billing with GST, split payment and credit; invoices, customers, dues and cash shifts.', nav, view));
+  ctx.mount(root); // the shell shows whatever the page mounts (this screen used to return it, so it never appeared)
   await refresh();
-  return root;
 }

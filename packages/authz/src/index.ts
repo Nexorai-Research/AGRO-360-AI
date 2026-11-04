@@ -61,6 +61,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'org.print.manage',
     'org.payment_mode.manage',
     'org.settings.manage',
+    'org.document.view',
+    'org.document.manage',
     // M04 (UC-046..065)
     'product.view',
     'product.create',
@@ -147,6 +149,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'identity.session.view',
     'identity.approval.review',
     'org.config.view',
+    'org.document.view',
     'org.licence.manage',
     'org.warehouse.manage',
     'product.view',
@@ -243,6 +246,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   accountant: [
     'identity.session.view',
     'org.config.view',
+    'org.document.view',
     'org.financial_year.manage',
     'org.tax.manage',
     'org.payment_mode.manage',
@@ -278,6 +282,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   auditor: [
     'identity.session.view',
     'org.config.view',
+    'org.document.view',
     'product.view',
     'inventory.view',
     'purchase.view',

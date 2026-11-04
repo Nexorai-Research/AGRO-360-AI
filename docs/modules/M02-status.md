@@ -31,6 +31,8 @@ Updated: 2026-11-03 (UI added; M03 permissions and branch scope applied). Eviden
 - Keycloak realm security settings are applied by `env:keycloak` on every run.
 - Franchise creation registers `identityProvisioner` by default; M03/M10 provisioners are still PENDING (M01 CR-021).
 - UI: **first cut in `apps/web`** (see below). Sign-in is Keycloak (OIDC code + PKCE); screens: My account (preferences, sessions, devices), Users (create/edit/deactivate/unlock/reset 2FA/sessions), Roles & permissions (matrix, clone, limits), Security centre (policy, incidents, events). Approvals inbox, user-device allow-list editor and photo upload screens are PENDING.
+- Web shell (2026-11-04): grouped sidebar, collapsible menu, command palette (Ctrl/Cmd+K), breadcrumbs, Access Denied state, header tools (clock, language en/hi/mr for the shell, fullscreen, theme), column picker + CSV download on tables, cursor paging on Users. New read-only `GET /audit` (identity.security.manage) and a franchise Audit trail screen.
+- Sensitive actions (deactivate user, reset 2FA) now need a reason (deactivate: 10-500 chars, written to the audit detail) and a login newer than 15 minutes (`auth_time` claim; otherwise 403 `FRESH_AUTH_REQUIRED`, and the web asks the user to sign in again with the password prompt forced). Web session also ends after 30 minutes without activity.
 - Suspended franchise: the worker revokes live IdP sessions of all linked users on `FranchiseSuspended` (M01 UC-008).
 - Hardening found while testing the UI: a malformed device id returned HTTP 500; now 404.
 

@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { accessToken } from './auth.js';
+import { accessToken, login } from './auth.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -13,7 +13,7 @@ export class ApiError extends Error {
 function describe(status, b) {
   const msg = b?.detail ?? b?.message ?? b?.title ?? b?.code ?? `request failed (${status})`;
   const fields = Array.isArray(b?.errors) ? b.errors.map((e) => `${e.field}: ${e.message}`).join('; ') : '';
-  return fields ? `${msg} - ${fields}` : String(msg);
+  return fields || String(msg); // the field list already carries the message, so do not say it twice
 }
 
 const uuid = () => crypto.randomUUID();
@@ -37,7 +37,10 @@ export async function api(method, path, { body, version, headers } = {}) {
   } catch {
     data = null;
   }
-  if (!r.ok) throw new ApiError(r.status, data);
+  if (!r.ok) {
+    if (r.status === 403 && data?.title === 'FRESH_AUTH_REQUIRED') askFreshLogin();
+    throw new ApiError(r.status, data);
+  }
   return data;
 }
 
@@ -47,3 +50,39 @@ export const qs = (o) => {
   const s = p.toString();
   return s ? `?${s}` : '';
 };
+
+/** Sensitive actions need a recent login: tell the user, and on confirm send them to the login page with the password prompt forced. */
+let asking = false;
+function askFreshLogin() {
+  if (asking) return;
+  asking = true;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'modal';
+  const title = document.createElement('h2');
+  title.textContent = 'Confirm it is you';
+  const text = document.createElement('p');
+  text.className = 'muted';
+  text.textContent = 'This action needs a recent sign-in. Sign in again, then repeat the action.';
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'btn';
+  cancel.textContent = 'Cancel';
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.className = 'btn primary';
+  go.textContent = 'Sign in again';
+  const done = () => {
+    asking = false;
+    dlg.close();
+    dlg.remove();
+  };
+  cancel.addEventListener('click', done);
+  dlg.addEventListener('cancel', done);
+  go.addEventListener('click', () => login({ fresh: true }));
+  actions.append(cancel, go);
+  dlg.append(title, text, actions);
+  document.body.append(dlg);
+  dlg.showModal();
+}

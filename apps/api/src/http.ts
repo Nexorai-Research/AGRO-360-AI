@@ -24,6 +24,8 @@ export interface AuthedRequest {
   headers: Record<string, string | string[] | undefined>;
   correlationId?: string;
   subject?: Subject;
+  /** Seconds since epoch of the user's last interactive login (the token's auth_time claim), when the IdP supplies it. */
+  authTime?: number;
   method: string;
   url: string;
   body?: unknown;
@@ -62,7 +64,9 @@ export class AuthGuard implements CanActivate {
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) return true;
     const req = context.switchToHttp().getRequest<AuthedRequest>();
     const header = req.headers.authorization;
-    const verified = (await this.verifier.verify(Array.isArray(header) ? header[0] : header)).subject;
+    const principal = await this.verifier.verify(Array.isArray(header) ? header[0] : header);
+    const verified = principal.subject;
+    if (typeof principal.claims.auth_time === 'number') req.authTime = principal.claims.auth_time;
     let subject: Subject = verified;
     req.subject = subject;
     const permission = this.reflector.getAllAndOverride<string | undefined>(PERMISSION_KEY, targets);
@@ -112,6 +116,7 @@ const STATUS: Record<string, number> = {
   IDEMPOTENCY_KEY_REUSED: 422,
   IDEMPOTENCY_IN_PROGRESS: 409,
   FORBIDDEN: 403,
+  FRESH_AUTH_REQUIRED: 403,
   NOT_FOUND: 404,
   VALIDATION: 422,
   DUPLICATE: 409,
@@ -324,4 +329,10 @@ export function singleValued<T>(q: unknown, allowed: readonly string[]): T {
     out[k] = v;
   }
   return out as T;
+}
+
+/** Sensitive actions need a recent interactive login. A token with no auth_time claim cannot be judged and is let through; Keycloak always sends it. */
+export function requireFreshAuth(req: AuthedRequest, maxAgeSeconds = 900, now = Date.now()): void {
+  if (req.authTime === undefined) return;
+  if (now / 1000 - req.authTime > maxAgeSeconds) throw new DomainError('FRESH_AUTH_REQUIRED', 'please confirm it is you: sign in again to continue');
 }

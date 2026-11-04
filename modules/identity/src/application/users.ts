@@ -273,7 +273,7 @@ export async function updateUser(tx: Tx, deps: Deps, actor: ReadonlySet<string>,
 }
 
 /** Deactivation takes effect on the next request (the access resolver denies a non-ACTIVE user) and the IdP adapter revokes sessions on UserDeactivated. */
-export async function deactivateUser(tx: Tx, id: string, expectedVersion?: number): Promise<UserView> {
+export async function deactivateUser(tx: Tx, id: string, expectedVersion?: number, reason?: string): Promise<UserView> {
   await lockUserSpace(tx);
   if (!UUID_RE.test(id)) throw new DomainError('NOT_FOUND', 'user not found');
   const cur = await tx.query<{ version: number; status: string }>(`SELECT version, status FROM identity.user_account WHERE id = $1 FOR UPDATE`, [id]);
@@ -286,7 +286,12 @@ export async function deactivateUser(tx: Tx, id: string, expectedVersion?: numbe
   await tx.query(`UPDATE identity.user_account SET status = 'DEACTIVATED', deactivated_at = now(), version = version + 1, updated_at = now() WHERE id = $1`, [
     id,
   ]);
-  await writeAudit(tx, { action: 'identity.user.deactivate', targetType: 'identity.user', targetId: id, detail: { from: row.status } });
+  await writeAudit(tx, {
+    action: 'identity.user.deactivate',
+    targetType: 'identity.user',
+    targetId: id,
+    detail: { from: row.status, ...(reason ? { reason } : {}) },
+  });
   await writeOutbox(tx, { aggregateType: 'User', aggregateId: id, eventType: 'UserDeactivated', payload: { userId: id } });
   return getUser(tx, id);
 }

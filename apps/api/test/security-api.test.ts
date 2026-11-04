@@ -36,6 +36,8 @@ const ALL = new Set([
   'org.print.manage',
   'org.payment_mode.manage',
   'org.settings.manage',
+  'org.document.view',
+  'org.document.manage',
   'product.view',
   'product.create',
   'product.update',
@@ -375,4 +377,25 @@ test('branch scope primitive: restricted subjects only reach their branches; unr
   assert.doesNotThrow(() => assertBranchAllowed(sub([b1]), b1));
   assert.throws(() => assertBranchAllowed(sub([b1]), b2), /FORBIDDEN/);
   assert.doesNotThrow(() => assertBranchAllowed(sub([]), b2));
+});
+
+test('franchise audit trail: admin-only, own franchise only, filterable, paged, validated', async () => {
+  assert.equal((await call('GET', '/audit', A.cashier.tok)).status, 403);
+  const all = await call('GET', '/audit?limit=1', A.admin.tok);
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  assert.equal(all.body.items.length, 1);
+  assert.ok(all.body.next_cursor, 'more events exist, so a cursor is returned');
+  const next = await call('GET', `/audit?limit=1&cursor=${all.body.next_cursor}`, A.admin.tok);
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.items[0].id, all.body.items[0].id);
+  const bAll = await call('GET', '/audit?limit=200', B.admin.tok);
+  const aIds = new Set((await call('GET', '/audit?limit=200', A.admin.tok)).body.items.map((e: { id: string }) => e.id));
+  assert.ok(
+    bAll.body.items.every((e: { id: string }) => !aIds.has(e.id)),
+    'no event of another franchise is visible',
+  );
+  assert.equal((await call('GET', '/audit?action=Not%20Valid', A.admin.tok)).status, 400);
+  assert.equal((await call('GET', '/audit?cursor=junk', A.admin.tok)).status, 400);
+  assert.equal((await call('GET', '/audit?from=yesterday', A.admin.tok)).status, 400);
+  assert.ok(!('detail' in (all.body.items[0] as object)), 'detail is not exposed');
 });

@@ -305,6 +305,7 @@ export async function auditPage(ctx) {
           ],
           a.items,
           'No audit events match.',
+          { tools: true, name: 'platform-audit' },
         ),
       ),
     );
