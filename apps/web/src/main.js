@@ -11,6 +11,7 @@ import { homePage } from './pages/home.js';
 import { landing } from './pages/landing.js';
 import { productsPage } from './pages/products.js';
 import { purchasePage } from './pages/purchase.js';
+import { salesPage } from './pages/sales.js';
 import { rolesPage } from './pages/roles.js';
 import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
@@ -27,6 +28,7 @@ const TENANT_ROUTES = [
   { path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
   { path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
   { path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
+  { path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
   { path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
 ];
 const PLATFORM_ROUTES = [

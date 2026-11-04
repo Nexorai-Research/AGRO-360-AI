@@ -1,3 +1,36 @@
 // Public surface of M07 Sales, POS & Billing (#sales).
-export { finalizeInvoice } from '../application/finalize-invoice.ts';
-export type { FinalizeInvoiceCommand, FinalizeInvoiceResult, TenderMode } from '../application/finalize-invoice.ts';
+export { finalizeInvoice, previewInvoice, previewInTx, openShiftOf } from '../application/finalize-invoice.ts';
+export type { FinalizeInvoiceCommand, FinalizeInvoiceResult, TenderMode, TenderInput, LineInput } from '../application/finalize-invoice.ts';
+export { createSalesReturn, getSalesReturn, listSalesReturns, cancelInvoice } from '../application/returns.ts';
+export type { ReturnView } from '../application/returns.ts';
+export {
+  getSalesSettings,
+  updateSalesSettings,
+  openShift,
+  closeShift,
+  getShift,
+  listShifts,
+  addCashMovement,
+  dayEndSummary,
+  closeDay,
+  listDayEnds,
+  holdCart,
+  listHeldCarts,
+  deleteHeldCart,
+  resumeHeldCart,
+} from '../application/pos.ts';
+export type { SalesSettings, ShiftView } from '../application/pos.ts';
+export {
+  getInvoice,
+  listInvoices,
+  customerPurchases,
+  renderInvoiceHtml,
+  createShareLink,
+  sharedInvoiceHtml,
+  salesRegister,
+  registerCsv,
+  hsnSummary,
+} from '../application/documents.ts';
+export type { InvoiceView, InvoiceFilter, RegisterRow } from '../application/documents.ts';
+export { NO_SALES_ACCESS, FULL_SALES_ACCESS, NO_LIMITS, allocateBillDiscount, slice, withinPct, REFUND_MODES, TENDER_MODES } from '../domain/sales.ts';
+export type { SalesAccess, SalesDeps, LimitKey } from '../domain/sales.ts';

@@ -86,3 +86,40 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
   }
   return { journalId };
 }
+
+/**
+ * Reverses the posted journal of (source, purpose) by posting a new one with every line swapped (debit <-> credit), same accounts, branches and parties, under `reversePurpose`.
+ * Posted journals are immutable (INV-03); a correction is always a new journal. Returns null when the source never posted that purpose (e.g. no cost of sales on a free sale).
+ */
+export async function reverseJournal(
+  tx: Tx,
+  p: { sourceType: string; sourceId: string; purpose: string; reversePurpose: string; journalDate: string },
+): Promise<{ journalId: string } | null> {
+  const r = await tx.query<{
+    account_id: string;
+    debit: string;
+    credit: string;
+    branch_id: string | null;
+    party_type: 'SUPPLIER' | 'CUSTOMER' | null;
+    party_id: string | null;
+  }>(
+    `SELECT jl.account_id::text, jl.debit::text, jl.credit::text, jl.branch_id::text, jl.party_type, jl.party_id::text
+       FROM finance.journal j JOIN finance.journal_line jl ON jl.tenant_id = j.tenant_id AND jl.journal_id = j.id
+      WHERE j.source_type = $1 AND j.source_id = $2 AND j.purpose = $3 ORDER BY jl.id`,
+    [p.sourceType, p.sourceId, p.purpose],
+  );
+  if (r.rows.length === 0) return null;
+  return postJournal(tx, {
+    journalDate: p.journalDate,
+    sourceType: p.sourceType,
+    sourceId: p.sourceId,
+    purpose: p.reversePurpose,
+    lines: r.rows.map((x) => ({
+      accountId: x.account_id,
+      debit: x.credit,
+      credit: x.debit,
+      ...(x.branch_id ? { branchId: x.branch_id } : {}),
+      ...(x.party_type && x.party_id ? { partyType: x.party_type, partyId: x.party_id } : {}),
+    })),
+  });
+}

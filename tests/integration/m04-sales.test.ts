@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DomainError, uuidv7, withTenant } from '#kernel';
-import { finalizeInvoice } from '#sales';
+import { FULL_SALES_ACCESS, finalizeInvoice } from '#sales';
 import type { FinalizeInvoiceCommand } from '#sales';
 import { createPriceList, publishPriceList, setAssignments, setPriceItems, setUnits } from '#catalogue';
 import { createTestDb, seedWorld } from '../helpers/db.ts';
@@ -68,6 +68,17 @@ test('a line without a typed price takes the resolved one - customer list, then 
   const customer = uuidv7();
   const category = uuidv7();
   const other = uuidv7();
+  // customers are real records now (M08); the price lists reference them by id
+  for (const [id, code, mobile] of [
+    [customer, 'CUS-00001', '9000000001'],
+    [other, 'CUS-00002', '9000000002'],
+  ] as const)
+    await db.admin.query(`INSERT INTO customer.customer (tenant_id, id, code, name, name_norm, mobile) VALUES ($1, $2, $3, $3, $3, $4)`, [
+      w.tenantId,
+      id,
+      code,
+      mobile,
+    ]);
   const list = async (code: string, kind: 'DEALER' | 'WHOLESALE', fixed: string, scope: 'CUSTOMER' | 'CUSTOMER_CATEGORY', ref: string) => {
     let l = await run(w, (tx) => createPriceList(tx, { code, name: code, kind }));
     const items = await run(w, (tx) => setPriceItems(tx, l.id, { items: [{ skuId: w.skuId, price: fixed }] }, l.version));
@@ -100,10 +111,10 @@ test('a typed price may not exceed the MRP of an MRP-controlled product; a produ
   const d = '2026-06-15';
   await refused(finalizeInvoice(db.app, w.ctx, sale(w, 'm-noprice', d)), 'PRICE_NOT_FOUND');
   await price(w);
-  await refused(finalizeInvoice(db.app, w.ctx, sale(w, 'm-over', d, {}, { unitPrice: '350' })), 'PRICE_ABOVE_MRP');
-  await finalizeInvoice(db.app, w.ctx, sale(w, 'm-at', d, {}, { unitPrice: '300' }));
+  await refused(finalizeInvoice(db.app, w.ctx, sale(w, 'm-over', d, {}, { unitPrice: '350' }), FULL_SALES_ACCESS), 'PRICE_ABOVE_MRP');
+  await finalizeInvoice(db.app, w.ctx, sale(w, 'm-at', d, {}, { unitPrice: '300' }), FULL_SALES_ACCESS);
   await db.admin.query(`UPDATE catalogue.sku SET mrp_controlled = false WHERE id = $1`, [w.skuId]);
-  await finalizeInvoice(db.app, w.ctx, sale(w, 'm-free', d, {}, { unitPrice: '350' })); // a non-MRP item has no ceiling
+  await finalizeInvoice(db.app, w.ctx, sale(w, 'm-free', d, {}, { unitPrice: '350' }), FULL_SALES_ACCESS); // a non-MRP item has no ceiling
   assert.equal((await q(w, `SELECT 1 FROM sales.invoice`)).length, 2);
 });
 

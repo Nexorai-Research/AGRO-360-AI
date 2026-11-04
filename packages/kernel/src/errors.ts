@@ -23,6 +23,7 @@ const DB_MESSAGE_CODES = [
   'FY_OVERLAP',
   'PRICE_ABOVE_MRP',
   'CATEGORY_TREE_INVALID',
+  'ALLOCATION_EXCEEDS_BALANCE',
 ] as const;
 
 export function mapDbError(e: unknown): unknown {

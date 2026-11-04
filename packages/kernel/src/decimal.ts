@@ -33,6 +33,12 @@ export function mul(a: Dec, b: Dec): Dec {
   return roundDiv(a * b, ONE);
 }
 
+/** a x num / den, rounded half away from zero; `num` and `den` must be in the same scale (e.g. dec('100') / dec('118') for a tax-inclusive price). Division the other helpers lack. */
+export function ratio(a: Dec, num: Dec, den: Dec): Dec {
+  if (den === 0n) throw new Error('division by zero');
+  return roundDiv(a * num, den);
+}
+
 export function cmp(a: Dec, b: Dec): -1 | 0 | 1 {
   return a < b ? -1 : a > b ? 1 : 0;
 }

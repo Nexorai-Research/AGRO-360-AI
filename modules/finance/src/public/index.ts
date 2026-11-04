@@ -1,5 +1,5 @@
 // Public surface of M10 Accounting & Finance (#finance).
-export { postJournal } from '../application/posting.ts';
+export { postJournal, reverseJournal } from '../application/posting.ts';
 export type { PostJournalRequest, PostingLine } from '../application/posting.ts';
 export { allActiveAccounts } from '../application/accounts.ts';
 export { financeProvisioner, DEFAULT_CHART } from '../application/provision.ts';

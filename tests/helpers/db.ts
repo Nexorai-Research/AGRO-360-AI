@@ -164,6 +164,8 @@ export async function seedWorld(
     ['PURCHASE_BILL', 'PB1/26/'],
     ['DEBIT_NOTE', 'DN1/26/'],
     ['PAYMENT', 'PAY1/26/'],
+    ['CREDIT_NOTE', 'CN1/26/'],
+    ['RECEIPT', 'RCT1/26/'],
   ] as const)
     await q(`INSERT INTO org.document_series (tenant_id, id, branch_id, doc_type, fy, prefix) VALUES ($1, $2, $3, $4, '2026-27', $5)`, [
       w.tenantId,
@@ -219,6 +221,13 @@ export async function seedWorld(
     ['2010', 'Accounts payable (control)', 'LIABILITY'],
     ['2100', 'GRNI accrual', 'LIABILITY'],
     ['5040', 'Purchase price variance', 'EXPENSE'],
+    // M07 sales posts to these (D2708 template)
+    ['1100', 'Accounts receivable (control)', 'ASSET'],
+    ['2200', 'Output tax payable', 'LIABILITY'],
+    ['2300', 'Customer advances', 'LIABILITY'],
+    ['4020', 'Sales returns (contra)', 'INCOME'],
+    ['4030', 'Discounts allowed (contra)', 'INCOME'],
+    ['6900', 'Rounding', 'EXPENSE'],
   ] as const) {
     await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, $2, $3, $4, $5)`, [w.tenantId, uuidv7(), c, n, t]);
   }
@@ -241,6 +250,16 @@ export async function seedWorld(
     `INSERT INTO org.payment_mode (tenant_id, code, enabled, ledger_account_id) SELECT $1, v.code, true, a.id FROM (VALUES ('CASH','1010'),('UPI','1020'),('CARD','1020')) v(code, acct) JOIN finance.account a ON a.tenant_id = $1 AND a.code = v.acct`,
     [w.tenantId],
   );
+  // every product sold needs a tax category (a tax invoice never guesses a rate): the seeded SKU is GST 0 % from 2000; tests that need a rate add a later mapping
+  await q(`INSERT INTO org.tax_rate (tenant_id, id, code, name, kind, rate_pct, effective_from) VALUES ($1, $2, 'GST0', 'GST 0%', 'GST', 0, '2000-01-01')`, [
+    w.tenantId,
+    uuidv7(),
+  ]);
+  await q(`INSERT INTO catalogue.sku_tax (tenant_id, id, sku_id, effective_from, tax_code) VALUES ($1, $2, $3, '2000-01-01', 'GST0')`, [
+    w.tenantId,
+    uuidv7(),
+    w.skuId,
+  ]);
   void ZERO_UUID;
   return w;
 }

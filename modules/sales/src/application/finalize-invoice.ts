@@ -1,61 +1,123 @@
-import { DomainError, UUID_RE, add, dec, idempotent, mul, requestHash, toFixed, uuidv7, withTenant, writeAudit, writeOutbox } from '#kernel';
+import { DomainError, UUID_RE, add, dec, idempotent, mul, requestHash, sub, toFixed, uuidv7, withTenant, writeAudit, writeOutbox } from '#kernel';
 import type { Pool, RequestContext, Tx } from '#kernel';
-import { assertSkusSellable, mrpCeiling, priceFor, toBaseQuantity } from '#catalogue';
+import { mrpCeiling, priceFor, toBaseQuantity } from '#catalogue';
 import {
   allocateNumber,
-  assertLicenceAllowsSale,
   assertBranchActive,
   assertPostingDateOpen,
   assertWarehousesUsable,
+  getBranch,
+  getCompanyProfile,
+  getSetting,
+  getTaxSetting,
   requireEnabledPaymentMode,
-  salesDocumentType,
 } from '#org';
 import { issueForSale } from '#inventory';
 import type { Allocation } from '#inventory';
 import { postJournal } from '#finance';
+import type { PostingLine } from '#finance';
+import { getCustomer } from '#customer';
+import type { CustomerView } from '#customer';
+import { checkCredit, dueDateOn, registerReceivable } from '#credit';
+import { assertSaleCompliance, computeTaxDocument, isValidGstin, placeOfSupply, taxForSkus } from '#compliance';
+import type { TaxLineInput } from '#compliance';
+import { NO_LIMITS, NO_SALES_ACCESS, allocateBillDiscount, slice, withinPct } from '../domain/sales.ts';
+import type { SalesAccess, SalesDeps } from '../domain/sales.ts';
 
 export type TenderMode = 'CASH' | 'UPI_MANUAL' | 'CARD_SLIP';
+export interface TenderInput {
+  /** An M03 payment mode code: CASH, UPI, CARD, CHEQUE, BANK_TRANSFER, WALLET. */
+  mode: string;
+  /** For CASH, the cash handed over (it may exceed what is due: the rest is change). For every other mode, exactly the amount applied. */
+  amount: string;
+  reference?: string;
+}
+export interface LineInput {
+  skuId: string;
+  warehouseId: string;
+  qty: string;
+  unitPrice?: string;
+  uomId?: string;
+  /** Line discount as a percent or as an amount in the price basis (UC-114); not both. */
+  discountPct?: string;
+  discountAmount?: string;
+  overrideNote?: string;
+  /** UC-129 capture for crop-protection products. */
+  crop?: string;
+  targetPest?: string;
+  dose?: string;
+}
 export interface FinalizeInvoiceCommand {
   idempotencyKey: string;
   branchId: string;
   invoiceDate: string; // YYYY-MM-DD business date in the branch time zone
-  tenderMode: TenderMode;
-  /** Customer (M08) and its category, used only to pick a price list when a line has no typed price. */
+  /** Legacy single tender for the whole bill. Use `tenders` for split payment (UC-116). */
+  tenderMode?: TenderMode;
+  tenders?: TenderInput[];
+  /** Registered customer (M08). Without one the sale is a walk-in sale, paid in full. */
   customerId?: string;
   customerCategoryId?: string;
-  /** Farmer identity reference, required when any product has requiresFarmerId (UC-063/064). */
   farmerRef?: string;
-  /**
-   * `uomId`: the unit `qty` is entered in (default: the product's base unit); stock always moves in base units. `unitPrice`: per BASE unit (the unit prices are kept in); when absent the price is
-   * resolved from the product's price lists and default price (UC-057).
-   */
-  lines: { skuId: string; warehouseId: string; qty: string; unitPrice?: string; uomId?: string }[];
+  billDiscountPct?: string;
+  billDiscountAmount?: string;
+  /** Wholesale / dealer sale (UC-136): needs a customer with a GSTIN. */
+  wholesale?: boolean;
+  vehicleNo?: string;
+  transporter?: string;
+  creditOverrideReason?: string;
+  licenceOverrideReason?: string;
+  sourceType?: string;
+  sourceId?: string;
+  lines: LineInput[];
 }
 export interface FinalizeInvoiceResult {
   invoiceId: string;
   number: string;
+  docType: string;
   subtotal: string;
+  discountTotal: string;
   taxTotal: string;
+  roundOff: string;
   total: string;
+  creditAmount: string;
+  changeDue: string;
+  dueDate: string | null;
   costOfSales: string;
   lineCount: number;
 }
 
-/** Which M03 payment mode a tender is posted through. The ledger comes from the franchise's configuration (UC-044), never from a hardcoded account. */
 const TENDER_MODE: Record<TenderMode, string> = { CASH: 'CASH', UPI_MANUAL: 'UPI', CARD_SLIP: 'CARD' };
+const LEGACY: Record<string, TenderMode> = { CASH: 'CASH', UPI: 'UPI_MANUAL', CARD: 'CARD_SLIP' };
+const money = (v: bigint): string => toFixed(v, 2);
+const bad = (field: string, message: string, code = 'VALIDATION_FAILED'): DomainError =>
+  new DomainError(code, `${field}: ${message}`, { errors: [{ field, message }] });
 
 function validate(cmd: FinalizeInvoiceCommand): void {
   if (!cmd.idempotencyKey) throw new DomainError('VALIDATION_FAILED', 'idempotencyKey is required');
   if (!UUID_RE.test(cmd.branchId)) throw new DomainError('VALIDATION_FAILED', 'branchId must be a uuid');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.invoiceDate)) throw new DomainError('VALIDATION_FAILED', 'invoiceDate must be YYYY-MM-DD');
-  if (!(cmd.tenderMode in TENDER_MODE))
-    throw new DomainError('NOT_SUPPORTED', `tender ${String(cmd.tenderMode)} is not available in R0 (credit sales arrive with the credit module)`);
+  if (cmd.tenderMode !== undefined && !(cmd.tenderMode in TENDER_MODE))
+    throw new DomainError(
+      'NOT_SUPPORTED',
+      `tender ${String(cmd.tenderMode)} is not available; use "tenders" with a payment mode, and leave the rest to credit`,
+    );
+  if (cmd.tenderMode !== undefined && cmd.tenders !== undefined) throw bad('tenders', 'send either tenderMode or tenders, not both');
   if (!cmd.lines?.length) throw new DomainError('VALIDATION_FAILED', 'at least one line is required');
   for (const [i, l] of cmd.lines.entries()) {
     if (!UUID_RE.test(l.skuId) || !UUID_RE.test(l.warehouseId)) throw new DomainError('VALIDATION_FAILED', `line ${i + 1}: skuId/warehouseId must be uuids`);
     if (dec(l.qty) <= 0n) throw new DomainError('VALIDATION_FAILED', `line ${i + 1}: qty must be > 0`);
     if (l.unitPrice !== undefined && dec(l.unitPrice) < 0n) throw new DomainError('VALIDATION_FAILED', `line ${i + 1}: unitPrice must be >= 0`);
     if (l.uomId !== undefined && !UUID_RE.test(l.uomId)) throw new DomainError('VALIDATION_FAILED', `line ${i + 1}: uomId must be a uuid`);
+    if (l.discountPct !== undefined && l.discountAmount !== undefined) throw bad(`lines[${i}].discountPct`, 'send a percent or an amount, not both');
+    if (l.discountPct !== undefined && (dec(l.discountPct) < 0n || dec(l.discountPct) > dec('100')))
+      throw bad(`lines[${i}].discountPct`, 'must be from 0 to 100');
+    if (l.discountAmount !== undefined && dec(l.discountAmount) < 0n) throw bad(`lines[${i}].discountAmount`, 'must be >= 0');
+  }
+  if (cmd.billDiscountPct !== undefined && cmd.billDiscountAmount !== undefined) throw bad('billDiscountPct', 'send a percent or an amount, not both');
+  if (cmd.billDiscountPct !== undefined && (dec(cmd.billDiscountPct) < 0n || dec(cmd.billDiscountPct) > dec('100')))
+    throw bad('billDiscountPct', 'must be from 0 to 100');
+  for (const [i, t] of (cmd.tenders ?? []).entries()) {
+    if (!t.mode || dec(t.amount) <= 0n) throw bad(`tenders[${i}].amount`, 'must be greater than 0');
   }
   if (cmd.farmerRef !== undefined && (typeof cmd.farmerRef !== 'string' || cmd.farmerRef.trim().length > 100))
     throw new DomainError('VALIDATION_FAILED', 'farmerRef must be text of at most 100 characters');
@@ -63,64 +125,86 @@ function validate(cmd: FinalizeInvoiceCommand): void {
     if (cmd[k] !== undefined && !UUID_RE.test(cmd[k]!)) throw new DomainError('VALIDATION_FAILED', `${k} must be a uuid`);
 }
 
-/**
- * The R0 golden path (SAD §8.2): one atomic, idempotent transaction that
- *   allocates the number -> issues stock (FEFO) -> writes the invoice -> posts sale & cost-of-sale journals -> audit + outbox.
- * Lock order is fixed (series -> stock rows sorted -> ledger) so concurrent sales cannot deadlock.
- * Tax is a stub (0) until the tax engine (D3102) is implemented; credit tender arrives with M09.
- */
-export async function finalizeInvoice(
-  pool: Pool,
-  ctx: RequestContext,
-  cmd: FinalizeInvoiceCommand,
-): Promise<{ replayed: boolean; result: FinalizeInvoiceResult }> {
-  validate(cmd);
-  const { idempotencyKey, ...body } = cmd;
-  return withTenant(pool, ctx, (tx) => idempotent<FinalizeInvoiceResult>(tx, 'sales.invoice.finalize', idempotencyKey, requestHash(body), () => run(tx, cmd)));
+// ---- the priced and taxed draft: what the preview shows and what finalising then posts ---------------------------------------------------------------------------
+interface DraftLine {
+  req: LineInput;
+  lineId: string;
+  qty: string; // base unit
+  unitPrice: string;
+  list: { id: string; code: string; revision: number } | null;
+  mrp: string | null;
+  overridden: boolean;
+  tax: ReturnType<typeof computeTaxDocument>['lines'][number];
+  hsnCode: string | null;
+  taxCode: string;
+  taxKind: string;
+  ratePct: string;
+  discountPct: string | null;
+}
+interface Draft {
+  customer: CustomerView | null;
+  docType: 'TAX_INVOICE' | 'BILL_OF_SUPPLY';
+  intraState: boolean;
+  placeOfSupply: string;
+  pricesIncludeTax: boolean;
+  lines: DraftLine[];
+  doc: ReturnType<typeof computeTaxDocument>;
 }
 
-async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoiceResult> {
-  const invoiceId = uuidv7();
-  // M03 rules, checked before anything is consumed: the branch is active, the date falls in an OPEN period of a configured financial year (which also decides the
-  // numbering year), every warehouse is an active sellable warehouse of this branch, the tender is an enabled payment mode, and a composition dealer issues a bill of supply.
-  await assertBranchActive(tx, cmd.branchId);
-  const period = await assertPostingDateOpen(tx, cmd.invoiceDate);
-  await assertWarehousesUsable(
-    tx,
-    cmd.lines.map((l) => l.warehouseId),
-    { sellable: true, branchId: cmd.branchId },
-  );
-  // M04: every product must be active, sellable, not blocked or banned; regulated products need a valid licence of their category at this branch (UC-037/063).
-  const rules = await assertSkusSellable(
+async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, deps: SalesDeps): Promise<Draft> {
+  const customer = cmd.customerId ? await getCustomer(tx, cmd.customerId) : null;
+  if (customer && customer.status !== 'ACTIVE') throw new DomainError('CUSTOMER_INACTIVE', 'the customer is inactive');
+  const categoryId = cmd.customerCategoryId ?? customer?.categoryId ?? undefined;
+  const taxes = await taxForSkus(
     tx,
     cmd.lines.map((l) => l.skuId),
+    cmd.invoiceDate,
   );
-  for (const type of new Set([...rules.values()].map((r) => r.regulatedType).filter((t) => t !== 'NONE')))
-    await assertLicenceAllowsSale(tx, { branchId: cmd.branchId, categoryCode: type, onDate: cmd.invoiceDate });
-  if ([...rules.values()].some((r) => r.requiresFarmerId) && !cmd.farmerRef?.trim()) {
-    const codes = [...rules.values()].filter((r) => r.requiresFarmerId).map((r) => r.code);
-    throw new DomainError('VALIDATION_FAILED', `farmerRef: the farmer's identity reference is required for ${codes.join(', ')}`, {
-      errors: [{ field: 'farmerRef', message: `required for ${codes.join(', ')}` }],
-    });
+  const setting = await getTaxSetting(tx);
+  const pricesIncludeTax = await getSetting<boolean>(tx, 'sales.price_includes_tax');
+  const roundToRupee = await getSetting<boolean>(tx, 'sales.round_to_rupee');
+
+  // wholesale (UC-136): a registered buyer with a valid GSTIN; a buyer without one is treated as a consumer (UC-118)
+  if (cmd.wholesale) {
+    if (!access.wholesale) throw new DomainError('FORBIDDEN', 'wholesale sales need the sales.wholesale permission');
+    if (!customer?.gstin || !isValidGstin(customer.gstin))
+      throw new DomainError('B2B_GSTIN_REQUIRED', 'a wholesale invoice needs a customer with a valid GSTIN');
   }
-  // M04 units and prices: quantity entered in any defined unit is converted to the base unit stock lives in (UC-051); a line without a price takes the resolved one
-  // (customer list > category list > default, UC-057) and remembers which list produced it; a typed price may not exceed the MRP of an MRP-controlled product.
-  const priced = new Map<string, { unitPrice: string; list: { id: string; code: string; revision: number } | null }>();
-  const resolvedLines: ((typeof cmd.lines)[number] & { lineId: string })[] = [];
+  const branch = await getBranch(tx, cmd.branchId);
+  let branchState: string | null = branch.stateCode;
+  if (!branchState) {
+    try {
+      branchState = (await getCompanyProfile(tx)).stateCode;
+    } catch (e) {
+      if (!(e instanceof DomainError && e.code === 'NOT_FOUND')) throw e; // no profile yet: only matters when a taxed line needs the state (checked below)
+    }
+  }
+  const buyerGstin = customer?.gstin && isValidGstin(customer.gstin) ? customer.gstin : null;
+
+  const lines: DraftLine[] = [];
+  const inputs: TaxLineInput[] = [];
+  let needsState = false;
   for (const [i, l] of cmd.lines.entries()) {
-    const lineId = uuidv7();
     const qty = l.uomId ? (await toBaseQuantity(tx, { skuId: l.skuId, uomId: l.uomId, qty: l.qty })).baseQty : l.qty;
     let unitPrice: string;
-    let list: { id: string; code: string; revision: number } | null = null;
-    if (l.unitPrice === undefined) {
-      const p = await priceFor(tx, {
+    let list: DraftLine['list'] = null;
+    let mrp: string | null = null;
+    let overridden = false;
+    let resolved: Awaited<ReturnType<typeof priceFor>> | null = null;
+    try {
+      resolved = await priceFor(tx, {
         skuId: l.skuId,
         onDate: cmd.invoiceDate,
         ...(cmd.customerId ? { customerId: cmd.customerId } : {}),
-        ...(cmd.customerCategoryId ? { customerCategoryId: cmd.customerCategoryId } : {}),
+        ...(categoryId ? { customerCategoryId: categoryId } : {}),
       });
-      unitPrice = p.price;
-      if (p.priceListId) list = { id: p.priceListId, code: p.priceListCode!, revision: p.priceListRevision! };
+    } catch (e) {
+      if (!(e instanceof DomainError && e.code === 'PRICE_NOT_FOUND') || l.unitPrice === undefined) throw e;
+    }
+    if (resolved) mrp = resolved.mrp;
+    if (l.unitPrice === undefined) {
+      unitPrice = resolved!.price;
+      if (resolved!.priceListId) list = { id: resolved!.priceListId, code: resolved!.priceListCode!, revision: resolved!.priceListRevision! };
     } else {
       unitPrice = l.unitPrice;
       const ceiling = await mrpCeiling(tx, l.skuId, cmd.invoiceDate);
@@ -128,57 +212,335 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
         throw new DomainError('PRICE_ABOVE_MRP', `line ${i + 1}: the price is above the MRP ${ceiling} of an MRP-controlled product`, {
           errors: [{ field: `lines[${i}].unitPrice`, message: `above the MRP ${ceiling}` }],
         });
+      // UC-133: a typed price that differs from the resolved one is an override: it needs the right, and a cut beyond the role limit needs the unlimited right
+      if (resolved && dec(l.unitPrice) !== dec(resolved.price)) {
+        overridden = true;
+        if (!access.priceOverride)
+          throw new DomainError('PRICE_OVERRIDE_NOT_ALLOWED', `line ${i + 1}: changing the price needs the sales.price.override permission`, {
+            line: i + 1,
+            price: resolved.price,
+          });
+        if (dec(l.unitPrice) < dec(resolved.price) && !access.priceOverrideUnlimited) {
+          const cut = sub(dec(resolved.price), dec(l.unitPrice));
+          const limit = await deps.limit(tx, tx.ctx.actorId, 'price_override_pct');
+          if (!withinPct(toFixed(cut, 9), resolved.price, limit))
+            throw new DomainError('PRICE_OVERRIDE_LIMIT', `line ${i + 1}: the price is cut by more than your limit${limit ? ` of ${limit}%` : ''}`, {
+              line: i + 1,
+              limit,
+            });
+        }
+      }
     }
-    priced.set(lineId, { unitPrice, list });
-    resolvedLines.push({ ...l, qty, lineId });
+    const gross = toFixed(mul(dec(qty), dec(unitPrice)), 2);
+    let discount = '0.00';
+    let discountPct: string | null = null;
+    if (l.discountPct !== undefined) {
+      discount = toFixed(mul(dec(gross), mul(dec(l.discountPct), dec('0.01'))), 2);
+      discountPct = l.discountPct;
+    } else if (l.discountAmount !== undefined) discount = toFixed(dec(l.discountAmount), 2);
+    if (dec(discount) > dec(gross)) throw bad(`lines[${i}].discountAmount`, 'is more than the line value', 'DISCOUNT_EXCEEDS_LINE');
+    if (dec(discount) > 0n && !access.discountUnlimited) {
+      const limit = await deps.limit(tx, tx.ctx.actorId, 'line_discount_pct');
+      if (!withinPct(discount, gross, limit))
+        throw new DomainError(
+          'DISCOUNT_LIMIT_EXCEEDED',
+          `line ${i + 1}: the discount is above your limit${limit ? ` of ${limit}%` : ' (none is set for your role)'}`,
+          { line: i + 1, limit },
+        );
+    }
+    const t = taxes.get(l.skuId)!;
+    if (t.kind === 'GST' && dec(t.ratePct) > 0n) needsState = true;
+    lines.push({
+      req: l,
+      lineId: uuidv7(),
+      qty,
+      unitPrice,
+      list,
+      mrp,
+      overridden,
+      tax: undefined as never,
+      hsnCode: t.hsnCode,
+      taxCode: t.taxCode,
+      taxKind: t.kind,
+      ratePct: t.ratePct,
+      discountPct,
+    });
+    inputs.push({ gross, discount, ratePct: t.ratePct, kind: t.kind });
   }
-  const mode = await requireEnabledPaymentMode(tx, TENDER_MODE[cmd.tenderMode]);
-  const docType = await salesDocumentType(tx);
-  const number = await allocateNumber(tx, { branchId: cmd.branchId, docType, fy: period.fyLabel });
+  // bill discount (UC-114): shared over the lines by value, then it is just more line discount
+  if (cmd.billDiscountPct !== undefined || cmd.billDiscountAmount !== undefined) {
+    const nets = inputs.map((x) => money(sub(dec(x.gross), dec(x.discount))));
+    const netTotal = nets.reduce((a, n) => add(a, dec(n)), 0n);
+    const amt =
+      cmd.billDiscountAmount !== undefined ? toFixed(dec(cmd.billDiscountAmount), 2) : toFixed(mul(netTotal, mul(dec(cmd.billDiscountPct!), dec('0.01'))), 2);
+    if (dec(amt) > netTotal) throw bad('billDiscountAmount', 'is more than the bill', 'DISCOUNT_EXCEEDS_LINE');
+    if (dec(amt) > 0n && !access.discountUnlimited) {
+      const limit = await deps.limit(tx, tx.ctx.actorId, 'bill_discount_pct');
+      if (!withinPct(amt, money(netTotal), limit))
+        throw new DomainError('DISCOUNT_LIMIT_EXCEEDED', `the bill discount is above your limit${limit ? ` of ${limit}%` : ' (none is set for your role)'}`, {
+          limit,
+        });
+    }
+    allocateBillDiscount(amt, nets).forEach((share, i) => {
+      inputs[i]!.discount = money(add(dec(inputs[i]!.discount), dec(share)));
+    });
+  }
+  // a composition dealer cannot charge tax (UC-119)
+  if (setting.compositionScheme) for (const x of inputs) x.ratePct = '0';
+  if (needsState && !branchState && !setting.compositionScheme)
+    throw new DomainError('BRANCH_STATE_MISSING', 'the branch (or the company profile) has no GST state; set it in Organisation settings before selling', {
+      branchId: cmd.branchId,
+    });
+  const pos = placeOfSupply({ buyerGstin, branchState: branchState ?? '00' });
+  const intraState = !branchState || pos === branchState;
+  const doc = computeTaxDocument(inputs, { intraState, pricesIncludeTax, roundToRupee });
+  doc.lines.forEach((t, i) => (lines[i]!.tax = t));
+  const allNonGst = lines.every((l) => l.taxKind !== 'GST');
+  const docType = setting.compositionScheme || allNonGst ? 'BILL_OF_SUPPLY' : 'TAX_INVOICE';
+  return { customer, docType, intraState, placeOfSupply: pos, pricesIncludeTax, lines, doc };
+}
 
-  const requested = resolvedLines;
+/** UC-111 "resolves price, tax and totals live": the same draft the finalize step uses, with no stock, number or posting. Nothing is written. */
+export async function previewInTx(
+  tx: Tx,
+  cmd: Omit<FinalizeInvoiceCommand, 'idempotencyKey'>,
+  access: SalesAccess = NO_SALES_ACCESS,
+  deps: SalesDeps = NO_LIMITS,
+) {
+  validate({ ...cmd, idempotencyKey: 'preview' });
+  const d = await buildDraft(tx, { ...cmd, idempotencyKey: 'preview' }, access, deps);
+  return {
+    docType: d.docType,
+    placeOfSupply: d.placeOfSupply,
+    intraState: d.intraState,
+    pricesIncludeTax: d.pricesIncludeTax,
+    lines: d.lines.map((l) => ({
+      skuId: l.req.skuId,
+      qtyBase: l.qty,
+      unitPrice: l.unitPrice,
+      mrp: l.mrp,
+      priceList: l.list,
+      priceOverridden: l.overridden,
+      hsnCode: l.hsnCode,
+      taxCode: l.taxCode,
+      ratePct: l.ratePct,
+      ...l.tax,
+    })),
+    totals: {
+      gross: d.doc.gross,
+      discount: d.doc.discount,
+      taxable: d.doc.taxable,
+      cgst: d.doc.cgst,
+      sgst: d.doc.sgst,
+      igst: d.doc.igst,
+      tax: d.doc.tax,
+      roundOff: d.doc.roundOff,
+      total: d.doc.total,
+    },
+  };
+}
+export function previewInvoice(
+  pool: Pool,
+  ctx: RequestContext,
+  cmd: Omit<FinalizeInvoiceCommand, 'idempotencyKey'>,
+  access: SalesAccess = NO_SALES_ACCESS,
+  deps: SalesDeps = NO_LIMITS,
+) {
+  return withTenant(pool, ctx, (tx) => previewInTx(tx, cmd, access, deps));
+}
+
+/**
+ * The golden path (SAD 8.2): one atomic, idempotent transaction that checks the rules, allocates the number, issues stock (FEFO), writes the invoice, posts the sale and cost-of-sale
+ * journals (and the receivable of a credit portion), audit and outbox. Lock order is fixed (customer -> series -> stock rows sorted -> ledger) so concurrent sales cannot deadlock.
+ */
+export async function finalizeInvoice(
+  pool: Pool,
+  ctx: RequestContext,
+  cmd: FinalizeInvoiceCommand,
+  access: SalesAccess = NO_SALES_ACCESS,
+  deps: SalesDeps = NO_LIMITS,
+): Promise<{ replayed: boolean; result: FinalizeInvoiceResult }> {
+  validate(cmd);
+  const { idempotencyKey, ...body } = cmd;
+  return withTenant(pool, ctx, (tx) =>
+    idempotent<FinalizeInvoiceResult>(tx, 'sales.invoice.finalize', idempotencyKey, requestHash(body), () => run(tx, cmd, access, deps)),
+  );
+}
+
+/** The open shift of the user at the branch (UC-131), if any. */
+export async function openShiftOf(tx: Tx, userId: string | null, branchId: string): Promise<string | null> {
+  const r = await tx.query<{ id: string }>(
+    `SELECT id::text FROM sales.pos_shift WHERE cashier_id = $1 AND branch_id = $2 AND status = 'OPEN' ORDER BY opened_at LIMIT 1`,
+    [userId, branchId],
+  );
+  return r.rows[0]?.id ?? null;
+}
+
+async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, deps: SalesDeps): Promise<FinalizeInvoiceResult> {
+  const invoiceId = uuidv7();
+  // M03 rules, checked before anything is consumed: branch active, an OPEN period of a configured financial year, sellable warehouses of this branch.
+  await assertBranchActive(tx, cmd.branchId);
+  const period = await assertPostingDateOpen(tx, cmd.invoiceDate);
+  await assertWarehousesUsable(
+    tx,
+    cmd.lines.map((l) => l.warehouseId),
+    { sellable: true, branchId: cmd.branchId },
+  );
+  // UC-132: a closed business day takes no more invoices without the right
+  const closed = await tx.query(`SELECT 1 FROM sales.day_end WHERE branch_id = $1 AND business_date = $2::date`, [cmd.branchId, cmd.invoiceDate]);
+  if (closed.rowCount && !access.backdateClosedDay) throw new DomainError('DAY_CLOSED', `the business day ${cmd.invoiceDate} is closed for this branch`);
+  // UC-131: shift control
+  const shiftControl = (await tx.query<{ shift_control: boolean }>(`SELECT shift_control FROM sales.setting`)).rows[0]?.shift_control ?? false;
+  const shiftId = await openShiftOf(tx, tx.ctx.actorId, cmd.branchId);
+  if (shiftControl && !shiftId) throw new DomainError('SHIFT_REQUIRED', 'open a cash shift before billing');
+
+  // price, discount and tax (server side: client totals are never trusted)
+  const d = await buildDraft(tx, cmd, access, deps);
+  const customer = d.customer;
+  // UC-129 / UC-207: regulatory checks before stock is touched
+  await assertSaleCompliance(tx, {
+    branchId: cmd.branchId,
+    onDate: cmd.invoiceDate,
+    farmerRef: cmd.farmerRef,
+    customerId: cmd.customerId,
+    lines: d.lines.map((l) => ({ skuId: l.req.skuId, qty: l.qty, crop: l.req.crop, targetPest: l.req.targetPest, dose: l.req.dose })),
+    soldToday: async (skuId) =>
+      (
+        await tx.query<{ q: string }>(
+          `SELECT coalesce(sum(l.qty_base), 0)::text AS q FROM sales.invoice_line l JOIN sales.invoice i ON i.tenant_id = l.tenant_id AND i.id = l.invoice_id
+          WHERE i.customer_id = $1 AND i.invoice_date = $2::date AND i.status <> 'CANCELLED' AND l.sku_id = $3`,
+          [cmd.customerId, cmd.invoiceDate, skuId],
+        )
+      ).rows[0]!.q,
+    ...(access.licenceOverride && cmd.licenceOverrideReason ? { licenceOverride: { canOverride: true, reason: cmd.licenceOverrideReason } } : {}),
+  });
+
+  // tenders (UC-116): non-cash must match exactly; cash may exceed what is left (change); anything unpaid goes to credit
+  const total = dec(d.doc.total);
+  const tendersIn: TenderInput[] = cmd.tenders ?? (cmd.tenderMode ? [{ mode: TENDER_MODE[cmd.tenderMode], amount: d.doc.total }] : []);
+  const applied: { mode: string; amount: bigint; tendered: bigint; reference: string | null; ledger: string }[] = [];
+  let paid = 0n;
+  for (const t of tendersIn.filter((x) => x.mode !== 'CASH')) {
+    if (t.mode === 'CREDIT') throw bad('tenders', 'credit is the unpaid rest of the bill, not a tender', 'NOT_SUPPORTED');
+    const m = await requireEnabledPaymentMode(tx, t.mode);
+    const a = dec(toFixed(dec(t.amount), 2));
+    paid = add(paid, a);
+    if (paid > total) throw new DomainError('OVERPAYMENT', 'non-cash payments add up to more than the bill; only cash can be given back as change');
+    applied.push({ mode: t.mode, amount: a, tendered: a, reference: t.reference?.trim() || null, ledger: m.ledgerAccountId });
+  }
+  for (const t of tendersIn.filter((x) => x.mode === 'CASH')) {
+    const m = await requireEnabledPaymentMode(tx, 'CASH');
+    const handed = dec(toFixed(dec(t.amount), 2));
+    const take = handed < sub(total, paid) ? handed : sub(total, paid);
+    if (take <= 0n) throw new DomainError('OVERPAYMENT', 'the bill is already paid in full; cash is not needed');
+    paid = add(paid, take);
+    applied.push({ mode: 'CASH', amount: take, tendered: handed, reference: t.reference?.trim() || null, ledger: m.ledgerAccountId });
+  }
+  const credit = sub(total, paid);
+  const change = applied.reduce((a, x) => add(a, sub(x.tendered, x.amount)), 0n);
+  let dueDate: string | null = null;
+  if (credit > 0n) {
+    // UC-112: a credit sale needs a registered customer; UC-117: limit, hold and overdue under lock
+    if (!customer) throw new DomainError('CREDIT_NEEDS_CUSTOMER', 'a credit sale needs a registered customer, not a walk-in');
+    if (!access.credit) throw new DomainError('FORBIDDEN', 'selling on credit needs the sales.credit permission');
+    await checkCredit(tx, {
+      customerId: customer.id,
+      amount: toFixed(credit, 4),
+      override: { allowed: access.creditOverride, reason: cmd.creditOverrideReason },
+    });
+    dueDate = await dueDateOn(tx, customer.id, cmd.invoiceDate);
+  } else if (tendersIn.length === 0) throw new DomainError('PAYMENT_REQUIRED', 'send the payment: tenders, or tenderMode');
+
+  const number = await allocateNumber(tx, { branchId: cmd.branchId, docType: d.docType, fy: period.fyLabel });
   const allocations: Allocation[] = await issueForSale(tx, {
-    lines: requested.map((l) => ({ lineId: l.lineId, warehouseId: l.warehouseId, skuId: l.skuId, qty: l.qty })),
+    lines: d.lines.map((l) => ({ lineId: l.lineId, warehouseId: l.req.warehouseId, skuId: l.req.skuId, qty: l.qty })),
     sourceType: 'sales.invoice',
     sourceId: invoiceId,
     asOf: cmd.invoiceDate,
   });
 
-  let subtotal = 0n,
-    cost = 0n;
-  const rows = allocations.map((a, i) => {
-    const unitPrice = priced.get(a.lineId)?.unitPrice ?? '0';
-    const list = priced.get(a.lineId)?.list ?? null;
-    const lineTotal = dec(toFixed(mul(dec(a.qty), dec(unitPrice)), 4));
-    subtotal = add(subtotal, lineTotal);
+  // one invoice line per batch allocation; each requested line's money is shared over its allocations exactly (cumulative rounding)
+  let cost = 0n;
+  const rows: {
+    a: Allocation;
+    lineNo: number;
+    d: DraftLine;
+    v: Record<'gross' | 'discount' | 'taxable' | 'cgst' | 'sgst' | 'igst' | 'total' | 'before', string>;
+  }[] = [];
+  const done = new Map<string, bigint>();
+  for (const a of allocations) {
+    const dl = d.lines.find((l) => l.lineId === a.lineId)!;
+    const from = toFixed(done.get(a.lineId) ?? 0n, 6);
+    const to = toFixed(add(done.get(a.lineId) ?? 0n, dec(a.qty)), 6);
+    done.set(a.lineId, add(done.get(a.lineId) ?? 0n, dec(a.qty)));
+    const sl = (x: string) => slice(x, dl.qty, from, to);
+    const v = {
+      gross: sl(dl.tax.gross),
+      discount: sl(dl.tax.discount),
+      taxable: sl(dl.tax.taxable),
+      cgst: sl(dl.tax.cgst),
+      sgst: sl(dl.tax.sgst),
+      igst: sl(dl.tax.igst),
+      total: sl(dl.tax.total),
+      before: sl(dl.tax.taxableBeforeDiscount),
+    };
     cost = add(cost, dec(toFixed(mul(dec(a.qty), dec(a.unitCost)), 4)));
-    return { a, lineNo: i + 1, unitPrice, lineTotal, list };
-  });
-  const taxTotal = 0n;
-  const total = add(subtotal, taxTotal);
+    // UC-114: selling below the batch cost needs the right (the cost is only known after FEFO picked the batch; the transaction rolls back if refused)
+    if (!access.belowCost && dec(a.qty) > 0n && dec(v.taxable) < dec(toFixed(mul(dec(a.qty), dec(a.unitCost)), 2)))
+      throw new DomainError('BELOW_COST', `${dl.req.skuId}: the price is below the cost of the batch; this needs the sales.below_cost permission`, {
+        skuId: dl.req.skuId,
+      });
+    rows.push({ a, lineNo: rows.length + 1, d: dl, v });
+  }
 
+  const doc = d.doc;
+  const status = 'FINALIZED';
+  void status;
+  const tenderSummary = credit === total ? 'CREDIT' : applied.length === 1 && credit === 0n ? (LEGACY[applied[0]!.mode] ?? 'MIXED') : 'MIXED';
   await tx.query(
-    `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, doc_type, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by, farmer_ref)
-     VALUES (shared.current_tenant(), $1, $2, $3, $11, $4::date, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $12)`,
+    `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, doc_type, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by, farmer_ref,
+        customer_id, customer_name, customer_gstin, place_of_supply, is_b2b, shift_id, gross_total, discount_total, cgst_total, sgst_total, igst_total, round_off, credit_amount, due_date,
+        prices_include_tax, vehicle_no, transporter, source_type, source_id)
+     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5::date,$6::numeric,$7::numeric,$8::numeric,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::numeric,$20::numeric,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26::date,$27,$28,$29,$30,$31)`,
     [
       invoiceId,
       cmd.branchId,
       number,
+      d.docType,
       cmd.invoiceDate,
-      toFixed(subtotal, 4),
-      toFixed(taxTotal, 4),
-      toFixed(total, 4),
-      cmd.tenderMode,
+      doc.taxable,
+      doc.tax,
+      doc.total,
+      tenderSummary,
       cmd.idempotencyKey,
       tx.ctx.actorId,
-      docType,
       cmd.farmerRef?.trim() || null,
+      customer?.id ?? null,
+      customer?.name ?? null,
+      customer?.gstin ?? null,
+      d.placeOfSupply,
+      !!customer?.gstin,
+      shiftId,
+      doc.taxableBeforeDiscount,
+      doc.discount,
+      doc.cgst,
+      doc.sgst,
+      doc.igst,
+      doc.roundOff,
+      toFixed(credit, 2),
+      dueDate,
+      d.pricesIncludeTax,
+      cmd.vehicleNo ?? null,
+      cmd.transporter ?? null,
+      cmd.sourceType ?? null,
+      cmd.sourceId ?? null,
     ],
   );
   for (const r of rows) {
     await tx.query(
-      `INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, sku_id, warehouse_id, batch_id, qty_base, unit_price, unit_cost, line_total, price_list_id, price_list_code, price_list_revision)
-       VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10::numeric, $11, $12, $13)`,
+      `INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, sku_id, warehouse_id, batch_id, qty_base, unit_price, unit_cost, line_total, price_list_id, price_list_code, price_list_revision,
+          gross_amount, discount_pct, discount_amount, taxable_value, tax_code, tax_kind, hsn_code, tax_rate_pct, cgst, sgst, igst, mrp, price_overridden, override_note, crop, target_pest, dose)
+       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11,$12,$13,$14::numeric,$15::numeric,$16::numeric,$17::numeric,$18,$19,$20,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26,$27,$28,$29,$30)`,
       [
         r.a.allocationId,
         invoiceId,
@@ -187,27 +549,66 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
         r.a.warehouseId,
         r.a.batchId,
         r.a.qty,
-        r.unitPrice,
+        r.d.unitPrice,
         r.a.unitCost,
-        toFixed(r.lineTotal, 4),
-        r.list?.id ?? null,
-        r.list?.code ?? null,
-        r.list?.revision ?? null,
+        r.v.total,
+        r.d.list?.id ?? null,
+        r.d.list?.code ?? null,
+        r.d.list?.revision ?? null,
+        r.v.gross,
+        r.d.discountPct,
+        r.v.discount,
+        r.v.taxable,
+        r.d.taxCode,
+        r.d.taxKind,
+        r.d.hsnCode,
+        r.d.ratePct,
+        r.v.cgst,
+        r.v.sgst,
+        r.v.igst,
+        r.d.mrp,
+        r.d.overridden,
+        r.d.req.overrideNote ?? null,
+        r.d.req.crop ?? null,
+        r.d.req.targetPest ?? null,
+        r.d.req.dose ?? null,
       ],
     );
   }
+  // tax summary per rate (UC-118 sales_invoice_tax)
+  const byTax = new Map<string, { rate: string; taxable: bigint; cgst: bigint; sgst: bigint; igst: bigint }>();
+  for (const r of rows) {
+    const k = r.d.taxCode;
+    const x = byTax.get(k) ?? { rate: r.d.ratePct, taxable: 0n, cgst: 0n, sgst: 0n, igst: 0n };
+    x.taxable = add(x.taxable, dec(r.v.taxable));
+    x.cgst = add(x.cgst, dec(r.v.cgst));
+    x.sgst = add(x.sgst, dec(r.v.sgst));
+    x.igst = add(x.igst, dec(r.v.igst));
+    byTax.set(k, x);
+  }
+  for (const [code, x] of byTax)
+    await tx.query(
+      `INSERT INTO sales.invoice_tax (tenant_id, id, invoice_id, tax_code, rate_pct, taxable, cgst, sgst, igst) VALUES (shared.current_tenant(), $1,$2,$3,$4::numeric,$5::numeric,$6::numeric,$7::numeric,$8::numeric)`,
+      [uuidv7(), invoiceId, code, x.rate, money(x.taxable), money(x.cgst), money(x.sgst), money(x.igst)],
+    );
+  for (const t of applied)
+    await tx.query(
+      `INSERT INTO sales.invoice_payment (tenant_id, id, invoice_id, mode_code, amount, tendered, reference, ledger_account_id) VALUES (shared.current_tenant(), $1,$2,$3,$4::numeric,$5::numeric,$6,$7)`,
+      [uuidv7(), invoiceId, t.mode, money(t.amount), money(t.tendered), t.reference, t.ledger],
+    );
 
-  await postJournal(tx, {
-    journalDate: cmd.invoiceDate,
-    sourceType: 'sales.invoice',
-    sourceId: invoiceId,
-    purpose: 'SALE',
-    lines: [
-      { accountId: mode.ledgerAccountId, debit: toFixed(total, 4), branchId: cmd.branchId },
-      { accountCode: '4010', credit: toFixed(subtotal, 4), branchId: cmd.branchId },
-    ],
-  });
-  if (cost > 0n) {
+  // revenue before discount, the discount as a contra, output tax, rounding; the debit side is what was paid, the credit portion (customer as party) and the discount
+  const lines: PostingLine[] = [];
+  for (const t of applied) lines.push({ accountId: t.ledger, debit: money(t.amount), branchId: cmd.branchId });
+  if (credit > 0n) lines.push({ accountCode: '1100', debit: money(credit), branchId: cmd.branchId, partyType: 'CUSTOMER', partyId: customer!.id });
+  if (dec(doc.discount) > 0n && dec(doc.taxableBeforeDiscount) !== dec(doc.taxable))
+    lines.push({ accountCode: '4030', debit: money(sub(dec(doc.taxableBeforeDiscount), dec(doc.taxable))), branchId: cmd.branchId });
+  if (dec(doc.roundOff) < 0n) lines.push({ accountCode: '6900', debit: money(-dec(doc.roundOff)), branchId: cmd.branchId });
+  if (dec(doc.taxableBeforeDiscount) > 0n) lines.push({ accountCode: '4010', credit: doc.taxableBeforeDiscount, branchId: cmd.branchId });
+  if (dec(doc.tax) > 0n) lines.push({ accountCode: '2200', credit: doc.tax, branchId: cmd.branchId });
+  if (dec(doc.roundOff) > 0n) lines.push({ accountCode: '6900', credit: doc.roundOff, branchId: cmd.branchId });
+  await postJournal(tx, { journalDate: cmd.invoiceDate, sourceType: 'sales.invoice', sourceId: invoiceId, purpose: 'SALE', lines });
+  if (cost > 0n)
     await postJournal(tx, {
       journalDate: cmd.invoiceDate,
       sourceType: 'sales.invoice',
@@ -218,23 +619,52 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand): Promise<FinalizeInvoice
         { accountCode: '1200', credit: toFixed(cost, 4), branchId: cmd.branchId },
       ],
     });
-  }
+  if (credit > 0n)
+    await registerReceivable(tx, {
+      customerId: customer!.id,
+      branchId: cmd.branchId,
+      docType: 'INVOICE',
+      docId: invoiceId,
+      docNumber: number,
+      docDate: cmd.invoiceDate,
+      dueDate: dueDate!,
+      amount: toFixed(credit, 4),
+    });
 
   const result: FinalizeInvoiceResult = {
     invoiceId,
     number,
-    subtotal: toFixed(subtotal, 4),
-    taxTotal: toFixed(taxTotal, 4),
-    total: toFixed(total, 4),
+    docType: d.docType,
+    subtotal: doc.taxable,
+    discountTotal: doc.discount,
+    taxTotal: doc.tax,
+    roundOff: doc.roundOff,
+    total: doc.total,
+    creditAmount: money(credit),
+    changeDue: money(change),
+    dueDate,
     costOfSales: toFixed(cost, 4),
     lineCount: rows.length,
   };
-  await writeAudit(tx, { action: 'sales.invoice.finalize', targetType: 'sales.invoice', targetId: invoiceId, detail: { number, total: result.total } });
+  await writeAudit(tx, {
+    action: 'sales.invoice.finalize',
+    targetType: 'sales.invoice',
+    targetId: invoiceId,
+    detail: { number, total: result.total, credit: result.creditAmount },
+  });
   await writeOutbox(tx, {
     aggregateType: 'Invoice',
     aggregateId: invoiceId,
     eventType: 'InvoiceCommitted',
-    payload: { invoiceId, number, docType, branchId: cmd.branchId, total: result.total, tenderMode: cmd.tenderMode },
+    payload: {
+      invoiceId,
+      number,
+      docType: d.docType,
+      branchId: cmd.branchId,
+      total: result.total,
+      tenderMode: tenderSummary,
+      customerId: customer?.id ?? null,
+    },
   });
   return result;
 }

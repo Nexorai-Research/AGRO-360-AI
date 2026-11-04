@@ -38,10 +38,12 @@
   },
   "consumersNeverCalledByCore": ["M13", "M15", "M16"],
   "permissionDomainAliases": {
-    "_comment": "Permission codes follow <domain>.<resource>.<verb>. A domain that is not a module directory (product.*, pricing.*, purchase.*, reports.*) is allowed only if listed here with the module(s) that own it (identity.permission.module). Added when M04 and M06 shipped their catalogue codes.",
+    "_comment": "Permission codes follow <domain>.<resource>.<verb>. A domain that is not a module directory (product.*, pricing.*, purchase.*, reports.*) is allowed only if listed here with the module(s) that own it (identity.permission.module). Added when M04, M06 and M07 shipped their catalogue codes (pos.* belongs to sales, receipt.* to credit).",
     "product": ["catalogue"],
     "pricing": ["catalogue"],
     "purchase": ["procurement"],
-    "reports": ["procurement", "reporting"]
+    "pos": ["sales"],
+    "receipt": ["credit"],
+    "reports": ["procurement", "sales", "credit", "reporting"]
   }
 }
