@@ -22,7 +22,10 @@
     "#inventory": "./modules/inventory/src/public/index.ts",
     "#finance": "./modules/finance/src/public/index.ts",
     "#sales": "./modules/sales/src/public/index.ts",
-    "#procurement": "./modules/procurement/src/public/index.ts"
+    "#procurement": "./modules/procurement/src/public/index.ts",
+    "#customer": "./modules/customer/src/public/index.ts",
+    "#credit": "./modules/credit/src/public/index.ts",
+    "#compliance": "./modules/compliance/src/public/index.ts"
   },
   "scripts": {
     "env:setup": "node scripts/env/setup.ts",

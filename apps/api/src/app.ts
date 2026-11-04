@@ -14,6 +14,8 @@ import { catalogueProvisioner } from '#catalogue';
 import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
 import { allActiveAccounts, financeProvisioner } from '#finance';
 import type { ProcurementDeps } from '#procurement';
+import { customerProvisioner } from '#customer';
+import type { SalesDeps } from '#sales';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
@@ -29,6 +31,7 @@ import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
+import { CustomerController, SalesController } from './sales.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
   ACCESS_RESOLVER,
@@ -43,6 +46,7 @@ import {
   PG_POOL,
   PLATFORM_POOL,
   PROCUREMENT_DEPS,
+  SALES_DEPS,
   PROVISIONERS,
   TENANT_GATE,
 } from './tokens.ts';
@@ -104,6 +108,8 @@ export interface AppDeps {
   skuLimit?: SkuLimitGate;
   /** Ports M06 needs from modules above it (the approval limit lives in M02). Default: the real implementation; tests may substitute. */
   procurement?: ProcurementDeps;
+  /** Ports M07 needs from modules above it (role limits live in M02). Default: the real implementation; tests may substitute. */
+  sales?: SalesDeps;
   /** IdP adapter for sessions / unlock / MFA reset (Keycloak). Absent => those endpoints answer 503 IDP_NOT_CONFIGURED. */
   idp?: IdentityProvider;
   /**
@@ -127,6 +133,8 @@ export function buildAppModule(deps: AppDeps) {
       CatalogueController,
       InventoryController,
       ProcurementController,
+      CustomerController,
+      SalesController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
@@ -135,13 +143,22 @@ export function buildAppModule(deps: AppDeps) {
         provide: PROVISIONERS,
         useValue:
           deps.provisioners ??
-          new ProvisionerRegistry().register(identityProvisioner).register(orgProvisioner).register(catalogueProvisioner).register(financeProvisioner),
+          new ProvisionerRegistry()
+            .register(identityProvisioner)
+            .register(orgProvisioner)
+            .register(catalogueProvisioner)
+            .register(financeProvisioner)
+            .register(customerProvisioner),
       },
       { provide: SKU_ACTIVITY_PROBE, useValue: deps.skuProbe ?? skuActivityProbe },
       { provide: SKU_LIMIT, useValue: deps.skuLimit ?? ({ assertCanAdd: (tx, n) => assertWithinLimit(tx, 'limit.skus', n) } satisfies SkuLimitGate) },
       {
         provide: PROCUREMENT_DEPS,
         useValue: deps.procurement ?? ({ approvalLimit: (tx, userId) => getEffectiveLimit(tx, userId, 'po_value_without_approval') } satisfies ProcurementDeps),
+      },
+      {
+        provide: SALES_DEPS,
+        useValue: deps.sales ?? ({ limit: (tx, userId, key) => (userId ? getEffectiveLimit(tx, userId, key) : Promise.resolve(null)) } satisfies SalesDeps),
       },
       { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
       { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },

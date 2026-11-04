@@ -26,7 +26,7 @@ export async function api(method, path, { body, version, headers } = {}) {
   const token = await accessToken();
   if (!token) throw new ApiError(401, { title: 'You are signed out' });
   const h = { Authorization: `Bearer ${token}`, ...headers };
-  if (method !== 'GET') h['Idempotency-Key'] = uuid();
+  if (method !== 'GET') h['Idempotency-Key'] = headers?.['Idempotency-Key'] ?? uuid(); // a retry of the same bill reuses its key (UC-111: a double-click never makes two invoices)
   if (body !== undefined) h['Content-Type'] = 'application/json';
   if (version !== undefined) h['If-Match'] = `"${version}"`;
   const r = await fetch(config.apiBase + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });

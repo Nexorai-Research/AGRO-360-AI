@@ -30,7 +30,7 @@ test('golden path: sale issues FEFO stock, writes invoice, posts balanced journa
   const { replayed, result } = await finalizeInvoice(db.app, w.ctx, cmd(w, 'k-1', '7'));
   assert.equal(replayed, false);
   assert.equal(result.number, 'INV/2627/000001');
-  assert.equal(result.subtotal, '1750.0000');
+  assert.equal(result.subtotal, '1750.00');
   assert.equal(result.costOfSales, '720.0000'); // 5*100 + 2*110
   assert.equal(result.lineCount, 2);
 

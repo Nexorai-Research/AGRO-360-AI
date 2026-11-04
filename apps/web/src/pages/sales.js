@@ -1,0 +1,624 @@
+// M07 Sales, POS & Billing screens (UC-111..139) with the M08 customer and M09 receipt screens they need: the counter (cart, customer, split payment, live totals from the server),
+// invoices (print, share, return, cancel), customers, receipts and ageing, shifts and day-end. The API authorises every call; this only hides what the user may not do.
+// These screens have not been exercised in a real browser yet - see the M07 tracker (CR-48); API behaviour is covered by tests.
+import { api, qs } from '../api.js';
+import { accessToken } from '../auth.js';
+import { config } from '../config.js';
+import { action, badge, formDialog, h, page, table, toast } from '../ui.js';
+
+const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const today = () => new Date().toISOString().slice(0, 10);
+const KIND = { FINALIZED: 'ok', CANCELLED: 'off', OPEN: 'warn', CLOSED: 'off', POSTED: 'ok', ACTIVE: 'ok', INACTIVE: 'off' };
+const st = (s) => badge(String(s).replaceAll('_', ' '), KIND[s]);
+const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
+
+let tab = 'counter';
+
+/** The print page needs the bearer token, which a plain link cannot send: fetch it and open the HTML as a blob. */
+async function openPrint(invoiceId) {
+  const r = await fetch(`${config.apiBase}/sales/invoices/${invoiceId}/print`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
+  if (!r.ok) throw new Error(`could not load the invoice (${r.status})`);
+  const url = URL.createObjectURL(new Blob([await r.text()], { type: 'text/html' }));
+  window.open(url, '_blank', 'noopener');
+}
+
+export async function salesPage(ctx) {
+  const root = h('div');
+  const can = (p) => ctx.perms.includes(p);
+  const lookups = {};
+  const lookup = async () => {
+    const [branches, warehouses, products, modes] = await Promise.all([
+      api('GET', '/branches'),
+      api('GET', '/warehouses'),
+      can('product.view') ? api('GET', '/products?limit=500') : { items: [] },
+      api('GET', '/settings/payment-modes').catch(() => ({ items: [] })),
+    ]);
+    Object.assign(lookups, {
+      branches: branches.items.filter((b) => b.status === 'ACTIVE'),
+      warehouses: warehouses.items.filter((w) => w.status === 'ACTIVE' && w.sellable),
+      products: products.items ?? [],
+      modes: (modes.items ?? []).filter((m) => m.enabled && m.code !== 'CREDIT'),
+    });
+  };
+  const tabs = [
+    ['counter', 'Counter', can('sales.pos.use')],
+    ['invoices', 'Invoices', can('sales.view')],
+    ['customers', 'Customers', can('customer.view')],
+    ['receipts', 'Receipts & dues', can('customer.ledger.view')],
+    ['shifts', 'Shifts & day-end', can('pos.shift')],
+    ['reports', 'Reports', can('reports.sales')],
+  ].filter((t) => t[2]);
+  if (!tabs.some((t) => t[0] === tab)) tab = tabs[0]?.[0] ?? 'invoices';
+
+  const view = h('div');
+  const show = async () => {
+    nav.replaceChildren(
+      ...tabs.map(([k, label]) => h('button', { class: `btn small${k === tab ? ' primary' : ''}`, onClick: () => ((tab = k), show()) }, label)),
+    );
+    view.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+    try {
+      view.replaceChildren(await TABS[tab]());
+    } catch (e) {
+      view.replaceChildren(h('p', { class: 'form-error' }, e.message));
+    }
+  };
+  const nav = h('div', { class: 'actions' });
+
+  // ---- counter (UC-111 / 112 / 114 / 116 / 117 / 121) ----------------------------------------------------------------------------------------
+  const cart = { branchId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '' };
+  const counter = async () => {
+    if (!lookups.products) await lookup();
+    cart.branchId ||= lookups.branches[0]?.id ?? '';
+    const whOf = (b) => lookups.warehouses.find((w) => w.branchId === b)?.id;
+    const totals = h('div', { class: 'card' });
+    const linesHost = h('div');
+    const preview = async () => {
+      if (!cart.lines.length) return totals.replaceChildren(h('p', { class: 'muted' }, 'Add products to see the bill.'));
+      try {
+        const p = await api('POST', '/sales/invoices/preview', { body: command(false) });
+        totals.replaceChildren(
+          h('div', {}, `${p.docType.replace('_', ' ')} - place of supply ${p.placeOfSupply}`),
+          ...['gross', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'roundOff']
+            .filter((k) => Number(p.totals[k]) !== 0)
+            .map((k) => h('div', {}, `${k}: ${money(p.totals[k])}`)),
+          h('h2', {}, `Total ${money(p.totals.total)}`),
+        );
+        cart.total = p.totals.total;
+      } catch (e) {
+        totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
+      }
+    };
+    const command = (withKey) => {
+      const body = {
+        branchId: cart.branchId,
+        invoiceDate: today(),
+        ...(cart.customer ? { customerId: cart.customer.id } : {}),
+        ...(cart.billDiscountPct ? { billDiscountPct: cart.billDiscountPct } : {}),
+        lines: cart.lines.map((l) => ({
+          skuId: l.skuId,
+          warehouseId: l.warehouseId,
+          qty: l.qty,
+          ...(l.unitPrice ? { unitPrice: l.unitPrice } : {}),
+          ...(l.discountPct ? { discountPct: l.discountPct } : {}),
+          ...(l.crop ? { crop: l.crop, targetPest: l.targetPest, dose: l.dose } : {}),
+        })),
+      };
+      if (withKey) body.tenders = cart.tenders.map((t) => ({ mode: t.mode, amount: t.amount, ...(t.reference ? { reference: t.reference } : {}) }));
+      return body;
+    };
+    const drawLines = () => {
+      linesHost.replaceChildren(
+        table(
+          [
+            { title: 'Product', render: (l) => l.name },
+            {
+              title: 'Qty',
+              render: (l) =>
+                h('input', {
+                  type: 'number',
+                  step: 'any',
+                  value: l.qty,
+                  style: 'width:6rem',
+                  onChange: (e) => ((l.qty = e.target.value), (cart.key = null), preview()),
+                }),
+            },
+            {
+              title: 'Price (blank = list)',
+              render: (l) =>
+                h('input', {
+                  type: 'number',
+                  step: 'any',
+                  value: l.unitPrice ?? '',
+                  style: 'width:6rem',
+                  onChange: (e) => ((l.unitPrice = e.target.value), preview()),
+                }),
+            },
+            {
+              title: 'Disc %',
+              render: (l) =>
+                h('input', {
+                  type: 'number',
+                  step: 'any',
+                  value: l.discountPct ?? '',
+                  style: 'width:5rem',
+                  onChange: (e) => ((l.discountPct = e.target.value), preview()),
+                }),
+            },
+            {
+              title: '',
+              render: (l) =>
+                h('button', { class: 'btn small', onClick: () => ((cart.lines = cart.lines.filter((x) => x !== l)), drawLines(), preview()) }, 'Remove'),
+            },
+          ],
+          cart.lines,
+          'The cart is empty.',
+        ),
+      );
+    };
+    const productPick = h('select', {}, [
+      h('option', { value: '' }, 'Add a product...'),
+      ...lookups.products.map((p) => h('option', { value: p.id }, `${p.code} - ${p.name}`)),
+    ]);
+    productPick.addEventListener('change', () => {
+      const p = lookups.products.find((x) => x.id === productPick.value);
+      if (!p) return;
+      cart.lines.push({ skuId: p.id, name: `${p.code} ${p.name}`, warehouseId: whOf(cart.branchId), qty: '1' });
+      productPick.value = '';
+      drawLines();
+      preview();
+    });
+    const custLabel = h('span', {}, cart.customer ? `${cart.customer.name} (${cart.customer.mobile ?? '-'})` : 'Walk-in customer');
+    const pickCustomer = async () => {
+      const v = await formDialog({
+        title: 'Customer',
+        intro: 'Search by mobile, name or village. Leave empty for a walk-in sale.',
+        fields: [{ name: 'q', label: 'Search' }],
+        submitLabel: 'Search',
+        submit: async () => {},
+      });
+      if (v === null) return;
+      if (!v.q) {
+        cart.customer = null;
+        custLabel.textContent = 'Walk-in customer';
+        return preview();
+      }
+      const r = await api('GET', `/customers${qs({ q: v.q, limit: 8 })}`);
+      const pick = await formDialog({
+        title: r.items.length ? 'Choose a customer' : 'Not found - add a quick customer',
+        fields: r.items.length
+          ? [{ name: 'id', label: 'Customer', type: 'select', options: opt(r.items, 'id', (c) => `${c.name} - ${c.mobile ?? ''} - ${c.village ?? ''}`) }]
+          : [
+              { name: 'name', label: 'Name', required: true },
+              { name: 'mobile', label: 'Mobile (10 digits)', required: true },
+              { name: 'village', label: 'Village', required: true },
+            ],
+        submit: async (x) => {
+          if (r.items.length) cart.customer = r.items.find((c) => c.id === x.id);
+          else cart.customer = await api('POST', '/customers/quick', { body: x });
+        },
+      });
+      if (pick !== null) {
+        custLabel.textContent = `${cart.customer.name} (${cart.customer.mobile ?? '-'})`;
+        preview();
+      }
+    };
+    const pay = async () => {
+      if (!cart.lines.length) throw new Error('The cart is empty.');
+      await preview();
+      const modeFields = lookups.modes.map((m) => ({ name: m.code, label: `${m.code} amount`, type: 'number' }));
+      const v = await formDialog({
+        title: `Payment - total ${money(cart.total)}`,
+        intro: cart.customer
+          ? 'Anything not paid goes to the customer on credit (within the limit).'
+          : 'A walk-in sale must be paid in full. Cash above the total is returned as change.',
+        fields: [...modeFields, { name: 'ref', label: 'UPI / card reference' }],
+        submitLabel: 'Finalize bill',
+        submit: async (x) => {
+          cart.tenders = lookups.modes
+            .filter((m) => x[m.code])
+            .map((m) => ({ mode: m.code, amount: x[m.code], ...(m.code !== 'CASH' && x.ref ? { reference: x.ref } : {}) }));
+          cart.key ||= crypto.randomUUID(); // a retry of this bill reuses the key: never two invoices
+          const r = await api('POST', '/sales/invoices', { body: command(true), headers: { 'Idempotency-Key': cart.key } });
+          toast(
+            `Invoice ${r.number} - total ${money(r.total)}${Number(r.changeDue) ? `, change ${money(r.changeDue)}` : ''}${Number(r.creditAmount) ? `, on credit ${money(r.creditAmount)}` : ''}`,
+          );
+          if (can('sales.invoice.print')) await openPrint(r.invoiceId).catch((e) => toast(e.message, 'err'));
+          Object.assign(cart, { customer: null, lines: [], tenders: [], key: null, billDiscountPct: '' });
+        },
+      });
+      if (v !== null) await show();
+    };
+    const hold = async () => {
+      const v = await formDialog({
+        title: 'Hold this bill',
+        fields: [{ name: 'label', label: 'Label (e.g. customer name)', required: true }],
+        submit: async (x) => api('POST', '/sales/held', { body: { branchId: cart.branchId, label: x.label, cart: command(false) } }),
+      });
+      if (v !== null) {
+        Object.assign(cart, { customer: null, lines: [], key: null });
+        await show();
+      }
+    };
+    const held = await api('GET', `/sales/held${qs({ branchId: cart.branchId })}`);
+    drawLines();
+    preview();
+    return h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'actions' },
+        h(
+          'select',
+          { onChange: (e) => (cart.branchId = e.target.value) },
+          opt(lookups.branches, 'id', (b) => b.name).map((o) => h('option', { value: o.value, selected: o.value === cart.branchId || null }, o.label)),
+        ),
+        custLabel,
+        h('button', { class: 'btn small', onClick: pickCustomer }, 'Customer (F4)'),
+      ),
+      productPick,
+      linesHost,
+      h(
+        'label',
+        { class: 'field' },
+        h('span', {}, 'Bill discount %'),
+        h('input', { type: 'number', step: 'any', value: cart.billDiscountPct, onChange: (e) => ((cart.billDiscountPct = e.target.value), preview()) }),
+      ),
+      totals,
+      h('div', { class: 'actions' }, action('Pay & finalize (F10)', pay, { cls: 'btn primary' }), action('Hold', hold)),
+      held.items.length
+        ? h(
+            'div',
+            {},
+            h('h3', {}, 'Held bills'),
+            table(
+              [
+                { title: 'Label', render: (x) => x.label },
+                { title: 'Held', render: (x) => new Date(x.created_at).toLocaleTimeString() },
+                {
+                  title: '',
+                  render: (x) =>
+                    action(
+                      'Resume',
+                      async () => {
+                        const r = await api('GET', `/sales/held/${x.id}`);
+                        cart.lines = (r.cart.lines ?? []).map((l) => ({ ...l, name: lookups.products.find((p) => p.id === l.skuId)?.name ?? l.skuId }));
+                        cart.customer = null;
+                        await api('DELETE', `/sales/held/${x.id}`);
+                        if (r.problem) toast(r.problem, 'err');
+                      },
+                      { after: show },
+                    ),
+                },
+              ],
+              held.items,
+            ),
+          )
+        : null,
+    );
+  };
+
+  // ---- invoices (UC-120 / 127 / 128) ---------------------------------------------------------------------------------------------------------
+  const invoices = async () => {
+    const r = await api('GET', `/sales/invoices${qs({ limit: 100 })}`);
+    return table(
+      [
+        { title: 'Number', render: (i) => i.number },
+        { title: 'Date', render: (i) => i.invoiceDate },
+        { title: 'Customer', render: (i) => i.customerName ?? 'Walk-in' },
+        { title: 'Total', render: (i) => money(i.total) },
+        { title: 'Credit', render: (i) => (Number(i.creditAmount) ? money(i.creditAmount) : '') },
+        { title: 'Status', render: (i) => st(i.status) },
+        {
+          title: '',
+          render: (i) =>
+            h(
+              'span',
+              { class: 'actions' },
+              can('sales.invoice.print') ? action('Print', () => openPrint(i.id)) : null,
+              can('sales.return') && i.status === 'FINALIZED'
+                ? action(
+                    'Return',
+                    async () => {
+                      const inv = await api('GET', `/sales/invoices/${i.id}`);
+                      const v = await formDialog({
+                        title: `Return against ${inv.number}`,
+                        fields: [
+                          {
+                            name: 'line',
+                            label: 'Line',
+                            type: 'select',
+                            options: opt(inv.lines, 'id', (l) => `${l.skuCode} x ${Number(l.qty)} (returned ${Number(l.returned)})`),
+                          },
+                          { name: 'qty', label: 'Quantity (base unit)', type: 'number', required: true },
+                          { name: 'reason', label: 'Reason', required: true },
+                          {
+                            name: 'mode',
+                            label: 'Refund',
+                            type: 'select',
+                            options: [
+                              ...lookups.modes.map((m) => ({ value: m.code, label: m.code })),
+                              ...(inv.customerId ? [{ value: 'CREDIT_TO_ACCOUNT', label: 'Credit to account' }] : []),
+                            ],
+                          },
+                          {
+                            name: 'damaged',
+                            label: 'Goods are damaged',
+                            type: 'select',
+                            options: [
+                              { value: 'no', label: 'No - back to stock' },
+                              { value: 'yes', label: 'Yes - damaged warehouse' },
+                            ],
+                          },
+                        ],
+                        submit: async (x) =>
+                          api('POST', '/sales/returns', {
+                            body: {
+                              invoiceId: inv.id,
+                              returnDate: today(),
+                              reason: x.reason,
+                              refundMode: x.mode,
+                              lines: [{ invoiceLineId: x.line, qty: x.qty, toDamaged: x.damaged === 'yes' }],
+                            },
+                          }),
+                      });
+                      if (v !== null) toast('Credit note issued.');
+                    },
+                    { after: show },
+                  )
+                : null,
+              can('sales.invoice.cancel') && i.status === 'FINALIZED'
+                ? action(
+                    'Cancel',
+                    async () => {
+                      const v = await formDialog({
+                        title: `Cancel ${i.number}`,
+                        intro: 'The number is kept with status CANCELLED; stock and accounts are reversed.',
+                        fields: [{ name: 'reason', label: 'Reason', required: true }],
+                        submitLabel: 'Cancel invoice',
+                        submit: async (x) => api('POST', `/sales/invoices/${i.id}/cancel`, { body: x }),
+                      });
+                      if (v !== null) toast('Invoice cancelled.');
+                    },
+                    { after: show },
+                  )
+                : null,
+            ),
+        },
+      ],
+      r.items,
+    );
+  };
+
+  // ---- customers (UC-141 / 144 / 161) ---------------------------------------------------------------------------------------------------------
+  const customers = async () => {
+    const r = await api('GET', '/customers?limit=200');
+    const form = (c) => ({
+      title: c ? `Edit ${c.name}` : 'New customer',
+      fields: [
+        { name: 'name', label: 'Name', required: true, value: c?.name },
+        { name: 'mobile', label: 'Mobile (10 digits)', required: true, value: c?.mobile },
+        { name: 'village', label: 'Village', value: c?.village },
+        { name: 'gstin', label: 'GSTIN (business customers)', value: c?.gstin },
+      ],
+      submit: async (x) => {
+        const body = Object.fromEntries(Object.entries(x).filter(([, v]) => v !== ''));
+        if (c) await api('PATCH', `/customers/${c.id}`, { body, version: c.version });
+        else await api('POST', '/customers', { body });
+      },
+    });
+    return h(
+      'div',
+      {},
+      can('customer.create') ? action('New customer', async () => void (await formDialog(form())), { cls: 'btn primary', after: show }) : null,
+      table(
+        [
+          { title: 'Code', render: (c) => c.code },
+          { title: 'Name', render: (c) => c.name },
+          { title: 'Mobile', render: (c) => c.mobile ?? '' },
+          { title: 'Village', render: (c) => c.village ?? '' },
+          { title: 'Category', render: (c) => c.categoryName ?? '' },
+          { title: 'Status', render: (c) => st(c.status) },
+          {
+            title: '',
+            render: (c) =>
+              h(
+                'span',
+                { class: 'actions' },
+                can('customer.update') ? action('Edit', async () => void (await formDialog(form(c))), { after: show }) : null,
+                can('customer.ledger.view')
+                  ? action('Credit', async () => {
+                      const d = await api('GET', `/customers/${c.id}/credit`);
+                      const a = d.account;
+                      const v = await formDialog({
+                        title: `Credit - ${c.name}`,
+                        intro: `Limit ${money(a.creditLimit)}, outstanding ${money(a.outstanding)}, available ${money(a.available)}${a.hold ? ` - ON HOLD: ${a.holdReason}` : ''}`,
+                        fields: can('credit.limit.manage')
+                          ? [{ name: 'creditLimit', label: 'New credit limit (0 = cash only)', type: 'number', value: a.creditLimit }]
+                          : [],
+                        submitLabel: 'Set limit',
+                        submit: async (x) =>
+                          can('credit.limit.manage') &&
+                          api('PUT', `/customers/${c.id}/credit-limit`, { body: { creditLimit: x.creditLimit }, version: a.version }),
+                      });
+                      void v;
+                    })
+                  : null,
+              ),
+          },
+        ],
+        r.items,
+      ),
+    );
+  };
+
+  // ---- receipts and ageing (UC-164 / 165 / 167) -----------------------------------------------------------------------------------------------
+  const receipts = async () => {
+    if (!lookups.modes) await lookup();
+    const [r, aging] = await Promise.all([api('GET', '/receipts?limit=50'), can('reports.receivables') ? api('GET', '/reports/receivables/aging') : null]);
+    const record = async () => {
+      const cs = await api('GET', '/customers?limit=500');
+      const v = await formDialog({
+        title: 'Receive payment',
+        intro: 'Allocated to the oldest dues first; the rest stays on account.',
+        fields: [
+          { name: 'customerId', label: 'Customer', type: 'select', required: true, options: opt(cs.items, 'id', (c) => `${c.name} - ${c.mobile ?? ''}`) },
+          { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
+          { name: 'modeCode', label: 'Mode', type: 'select', required: true, options: lookups.modes.map((m) => ({ value: m.code, label: m.code })) },
+          { name: 'amount', label: 'Amount', type: 'number', required: true },
+          { name: 'reference', label: 'Reference' },
+        ],
+        submit: async (x) => api('POST', '/receipts', { body: { ...x, receiptDate: today(), reference: x.reference || undefined } }),
+      });
+      if (v !== null) toast('Receipt recorded.');
+    };
+    return h(
+      'div',
+      {},
+      can('receipt.create') ? action('Receive payment', record, { cls: 'btn primary', after: show }) : null,
+      aging
+        ? h(
+            'div',
+            {},
+            h('h3', {}, 'Receivables ageing'),
+            table(
+              [
+                { title: 'Customer', render: (x) => x.customerName },
+                ...['NOT_DUE', '0-30', '31-60', '61-90', '91-180', '180+'].map((b) => ({ title: b.replace('_', ' '), render: (x) => money(x.buckets[b]) })),
+                { title: 'Total', render: (x) => money(x.total) },
+              ],
+              aging.rows,
+              'No dues.',
+            ),
+          )
+        : null,
+      h('h3', {}, 'Recent receipts'),
+      table(
+        [
+          { title: 'Number', render: (x) => x.number },
+          { title: 'Date', render: (x) => x.receiptDate },
+          { title: 'Mode', render: (x) => x.modeCode },
+          { title: 'Amount', render: (x) => money(x.amount) },
+          { title: 'On account', render: (x) => (Number(x.onAccount) ? money(x.onAccount) : '') },
+        ],
+        r.items,
+        'No receipts yet.',
+      ),
+    );
+  };
+
+  // ---- shifts and day-end (UC-131 / 132) -------------------------------------------------------------------------------------------------------
+  const shifts = async () => {
+    if (!lookups.branches) await lookup();
+    const r = await api('GET', '/pos/shifts');
+    const open = async () => {
+      const v = await formDialog({
+        title: 'Open shift',
+        fields: [
+          { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
+          { name: 'openingCash', label: 'Opening cash', type: 'number', required: true, value: '0' },
+        ],
+        submit: async (x) => api('POST', '/pos/shifts/open', { body: x }),
+      });
+      if (v !== null) toast('Shift opened.');
+    };
+    const dayEnd = async () => {
+      const v = await formDialog({
+        title: 'Day-end',
+        intro: 'All shifts of the branch must be closed. After this, invoices dated that day need the day-end override right.',
+        fields: [
+          { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
+          { name: 'businessDate', label: 'Business date', type: 'date', value: today(), required: true },
+        ],
+        submitLabel: 'Close the day',
+        submit: async (x) => api('POST', '/pos/day-end', { body: x }),
+      });
+      if (v !== null) toast('Day closed.');
+    };
+    return h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'actions' },
+        action('Open shift', open, { cls: 'btn primary', after: show }),
+        can('pos.dayend') ? action('Day-end', dayEnd, { after: show }) : null,
+      ),
+      table(
+        [
+          { title: 'Date', render: (s) => s.businessDate },
+          { title: 'Terminal', render: (s) => s.terminal },
+          { title: 'Opening', render: (s) => money(s.openingCash) },
+          { title: 'Expected', render: (s) => money(s.expectedCash) },
+          { title: 'Counted', render: (s) => (s.countedCash === null ? '' : money(s.countedCash)) },
+          { title: 'Difference', render: (s) => (s.difference === null ? '' : money(s.difference)) },
+          { title: 'Status', render: (s) => st(s.status) },
+          {
+            title: '',
+            render: (s) =>
+              s.status === 'OPEN'
+                ? action(
+                    'Close',
+                    async () => {
+                      const v = await formDialog({
+                        title: `Close shift - expected ${money(s.expectedCash)}`,
+                        fields: [
+                          { name: 'countedCash', label: 'Counted cash', type: 'number', required: true },
+                          { name: 'note', label: 'Note (needed when there is a difference)' },
+                        ],
+                        submitLabel: 'Close shift',
+                        submit: async (x) =>
+                          api('POST', `/pos/shifts/${s.id}/close`, { body: { countedCash: x.countedCash, ...(x.note ? { note: x.note } : {}) } }),
+                      });
+                      if (v !== null) toast('Shift closed.');
+                    },
+                    { after: show },
+                  )
+                : '',
+          },
+        ],
+        r.items,
+        'No shifts yet.',
+      ),
+    );
+  };
+
+  // ---- reports (UC-139) --------------------------------------------------------------------------------------------------------------------
+  const reports = async () => {
+    const from = today().slice(0, 8) + '01';
+    const r = await api('GET', `/reports/sales-register${qs({ from, to: today() })}`);
+    return h(
+      'div',
+      {},
+      h('p', { class: 'muted' }, `Sales register ${from} to ${today()} - cancelled documents are listed but not totalled; credit notes reduce the totals.`),
+      table(
+        [
+          { title: 'Type', render: (x) => x.kind.replace('_', ' ') },
+          { title: 'Number', render: (x) => x.number },
+          { title: 'Date', render: (x) => x.date },
+          { title: 'Customer', render: (x) => x.customerName ?? 'Walk-in' },
+          { title: 'Taxable', render: (x) => money(x.taxable) },
+          { title: 'Tax', render: (x) => money(Number(x.cgst) + Number(x.sgst) + Number(x.igst)) },
+          { title: 'Total', render: (x) => money(x.total) },
+          { title: 'Status', render: (x) => st(x.status) },
+        ],
+        r.rows,
+        'No documents in this period.',
+      ),
+      h(
+        'h3',
+        {},
+        `Totals: taxable ${money(r.totals.taxable)}, tax ${money(Number(r.totals.cgst) + Number(r.totals.sgst) + Number(r.totals.igst))}, total ${money(r.totals.total)}`,
+      ),
+    );
+  };
+
+  const TABS = { counter, invoices, customers, receipts, shifts, reports };
+  const refresh = async () => {
+    await lookup();
+    await show();
+  };
+  root.append(page('Sales & billing', 'Counter billing with GST, split payment and credit; invoices, customers, dues and cash shifts.', nav, view));
+  await refresh();
+  return root;
+}

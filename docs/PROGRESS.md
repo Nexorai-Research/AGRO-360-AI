@@ -14,9 +14,13 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M04 Product Catalogue & Pricing | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
 | M05 Inventory, Batch & Warehouse | 39 | 5 | 11 | 22 | 1 | [M05-status.md](modules/M05-status.md) |
 | M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
-| **Tracked so far** | **147** | **45** | **48** | **49** | **5** | |
+| M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
+| M08 Customer | 20 | 3 | 3 | 14 | 0 | [M08-status.md](modules/M08-status.md) |
+| M09 Credit & Collections | 15 | 2 | 5 | 8 | 0 | [M09-status.md](modules/M09-status.md) |
+| M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
+| **Tracked so far** | **224** | **57** | **69** | **91** | **7** | |
 
-Modules without a tracker yet (not started): M07, M08, M09, M10, M11, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -162,6 +166,99 @@ Modules without a tracker yet (not started): M07, M08, M09, M10, M11, M12, M13, 
 - **UC-305 Landed-Cost Allocation** - PENDING: Same as UC-107
 - **UC-311 Shortage and Damage Claims** - PENDING: Rejected / damaged quantities are recorded on the receipt; claims, ageing and write-off are not
 
+## M07 Sales, POS & Billing
+
+**Completed (7):** UC-111 POS Billing Screen; UC-112 Customer Selection and Quick Add at POS; UC-116 Split and Multi-Mode Payment; UC-118 GST Tax Invoice Generation; UC-121 Hold and Resume Bill; UC-131 Shift and Cash Drawer Open and Close; UC-139 Sales Register and Day Book
+
+**Pending / partial / blocked (23):**
+
+- **UC-113 Batch Auto-Selection at POS** - PARTIAL: FEFO allocation (M05) is automatic, expired / quarantined batches are never sold, a line splits over batches and shows batch + expiry on the invoice. Manual batch override and the near-expiry warning are not built (needs an M05 a...
+- **UC-114 Discounts Within Limits** - PARTIAL: Line discount (percent or amount) and bill discount (shared over the lines by value, exact to the paisa) checked against the role limits line_discount_pct / bill_discount_pct (M02); no limit configured = no discount (fail closed,...
+- **UC-115 Promotional Schemes and Offers** - PENDING: Not in this slice
+- **UC-117 Credit Sale with Limit Check** - PARTIAL: Limit, hold and active status checked under a per-customer lock (parallel bills cannot both pass); due date from the customer terms (Net N days / fixed date) or the franchise default days; receivable registered; over the limit re...
+- **UC-119 Bill of Supply and Mixed Taxability** - PARTIAL: Composition dealer (no tax can be charged) or an invoice whose lines are all exempt / nil / non-GST gets a BILL_OF_SUPPLY from its own series. Mixed invoices follow one approach only: a single tax invoice with zero tax on the exe...
+- **UC-120 Print and Share Invoice** - PARTIAL: Print-ready HTML (A4 or 80 mm) with GST split, HSN, batch / expiry and amount in words; a reprint is marked DUPLICATE COPY (print log); share link with a hashed, expiring token (30 days) that opens exactly one invoice. No PDF (no...
+- **UC-122 Quotation (Estimate)** - PENDING: Not in this slice
+- **UC-123 Sales Order and Seasonal Booking** - PENDING: Not in this slice (needs M05 reservation UC-082)
+- **UC-124 Advance Receipt Against Booking** - PENDING: Not in this slice; an on-account receipt (M09 UC-164) is kept as an advance but is not tied to an order
+- **UC-125 Convert Quotation or Order to Invoice** - PENDING: Needs UC-122 / UC-123. The invoice already stores source_type / source_id
+- **UC-126 Delivery Challan and Delivery Tracking** - PENDING: Not in this slice (invoice carries vehicle and transporter text only)
+- **UC-127 Sales Return and Credit Note** - PARTIAL: Against a finalized invoice: quantity <= sold - returned; revenue and tax reversed at the original line values (exact slices; returns add up to the invoice to the paisa); stock back to the sold batch at original cost, expired bat...
+- **UC-128 Invoice Cancellation** - PARTIAL: Mandatory reason; stock back at cost, all journals reversed by new journals (today, or the invoice date when cancel_on_original_date and the period is open), receivable closed, number kept as CANCELLED, no delete ever (database t...
+- **UC-129 Regulated Product Sale Validation** - PARTIAL: M11 assertSaleCompliance before stock moves: sellable / not banned (M04), valid branch licence per regulated category (M03; Franchise Admin override only when the policy allows, with a reason), farmer ID reference, crop / target...
+- **UC-130 Subsidized Fertilizer Sale Record** - PENDING: Needs the subsidized-product configuration (M04 UC-064). Only the farmer reference exists (UC-063)
+- **UC-132 Day-End Closing** - PARTIAL: Summary by tender, returns, cancellations, discounts, credit sales and shift differences; open shifts block it; one closed day per branch and date; an invoice dated on a closed day needs pos.dayend.override. Cash deposited to the...
+- **UC-133 Price Override With Approval** - PARTIAL: A typed price that differs from the resolved one needs sales.price.override, never above MRP (existing rule), a cut beyond price_override_pct needs .unlimited; the line records that it was overridden. Approval queue and "subsidiz...
+- **UC-134 Loyalty Points Earning** - PENDING: Not in this slice
+- **UC-135 Loyalty Points Redemption** - PENDING: Not in this slice
+- **UC-136 Wholesale and Dealer (B2B) Sale** - PARTIAL: wholesale: true needs sales.wholesale and a customer with a valid GSTIN (B2B_GSTIN_REQUIRED); buyer GSTIN and place of supply on the invoice, IGST for another state; the dealer price list applies through the customer category (M0...
+- **UC-137 E-Invoice (IRN) Generation** - BLOCKED: Needs the GSP / IRP provider, franchise credentials storage and the commercial decision; not started
+- **UC-138 E-Way Bill Generation** - BLOCKED: Needs the GSP provider and thresholds; not started
+- **UC-140 Rule-Based Cross-Sell Suggestions at POS** - PENDING: Needs the crop-product map (M04 UC-065)
+
+## M08 Customer
+
+**Completed (3):** UC-141 Farmer and Customer Registration; UC-144 Customer Categories; UC-148 Customer Purchase History
+
+**Pending / partial / blocked (17):**
+
+- **UC-142 Farm Profile** - PENDING: Not in this slice
+- **UC-143 Seasonal Crop Plan** - PENDING: Not in this slice; crop-linked credit terms (M09 UC-162) wait for it
+- **UC-145 Customer 360 View** - PARTIAL: GET /customers/{id}/360: profile, credit position (hidden without customer.ledger.view), latest purchases, granted consents. Farms, crops, aging detail, loyalty, open orders, complaints, interactions and AI insights do not exist...
+- **UC-146 Customer KYC Documents** - PENDING: Needs the storage decision (M02-OD-14)
+- **UC-147 Consent Management** - PARTIAL: Append-only consent history per purpose and channel, promotional off by default, hasConsent for senders. Opt-out by reply keyword / link and the 24-hour stop need M14; nothing sends yet
+- **UC-149 Interaction and Field Visit Log** - PENDING: Not in this slice
+- **UC-150 Customer Complaints and Feedback** - PENDING: Not in this slice
+- **UC-151 Complaint Resolution Workflow** - PENDING: Not in this slice
+- **UC-152 Farmer Groups and FPOs** - PENDING: Not in this slice
+- **UC-153 Bulk Customer Import** - PENDING: Not in this slice (opening dues would use the M09 OPENING receivable type, which has no entry point yet)
+- **UC-154 Duplicate Detection and Merge** - PARTIAL: Detection at creation and GET /customers/duplicates (same mobile, same name + village). Merge with ledger reclassification and 7-day undo is not built
+- **UC-155 Greetings and Occasion Messages** - PENDING: Needs M14
+- **UC-156 Rule-Based Customer Segmentation** - PENDING: Not in this slice
+- **UC-157 Village and Territory Master** - PENDING: Not in this slice (village is free text)
+- **UC-158 Field Officer Assignment** - PENDING: Needs UC-157
+- **UC-159 Customer Self-Service Portal** - PENDING: Not started
+- **UC-160 Customer Data Deletion and Anonymization** - PENDING: Not in this slice
+
+## M09 Credit & Collections
+
+**Completed (2):** UC-164 Receive Customer Payment; UC-167 Receivables Aging Report
+
+**Pending / partial / blocked (13):**
+
+- **UC-161 Credit Limit Setup** - PARTIAL: Limit (0 = cash only), optional season limit, history kept, optimistic lock. A limit above the approver's role limit is not enforced yet (the API passes no role limit; APPROVAL_REQUIRED exists in the domain); season limit is stor...
+- **UC-162 Credit Terms and Harvest-Linked Due Dates** - PARTIAL: Net N days and fixed calendar date (31 Feb becomes month end), due date never before the invoice date; falls back to M03 credit.default_days. Crop-linked terms need M08 UC-143
+- **UC-163 Overdue Interest** - PENDING: Not in this slice
+- **UC-165 Payment Allocation** - PARTIAL: FIFO or manual, never above the item balance (database trigger), later allocation of an on-account receipt, append-only entries. Unallocate / re-allocate and interest-note priority are not built
+- **UC-166 Customer Ledger and Statement** - PARTIAL: Ledger from the M10 party sub-ledger with opening and running balance (equals receivables, tested). Statement PDF in the customer language and WhatsApp sharing are not built
+- **UC-168 Automated Collection Reminders** - PENDING: Needs M14 and M16
+- **UC-169 Collection Follow-Up Tasks** - PENDING: Not in this slice
+- **UC-170 Promise-to-Pay Tracking** - PENDING: Not in this slice
+- **UC-171 Cheque Management** - PENDING: Not in this slice
+- **UC-172 Credit Hold on Overdue** - PARTIAL: Manual hold and release with a reason (database CHECK), blocks credit sales and still allows cash. Automatic rules (overdue days / amount, bounced cheque) need the thresholds (M07-OD-07)
+- **UC-173 Bad Debt Write-Off** - PENDING: Not in this slice
+- **UC-174 Guarantor Records** - PENDING: Not in this slice
+- **UC-175 Settlement Discount** - PENDING: Not in this slice
+
+## M11 Compliance & Tax
+
+**Completed (0):** none yet
+
+**Pending / partial / blocked (12):**
+
+- **UC-201 GSTR-1 Data Preparation** - PENDING: Not in this slice. The sales register carries the split by document; snapshots, B2B / B2C sections and the JSON export are not built (M11 may not import M07: it needs a port)
+- **UC-202 GSTR-3B Summary** - PENDING: Not in this slice
+- **UC-203 HSN Summary Report** - PARTIAL: GET /reports/hsn-summary: outward supplies by HSN with quantity, taxable value and tax, net of returns; products without HSN listed as errors. UQC and the 4 / 6 digit setting are not built; it lives in the sales module, not M11
+- **UC-204 Input Tax Credit Register** - PENDING: Not in this slice
+- **UC-205 Reverse Charge Handling** - PENDING: Not in this slice (CR-45)
+- **UC-206 TDS and TCS Configuration** - PENDING: Not in this slice
+- **UC-207 Licence-Based Sale Enforcement** - PARTIAL: assertSaleCompliance: sale blocked without a valid licence of the product category at the branch on the document date, with the policy-gated Franchise Admin override (reason, audited). The purchase-side check and the daily expiri...
+- **UC-208 Pesticide Sale and Stock Register** - PENDING: Crop / pest / dose are captured on the line; the register report is not built
+- **UC-209 Fertilizer Stock and Sale Register** - PENDING: Needs UC-130
+- **UC-210 Seed Lot Register** - PENDING: Not in this slice
+- **UC-211 Banned and Restricted Ingredient Management** - PENDING: M04 keeps an interim franchise-owned list (CR-32)
+- **UC-212 Compliance Document Vault and Audit Export** - PENDING: Needs the storage decision
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -172,14 +269,15 @@ Modules without a tracker yet (not started): M07, M08, M09, M10, M11, M12, M13, 
 - [ADR 0006 - M04 Product Catalogue & Pricing (UC-046..065)](adr/0006-m04-product-catalogue-pricing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2901, D3103, D3104 and the refined UC s...
 - [ADR 0007 - M05 Inventory, Batch & Warehouse, R1 slice (UC-066..071, 075..079, 081, 084, 302, 306, 307)](adr/0007-m05-inventory-batch-warehouse.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2705, D2804, D2902, D2704 and the refin...
 - [ADR 0008 - M06 Procurement & Suppliers, R2 slice (UC-091..092, 095..096, 098..099, 101..105, 108, 110; partly 097, 100, 107-adjacent)](adr/0008-m06-procurement-suppliers.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2703, D2704, D2802 (first step), the re...
+- [ADR 0009 - M07 Sales, POS & Billing, R2 slice (with the M08 / M09 / M11 slices it depends on)](adr/0009-m07-sales-pos-billing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2706, D2901, the refined UC specs M07 V...
 
-## Conformance register: 21 open or partly mitigated of 35
+## Conformance register: 28 open or partly mitigated of 41
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
 - **CR-015** (Low) node:test instead of Vitest - Open
 - **CR-016** (Medium) NestJS API, authn/z (OIDC), outbox relay worker, OpenAPI generation not yet implemented - Open
-- **CR-017** (Medium) Tax is a stub (0); credit tender not supported; no returns/cancellation flows - Open
+- **CR-017** (Medium) Tax is a stub (0); credit tender not supported; no returns/cancellation flows - Partly mitigated: GST is computed (M11 engine), credit tender and returns / credit notes / cancellation exist (ADR 0009...
 - **CR-018** (Low) Audit rows carry a per-row hash but no chain - Open
 - **CR-019** (Low) Fiscal-year label function uses April–March convention - Open
 - **CR-020** (Medium) Costing = weighted average per batch balance row (not per SKU/warehouse across batches) - Open
@@ -188,14 +286,21 @@ Modules without a tracker yet (not started): M07, M08, M09, M10, M11, M12, M13, 
 - **CR-023** (Low) Error codes differ from D2709: header problems use VALIDATION (422) and permission failures FORBIDDEN where D2709 lists VALIDATION_FAILED (400) / PER... - Open
 - **CR-024** (Low) Platform audit has a per-row hash only (no chain); denied platform attempts (401/403) are neither audited nor logged (only the HTTP response exists);... - Open
 - **CR-026** (Medium) Permission cache is per API instance (10 s); revocation on other replicas converges within the TTL; Keycloak sessions ARE revoked on deactivation by... - Open
-- **CR-028** (Medium) sales derives the FY label with fyLabel() (April-March) instead of financialYearLabelFor; tax is still a stub (0) and does not read org.tax_rate - Partly mitigated: sales now uses M03 for branch/warehouse state, financial year + period lock, numbering year, composit...
+- **CR-028** (Medium) sales derives the FY label with fyLabel() (April-March) instead of financialYearLabelFor; tax is still a stub (0) and does not read org.tax_rate - Partly mitigated: sales uses the M03 financial year, the M03 tax policies and M04 taxFor; the engine itself still needs...
 - **CR-029** (High) Number-series design (ADR-A9) and the GST non-hideable print fields are PROPOSED; tax-advisor review pending - Open
+- **CR-31** (Low) Customer and customer-category links of price lists carry no foreign key (M08 absent) - Partly mitigated: customers exist (M08) but the price-list assignment still carries no foreign key to customer / catego...
 - **CR-42** (Low) M06 has no PDF output (purchase order, debit note, ledger) and no XLSX export of the ledger or register; the register exports CSV only (formula-injec... - Open
 - **CR-43** (Medium) Sending a purchase order only records the send and queues it (status QUEUED); no email / WhatsApp delivery exists, and bank-change, overdue-order and... - Open
 - **CR-44** (Medium) A bill rate that differs from the order is posted to purchase price variance (5040) as D2704 section 7 says, not into inventory cost / WAC as UC-101... - Open
 - **CR-45** (High) Input GST is booked in full on the bill: no reverse charge for unregistered suppliers (UC-205), no TDS on payments (UC-206), no blocked-credit / ITC... - Open
 - **CR-46** (Medium) A purchase return is posted in one step; the D2802 lifecycle (approve, dispatch, acknowledge, settle), supplier claims, credit-note receipt and repla... - Open
 - **CR-47** (Medium) The Purchases screens (apps/web/src/pages/purchase.js) were not exercised in a real browser; API behaviour is covered by tests - Open
+- **CR-48** (Medium) The Sales screens (apps/web/src/pages/sales.js) were not exercised in a real browser; keyboard shortcuts are labelled, not bound; API behaviour is co... - Open
+- **CR-49** (Medium) Invoices print as HTML (no PDF), and nothing is delivered by WhatsApp / SMS / e-mail: no PDF library is installed and M14 does not exist; credit-note... - Open
+- **CR-50** (Medium) Where the source says "approval" (discount over limit, price cut, late return, refund over limit, credit over limit, cash difference) M07 requires a... - Open
+- **CR-51** (High) The GST engine, the place-of-supply reading and rounding rules are PROPOSED; no GSTR returns, ITC, reverse charge, TCS, cess, e-invoice or e-way bill... - Open
+- **CR-52** (Medium) Customer data is not anonymised or merged, consent opt-out has no channel, KYC documents and farm / crop data do not exist; credit has no unallocate,... - Open
+- **CR-53** (Low) Sales reports and aging read other modules' tables in SQL joins (customer, catalogue, inventory batch) for names and filters instead of calling ports - Open
 
 ## How to keep this current
 

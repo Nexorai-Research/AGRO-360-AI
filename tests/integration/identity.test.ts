@@ -97,6 +97,39 @@ const ALL = new Set([
   'purchase.payment.create',
   'purchase.settings.manage',
   'reports.purchase',
+  'customer.view',
+  'customer.create',
+  'customer.update',
+  'customer.category.manage',
+  'customer.consent',
+  'customer.ledger.view',
+  'credit.limit.manage',
+  'credit.terms.manage',
+  'credit.hold',
+  'receipt.create',
+  'receipt.allocate',
+  'reports.receivables',
+  'sales.view',
+  'sales.pos.use',
+  'sales.payment',
+  'sales.credit',
+  'sales.credit.override',
+  'sales.discount',
+  'sales.discount.unlimited',
+  'sales.below_cost',
+  'sales.price.override',
+  'sales.price.override.unlimited',
+  'sales.batch.override',
+  'sales.wholesale',
+  'sales.invoice.print',
+  'sales.return',
+  'sales.return.refund.unlimited',
+  'sales.invoice.cancel',
+  'sales.settings.manage',
+  'pos.shift',
+  'pos.dayend',
+  'pos.dayend.override',
+  'reports.sales',
 ]);
 const registry = new ProvisionerRegistry().register(identityProvisioner);
 
@@ -142,7 +175,24 @@ test('provisioner: system roles with default permissions are created per franchi
   const roles = await tx(t, (x) => listRoles(x));
   assert.equal(roles.filter((r) => r.isSystem).length, 9);
   assert.deepEqual((await roleByKey(t, 'franchise_admin')).permissions.sort(), [...ALL].sort());
-  assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), ['identity.session.view', 'inventory.view', 'org.config.view', 'product.view']);
+  assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), [
+    'customer.create',
+    'customer.view',
+    'identity.session.view',
+    'inventory.view',
+    'org.config.view',
+    'pos.shift',
+    'product.view',
+    'receipt.create',
+    'sales.credit',
+    'sales.discount',
+    'sales.invoice.print',
+    'sales.payment',
+    'sales.pos.use',
+    'sales.price.override',
+    'sales.return',
+    'sales.view',
+  ]);
   await tx(t, (x) => createRole(x, ALL, { name: 'My custom role' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
@@ -214,7 +264,25 @@ test('users: branch scope is validated (foreign branch, default outside the list
   );
   const all = await tx(t, (x) => createUser(x, deps, ALL, body(t, [cashier.id], { allBranches: true, branchIds: undefined })));
   assert.equal(all.allBranches, true);
-  const limited = new Set(['identity.session.view', 'identity.user.manage', 'inventory.view', 'org.config.view', 'product.view']);
+  const limited = new Set([
+    'identity.session.view',
+    'identity.user.manage',
+    'inventory.view',
+    'org.config.view',
+    'product.view',
+    'customer.create',
+    'customer.view',
+    'pos.shift',
+    'receipt.create',
+    'sales.credit',
+    'sales.discount',
+    'sales.invoice.print',
+    'sales.payment',
+    'sales.pos.use',
+    'sales.price.override',
+    'sales.return',
+    'sales.view',
+  ]);
   await assert.rejects(
     tx(t, (x) => createUser(x, deps, limited, body(t, [admin.id]))),
     (e: unknown) => e instanceof DomainError && e.code === 'FORBIDDEN',
@@ -306,8 +374,8 @@ test('update: optimistic lock, role/branch replacement, deactivated users are no
 });
 
 test('roles: clone, rename, delete rules, system roles immutable, delegation, catalogue and licence checks, optimistic lock', async () => {
-  const t = await franchise(10, { 'module.sales': false });
-  await db.admin.query(`INSERT INTO identity.permission (code, module, description) VALUES ('sales.invoice.create', 'sales', 't') ON CONFLICT DO NOTHING`);
+  const t = await franchise(10, { 'module.hr': false });
+  await db.admin.query(`INSERT INTO identity.permission (code, module, description) VALUES ('hr.attendance.view', 'hr', 't') ON CONFLICT DO NOTHING`);
   const cashier = await roleByKey(t, 'cashier');
   const clone = await tx(t, (x) => createRole(x, ALL, { name: 'Senior Cashier', cloneFromRoleId: cashier.id }));
   assert.equal(clone.isSystem, false);
@@ -340,7 +408,7 @@ test('roles: clone, rename, delete rules, system roles immutable, delegation, ca
     'VALIDATION_FAILED',
   );
   await codeOf(
-    tx(t, (x) => setRolePermissions(x, new Set([...ALL, 'sales.invoice.create']), clone.id, ['sales.invoice.create'], more.version)),
+    tx(t, (x) => setRolePermissions(x, new Set([...ALL, 'hr.attendance.view']), clone.id, ['hr.attendance.view'], more.version)),
     'MODULE_NOT_ENABLED',
   );
   await codeOf(
@@ -348,7 +416,7 @@ test('roles: clone, rename, delete rules, system roles immutable, delegation, ca
     'FORBIDDEN',
   );
   const cat = await tx(t, (x) => listPermissions(x));
-  assert.equal(cat.find((p) => p.code === 'sales.invoice.create')?.enabled, false);
+  assert.equal(cat.find((p) => p.code === 'hr.attendance.view')?.enabled, false);
   assert.equal(cat.find((p) => p.code === 'identity.user.manage')?.enabled, true);
 
   await tx(t, (x) => createUser(x, deps, ALL, body(t, [clone.id])));
