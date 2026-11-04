@@ -34,6 +34,8 @@ const ALL = new Set([
   'org.print.manage',
   'org.payment_mode.manage',
   'org.settings.manage',
+  'org.document.view',
+  'org.document.manage',
   'product.view',
   'product.create',
   'product.update',
@@ -226,7 +228,7 @@ test('users API: create -> list -> get; strict input; duplicates are 409 with th
 test('franchise B can never see or change franchise A users (404, indistinguishable from "missing")', async () => {
   const u = (await call('POST', '/users', A.adminTok, newUser(A), key())).body;
   assert.equal((await call('GET', `/users/${u.id}`, B.adminTok)).status, 404);
-  assert.equal((await call('POST', `/users/${u.id}:deactivate`, B.adminTok, undefined, key())).status, 404);
+  assert.equal((await call('POST', `/users/${u.id}:deactivate`, B.adminTok, { reason: 'trying another franchise' }, key())).status, 404);
   assert.equal((await call('PATCH', `/users/${u.id}`, B.adminTok, { fullName: 'Stolen Name' }, { ...key(), 'If-Match': '"1"' })).status, 404);
   assert.ok(!(await call('GET', '/users', B.adminTok)).body.items.some((x: { id: string }) => x.id === u.id));
   assert.equal(
@@ -273,9 +275,15 @@ test('deactivation is immediate: the very next request with a still-valid token 
   await withTenant(db.app, { tenantId: A.id, actorId: uuidv7(), correlationId: 'link' }, (tx) => linkIdentity(tx, u.id, sub));
   const tok = await token({ tid: A.id, roles: ['cashier'] }, sub);
   assert.equal((await call('GET', '/me', tok)).status, 200);
-  const d = await call('POST', `/users/${u.id}:deactivate`, A.adminTok, undefined, key());
+  assert.equal((await call('POST', `/users/${u.id}:deactivate`, A.adminTok, { reason: 'short' }, key())).status, 400, 'a reason is required');
+  const d = await call('POST', `/users/${u.id}:deactivate`, A.adminTok, { reason: 'left the company' }, key());
   assert.equal(d.status, 200);
   assert.equal(d.body.status, 'DEACTIVATED');
+  const logged = await db.admin.query(
+    `SELECT detail->>'reason' AS reason FROM shared.audit_event WHERE tenant_id = $1 AND action = 'identity.user.deactivate' AND target_id = $2`,
+    [A.id, u.id],
+  );
+  assert.equal(logged.rows[0]?.reason, 'left the company');
   const blocked = await call('GET', '/me', tok);
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.title, 'USER_DEACTIVATED');
@@ -290,7 +298,7 @@ test('a pending (not yet linked) directory user cannot use a token; the last adm
   assert.equal(full.body.title, 'PLAN_LIMIT_REACHED');
   assert.equal(full.body.limit, 2);
   const me = (await call('GET', '/users?limit=1', f.adminTok)).body.items[0];
-  const last = await call('POST', `/users/${me.id}:deactivate`, f.adminTok, undefined, key());
+  const last = await call('POST', `/users/${me.id}:deactivate`, f.adminTok, { reason: 'removing the last admin' }, key());
   assert.equal(last.status, 409);
   assert.equal(last.body.title, 'LAST_ADMIN');
 });
@@ -347,4 +355,15 @@ test('approvals API: inbox is permission-gated; decision needs the reviewed payl
   const noHash = await call('POST', `/approvals/${uuidv7()}:approve`, A.adminTok, {}, key());
   assert.equal(noHash.status, 400);
   assert.equal((await call('POST', `/approvals/${uuidv7()}:approve`, A.adminTok, { payloadHash: 'x'.repeat(64) }, key())).status, 404);
+});
+
+test('sensitive actions need a recent login: a stale auth_time is refused with FRESH_AUTH_REQUIRED, a fresh one (or none) is accepted', async () => {
+  const u = (await call('POST', '/users', A.adminTok, newUser(A), key())).body;
+  const now = Math.floor(Date.now() / 1000);
+  const stale = await token({ tid: A.id, roles: ['franchise_admin'], auth_time: now - 3600 }, A.adminSub);
+  const refused = await call('POST', `/users/${u.id}:deactivate`, stale, { reason: 'needs a fresh login first' }, key());
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.title, 'FRESH_AUTH_REQUIRED');
+  const fresh = await token({ tid: A.id, roles: ['franchise_admin'], auth_time: now - 30 }, A.adminSub);
+  assert.equal((await call('POST', `/users/${u.id}:deactivate`, fresh, { reason: 'logged in a moment ago' }, key())).status, 200);
 });

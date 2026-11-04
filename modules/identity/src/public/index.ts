@@ -23,6 +23,7 @@ export type { DeviceView, DeviceCheck } from '../application/devices.ts';
 export {
   recordSecurityEvent,
   listSecurityEvents,
+  listAuditEvents,
   createIncident,
   getIncident,
   listIncidents,

@@ -7,6 +7,19 @@ import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import {
+  documentDashboard,
+  downloadDocument,
+  getDocument,
+  getFieldConfig,
+  getMenuConfig,
+  listConfigurableScreens,
+  listDocumentVersions,
+  listDocuments,
+  replaceDocument,
+  saveFieldConfig,
+  saveMenuConfig,
+  setDocumentActive,
+  uploadDocument,
   createBin,
   createBranch,
   createFinancialYear,
@@ -389,5 +402,84 @@ export class OrgController {
   @RequirePermission('org.settings.manage')
   putGeneral(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'org.settings.update', (tx) => updatePolicies(tx, body));
+  }
+
+  // ---- platform configuration: field and menu configuration (read by every signed-in user, written with org.settings.manage) ---------------
+  @Get('config/fields')
+  @RequirePermission('identity.session.view')
+  fieldScreens() {
+    return { items: listConfigurableScreens() };
+  }
+  @Get('config/fields/:screen')
+  @RequirePermission('identity.session.view')
+  fieldConfig(@Req() req: AuthedRequest, @Param('screen') screen: string) {
+    return this.read(req, (tx) => getFieldConfig(tx, screen));
+  }
+  @Put('config/fields/:screen')
+  @RequirePermission('org.settings.manage')
+  putFieldConfig(@Req() req: AuthedRequest, @Param('screen') screen: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.field_config.update', (tx) => saveFieldConfig(tx, screen, body), { screen });
+  }
+  @Get('config/menu')
+  @RequirePermission('identity.session.view')
+  menuConfig(@Req() req: AuthedRequest) {
+    return this.read(req, (tx) => getMenuConfig(tx));
+  }
+  @Put('config/menu')
+  @RequirePermission('org.settings.manage')
+  putMenuConfig(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.menu_config.update', (tx) => saveMenuConfig(tx, body));
+  }
+
+  // ---- document library ---------------------------------------------------------------------------------------------------------------------
+  @Get('documents')
+  @RequirePermission('org.document.view')
+  documents(@Req() req: AuthedRequest, @Query() q: unknown) {
+    return this.read(req, (tx) => listDocuments(tx, singleValued(q, ['q', 'category', 'status', 'limit', 'cursor'])));
+  }
+  @Get('documents/dashboard')
+  @RequirePermission('org.document.view')
+  documentsDashboard(@Req() req: AuthedRequest) {
+    return this.read(req, (tx) => documentDashboard(tx));
+  }
+  @Post('documents')
+  @RequirePermission('org.document.manage')
+  postDocument(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    res.status(201);
+    return this.write(req, res, 'org.document.upload', (tx) => uploadDocument(tx, body));
+  }
+  @Get('documents/:id')
+  @RequirePermission('org.document.view')
+  document(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getDocument(tx, id));
+  }
+  @Get('documents/:id/versions')
+  @RequirePermission('org.document.view')
+  async documentVersions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return { items: await this.read(req, (tx) => listDocumentVersions(tx, id)) };
+  }
+  @Get('documents/:id/content')
+  @RequirePermission('org.document.view')
+  documentContent(@Req() req: AuthedRequest, @Param('id') id: string, @Query() q: unknown) {
+    const f = singleValued<{ version?: string }>(q, ['version']);
+    return this.read(req, (tx) => downloadDocument(tx, id, f.version));
+  }
+  @Post('documents/:id/versions')
+  @RequirePermission('org.document.manage')
+  replaceDoc(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    res.status(201);
+    return this.write(req, res, 'org.document.replace', (tx) => replaceDocument(tx, id, body), { id });
+  }
+  @Post('documents/:id\\:deactivate')
+  @HttpCode(200)
+  @RequirePermission('org.document.manage')
+  deactivateDoc(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.document.deactivate', (tx) => setDocumentActive(tx, id, false), { id });
+  }
+  @Post('documents/:id\\:restore')
+  @HttpCode(200)
+  @RequirePermission('org.document.manage')
+  restoreDoc(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.document.restore', (tx) => setDocumentActive(tx, id, true), { id });
   }
 }

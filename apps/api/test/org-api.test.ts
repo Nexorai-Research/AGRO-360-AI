@@ -33,6 +33,8 @@ const ADMIN_PERMS = new Set([
   'org.print.manage',
   'org.payment_mode.manage',
   'org.settings.manage',
+  'org.document.view',
+  'org.document.manage',
   'product.view',
   'product.create',
   'product.update',

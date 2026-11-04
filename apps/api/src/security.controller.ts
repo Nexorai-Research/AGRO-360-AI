@@ -15,6 +15,7 @@ import {
   getIncident,
   getPreferences,
   getSecurityPolicy,
+  listAuditEvents,
   listDevices,
   listIncidents,
   listSecurityEvents,
@@ -29,7 +30,7 @@ import {
 import type { IdentityProvider } from '#identity';
 import { parseExpectedVersion } from '#platform';
 import type { AccessResolver } from './access-resolver.ts';
-import { RequirePermission, singleValued } from './http.ts';
+import { RequirePermission, requireFreshAuth, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { runIdempotent } from './idempotency.ts';
 import { ACCESS_RESOLVER, IDP, PG_POOL } from './tokens.ts';
@@ -160,6 +161,7 @@ export class SecurityController {
   @HttpCode(200)
   @RequirePermission('identity.user.manage')
   reset2fa(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    requireFreshAuth(req);
     const reason = this.reason(obj(body));
     return this.write(req, res, 'identity.user.reset2fa', async (tx) => {
       const sub = await getIdpSubject(tx, id);
@@ -244,6 +246,13 @@ export class SecurityController {
   @RequirePermission('identity.user.manage')
   devicePermissions(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'identity.device.permissions', (tx) => setDevicePermissions(tx, id, obj(body).permissions));
+  }
+
+  // ---- franchise audit trail (read-only) ----------------------------------------------------------------------------------------------------
+  @Get('audit')
+  @RequirePermission('identity.security.manage')
+  audit(@Req() req: AuthedRequest, @Query() q: unknown) {
+    return this.read(req, (tx) => listAuditEvents(tx, singleValued(q, ['actor', 'action', 'entity', 'from', 'to', 'limit', 'cursor'])));
   }
 
   // ---- security events & incidents (UC-404, UC-403) ---------------------------------------------------------------------------------------

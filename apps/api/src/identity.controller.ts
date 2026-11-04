@@ -26,7 +26,7 @@ import {
 import type { BranchDirectory } from '#identity';
 import { parseExpectedVersion } from '#platform';
 import type { AccessResolver } from './access-resolver.ts';
-import { RequirePermission, singleValued } from './http.ts';
+import { RequirePermission, requireFreshAuth, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { readIdempotencyKey, runIdempotent } from './idempotency.ts';
 import { ACCESS_RESOLVER, BRANCH_DIRECTORY, PG_POOL } from './tokens.ts';
@@ -115,8 +115,15 @@ export class IdentityController {
   @Post('users/:id\\:deactivate')
   @HttpCode(200)
   @RequirePermission('identity.user.manage')
-  deactivate(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
-    return this.write(req, res, 'identity.user.deactivate', (tx) => deactivateUser(tx, id));
+  deactivate(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    requireFreshAuth(req);
+    const raw = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).reason : undefined;
+    const reason = typeof raw === 'string' ? raw.trim() : '';
+    if (reason.length < 10 || reason.length > 500)
+      throw new DomainError('VALIDATION_FAILED', 'reason: is required: 10-500 characters', {
+        errors: [{ field: 'reason', message: 'is required: 10-500 characters' }],
+      });
+    return this.write(req, res, 'identity.user.deactivate', (tx) => deactivateUser(tx, id, undefined, reason));
   }
   @Post('users/:id\\:reactivate')
   @HttpCode(200)

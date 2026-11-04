@@ -75,7 +75,7 @@ const found = await kcUser();
 ck('the Keycloak user exists under <username>@<franchise code>', Array.isArray(found) && found.length === 1 && found[0].enabled === true, found?.[0]?.username);
 const mails = await get(`${MAIL}/messages`);
 ck('the invite e-mail reached Mailpit', mails.s === 200 && (mails.j.messages ?? []).some((m) => JSON.stringify(m.To ?? []).includes(uname)));
-await api(owner, 'POST', `/users/${created.j.id}:deactivate`);
+await api(owner, 'POST', `/users/${created.j.id}:deactivate`, { reason: 'end-to-end check' });
 const disabled = await until(async () => {
   const u = await kcUser();
   return Array.isArray(u) && u[0]?.enabled === false;

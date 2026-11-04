@@ -41,6 +41,8 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
       'org.print.manage',
       'org.payment_mode.manage',
       'org.settings.manage',
+      'org.document.view',
+      'org.document.manage',
       'product.view',
       'product.create',
       'product.update',
@@ -130,6 +132,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
       'identity.session.view',
       'identity.approval.review',
       'org.config.view',
+      'org.document.view',
       'org.licence.manage',
       'org.warehouse.manage',
       'product.view',
@@ -242,6 +245,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     permissions: [
       'identity.session.view',
       'org.config.view',
+      'org.document.view',
       'org.financial_year.manage',
       'org.tax.manage',
       'org.payment_mode.manage',
@@ -285,6 +289,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     permissions: [
       'identity.session.view',
       'org.config.view',
+      'org.document.view',
       'product.view',
       'inventory.view',
       'purchase.view',

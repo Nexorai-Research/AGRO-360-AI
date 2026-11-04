@@ -4,6 +4,8 @@
 import { api } from './api.js';
 import { claims, init, login, logout, signedIn } from './auth.js';
 import { clear, h, toast } from './ui.js';
+import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
+import { accessDenied, breadcrumbs, commandPalette, headerTools, watchIdle, renderNav, setSidebarCollapsed, sidebarCollapsed } from './shell.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
 import { inventoryPage } from './pages/inventory.js';
@@ -15,28 +17,37 @@ import { salesPage } from './pages/sales.js';
 import { rolesPage } from './pages/roles.js';
 import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
+import { franchiseAuditPage } from './pages/audit.js';
+import { documentsPage } from './pages/documents.js';
+import { configurationPage } from './pages/configuration.js';
+import { importHistoryPage } from './pages/import-history.js';
 import { usersPage } from './pages/users.js';
 
 const app = document.getElementById('app');
 
 const TENANT_ROUTES = [
-  { path: 'home', label: 'Home', page: (ctx) => homePage(ctx, ctx.who), need: null },
-  { path: 'account', label: 'My account', page: accountPage, need: null },
-  { path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
-  { path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
-  { path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
-  { path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
-  { path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
-  { path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
-  { path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
-  { path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
+  { group: 'General', path: 'home', label: 'Home', page: (ctx) => homePage(ctx, ctx.who), need: null },
+  { group: 'General', path: 'account', label: 'My account', page: accountPage, need: null },
+  { group: 'Administration', path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
+  { group: 'Administration', path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
+  { group: 'Administration', path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
+  { group: 'Administration', path: 'audit-log', label: 'Audit trail', page: franchiseAuditPage, need: 'identity.security.manage' },
+  { group: 'Administration', path: 'documents', label: 'Documents', page: documentsPage, need: 'org.document.view' },
+  { group: 'Operations', path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
+  { group: 'Operations', path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
+  { group: 'Operations', path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
+  { group: 'Operations', path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
+  { group: 'Operations', path: 'import-history', label: 'Import history', page: importHistoryPage, need: 'product.import' },
+  { group: 'Setup', path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
+  { group: 'Setup', path: 'configuration', label: 'Configuration', page: configurationPage, need: 'org.settings.manage' },
 ];
 const PLATFORM_ROUTES = [
-  { path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
-  { path: 'plans', label: 'Plans', page: plansPage, need: null },
-  { path: 'audit', label: 'Audit trail', page: auditPage, need: null },
+  { group: 'Platform', path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
+  { group: 'Platform', path: 'plans', label: 'Plans', page: plansPage, need: null },
+  { group: 'Platform', path: 'audit', label: 'Audit trail', page: auditPage, need: null },
 ];
 
+const IDLE_MS = 30 * 60 * 1000;
 const THEME_KEY = 'agro360.theme';
 const THEMES = [
   ['light', 'Light'],
@@ -87,55 +98,113 @@ async function start() {
 
   const c = claims();
   const isPlatform = Array.isArray(c?.roles) && c.roles.some((r) => r === 'platform_admin' || r === 'platform_support');
-  let routes = isPlatform ? PLATFORM_ROUTES : TENANT_ROUTES;
+  const allRoutes = isPlatform ? PLATFORM_ROUTES : TENANT_ROUTES;
+  let routes = allRoutes;
   let who = c?.preferred_username ?? c?.sub ?? 'user';
   let perms = [];
+  let timezone = null;
+  let menuConfig = null;
+  setLang(storedLang() ?? 'en');
 
   if (!isPlatform) {
     try {
       const me = await api('GET', '/me');
       perms = me.permissions ?? [];
       routes = TENANT_ROUTES.filter((r) => r.need === null || perms.includes(r.need));
+      menuConfig = await api('GET', '/config/menu').catch(() => null); // names and order only; a failure just keeps the defaults
       const prefs = await api('GET', '/me/preferences').catch(() => null);
       if (prefs) {
         if (!stored()) paint(prefs.theme); // the account preference is the default; a choice made on this device wins
         who = prefs.displayName || who;
+        timezone = prefs.timezone ?? null;
+        if (!storedLang() && prefs.language) setLang(prefs.language);
       }
     } catch (e) {
       return signInScreen(`Your account cannot use the application: ${e.message}`);
     }
   }
 
+  if (menuConfig) {
+    const lang = getLang();
+    const by = new Map(menuConfig.items.map((m) => [m.key, m]));
+    const named = (r) => {
+      const m = by.get(r.path);
+      return m ? { ...r, label: m.labels[lang] || m.labels.en || r.label, order: m.sortOrder } : { ...r, order: 999 };
+    };
+    // The home screen always stays first; everything else follows the configured order.
+    routes = routes.map(named).sort((a, b) => (a.path === 'home' ? -1 : b.path === 'home' ? 1 : a.order - b.order));
+  }
   const nav = h('nav', { 'aria-label': 'Main' });
   const main = h('main', { id: 'main', tabindex: '-1' });
+  const crumbs = h('div', { class: 'crumbs-slot' });
   const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who };
-  clear(app);
-  app.append(
+  const go = (r) => {
+    location.hash = `#/${r.path}`;
+  };
+  const openPalette = commandPalette(routes, go);
+  const shell = h('div', { class: sidebarCollapsed() ? 'shell collapsed' : 'shell' });
+  const collapse = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small icon',
+      'aria-label': 'Collapse or expand the menu',
+      onClick: () => setSidebarCollapsed(!shell.classList.contains('collapsed')),
+    },
+    '\u2630',
+  );
+  shell.append(
+    h(
+      'aside',
+      {},
+      h('div', { class: 'brand' }, 'AGRO 360 AI', h('small', {}, isPlatform ? 'Platform console' : 'Franchise')),
+      nav,
+      h(
+        'div',
+        { class: 'theme-switch', role: 'group', 'aria-label': 'Colour theme' },
+        THEMES.map(([v, l]) => h('button', { type: 'button', 'data-theme': v, 'aria-pressed': 'false', onClick: () => applyTheme(v) }, l)),
+      ),
+      h('div', { class: 'who' }, h('span', {}, who), h('button', { class: 'btn small', onClick: () => logout() }, t('Sign out'))),
+    ),
     h(
       'div',
-      { class: 'shell' },
+      { class: 'content' },
       h(
-        'aside',
-        {},
-        h('div', { class: 'brand' }, 'AGRO 360 AI', h('small', {}, isPlatform ? 'Platform console' : 'Franchise')),
-        nav,
-        h(
-          'div',
-          { class: 'theme-switch', role: 'group', 'aria-label': 'Colour theme' },
-          THEMES.map(([v, l]) => h('button', { type: 'button', 'data-theme': v, 'aria-pressed': 'false', onClick: () => applyTheme(v) }, l)),
-        ),
-        h('div', { class: 'who' }, h('span', {}, who), h('button', { class: 'btn small', onClick: () => logout() }, 'Sign out')),
+        'header',
+        { class: 'topbar' },
+        collapse,
+        h('button', { type: 'button', class: 'search-btn', onClick: openPalette }, h('span', {}, t('Search screens...')), h('kbd', {}, 'Ctrl K')),
+        headerTools({
+          timezone,
+          languages: LANGS,
+          lang: getLang(),
+          onTheme: applyTheme,
+          onLang: (l) => {
+            setLang(l);
+            if (!isPlatform) api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
+            start().catch((e) => signInScreen(e.message)); // repaint the shell in the new language
+          },
+        }),
       ),
+      crumbs,
       main,
     ),
   );
+  clear(app);
+  app.append(shell);
+  watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {
     const key = location.hash.replace(/^#\/?/, '') || routes[0]?.path;
-    const r = routes.find((x) => x.path === key) ?? routes[0];
-    nav.replaceChildren(...routes.map((x) => h('a', { href: `#/${x.path}`, 'aria-current': x === r ? 'page' : null }, x.label)));
+    const home = routes[0];
+    const known = allRoutes.find((x) => x.path === key);
+    const denied = known && !routes.some((x) => x.path === known.path); // a real screen this role does not have: say so instead of silently redirecting
+    const r = denied ? known : (routes.find((x) => x.path === key) ?? home);
+    renderNav(nav, routes, denied ? null : r);
     if (!r) return main.replaceChildren(h('p', { class: 'empty' }, 'Your role has no screens in this release.'));
-    main.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+    crumbs.replaceChildren(breadcrumbs(r, home));
+    if (denied) return main.replaceChildren(accessDenied(r, home));
+    main.replaceChildren(h('p', { class: 'muted' }, t('Loading')));
     try {
       await r.page(ctx);
     } catch (e) {

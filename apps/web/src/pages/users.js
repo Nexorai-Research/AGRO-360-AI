@@ -1,15 +1,19 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, fmtDate, formDialog, h, page, table, toast } from '../ui.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', PENDING_INVITE: 'warn', DEACTIVATED: 'off' };
 
 export async function usersPage(ctx) {
   const root = h('div');
   let filter = { q: '', status: '' };
+  let more = null; // cursor for the next page of users
+  let loaded = [];
 
-  async function load() {
-    const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, limit: 100 })}`), api('GET', '/roles')]);
+  async function load(cursor) {
+    const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, limit: 50, cursor })}`), api('GET', '/roles')]);
+    loaded = cursor ? [...loaded, ...users.items] : users.items;
+    more = users.next_cursor;
     const roleName = new Map(roles.items.map((r) => [r.id, r.name]));
     const list = h(
       'div',
@@ -23,9 +27,11 @@ export async function usersPage(ctx) {
           { title: 'Status', render: (u) => badge(u.status.replace('_', ' '), STATUS_KIND[u.status]) },
           { title: '', render: (u) => rowActions(u, roles.items) },
         ],
-        users.items,
+        loaded,
         'No users match.',
+        { tools: true, name: 'users' },
       ),
+      more ? h('button', { class: 'btn', onClick: () => load(more) }, 'Load more') : null,
     );
     root.replaceChildren(
       page(
@@ -62,6 +68,7 @@ export async function usersPage(ctx) {
   async function createUser(roles) {
     await formDialog({
       title: 'Add user',
+      screen: 'users.create',
       intro: 'The login name will be <username>@<your franchise code>. An invitation is emailed if you give an email address.',
       submitLabel: 'Create user',
       fields: [
@@ -116,11 +123,16 @@ export async function usersPage(ctx) {
         action(
           'Deactivate',
           async () => {
-            if (await confirmDialog('Deactivate user', `${u.fullName} will be signed out and cannot sign in again until reactivated.`, 'Deactivate')) {
-              await api('POST', `/users/${u.id}:deactivate`);
-              toast('User deactivated');
-              await load();
-            }
+            await formDialog({
+              title: 'Deactivate user',
+              intro: `${u.fullName} will be signed out and cannot sign in again until reactivated.`,
+              submitLabel: 'Deactivate',
+              fields: [{ name: 'reason', label: 'Reason (recorded in the audit trail)', type: 'textarea', required: true, hint: 'At least 10 characters' }],
+              submit: async (v) => {
+                await api('POST', `/users/${u.id}:deactivate`, { body: { reason: v.reason } });
+                toast('User deactivated');
+              },
+            }).then((r) => r && load());
           },
           { cls: 'btn small danger' },
         ),
@@ -149,6 +161,7 @@ export async function usersPage(ctx) {
   async function edit(u, roles) {
     await formDialog({
       title: `Edit ${u.username}`,
+      screen: 'users.edit',
       fields: [
         { name: 'fullName', label: 'Full name', value: u.fullName, required: true },
         { name: 'email', label: 'Email', type: 'email', value: u.email ?? '' },

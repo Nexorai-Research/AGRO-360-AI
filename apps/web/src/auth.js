@@ -65,7 +65,7 @@ function keep(t) {
 }
 
 /** Starts the redirect to the Keycloak login page. `franchiseCode` is only a hint shown to the user; the login name is `<username>@<code>`. */
-export async function login() {
+export async function login({ fresh = false } = {}) {
   const verifier = random();
   const state = random();
   store.set(VERIFIER, JSON.stringify({ verifier, state }));
@@ -79,6 +79,7 @@ export async function login() {
     code_challenge: challenge,
     code_challenge_method: 'S256',
   });
+  if (fresh) q.set('prompt', 'login'); // sensitive action: Keycloak must ask for the password again
   location.assign(`${config.issuer}/protocol/openid-connect/auth?${q}`);
 }
 

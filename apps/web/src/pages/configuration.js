@@ -1,0 +1,164 @@
+// Platform configuration (M03): per-franchise field configuration (hide / rename / require / reorder optional form fields) and menu configuration (rename and
+// reorder - a menu entry cannot be hidden: access decides what a person sees). Needs org.settings.manage.
+import { api } from '../api.js';
+import { forgetFieldConfig } from '../fieldconfig.js';
+import { LANGS } from '../i18n.js';
+import { action, h, page, section, toast } from '../ui.js';
+
+const num = (v) => (v === '' || v === undefined ? null : Number(v));
+
+function labelInputs(current) {
+  const inputs = {};
+  const box = h(
+    'div',
+    { class: 'lang-labels' },
+    LANGS.map(([code, name]) => {
+      inputs[code] = h('input', { type: 'text', value: current?.[code] ?? '', placeholder: name, maxlength: 80, 'aria-label': `Label in ${name}` });
+      return inputs[code];
+    }),
+  );
+  const read = () =>
+    Object.fromEntries(
+      Object.entries(inputs)
+        .map(([k, el]) => [k, el.value.trim()])
+        .filter(([, v]) => v),
+    );
+  return { box, read };
+}
+
+async function fieldsSection() {
+  const screens = await api('GET', '/config/fields');
+  const body = h('div');
+  const pick = h(
+    'select',
+    { 'aria-label': 'Screen', onChange: () => draw(pick.value) },
+    screens.items.map((s) => h('option', { value: s.screen }, s.screen)),
+  );
+
+  async function draw(screen) {
+    const cfg = await api('GET', `/config/fields/${screen}`);
+    const rows = cfg.fields.map((f) => {
+      const visible = h('input', { type: 'checkbox', checked: f.visible ? true : null, disabled: f.locked || null, 'aria-label': `${f.label} visible` });
+      const required = h('input', { type: 'checkbox', checked: f.required ? true : null, disabled: f.locked || null, 'aria-label': `${f.label} required` });
+      const order = h('input', { type: 'number', min: 0, max: 999, value: f.sortOrder ?? '', 'aria-label': `${f.label} order` });
+      const labels = labelInputs(f.labels);
+      return {
+        f,
+        read: () => ({
+          field: f.field,
+          ...(f.locked ? {} : { visible: visible.checked ? null : false, required: required.checked ? true : null }),
+          labels: labels.read(),
+          sortOrder: num(order.value),
+        }),
+        cells: h(
+          'tr',
+          {},
+          h('td', {}, h('strong', {}, f.label), f.locked ? h('small', { class: 'muted' }, ' always shown and required') : null),
+          h('td', {}, visible),
+          h('td', {}, required),
+          h('td', {}, order),
+          h('td', {}, labels.box),
+        ),
+      };
+    });
+    body.replaceChildren(
+      h(
+        'div',
+        { class: 'table-wrap' },
+        h(
+          'table',
+          {},
+          h(
+            'thead',
+            {},
+            h(
+              'tr',
+              {},
+              ['Field', 'Shown', 'Required', 'Order', 'Label per language'].map((t) => h('th', {}, t)),
+            ),
+          ),
+          h(
+            'tbody',
+            {},
+            rows.map((r) => r.cells),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        action(
+          'Save field configuration',
+          async () => {
+            await api('PUT', `/config/fields/${screen}`, { body: { fields: rows.map((r) => r.read()) } });
+            forgetFieldConfig();
+            toast('Field configuration saved');
+            await draw(screen);
+          },
+          { cls: 'btn primary' },
+        ),
+      ),
+    );
+  }
+  await draw(screens.items[0].screen);
+  return section(
+    'Form fields',
+    h('p', { class: 'muted' }, 'Choose which optional fields a form shows, whether they are required, their order and their name in each language.'),
+    pick,
+    body,
+  );
+}
+
+async function menuSection() {
+  const cfg = await api('GET', '/config/menu');
+  const rows = cfg.items.map((m) => {
+    const order = h('input', { type: 'number', min: 0, max: 999, value: m.sortOrder, 'aria-label': `${m.label} order` });
+    const labels = labelInputs(m.labels);
+    return {
+      read: () => ({ key: m.key, labels: labels.read(), sortOrder: num(order.value) }),
+      cells: h('tr', {}, h('td', {}, h('strong', {}, m.label)), h('td', {}, order), h('td', {}, labels.box)),
+    };
+  });
+  return section(
+    'Menu',
+    h('p', { class: 'muted' }, 'Rename and reorder menu entries. Entries cannot be hidden: what a person sees depends on their access.'),
+    h(
+      'div',
+      { class: 'table-wrap' },
+      h(
+        'table',
+        {},
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            ['Entry', 'Order', 'Name per language'].map((t) => h('th', {}, t)),
+          ),
+        ),
+        h(
+          'tbody',
+          {},
+          rows.map((r) => r.cells),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'actions' },
+      action(
+        'Save menu',
+        async () => {
+          await api('PUT', '/config/menu', { body: { items: rows.map((r) => r.read()) } });
+          toast('Menu saved - it applies the next time the page is loaded');
+        },
+        { cls: 'btn primary' },
+      ),
+    ),
+  );
+}
+
+export async function configurationPage(ctx) {
+  ctx.mount(page('Configuration', 'Tailor forms and the menu for your franchise.', await fieldsSection(), await menuSection()));
+}

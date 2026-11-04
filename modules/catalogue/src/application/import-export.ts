@@ -507,3 +507,63 @@ export async function exportProductsCsv(tx: Tx, f: ProductFilter, access: Access
   ]);
   return { csv: toCsv([[...IMPORT_COLUMNS], ...lines]), rows: products.length };
 }
+
+export interface ImportJobRow {
+  id: string;
+  entity: 'products';
+  filename: string | null;
+  status: 'VALIDATED' | 'COMMITTED';
+  mode: string | null;
+  totalRows: number;
+  errorRows: number;
+  result: ImportResult | null;
+  createdBy: string | null;
+  createdAt: string;
+  committedAt: string | null;
+}
+/** History of bulk imports, newest first (cursor on creation time + id). The per-row detail stays behind GET products/import/:id and the error report. */
+export async function listImportJobs(tx: Tx, q: { limit?: string; cursor?: string }): Promise<{ items: ImportJobRow[]; next_cursor: string | null }> {
+  let limit = 50;
+  if (q.limit !== undefined) {
+    const n = Number(q.limit);
+    if (!Number.isInteger(n) || n < 1 || n > 200) throw fieldError('limit', 'must be an integer between 1 and 200');
+    limit = n;
+  }
+  const p: unknown[] = [];
+  let where = '';
+  if (q.cursor !== undefined) {
+    try {
+      const c = JSON.parse(Buffer.from(q.cursor, 'base64url').toString('utf8')) as { t: string; id: string };
+      if (typeof c.t !== 'string' || Number.isNaN(Date.parse(c.t)) || !/^[0-9a-f-]{36}$/.test(c.id)) throw new Error('bad');
+      p.push(c.t, c.id);
+      where = 'WHERE (created_at, id) < ($1::timestamptz, $2::uuid)';
+    } catch {
+      throw fieldError('cursor', 'is not a valid cursor');
+    }
+  }
+  p.push(limit + 1);
+  const r = await tx.query(
+    `SELECT id, filename, status, mode, total_rows, error_rows, result, created_by, created_at, committed_at FROM catalogue.import_job ${where}
+      ORDER BY created_at DESC, id DESC LIMIT $${p.length}`,
+    p,
+  );
+  const rows = r.rows.slice(0, limit);
+  const last = rows[rows.length - 1];
+  return {
+    items: rows.map((x) => ({
+      id: x.id as string,
+      entity: 'products' as const,
+      filename: x.filename as string | null,
+      status: x.status as 'VALIDATED' | 'COMMITTED',
+      mode: x.mode as string | null,
+      totalRows: x.total_rows as number,
+      errorRows: x.error_rows as number,
+      result: x.result as ImportResult | null,
+      createdBy: x.created_by as string | null,
+      createdAt: (x.created_at as Date).toISOString(),
+      committedAt: x.committed_at ? (x.committed_at as Date).toISOString() : null,
+    })),
+    next_cursor:
+      r.rows.length > limit && last ? Buffer.from(JSON.stringify({ t: (last.created_at as Date).toISOString(), id: last.id })).toString('base64url') : null,
+  };
+}

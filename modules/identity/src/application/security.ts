@@ -233,3 +233,96 @@ export async function addIncidentNote(tx: Tx, id: string, note: unknown): Promis
   ]);
   return getIncident(tx, id);
 }
+
+// ---- franchise audit viewer ----------------------------------------------------------------------------------------------------------------
+export interface AuditEventView {
+  id: string;
+  at: string;
+  actorId: string | null;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  outcome: string;
+  correlationId: string | null;
+}
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
+
+/** Read-only view of this franchise's audit trail (RLS limits it to the caller's tenant). `detail` is not returned: it can hold values the viewer need not see. */
+export async function listAuditEvents(
+  tx: Tx,
+  q: { actor?: string; action?: string; entity?: string; from?: string; to?: string; limit?: string; cursor?: string },
+): Promise<{ items: AuditEventView[]; next_cursor: string | null }> {
+  const errs: { field: string; message: string }[] = [];
+  const where: string[] = [];
+  const p: unknown[] = [];
+  const bind = (v: unknown): string => {
+    p.push(v);
+    return `$${p.length}`;
+  };
+  if (q.actor !== undefined) {
+    if (!UUID_RE.test(q.actor)) errs.push({ field: 'actor', message: 'must be a user id (uuid)' });
+    else where.push(`actor_id = ${bind(q.actor)}`);
+  }
+  if (q.action !== undefined) {
+    if (!/^[a-z][a-z0-9_.]{1,80}$/.test(q.action)) errs.push({ field: 'action', message: 'is not a valid action code' });
+    else where.push(`action = ${bind(q.action)}`);
+  }
+  if (q.entity !== undefined) {
+    if (!/^[A-Za-z][A-Za-z0-9_.]{1,60}$/.test(q.entity)) errs.push({ field: 'entity', message: 'is not a valid entity name' });
+    else where.push(`target_type = ${bind(q.entity)}`);
+  }
+  for (const [field, op] of [
+    ['from', '>='],
+    ['to', '<'],
+  ] as const) {
+    const v = q[field];
+    if (v === undefined) continue;
+    if (!ISO_DATE.test(v) || Number.isNaN(Date.parse(v))) errs.push({ field, message: 'must be an ISO-8601 date or timestamp (with offset)' });
+    else where.push(`at ${op} ${bind(v)}::timestamptz`);
+  }
+  let limit = 50;
+  if (q.limit !== undefined) {
+    const n = Number(q.limit);
+    if (!Number.isInteger(n) || n < 1 || n > 200) errs.push({ field: 'limit', message: 'must be an integer between 1 and 200' });
+    else limit = n;
+  }
+  if (q.cursor !== undefined) {
+    try {
+      const c = JSON.parse(Buffer.from(q.cursor, 'base64url').toString('utf8')) as { t: string; id: string };
+      if (typeof c.t !== 'string' || Number.isNaN(Date.parse(c.t)) || !UUID_RE.test(c.id)) throw new Error('bad');
+      where.push(`(at, id) < (${bind(c.t)}::timestamptz, ${bind(c.id)}::uuid)`);
+    } catch {
+      errs.push({ field: 'cursor', message: 'is not a valid cursor' });
+    }
+  }
+  if (errs.length) throw validationError(errs);
+  const r = await tx.query<{
+    id: string;
+    at: Date;
+    actor_id: string | null;
+    action: string;
+    target_type: string;
+    target_id: string | null;
+    outcome: string;
+    correlation_id: string | null;
+  }>(
+    `SELECT id, at, actor_id, action, target_type, target_id, outcome, correlation_id FROM shared.audit_event
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT ${bind(limit + 1)}`,
+    p,
+  );
+  const rows = r.rows.slice(0, limit);
+  const last = rows[rows.length - 1];
+  return {
+    items: rows.map((e) => ({
+      id: e.id,
+      at: e.at.toISOString(),
+      actorId: e.actor_id,
+      action: e.action,
+      targetType: e.target_type,
+      targetId: e.target_id,
+      outcome: e.outcome,
+      correlationId: e.correlation_id,
+    })),
+    next_cursor: r.rows.length > limit && last ? Buffer.from(JSON.stringify({ t: last.at.toISOString(), id: last.id })).toString('base64url') : null,
+  };
+}

@@ -24,6 +24,17 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 - **M02 branch manager**: `org` permissions added to the system roles; migration back-fills existing franchises.
 - Cross-module ports added to M05 (`warehouseHasStock`), M10 (`allActiveAccounts`) and M02 (`isActiveUser`).
 
+## Platform configuration, documents and import history (2026-11-04, ADR 0010)
+
+Not use cases of the original M03 spec; added after comparing with the owner's reference prompt. Status: implemented and covered by `apps/api/test/platform-config-api.test.ts`; nothing is ACCEPTED.
+
+| Capability          | Status  | What exists / what remains                                                                                                                                                                                                                                                                          |
+| ------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field configuration | PARTIAL | Registry + per-franchise overrides (shown, required, labels en/hi/mr, order), `GET/PUT /config/fields/:screen`, editor in Configuration. Wired into `users.create`, `users.edit`, `documents.upload`; other screens still use fixed forms. Custom fields and form step layout not built (M03-OD-14) |
+| Menu configuration  | DONE    | Rename + reorder only (no hide), `GET/PUT /config/menu`, applied to the sidebar, breadcrumbs and search                                                                                                                                                                                             |
+| Document library    | PARTIAL | Upload, duplicate refusal (SHA-256), content check, versions, download, replace, deactivate/restore, filters, dashboard, audit. Stored in the database (4 MB); object storage, preview, virus scan, retention pending (M03-OD-15)                                                                   |
+| Bulk-import history | PARTIAL | `GET /products/import-jobs` and the Import history screen with error-report download. Products only; no background queue, no XLSX, no other entities                                                                                                                                                |
+
 ## Downstream modules that now obey M03
 
 See `M03-downstream-checklist.md` for the item-by-item check. Summary: sales (M07), stock (M05) and finance (M10) refuse inactive branches/warehouses, non-sellable stock, dates outside an open financial year, disabled payment modes; payments post to the mapped ledger; composition dealers get bills of supply; numbering uses the M03 year.

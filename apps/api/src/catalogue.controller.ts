@@ -39,6 +39,7 @@ import {
   getTaxMapping,
   getUom,
   importReportCsv,
+  listImportJobs,
   importSummary,
   importTemplateCsv,
   listBarcodes,
@@ -353,6 +354,11 @@ export class CatalogueController {
   postImport(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     res.status(201);
     return this.write(req, res, 'catalogue.import.validate', (tx) => validateImport(tx, body, this.access(req)));
+  }
+  @Get('products/import-jobs')
+  @RequirePermission('product.import')
+  importJobs(@Req() req: AuthedRequest, @Query() q: unknown) {
+    return this.read(req, (tx) => listImportJobs(tx, singleValued(q, ['limit', 'cursor'])));
   }
   @Get('products/import/:id')
   @RequirePermission('product.import')

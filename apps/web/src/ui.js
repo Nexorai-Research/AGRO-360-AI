@@ -1,3 +1,5 @@
+import { applyFieldConfig } from './fieldconfig.js';
+
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
 // so a hostile franchise name or incident note cannot inject markup (enforced by tests/integration/web-app.test.ts).
 
@@ -58,44 +60,157 @@ export function fmtDate(v) {
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
 }
 
-/** Table from column definitions: [{ title, render(row) -> string|Node }]. */
-export function table(columns, rows, empty = 'Nothing to show yet.') {
+/** CSV text for the given columns/rows. Cells that start with = + - @ get a leading quote so a spreadsheet never runs them as a formula. */
+export function toCsv(titles, matrix) {
+  const cell = (v) => {
+    let t = String(v ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (/^[=+\-@]/.test(t)) t = `'${t}`;
+    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return [titles, ...matrix].map((r) => r.map(cell).join(',')).join('\r\n');
+}
+
+/** Saves a Blob as a file download. */
+export function downloadBlob(name, blob) {
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A File as base64 (chunked, so a few MB does not blow the call stack). */
+export async function fileToBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }));
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Table from column definitions: [{ title, render(row) -> string|Node }].
+ * opts.tools adds a column picker and a CSV download of what is on screen (opts.name = file name); the picker is remembered per table on this device.
+ */
+export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) {
   if (!rows.length) return h('p', { class: 'empty' }, empty);
-  return h(
-    'div',
-    { class: 'table-wrap' },
+  // Wide tables get the column picker and CSV download by default; pass { tools: false } to opt out. Unnamed tables are keyed by screen and headings.
+  const tools = opts.tools ?? (columns.length >= 4 && rows.length >= 3);
+  const name = opts.name ?? `${location.hash.replace(/^#\/?/, '').split('?')[0] || 'table'}-${columns.map((c) => c.title).join('-')}`.slice(0, 120);
+  const key = `agro360.cols.${name}`;
+  let hidden = new Set();
+  if (tools) {
+    try {
+      hidden = new Set(JSON.parse(localStorage.getItem(key) ?? '[]'));
+    } catch {
+      /* blocked or corrupt storage: show every column */
+    }
+  }
+  const shownIdx = () => columns.map((c, i) => i).filter((i) => !hidden.has(i));
+  const grid = h(
+    'table',
+    {},
     h(
-      'table',
+      'thead',
       {},
       h(
-        'thead',
+        'tr',
         {},
+        columns.map((c, i) => h('th', { hidden: hidden.has(i) || null }, c.title)),
+      ),
+    ),
+    h(
+      'tbody',
+      {},
+      rows.map((r) =>
         h(
           'tr',
           {},
-          columns.map((c) => h('th', {}, c.title)),
-        ),
-      ),
-      h(
-        'tbody',
-        {},
-        rows.map((r) =>
-          h(
-            'tr',
-            {},
-            columns.map((c) => h('td', { 'data-label': c.title }, c.render(r))),
-          ),
+          columns.map((c, i) => h('td', { 'data-label': c.title, hidden: hidden.has(i) || null }, c.render(r))),
         ),
       ),
     ),
   );
+  const wrap = h('div', { class: 'table-wrap' }, grid);
+  if (!tools) return wrap;
+
+  const apply = () => {
+    for (const tr of grid.rows) [...tr.cells].forEach((c, i) => (c.hidden = hidden.has(i)));
+    if (key) {
+      try {
+        localStorage.setItem(key, JSON.stringify([...hidden]));
+      } catch {
+        /* not remembered */
+      }
+    }
+  };
+  const picker = h(
+    'details',
+    { class: 'col-picker' },
+    h('summary', { class: 'btn small' }, 'Columns'),
+    h(
+      'div',
+      { class: 'col-menu' },
+      columns.map((c, i) =>
+        c.title
+          ? h(
+              'label',
+              { class: 'check' },
+              h('input', {
+                type: 'checkbox',
+                checked: hidden.has(i) ? null : true,
+                onChange: (e) => {
+                  if (e.target.checked) hidden.delete(i);
+                  else hidden.add(i);
+                  apply();
+                },
+              }),
+              h('span', {}, c.title),
+            )
+          : null,
+      ),
+    ),
+  );
+  const csv = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      onClick: () => {
+        const idx = shownIdx().filter((i) => columns[i].title);
+        const matrix = [...grid.tBodies[0].rows].map((tr) => idx.map((i) => tr.cells[i].innerText));
+        download(
+          `${opts.name ?? 'export'}.csv`,
+          toCsv(
+            idx.map((i) => columns[i].title),
+            matrix,
+          ),
+        );
+      },
+    },
+    'Download CSV',
+  );
+  return h('div', {}, h('div', { class: 'table-tools' }, picker, csv), wrap);
 }
 
 /**
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple? }]. Resolves with the values, or null if cancelled.
  * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
  */
-export function formDialog({ title, fields = [], submitLabel = 'Save', intro, submit }) {
+export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen }) {
+  // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
+  const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
     const dlg = h('dialog', { class: 'modal' });
     const err = h('p', { class: 'form-error', role: 'alert' });
@@ -112,6 +227,8 @@ export function formDialog({ title, fields = [], submitLabel = 'Save', intro, su
         );
       } else if (f.type === 'textarea') {
         input = h('textarea', { name: f.name, rows: 3, required: f.required, value: f.value ?? '' });
+      } else if (f.type === 'file') {
+        input = h('input', { type: 'file', name: f.name, required: f.required, accept: f.accept });
       } else if (f.type === 'checkbox') {
         input = h('input', { type: 'checkbox', name: f.name, checked: f.value ? true : null });
       } else {
@@ -131,6 +248,7 @@ export function formDialog({ title, fields = [], submitLabel = 'Save', intro, su
       for (const f of fields) {
         const el = inputs[f.name];
         if (f.type === 'checkbox') v[f.name] = el.checked;
+        else if (f.type === 'file') v[f.name] = el.files?.[0] ?? null;
         else if (f.multiple) v[f.name] = [...el.selectedOptions].map((o) => o.value);
         else v[f.name] = el.value.trim();
       }
