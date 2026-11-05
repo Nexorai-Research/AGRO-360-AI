@@ -1,8 +1,8 @@
 import { DomainError, UUID_RE, add, dec, min, sub, toFixed, uuidv7, writeAudit, writeOutbox } from '#kernel';
 import type { Tx } from '#kernel';
 import { allocateNumber, assertBranchActive, assertPostingDateOpen, getSetting, requireEnabledPaymentMode } from '#org';
-import { getCustomer } from '#customer';
-import { partyLedger, postJournal } from '#finance';
+import { customerAliases, expectedHarvestFor, getCustomer, officerCustomersSql } from '#customer';
+import { partyBalance, partyLedger, postJournal, reverseJournal } from '#finance';
 import { addDays } from '#kernel';
 import { agingBucket, AGING_BUCKETS, dueDateFor, parseAllocations, parseHold, parseLimit, parseReceipt, parseTerm } from '../domain/credit.ts';
 
@@ -72,9 +72,12 @@ export interface CreditAccountView {
   version: number;
 }
 export async function customerOutstanding(tx: Tx, customerId: string): Promise<string> {
-  const r = await tx.query<{ v: string }>(`SELECT coalesce(sum(${outstandingSql('r')}), 0)::text AS v FROM credit.receivable r WHERE r.customer_id = $1`, [
-    customerId,
-  ]);
+  // everything merged into this customer counts as this customer's (M08 UC-154: invoices and receivables stay under the old id)
+  const ids = await customerAliases(tx, customerId);
+  const r = await tx.query<{ v: string }>(
+    `SELECT coalesce(sum(${outstandingSql('r')}), 0)::text AS v FROM credit.receivable r WHERE r.customer_id = ANY($1::uuid[])`,
+    [ids],
+  );
   return r.rows[0]!.v;
 }
 export async function getCreditAccount(tx: Tx, customerId: string): Promise<CreditAccountView> {
@@ -208,8 +211,13 @@ export async function dueDateOn(tx: Tx, customerId: string, onDate: string): Pro
       [customerId],
     )
   ).rows[0];
-  if (t) return dueDateFor({ kind: t.kind, days: t.days, fixedMonth: t.fixed_month, fixedDay: t.fixed_day }, onDate);
-  return addDays(onDate, await getSetting<number>(tx, 'credit.default_days'));
+  const fallback = await getSetting<number>(tx, 'credit.default_days');
+  if (t) {
+    // crop-linked term: the harvest comes from the customer's crop plan (M08 UC-143)
+    const harvest = t.kind === 'CROP_HARVEST' ? await expectedHarvestFor(tx, customerId, onDate) : null;
+    return dueDateFor({ kind: t.kind, days: t.days, fixedMonth: t.fixed_month, fixedDay: t.fixed_day }, onDate, harvest, fallback);
+  }
+  return addDays(onDate, fallback);
 }
 export async function registerReceivable(
   tx: Tx,
@@ -315,8 +323,8 @@ export async function listReceipts(
     where += ` AND p.branch_id = ANY($${p.length}::uuid[])`;
   }
   if (f.customerId) {
-    p.push(f.customerId);
-    where += ` AND p.customer_id::text = $${p.length}`;
+    p.push(await customerAliases(tx, f.customerId));
+    where += ` AND p.customer_id = ANY($${p.length}::uuid[])`;
   }
   p.push(Math.min(Math.max(f.limit ?? 100, 1), 500));
   const r = await tx.query(`SELECT ${RCOLS} FROM credit.receipt p ${where} ORDER BY p.receipt_date DESC, p.created_at DESC LIMIT $${p.length}`, p);
@@ -340,9 +348,9 @@ interface OpenItem {
 }
 async function openItems(tx: Tx, customerId: string, ids?: readonly string[]): Promise<OpenItem[]> {
   const r = await tx.query<OpenItem>(
-    `SELECT r.id::text, ${outstandingSql('r')}::text AS outstanding FROM credit.receivable r WHERE r.customer_id = $1 AND ${outstandingSql('r')} > 0 ${ids ? 'AND r.id = ANY($2::uuid[])' : ''}
+    `SELECT r.id::text, ${outstandingSql('r')}::text AS outstanding FROM credit.receivable r WHERE r.customer_id = ANY($1::uuid[]) AND ${outstandingSql('r')} > 0 ${ids ? 'AND r.id = ANY($2::uuid[])' : ''}
       ORDER BY r.due_date, r.doc_date, r.created_at, r.id FOR UPDATE OF r`,
-    ids ? [customerId, [...ids]] : [customerId],
+    ids ? [await customerAliases(tx, customerId), [...ids]] : [await customerAliases(tx, customerId)],
   );
   return r.rows;
 }
@@ -472,7 +480,7 @@ export interface AgingRow {
 export async function receivablesAging(
   tx: Tx,
   asOn: string,
-  f: { branchScope?: readonly string[]; village?: string; categoryId?: string } = {},
+  f: { branchScope?: readonly string[]; village?: string; categoryId?: string; customerId?: string; officerId?: string; territoryId?: string } = {},
 ): Promise<{ asOn: string; rows: AgingRow[]; totals: Record<string, string> }> {
   const p: unknown[] = [asOn];
   let where = `WHERE r.doc_date <= $1::date`;
@@ -488,12 +496,25 @@ export async function receivablesAging(
     p.push(f.categoryId);
     where += ` AND c.category_id::text = $${p.length}`;
   }
+  if (f.customerId) {
+    p.push(await customerAliases(tx, f.customerId));
+    where += ` AND r.customer_id = ANY($${p.length}::uuid[])`;
+  }
+  // UC-167 with M08 UC-158: the customers of a field officer (villages of the officer's territories), or of one territory
+  if (f.officerId) {
+    p.push(f.officerId);
+    where += ` AND ${officerCustomersSql('c', `$${p.length}`)}`;
+  }
+  if (f.territoryId) {
+    p.push(f.territoryId);
+    where += ` AND c.village_id IN (SELECT village_id FROM customer.territory_village WHERE territory_id::text = $${p.length})`;
+  }
   // historical: only settlements dated on or before the as-on date count, so an old date shows what was open then
   const rows = (
     await tx.query(
-      `SELECT r.customer_id::text, c.name, to_char(r.due_date,'YYYY-MM-DD') AS due,
+      `SELECT coalesce(s.id, c.id)::text AS customer_id, coalesce(s.name, c.name) AS name, to_char(r.due_date,'YYYY-MM-DD') AS due,
             (r.amount - coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = r.tenant_id AND e.receivable_id = r.id AND e.entry_date <= $1::date), 0))::text AS due_amt
-       FROM credit.receivable r JOIN customer.customer c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id ${where} ORDER BY c.name`,
+       FROM credit.receivable r JOIN customer.customer c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id LEFT JOIN customer.customer s ON s.tenant_id = c.tenant_id AND s.id = c.merged_into ${where} ORDER BY coalesce(s.name, c.name)`,
       p,
     )
   ).rows;
@@ -510,7 +531,8 @@ export async function receivablesAging(
     by.set(x.customer_id, row);
   }
   const adv = await tx.query(
-    `SELECT customer_id::text, sum(amount - coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = p.tenant_id AND e.kind='RECEIPT' AND e.ref_id = p.id),0))::text AS adv FROM credit.receipt p WHERE receipt_date <= $1::date GROUP BY customer_id`,
+    `SELECT coalesce(c.merged_into, p.customer_id)::text AS customer_id, sum(p.amount - coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = p.tenant_id AND e.kind='RECEIPT' AND e.ref_id = p.id),0))::text AS adv
+       FROM credit.receipt p JOIN customer.customer c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id WHERE p.receipt_date <= $1::date GROUP BY coalesce(c.merged_into, p.customer_id)`,
     [asOn],
   );
   for (const a of adv.rows) {
@@ -526,4 +548,121 @@ export async function cashReceivedInShift(tx: Tx, shiftId: string): Promise<stri
     shiftId,
   ]);
   return r.rows[0]!.v;
+}
+
+// ---- M08 ports: opening dues of an imported customer (UC-153) and the balance move of a customer merge (UC-154) ---------------------------------------------------------------
+/**
+ * An opening due: the customer owed `amount` when the franchise started using the system. Books Dr Receivables (party = the customer) / Cr Opening balance equity and registers
+ * an OPENING receivable so it is settled by receipts and shows in the ageing like any other item.
+ */
+export async function postOpeningDue(tx: Tx, p: { customerId: string; branchId: string; amount: string; asOnDate: string }): Promise<string> {
+  assertId(p.customerId, 'customer');
+  const docId = uuidv7();
+  const due = await dueDateOn(tx, p.customerId, p.asOnDate);
+  await postJournal(tx, {
+    journalDate: p.asOnDate,
+    sourceType: 'credit.opening',
+    sourceId: docId,
+    purpose: 'OPENING_DUE',
+    lines: [
+      { accountCode: '1100', debit: p.amount, branchId: p.branchId, partyType: 'CUSTOMER', partyId: p.customerId },
+      { accountCode: '3020', credit: p.amount, branchId: p.branchId },
+    ],
+  });
+  const id = await registerReceivable(tx, {
+    customerId: p.customerId,
+    branchId: p.branchId,
+    docType: 'OPENING',
+    docId,
+    docNumber: 'OPENING',
+    docDate: p.asOnDate,
+    dueDate: due < p.asOnDate ? p.asOnDate : due,
+    amount: p.amount,
+  });
+  await audit(tx, 'credit.opening_due', 'credit.receivable', id, { customerId: p.customerId, amount: p.amount });
+  return id;
+}
+/** UC-154: the party balance of the old record moves to the survivor in one reclass journal. Nothing posted is edited. */
+export async function reclassCustomerBalance(
+  tx: Tx,
+  p: { fromId: string; toId: string; mergeId: string; asOnDate: string },
+): Promise<{ journalId: string; amount: string; direction: 'DEBIT' | 'CREDIT' } | null> {
+  const bal = dec(await partyBalance(tx, 'CUSTOMER', p.fromId)); // debit - credit: positive = the customer owes
+  if (bal === 0n) return null;
+  const amount = toFixed(bal < 0n ? -bal : bal, 4);
+  const owes = bal > 0n;
+  const { journalId } = await postJournal(tx, {
+    journalDate: p.asOnDate,
+    sourceType: 'customer.merge',
+    sourceId: p.mergeId,
+    purpose: 'MERGE_RECLASS',
+    lines: owes
+      ? [
+          { accountCode: '1100', debit: amount, partyType: 'CUSTOMER', partyId: p.toId },
+          { accountCode: '1100', credit: amount, partyType: 'CUSTOMER', partyId: p.fromId },
+        ]
+      : [
+          { accountCode: '1100', debit: amount, partyType: 'CUSTOMER', partyId: p.fromId },
+          { accountCode: '1100', credit: amount, partyType: 'CUSTOMER', partyId: p.toId },
+        ],
+  });
+  return { journalId, amount, direction: owes ? 'DEBIT' : 'CREDIT' };
+}
+export async function undoReclassCustomerBalance(
+  tx: Tx,
+  p: {
+    fromId: string;
+    toId: string;
+    mergeId: string;
+    mergedAt: string;
+    ledger: { journalId: string; amount: string; direction: 'DEBIT' | 'CREDIT' } | null;
+    asOnDate: string;
+  },
+): Promise<void> {
+  // the old record must be untouched since the merge: no new journal lines on it (other than the reclass itself) and no receipts
+  const busy = await tx.query<{ n: string }>(
+    `SELECT (SELECT count(*) FROM finance.journal_line jl JOIN finance.journal j ON j.tenant_id = jl.tenant_id AND j.id = jl.journal_id
+              WHERE jl.party_type = 'CUSTOMER' AND jl.party_id = $1 AND j.created_at > $2::timestamptz AND NOT (j.source_type = 'customer.merge' AND j.source_id = $3))
+          + (SELECT count(*) FROM credit.receipt WHERE customer_id = $1 AND created_at > $2::timestamptz) AS n`,
+    [p.fromId, p.mergedAt, p.mergeId],
+  );
+  if (Number(busy.rows[0]!.n) > 0)
+    throw new DomainError('MERGE_NOT_UNDOABLE', 'the old record has had financial activity since the merge, so the merge cannot be undone');
+  if (p.ledger)
+    await reverseJournal(tx, {
+      sourceType: 'customer.merge',
+      sourceId: p.mergeId,
+      purpose: 'MERGE_RECLASS',
+      reversePurpose: 'MERGE_UNDO',
+      journalDate: p.asOnDate,
+    });
+}
+
+// ---- figures for M08 segments (UC-156) and category defaults (UC-144) ----------------------------------------------------------------------------------------------------------
+/** Customers whose open dues add up to more than `amount` (a customer merged into another counts for the survivor). */
+export async function customersOutstandingAbove(tx: Tx, amount: number): Promise<Set<string>> {
+  const r = await tx.query<{ cid: string }>(
+    `SELECT coalesce(c.merged_into, r.customer_id)::text AS cid FROM credit.receivable r JOIN customer.customer c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id
+      GROUP BY 1 HAVING sum(${outstandingSql('r')}) > $1::numeric`,
+    [amount],
+  );
+  return new Set(r.rows.map((x) => x.cid));
+}
+export async function customersOnCreditHold(tx: Tx): Promise<Set<string>> {
+  return new Set((await tx.query<{ id: string }>(`SELECT customer_id::text AS id FROM credit.account WHERE hold`)).rows.map((x) => x.id));
+}
+/**
+ * UC-144: a new customer of a category with a default credit term gets a credit account on that term, with a limit of zero (cash only until someone sets a limit). Nothing happens when the
+ * customer already has an account or the term is not active.
+ */
+export async function assignDefaultTerm(tx: Tx, customerId: string, termId: string): Promise<boolean> {
+  assertId(customerId, 'customer');
+  const t = await tx.query(`SELECT 1 FROM credit.term WHERE id = $1 AND status = 'ACTIVE'`, [termId]);
+  if (!t.rowCount) return false;
+  const r = await tx.query(
+    `INSERT INTO credit.account (tenant_id, customer_id, credit_limit, term_id, updated_by) VALUES (shared.current_tenant(), $1, 0, $2, $3) ON CONFLICT DO NOTHING RETURNING customer_id`,
+    [customerId, termId, tx.ctx.actorId],
+  );
+  if (r.rowCount) await audit(tx, 'credit.account.default_term', 'credit.account', customerId, { termId });
+  return (r.rowCount ?? 0) > 0;
 }

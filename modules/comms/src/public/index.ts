@@ -1,0 +1,17 @@
+// Public surface of M14 Communications (#comms): the message outbox with consent and preference enforcement, opt-out, delivery log and the consumers of M08 events.
+// The provider that really sends (SMS / WhatsApp / e-mail gateway) is a port (`MessageSender`); none is wired yet, so messages stay QUEUED and say so.
+export {
+  enqueueMessage,
+  dispatchQueued,
+  listMessages,
+  deliverySummary,
+  isStopKeyword,
+  handleInboundReply,
+  optOutToken,
+  readOptOutToken,
+  applyOptOutLink,
+  processCrmEvents,
+  runGreetingJob,
+  recordUnstoredDelivery,
+} from '../application/outbox.ts';
+export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';

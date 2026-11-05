@@ -20,6 +20,12 @@ export {
   customerLedger,
   receivablesAging,
   outstandingSql,
+  postOpeningDue,
+  customersOutstandingAbove,
+  customersOnCreditHold,
+  assignDefaultTerm,
+  reclassCustomerBalance,
+  undoReclassCustomerBalance,
 } from '../application/credit.ts';
 export type { TermView, CreditAccountView, CreditCheck, ReceiptView, AgingRow } from '../application/credit.ts';
 export { agingBucket, dueDateFor, AGING_BUCKETS, TERM_KINDS } from '../domain/credit.ts';

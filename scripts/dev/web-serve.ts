@@ -66,7 +66,7 @@ export function createWebServer(root: string, connect: string[] = ['http://local
     const file = normalize(join(base, wanted));
     // Never serve outside the web root (path traversal), and only index.html plus the app's own source tree.
     const inside = file === base || file.startsWith(base + sep);
-    const allowed = wanted === '/index.html' || wanted.startsWith('/src/');
+    const allowed = wanted === '/index.html' || wanted === '/portal.html' || wanted.startsWith('/src/');
     if (inside && allowed && extname(file) in TYPES) return send(file);
     // SPA fallback only for extension-less navigation paths; anything that looks like a file is a real 404.
     if (inside && !extname(wanted)) return send(join(base, 'index.html'));

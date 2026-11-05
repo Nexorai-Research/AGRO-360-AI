@@ -1,14 +1,25 @@
 // Franchise-scope Sales (M07), Customer (M08) and Credit (M09) API. Thin adapters over #sales, #customer and #credit: the tenant comes ONLY from the verified token, every route declares a
 // permission, every mutation requires an Idempotency-Key and runs in one tenant transaction, and a branch-restricted user only sees and changes their branches (cross-branch answers 404).
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
-import { DomainError, withTenant } from '#kernel';
+import { DomainError, dec, toFixed, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import {
   createCategory,
   createCustomer,
-  findDuplicates,
+  currentCrops,
+  customerComplaintSummary,
+  getLoyalty,
+  householdOf,
+  listApplications,
+  listBookings,
+  listCases,
+  listInteractions,
+  listTasks,
+  seasonWindow,
+  landSummary,
+  seasonPair,
   getConsents,
   getCustomer,
   listCategories,
@@ -167,26 +178,22 @@ export class CustomerController extends Base {
   }
 
   @Get('customers') @RequirePermission('customer.view') customers(@Req() req: AuthedRequest, @Query() q: unknown) {
-    const f = singleValued<{ q?: string; categoryId?: string; status?: string; limit?: string }>(q, ['q', 'categoryId', 'status', 'limit']);
+    const f = singleValued<{ q?: string; categoryId?: string; status?: string; villageId?: string; territoryId?: string; officerId?: string; limit?: string }>(
+      q,
+      ['q', 'categoryId', 'status', 'villageId', 'territoryId', 'officerId', 'limit'],
+    );
     return this.read(req, async (tx) => ({
       items: await searchCustomers(tx, {
+        ...(f.villageId ? { villageId: f.villageId } : {}),
+        ...(f.territoryId ? { territoryId: f.territoryId } : {}),
+        // UC-158: ?officerId=me lists the customers of the caller's own territories
+        ...(f.officerId ? { officerId: f.officerId === 'me' ? (req.subject!.directoryUserId ?? req.subject!.userId) : f.officerId } : {}),
         ...(f.q ? { q: f.q } : {}),
         ...(f.categoryId ? { categoryId: f.categoryId } : {}),
         ...(f.status ? { status: f.status } : {}),
         ...(f.limit ? { limit: Number(f.limit) } : {}),
       }),
     }));
-  }
-  @Get('customers/duplicates') @RequirePermission('customer.view') duplicates(@Req() req: AuthedRequest) {
-    return this.read(req, async (tx) => ({ items: await findDuplicates(tx) }));
-  }
-  @Post('customers') @RequirePermission('customer.create') postCustomer(
-    @Req() req: AuthedRequest,
-    @Body() body: unknown,
-    @Res({ passthrough: true }) res: Res,
-  ) {
-    res.status(201);
-    return this.write(req, res, 'customer.create', (tx) => createCustomer(tx, body));
   }
   @Post('customers/quick') @RequirePermission('customer.create') quick(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     res.status(201);
@@ -230,7 +237,25 @@ export class CustomerController extends Base {
     return this.write(req, res, 'customer.consent', (tx) => setConsents(tx, id, body));
   }
   @Get('customers/:id/purchases') @RequirePermission('customer.view') purchases(@Req() req: AuthedRequest, @Param('id') id: string, @Query() q: unknown) {
-    const f = singleValued<{ from?: string; to?: string; skuId?: string; limit?: string; offset?: string }>(q, ['from', 'to', 'skuId', 'limit', 'offset']);
+    const f = singleValued<{ from?: string; to?: string; skuId?: string; season?: string; year?: string; limit?: string; offset?: string }>(q, [
+      'from',
+      'to',
+      'skuId',
+      'season',
+      'year',
+      'limit',
+      'offset',
+    ]);
+    // UC-148: a season filter (Kharif / Rabi / Zaid and the year it starts in) is a date window
+    if (f.season) {
+      if (!['KHARIF', 'RABI', 'ZAID'].includes(f.season) || !/^\d{4}$/.test(f.year ?? ''))
+        throw new DomainError('VALIDATION_FAILED', 'season: needs KHARIF, RABI or ZAID and a year', {
+          errors: [{ field: 'season', message: 'needs KHARIF, RABI or ZAID and a year (YYYY)' }],
+        });
+      const w = seasonWindow(f.season as 'KHARIF' | 'RABI' | 'ZAID', Number(f.year));
+      f.from = w.from;
+      f.to = w.to;
+    }
     return this.read(req, async (tx) => ({
       items: await customerPurchases(tx, id, {
         ...(f.from ? { from: f.from } : {}),
@@ -242,14 +267,52 @@ export class CustomerController extends Base {
       }),
     }));
   }
-  /** UC-145, the part that exists: profile, credit position and the latest purchases. Finance sections are left out without the permission; farm, crops, complaints and loyalty do not exist yet. */
+  /**
+   * UC-145 Customer 360: profile, land and current crops, purchases this season and last, the credit position with ageing and last payments, and the consents. Every value is
+   * computed from real records; sections the caller may not see (finance) are left out. Complaints, interactions, loyalty and the other CRM sections are added by their own use cases.
+   */
   @Get('customers/:id/360') @RequirePermission('customer.view') view360(@Req() req: AuthedRequest, @Param('id') id: string) {
-    return this.read(req, async (tx) => ({
-      profile: await getCustomer(tx, id),
-      credit: this.has(req, 'customer.ledger.view') ? await getCreditAccount(tx, id) : null,
-      recentPurchases: await customerPurchases(tx, id, { limit: 10, scope: this.scope(req) }),
-      consents: (await getConsents(tx, id)).current.filter((c) => c.granted),
-    }));
+    return this.read(req, async (tx) => {
+      const profile = await getCustomer(tx, id);
+      const asOn = (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
+      const pair = seasonPair(asOn);
+      const scope = this.scope(req);
+      const summarise = async (w: { season: string; year: number; from: string; to: string }) => {
+        const rows = (await customerPurchases(tx, id, { from: w.from, to: w.to, limit: 500, scope })) as {
+          invoice_id: string;
+          status: string;
+          line_total: string;
+        }[];
+        const live = rows.filter((r) => r.status !== 'CANCELLED');
+        let amount = 0n;
+        for (const r of live) amount += dec(r.line_total);
+        return { season: w.season, year: w.year, from: w.from, to: w.to, invoices: new Set(live.map((r) => r.invoice_id)).size, amount: toFixed(amount, 2) };
+      };
+      const finance = this.has(req, 'customer.ledger.view');
+      const aging = finance ? ((await receivablesAging(tx, asOn, { customerId: id, branchScope: scope })).rows[0] ?? null) : null;
+      return {
+        profile,
+        land: await landSummary(tx, id),
+        currentCrops: await currentCrops(tx, id),
+        purchases: { thisSeason: await summarise(pair.current), lastSeason: await summarise(pair.previous) },
+        recentPurchases: await customerPurchases(tx, id, { limit: 10, scope }),
+        credit: finance ? await getCreditAccount(tx, id) : null,
+        aging,
+        lastPayments: finance ? await listReceipts(tx, { customerId: id, limit: 5, scope }) : null,
+        consents: (await getConsents(tx, id)).current.filter((c) => c.granted),
+        // the CRM sections (UC-145): each is the customer's own records; none exists for "open orders" (no order module yet) or "AI insights" (M15)
+        complaints: await customerComplaintSummary(tx, id),
+        interactions: await listInteractions(tx, id, { limit: 5, showGeo: false }),
+        serviceCases: await listCases(tx, id, 3),
+        followUps: await listTasks(tx, { customerId: id, status: 'OPEN', limit: 10 }),
+        applications: await listApplications(tx, id, { limit: 5 }),
+        upcomingBookings: (await listBookings(tx, { customerId: id, from: new Date().toISOString(), limit: 5 })).filter(
+          (b) => b.status === 'REQUESTED' || b.status === 'CONFIRMED',
+        ),
+        household: await householdOf(tx, id),
+        loyalty: await getLoyalty(tx, id),
+      };
+    });
   }
 
   // ---- M09: credit account, ledger ------------------------------------------------------------------------------------------------------
@@ -334,13 +397,22 @@ export class CustomerController extends Base {
     return this.write(req, res, 'credit.receipt.allocate', (tx) => allocateReceipt(tx, id, body, this.scope(req)));
   }
   @Get('reports/receivables/aging') @RequirePermission('reports.receivables') aging(@Req() req: AuthedRequest, @Query() q: unknown) {
-    const f = singleValued<{ asOn?: string; village?: string; categoryId?: string }>(q, ['asOn', 'village', 'categoryId']);
+    const f = singleValued<{ asOn?: string; village?: string; categoryId?: string; officerId?: string; territoryId?: string }>(q, [
+      'asOn',
+      'village',
+      'categoryId',
+      'officerId',
+      'territoryId',
+    ]);
     return this.read(req, async (tx) => {
       const asOn = f.asOn ?? (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
       return receivablesAging(tx, asOn, {
         branchScope: this.scope(req),
         ...(f.village ? { village: f.village } : {}),
         ...(f.categoryId ? { categoryId: f.categoryId } : {}),
+        // UC-167 with M08 UC-158: the field-officer filter
+        ...(f.officerId ? { officerId: f.officerId === 'me' ? (req.subject!.directoryUserId ?? req.subject!.userId) : f.officerId } : {}),
+        ...(f.territoryId ? { territoryId: f.territoryId } : {}),
       });
     });
   }

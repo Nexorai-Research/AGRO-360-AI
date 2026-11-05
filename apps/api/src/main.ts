@@ -3,6 +3,7 @@ import { log, startTracing } from '#observability';
 import { KeycloakAdmin } from '#keycloak';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
+import { startCrmScheduler } from './scheduler.ts';
 
 const cfg = loadConfig();
 const tracing = startTracing('agro360-api');
@@ -13,14 +14,20 @@ const app = await createApp({
   platformPool,
   tokenRoleFallback: cfg.tokenRoleFallback,
   corsOrigins: cfg.corsOrigins,
+  ...(cfg.kycKey ? { kycKey: cfg.kycKey } : {}),
+  ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),
+  portalDevOtp: cfg.portalDevOtp,
   ...(cfg.keycloak ? { idp: new KeycloakAdmin(cfg.keycloak) } : {}),
   auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri },
 });
 await app.listen(cfg.port);
 log('info', 'api listening', { port: cfg.port });
+const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, null, cfg.crmScheduleMinutes) : () => {};
+if (cfg.crmScheduleMinutes > 0) log('info', 'crm scheduler on', { everyMinutes: cfg.crmScheduleMinutes });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, async () => {
+    stopScheduler();
     await app.close();
     await pool.end();
     await platformPool.end();

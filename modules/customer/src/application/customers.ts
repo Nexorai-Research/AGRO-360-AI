@@ -1,7 +1,9 @@
 import { DomainError, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
-import { CONSENT_CHANNELS, CONSENT_PURPOSES, nameKey, normName, parseCategory, parseConsents, parseCustomer } from '../domain/customer.ts';
+import { CONSENT_CHANNELS, nameKey, normName, parseCategory, parseConsents, parseCustomer } from '../domain/customer.ts';
 import type { CustomerInput } from '../domain/customer.ts';
+import { officerCustomersSql } from './territory.ts';
+import { customerAliases } from './merge.ts';
 import { assertId, audit, emit, fieldError, ilike, lock, nextCounter, notFound, staleVersion } from './common.ts';
 
 // UC-141 registration, UC-112 search and quick add, UC-144 categories, UC-147 consent, UC-154 duplicate detection (detection only; merge is not built).
@@ -10,16 +12,18 @@ export interface CategoryView {
   id: string;
   name: string;
   defaultCreditDays: number | null;
+  defaultTermId: string | null;
   loyaltyEligible: boolean;
   isWalkIn: boolean;
   status: string;
   version: number;
 }
-const CCOLS = `id, name, default_credit_days, loyalty_eligible, is_walk_in, status, version`;
+const CCOLS = `id, name, default_credit_days, default_term_id, loyalty_eligible, is_walk_in, status, version`;
 const cview = (r: Record<string, unknown>): CategoryView => ({
   id: r.id as string,
   name: r.name as string,
   defaultCreditDays: r.default_credit_days as number | null,
+  defaultTermId: r.default_term_id as string | null,
   loyaltyEligible: r.loyalty_eligible as boolean,
   isWalkIn: r.is_walk_in as boolean,
   status: r.status as string,
@@ -34,8 +38,8 @@ export async function createCategory(tx: Tx, body: unknown): Promise<CategoryVie
   const dup = await tx.query(`SELECT 1 FROM customer.category WHERE name_key = $1`, [nameKey(i.name)]);
   if (dup.rowCount) throw fieldError('name', 'a category with this name exists', 'DUPLICATE');
   await tx.query(
-    `INSERT INTO customer.category (tenant_id, id, name, name_key, default_credit_days, loyalty_eligible) VALUES (shared.current_tenant(), $1, $2, $3, $4, $5)`,
-    [id, i.name, nameKey(i.name), i.defaultCreditDays ?? null, i.loyaltyEligible ?? true],
+    `INSERT INTO customer.category (tenant_id, id, name, name_key, default_credit_days, default_term_id, loyalty_eligible) VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, $6)`,
+    [id, i.name, nameKey(i.name), i.defaultCreditDays ?? null, i.defaultTermId ?? null, i.loyaltyEligible ?? true],
   );
   await audit(tx, 'customer.category.create', 'customer.category', id, { name: i.name });
   return cview((await tx.query(`SELECT ${CCOLS} FROM customer.category WHERE id = $1`, [id])).rows[0]!);
@@ -49,6 +53,7 @@ export async function updateCategory(tx: Tx, id: string, body: unknown, expected
   const n = {
     name: i.name ?? cur.rows[0].name,
     days: i.defaultCreditDays !== undefined ? i.defaultCreditDays : cur.rows[0].default_credit_days,
+    term: i.defaultTermId !== undefined ? i.defaultTermId : cur.rows[0].default_term_id,
     loy: i.loyaltyEligible ?? cur.rows[0].loyalty_eligible,
     st: i.status ?? cur.rows[0].status,
   };
@@ -57,8 +62,8 @@ export async function updateCategory(tx: Tx, id: string, body: unknown, expected
     if (dup.rowCount) throw fieldError('name', 'a category with this name exists', 'DUPLICATE');
   }
   await tx.query(
-    `UPDATE customer.category SET name = $2, name_key = $3, default_credit_days = $4, loyalty_eligible = $5, status = $6, version = version + 1, updated_at = now() WHERE id = $1`,
-    [id, n.name, nameKey(n.name), n.days, n.loy, n.st],
+    `UPDATE customer.category SET name = $2, name_key = $3, default_credit_days = $4, loyalty_eligible = $5, status = $6, default_term_id = $7, version = version + 1, updated_at = now() WHERE id = $1`,
+    [id, n.name, nameKey(n.name), n.days, n.loy, n.st, n.term],
   );
   await audit(tx, 'customer.category.update', 'customer.category', id, { fields: Object.keys(i) });
   return cview((await tx.query(`SELECT ${CCOLS} FROM customer.category WHERE id = $1`, [id])).rows[0]!);
@@ -76,6 +81,7 @@ export interface CustomerView {
   district: string | null;
   stateCode: string | null;
   pin: string | null;
+  villageId: string | null;
   categoryId: string | null;
   categoryName: string | null;
   language: string;
@@ -83,7 +89,7 @@ export interface CustomerView {
   status: string;
   version: number;
 }
-const COLS = `c.id, c.code, c.name, c.mobile, c.alt_mobile, c.shared_mobile, c.village, c.taluka, c.district, c.state_code, c.pin, c.category_id, k.name AS category_name, c.language, c.gstin, c.status, c.version`;
+const COLS = `c.id, c.code, c.name, c.mobile, c.alt_mobile, c.shared_mobile, c.village, c.taluka, c.district, c.state_code, c.pin, c.village_id, c.category_id, k.name AS category_name, c.language, c.gstin, c.status, c.version`;
 const FROM = `customer.customer c LEFT JOIN customer.category k ON k.tenant_id = c.tenant_id AND k.id = c.category_id`;
 const view = (r: Record<string, unknown>): CustomerView => ({
   id: r.id as string,
@@ -97,6 +103,7 @@ const view = (r: Record<string, unknown>): CustomerView => ({
   district: r.district as string | null,
   stateCode: r.state_code as string | null,
   pin: r.pin as string | null,
+  villageId: r.village_id as string | null,
   categoryId: r.category_id as string | null,
   categoryName: r.category_name as string | null,
   language: r.language as string,
@@ -112,7 +119,10 @@ export async function getCustomer(tx: Tx, id: string): Promise<CustomerView> {
   return view(r.rows[0]);
 }
 /** UC-112: search by mobile, name, village or code. */
-export async function searchCustomers(tx: Tx, f: { q?: string; categoryId?: string; status?: string; limit?: number } = {}): Promise<CustomerView[]> {
+export async function searchCustomers(
+  tx: Tx,
+  f: { q?: string; categoryId?: string; status?: string; villageId?: string; territoryId?: string; officerId?: string; limit?: number } = {},
+): Promise<CustomerView[]> {
   const p: unknown[] = [];
   const where: string[] = [];
   if (f.q?.trim()) {
@@ -127,9 +137,34 @@ export async function searchCustomers(tx: Tx, f: { q?: string; categoryId?: stri
     p.push(f.status);
     where.push(`c.status = $${p.length}`);
   }
+  if (f.villageId) {
+    p.push(f.villageId);
+    where.push(`c.village_id::text = $${p.length}`);
+  }
+  if (f.territoryId) {
+    p.push(f.territoryId);
+    where.push(`c.village_id IN (SELECT village_id FROM customer.territory_village WHERE territory_id::text = $${p.length})`);
+  }
+  // UC-158: the customers of a field officer are those in the villages of the territories assigned to the officer
+  if (f.officerId) {
+    p.push(f.officerId);
+    where.push(officerCustomersSql('c', `$${p.length}`));
+  }
   p.push(Math.min(Math.max(f.limit ?? 50, 1), 500));
   const r = await tx.query(`SELECT ${COLS} FROM ${FROM} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.name LIMIT $${p.length}`, p);
   return r.rows.map(view);
+}
+
+/** UC-157 acceptance: the customer form uses the village master. A village id fills the address fields from the master (an inactive village cannot be chosen). */
+async function resolveVillage(
+  tx: Tx,
+  id: string | null | undefined,
+): Promise<{ id: string; name: string; taluka: string; district: string; stateCode: string; pin: string | null } | null> {
+  if (!id) return null;
+  const r = (await tx.query(`SELECT id, name, taluka, district, state_code, pin, status FROM customer.village WHERE id = $1`, [id])).rows[0];
+  if (!r) throw fieldError('villageId', 'is not a village of this franchise');
+  if (r.status !== 'ACTIVE') throw fieldError('villageId', 'the village is inactive');
+  return { id: r.id, name: r.name, taluka: r.taluka, district: r.district, stateCode: r.state_code, pin: r.pin };
 }
 
 async function checkDuplicates(tx: Tx, i: CustomerInput, exceptId?: string): Promise<void> {
@@ -167,12 +202,14 @@ export async function createCustomer(tx: Tx, body: unknown, mode: 'create' | 'qu
   } else if (mode === 'quick') {
     categoryId = (await tx.query<{ id: string }>(`SELECT id FROM customer.category WHERE name_key = 'small farmer' AND status = 'ACTIVE'`)).rows[0]?.id ?? null;
   }
+  const place = await resolveVillage(tx, i.villageId);
+  if (place && i.gstin && i.gstin.slice(0, 2) !== place.stateCode) throw fieldError('gstin', 'the first two digits must match the state of the village');
   const id = uuidv7();
   const code = `CUS-${String(await nextCounter(tx, 'CUSTOMER')).padStart(5, '0')}`;
-  const state = i.stateCode ?? (i.gstin ? i.gstin.slice(0, 2) : null);
+  const state = place?.stateCode ?? i.stateCode ?? (i.gstin ? i.gstin.slice(0, 2) : null);
   await tx.query(
-    `INSERT INTO customer.customer (tenant_id, id, code, name, name_norm, mobile, alt_mobile, shared_mobile, village, taluka, district, state_code, pin, category_id, language, gstin, created_by)
-     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+    `INSERT INTO customer.customer (tenant_id, id, code, name, name_norm, mobile, alt_mobile, shared_mobile, village, taluka, district, state_code, pin, category_id, language, gstin, created_by, village_id)
+     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
     [
       id,
       code,
@@ -181,15 +218,16 @@ export async function createCustomer(tx: Tx, body: unknown, mode: 'create' | 'qu
       i.mobile ?? null,
       i.altMobile ?? null,
       i.sharedMobile ?? false,
-      i.village ?? null,
-      i.taluka ?? null,
-      i.district ?? null,
+      place?.name ?? i.village ?? null,
+      place?.taluka ?? i.taluka ?? null,
+      place?.district ?? i.district ?? null,
       state,
-      i.pin ?? null,
+      place?.pin ?? i.pin ?? null,
       categoryId,
       i.language ?? 'en',
       i.gstin ?? null,
       tx.ctx.actorId,
+      place?.id ?? null,
     ],
   );
   await audit(tx, 'customer.create', 'customer.customer', id, { code });
@@ -204,6 +242,9 @@ export async function updateCustomer(tx: Tx, id: string, body: unknown, expected
   const cur = await getCustomer(tx, id);
   if (cur.version !== expectedVersion) throw staleVersion(cur.version);
   const m = { ...cur, ...i } as CustomerView & CustomerInput;
+  const place = i.villageId !== undefined ? await resolveVillage(tx, i.villageId) : null;
+  if (place) Object.assign(m, { village: place.name, taluka: place.taluka, district: place.district, stateCode: place.stateCode, pin: place.pin ?? m.pin });
+  const villageId = i.villageId !== undefined ? (place?.id ?? null) : cur.villageId;
   await checkDuplicates(
     tx,
     { name: m.name, mobile: m.mobile, sharedMobile: i.sharedMobile ?? cur.sharedMobile, village: m.village, confirmDuplicate: true },
@@ -212,7 +253,7 @@ export async function updateCustomer(tx: Tx, id: string, body: unknown, expected
   const state = m.stateCode ?? (m.gstin ? m.gstin.slice(0, 2) : null);
   if (m.gstin && state && m.gstin.slice(0, 2) !== state) throw fieldError('gstin', 'the first two digits must match the state code');
   await tx.query(
-    `UPDATE customer.customer SET name=$2, name_norm=$3, mobile=$4, alt_mobile=$5, shared_mobile=$6, village=$7, taluka=$8, district=$9, state_code=$10, pin=$11, category_id=$12, language=$13, gstin=$14,
+    `UPDATE customer.customer SET name=$2, name_norm=$3, mobile=$4, alt_mobile=$5, shared_mobile=$6, village=$7, taluka=$8, district=$9, state_code=$10, pin=$11, category_id=$12, language=$13, gstin=$14, village_id=$15,
        version = version + 1, updated_at = now() WHERE id = $1`,
     [
       id,
@@ -229,6 +270,7 @@ export async function updateCustomer(tx: Tx, id: string, body: unknown, expected
       m.categoryId,
       m.language,
       m.gstin,
+      villageId,
     ],
   );
   await audit(tx, 'customer.update', 'customer.customer', id, { fields: Object.keys(i) });
@@ -264,19 +306,24 @@ export async function findDuplicates(tx: Tx): Promise<{ reason: string; customer
   return out;
 }
 
-// ---- UC-147 consent ---------------------------------------------------------------------------------------------------------------------
+// ---- UC-147 / UC-346 consent --------------------------------------------------------------------------------------------------------------------------------------------
 export interface ConsentView {
   purpose: string;
   channel: string;
   granted: boolean;
   source: string;
   capturedAt: string;
+  wordingVersion: number | null;
+}
+/** The consent purposes of the franchise's registry (UC-346); a consent can only be recorded for one of them. */
+async function activePurposes(tx: Tx): Promise<string[]> {
+  return (await tx.query<{ code: string }>(`SELECT code FROM customer.consent_purpose WHERE status = 'ACTIVE' ORDER BY code`)).rows.map((x) => x.code);
 }
 export async function getConsents(tx: Tx, customerId: string): Promise<{ current: ConsentView[]; history: ConsentView[] }> {
   await getCustomer(tx, customerId);
   const h = await tx.query(
-    `SELECT purpose, channel, granted, source, captured_at FROM customer.consent WHERE customer_id = $1 ORDER BY captured_at DESC, id DESC`,
-    [customerId],
+    `SELECT purpose, channel, granted, source, captured_at, wording_version FROM customer.consent WHERE customer_id = ANY($1::uuid[]) ORDER BY captured_at DESC, id DESC`,
+    [await customerAliases(tx, customerId)],
   );
   const history = h.rows.map((x) => ({
     purpose: x.purpose,
@@ -284,6 +331,7 @@ export async function getConsents(tx: Tx, customerId: string): Promise<{ current
     granted: x.granted,
     source: x.source,
     capturedAt: new Date(x.captured_at).toISOString(),
+    wordingVersion: x.wording_version as number | null,
   }));
   const seen = new Set<string>();
   const current: ConsentView[] = [];
@@ -295,37 +343,52 @@ export async function getConsents(tx: Tx, customerId: string): Promise<{ current
     }
   }
   // no row = no consent (promotional defaults to off)
-  for (const p of CONSENT_PURPOSES)
-    for (const c of CONSENT_CHANNELS) if (!seen.has(`${p}/${c}`)) current.push({ purpose: p, channel: c, granted: false, source: 'DEFAULT', capturedAt: '' });
+  for (const p of await activePurposes(tx))
+    for (const c of CONSENT_CHANNELS)
+      if (!seen.has(`${p}/${c}`)) current.push({ purpose: p, channel: c, granted: false, source: 'DEFAULT', capturedAt: '', wordingVersion: null });
   return { current, history };
 }
 export async function setConsents(tx: Tx, customerId: string, body: unknown): Promise<{ current: ConsentView[]; history: ConsentView[] }> {
   const list = parseConsents(body);
   await getCustomer(tx, customerId);
-  for (const c of list)
+  const purposes = new Set(await activePurposes(tx));
+  for (const [i, c] of list.entries())
+    if (!purposes.has(c.purpose)) throw fieldError(`consents[${i}].purpose`, `is not a consent purpose of this franchise (${[...purposes].join(', ')})`);
+  for (const c of list) {
+    // the wording the customer agreed to is the latest version at the time (UC-346: wording version stored with the evidence)
+    const v = (await tx.query<{ v: number | null }>(`SELECT max(version) AS v FROM customer.consent_wording WHERE purpose = $1`, [c.purpose])).rows[0]!.v;
     await tx.query(
-      `INSERT INTO customer.consent (tenant_id, id, customer_id, purpose, channel, granted, source, captured_by) VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7)`,
-      [uuidv7(), customerId, c.purpose, c.channel, c.granted, c.source, tx.ctx.actorId],
+      `INSERT INTO customer.consent (tenant_id, id, customer_id, purpose, channel, granted, source, captured_by, wording_version, evidence) VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [uuidv7(), customerId, c.purpose, c.channel, c.granted, c.source, tx.ctx.actorId, v, c.evidence ?? null],
     );
+  }
   await audit(tx, 'customer.consent', 'customer.customer', customerId, { changes: list.length });
-  await emit(tx, 'Customer', customerId, 'CustomerConsentChanged', { customerId, changes: list.length });
+  await emit(tx, 'Customer', customerId, list.some((c) => !c.granted) ? 'ConsentWithdrawn' : 'ConsentGranted', { customerId, changes: list.length });
   return getConsents(tx, customerId);
 }
 
 /** Does the customer currently consent to this purpose on this channel? Messaging (M14) must ask this before sending. */
 export async function hasConsent(tx: Tx, customerId: string, purpose: string, channel: string): Promise<boolean> {
+  return (await consentState(tx, customerId, purpose, channel)) === 'GRANTED';
+}
+/** GRANTED / WITHDRAWN (the customer said no) / NONE (never asked). Service messages may go out on NONE, never on WITHDRAWN (UC-347: service messages follow legal rules). */
+export async function consentState(tx: Tx, customerId: string, purpose: string, channel: string): Promise<'GRANTED' | 'WITHDRAWN' | 'NONE'> {
   const r = await tx.query<{ granted: boolean }>(
-    `SELECT granted FROM customer.consent WHERE customer_id = $1 AND purpose = $2 AND channel = $3 ORDER BY captured_at DESC, id DESC LIMIT 1`,
-    [customerId, purpose, channel],
+    `SELECT granted FROM customer.consent WHERE customer_id = ANY($1::uuid[]) AND purpose = $2 AND channel = $3 ORDER BY captured_at DESC, id DESC LIMIT 1`,
+    [await customerAliases(tx, customerId), purpose, channel],
   );
-  return r.rows[0]?.granted ?? false;
+  return r.rows[0] === undefined ? 'NONE' : r.rows[0].granted ? 'GRANTED' : 'WITHDRAWN';
 }
 
 /** M08 provisioner (UC-003): the default categories of D-UC-144 for a new franchise. Structural type: M01's registry accepts any object of this shape. */
 export const customerProvisioner: { key: string; templateVersion: string; run(tx: Tx): Promise<void> } = {
   key: 'customer.defaults',
-  templateVersion: '1',
+  templateVersion: '3',
   async run(tx: Tx) {
+    // the starter crop master (unreviewed: see migration 0019); a franchise reviews or replaces it
+    await tx.query(`SELECT customer.seed_starter_crops(shared.current_tenant())`);
+    await tx.query(`SELECT customer.seed_sla(shared.current_tenant())`);
+    await tx.query(`SELECT customer.seed_consent(shared.current_tenant())`);
     for (const [name, days, loy, walk] of [
       ['Small Farmer', null, true, false],
       ['Large Farmer', null, true, false],

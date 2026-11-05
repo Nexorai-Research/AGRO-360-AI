@@ -741,3 +741,22 @@ export async function updateGroup(
 }
 export const createVariant = (tx: Tx, deps: CatalogueDeps, groupId: string, body: unknown, access: Access): Promise<ProductView> =>
   createProduct(tx, deps, body, access, { variantOfGroup: groupId });
+
+/** UC-340: the facts another module needs to record a product use - name, whether it is a regulated input, and the safety flags the catalogue holds (label data). */
+export async function skuBasics(
+  tx: Tx,
+  id: string,
+): Promise<{ id: string; code: string; name: string; regulatedType: string; regulated: boolean; banned: boolean; requiresRecommendation: boolean } | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+  const r = (await tx.query(`SELECT id, code, name, regulated_type, banned, requires_recommendation FROM catalogue.sku WHERE id = $1`, [id])).rows[0];
+  if (!r) return null;
+  return {
+    id: r.id,
+    code: r.code,
+    name: r.name,
+    regulatedType: r.regulated_type,
+    regulated: r.regulated_type !== 'NONE',
+    banned: r.banned,
+    requiresRecommendation: r.requires_recommendation,
+  };
+}

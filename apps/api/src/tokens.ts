@@ -14,3 +14,7 @@ export const SKU_LIMIT = 'SKU_LIMIT';
 export const TOKEN_ROLE_FALLBACK = 'TOKEN_ROLE_FALLBACK';
 export const PROCUREMENT_DEPS = 'PROCUREMENT_DEPS';
 export const SALES_DEPS = 'SALES_DEPS';
+export const KYC_CIPHER = 'KYC_CIPHER';
+export const COMMS_SECRET = 'COMMS_SECRET';
+export const MESSAGE_SENDER = 'MESSAGE_SENDER';
+export const PORTAL_DEV_OTP = 'PORTAL_DEV_OTP';

@@ -14,7 +14,8 @@ import { catalogueProvisioner } from '#catalogue';
 import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
 import { allActiveAccounts, financeProvisioner } from '#finance';
 import type { ProcurementDeps } from '#procurement';
-import { customerProvisioner } from '#customer';
+import { aesGcmCipher, customerProvisioner } from '#customer';
+import type { MessageSender } from '#comms';
 import type { SalesDeps } from '#sales';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
@@ -32,6 +33,10 @@ import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
+import { AgriController } from './agri.controller.ts';
+import { CrmController } from './crm.controller.ts';
+import { CrmAdminController } from './crm-admin.controller.ts';
+import { PortalController } from './portal.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
   ACCESS_RESOLVER,
@@ -47,6 +52,10 @@ import {
   PLATFORM_POOL,
   PROCUREMENT_DEPS,
   SALES_DEPS,
+  KYC_CIPHER,
+  COMMS_SECRET,
+  MESSAGE_SENDER,
+  PORTAL_DEV_OTP,
   PROVISIONERS,
   TENANT_GATE,
 } from './tokens.ts';
@@ -119,6 +128,14 @@ export interface AppDeps {
   tokenRoleFallback?: boolean;
   /** Browser origins allowed to call the API (CORS). Default none: the API is same-origin only unless configured. */
   corsOrigins?: string[];
+  /** 32-byte base64 key that encrypts KYC documents (M08 UC-146). Absent => the KYC endpoints answer 503. */
+  kycKey?: string;
+  /** Secret that signs opt-out links and hashes portal codes and sessions (M08 UC-147 / UC-159). Absent => those endpoints answer 503. */
+  commsSecret?: string;
+  /** The gateway that really sends SMS / WhatsApp (M14 port). Absent => messages stay QUEUED. */
+  messageSender?: MessageSender;
+  /** Development only: the portal returns the sign-in code in its answer. Never set in production. */
+  portalDevOtp?: boolean;
 }
 
 export function buildAppModule(deps: AppDeps) {
@@ -133,6 +150,10 @@ export function buildAppModule(deps: AppDeps) {
       CatalogueController,
       InventoryController,
       ProcurementController,
+      AgriController,
+      CrmController,
+      CrmAdminController,
+      PortalController,
       CustomerController,
       SalesController,
     ],
@@ -167,6 +188,10 @@ export function buildAppModule(deps: AppDeps) {
       { provide: ACCESS_TTL_MS, useValue: deps.accessTtlMs ?? 10_000 },
       { provide: ACCESS_RESOLVER, useClass: AccessResolver },
       { provide: IDP, useValue: deps.idp ?? null },
+      { provide: KYC_CIPHER, useValue: deps.kycKey ? aesGcmCipher(deps.kycKey) : null },
+      { provide: COMMS_SECRET, useValue: deps.commsSecret ?? null },
+      { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
+      { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
       { provide: GATE_TTL_MS, useValue: deps.tenantGateTtlMs ?? 15_000 },
       { provide: TENANT_GATE, useClass: TenantGate },

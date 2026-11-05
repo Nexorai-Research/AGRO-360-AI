@@ -1,0 +1,804 @@
+// M08 back-office screens: complaints board, villages & territories, crop master, groups, import / merge / segments, loyalty, consent registry, events & greetings.
+// Each screen is a set of tabs; a tab shows only when the signed-in role holds its permission (the API checks again).
+import { api, qs } from '../api.js';
+import { config } from '../config.js';
+import { action, badge, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { complaintTable } from './customers.js';
+
+const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
+const money = (v) => Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
+
+/** Tabs helper: tabs = [[key, label, allowed, render]]; remembers the last tab per screen for the session. */
+function tabbed(ctx, name, title, sub, tabs) {
+  const ok = tabs.filter((t) => t[2]);
+  const host = h('div');
+  const bar = h('div', { class: 'tabs', role: 'tablist' });
+  let cur = sessionStorage.getItem(`agro360.tab.${name}`);
+  if (!ok.some((t) => t[0] === cur)) cur = ok[0]?.[0];
+  const show = async () => {
+    bar.replaceChildren(
+      ...ok.map(([k, label]) =>
+        h(
+          'button',
+          {
+            class: `tab${k === cur ? ' on' : ''}`,
+            role: 'tab',
+            'aria-selected': k === cur ? 'true' : 'false',
+            onClick: () => ((cur = k), sessionStorage.setItem(`agro360.tab.${name}`, k), show()),
+          },
+          label,
+        ),
+      ),
+    );
+    host.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+    try {
+      host.replaceChildren(await ok.find((t) => t[0] === cur)[3](show));
+    } catch (e) {
+      host.replaceChildren(h('p', { class: 'form-error' }, e.message));
+    }
+  };
+  ctx.mount(page(title, sub, bar, host));
+  return show();
+}
+
+// ---- complaints board (UC-143 / 152) -----------------------------------------------------------------------------------------------------------------------------
+export async function complaintsPage(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+  return tabbed(ctx, 'complaints', 'Complaints', 'Tickets from farmers, with the date each is due.', [
+    [
+      'board',
+      'Open tickets',
+      true,
+      async (show) => {
+        const r = await api('GET', `/complaints${qs({ status: 'OPEN,IN_PROGRESS,ESCALATED_SUPPLIER', limit: 200 })}`);
+        return h(
+          'div',
+          {},
+          can('customer.complaint.resolve')
+            ? action(
+                'Check for late tickets',
+                async () => toast(`${(await api('POST', '/crm/complaints/sla-sweep', { body: {} })).escalated ?? 0} escalated`),
+                { after: show },
+              )
+            : null,
+          complaintTable(r.items, can, show),
+        );
+      },
+    ],
+    ['all', 'All tickets', true, async (show) => complaintTable((await api('GET', `/complaints${qs({ limit: 200 })}`)).items, can, show)],
+    [
+      'trends',
+      'Trends',
+      true,
+      async () => {
+        const r = await api('GET', '/crm/complaints/trends');
+        return h(
+          'div',
+          {},
+          section(
+            'By product / batch',
+            table(
+              [
+                { title: 'Product', render: (x) => x.skuName ?? x.skuCode ?? '-' },
+                { title: 'Batch', render: (x) => x.batchNo ?? '-' },
+                { title: 'Complaints', render: (x) => String(x.count) },
+              ],
+              r.byBatch ?? r.items ?? [],
+              'No complaints yet.',
+            ),
+          ),
+          section(
+            'By category',
+            table(
+              [
+                { title: 'Category', render: (x) => x.category },
+                { title: 'Count', render: (x) => String(x.count) },
+              ],
+              r.byCategory ?? [],
+              'None.',
+            ),
+          ),
+        );
+      },
+    ],
+  ]);
+}
+
+// ---- villages, territories, crop master ----------------------------------------------------------------------------------------------------------------------------
+export async function territoriesPage(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+  return tabbed(
+    ctx,
+    'territories',
+    'Villages & territories',
+    'The master list customers pick their village from, grouped into territories for field officers.',
+    [
+      [
+        'villages',
+        'Villages',
+        true,
+        async (show) => {
+          const r = await api('GET', '/villages?limit=1000');
+          return h(
+            'div',
+            {},
+            can('territory.manage')
+              ? h(
+                  'div',
+                  { class: 'actions' },
+                  action('Add village', () =>
+                    formDialog({
+                      title: 'New village',
+                      fields: [
+                        { name: 'stateCode', label: 'State code', value: '27', required: true },
+                        { name: 'district', label: 'District', required: true },
+                        { name: 'taluka', label: 'Taluka', required: true },
+                        { name: 'name', label: 'Village', required: true },
+                        { name: 'pin', label: 'PIN' },
+                      ],
+                      submit: async (x) => api('POST', '/villages', { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
+                    }).then((x) => x && show()),
+                  ),
+                  action('Import CSV', () =>
+                    formDialog({
+                      title: 'Import villages',
+                      intro: 'Columns: stateCode,district,taluka,name,pin',
+                      fields: [{ name: 'file', label: 'CSV file', type: 'file', accept: '.csv', required: true }],
+                      submit: async (x) => {
+                        const rr = await api('POST', '/villages/import', { body: { csv: await x.file.text() } });
+                        toast(`${rr.created} added, ${rr.skipped ?? 0} skipped`);
+                      },
+                    }).then((x) => x && show()),
+                  ),
+                )
+              : null,
+            table(
+              [
+                { title: 'Village', render: (v) => v.name },
+                { title: 'Taluka', render: (v) => v.taluka },
+                { title: 'District', render: (v) => v.district },
+                { title: 'PIN', render: (v) => v.pin ?? '-' },
+                { title: 'Status', render: (v) => badge(v.status, v.status === 'ACTIVE' ? 'ok' : 'off') },
+              ],
+              r.items,
+              'No villages yet.',
+              { name: 'villages' },
+            ),
+          );
+        },
+      ],
+      [
+        'territories',
+        'Territories & officers',
+        true,
+        async (show) => {
+          const [r, vs] = await Promise.all([api('GET', '/territories'), api('GET', '/villages?limit=1000')]);
+          const users = can('territory.assign') ? await api('GET', '/users').catch(() => ({ items: [] })) : { items: [] };
+          return h(
+            'div',
+            {},
+            can('territory.manage')
+              ? action('New territory', () =>
+                  formDialog({
+                    title: 'New territory',
+                    fields: [
+                      { name: 'name', label: 'Name', required: true },
+                      {
+                        name: 'villageIds',
+                        label: 'Villages (a village belongs to one territory)',
+                        type: 'select',
+                        multiple: true,
+                        options: opt(vs.items, 'id', (v) => `${v.name} (${v.taluka})`),
+                      },
+                    ],
+                    submit: async (x) => api('POST', '/territories', { body: { name: x.name, villageIds: x.villageIds } }),
+                  }).then((x) => x && show()),
+                )
+              : null,
+            table(
+              [
+                { title: 'Territory', render: (t) => t.name },
+                { title: 'Villages', render: (t) => String(t.villageCount ?? t.villages?.length ?? 0) },
+                { title: 'Field officers', render: (t) => (t.assignees ?? []).map((a) => a.name ?? a.userId.slice(0, 8)).join(', ') || '-' },
+                {
+                  title: '',
+                  render: (t) =>
+                    can('territory.assign')
+                      ? action('Assign officers', () =>
+                          formDialog({
+                            title: `Officers for ${t.name}`,
+                            intro: 'Only users with the Field Officer role can be assigned. The previous assignment is kept as history.',
+                            fields: [
+                              {
+                                name: 'userIds',
+                                label: 'Officers',
+                                type: 'select',
+                                multiple: true,
+                                value: (t.assignees ?? []).map((a) => a.userId),
+                                options: opt(users.items, 'id', (u) => u.displayName ?? u.name ?? u.email ?? u.id),
+                              },
+                            ],
+                            submit: async (x) => api('PUT', `/territories/${t.id}/assignees`, { body: { userIds: x.userIds } }),
+                          }).then((x) => x && show()),
+                        )
+                      : '',
+                },
+              ],
+              r.items,
+              'No territories yet.',
+              { tools: false },
+            ),
+          );
+        },
+      ],
+      [
+        'crops',
+        'Crop master',
+        true,
+        async (show) => {
+          const r = await api('GET', '/crops');
+          return h(
+            'div',
+            {},
+            h('p', { class: 'muted' }, 'The starter list is general knowledge and marked "unreviewed" until the owner confirms it for your region.'),
+            can('customer.crop')
+              ? action('Add crop', () =>
+                  formDialog({
+                    title: 'New crop',
+                    fields: [
+                      { name: 'name', label: 'Name', required: true },
+                      { name: 'durationDays', label: 'Days from sowing to harvest', type: 'number', required: true },
+                      { name: 'seasons', label: 'Seasons', type: 'select', multiple: true, options: SEASONS },
+                    ],
+                    submit: async (x) => api('POST', '/crops', { body: { name: x.name, durationDays: Number(x.durationDays), seasons: x.seasons } }),
+                  }).then((x) => x && show()),
+                )
+              : null,
+            table(
+              [
+                { title: 'Crop', render: (c) => c.name },
+                { title: 'Days to harvest', render: (c) => String(c.durationDays) },
+                { title: 'Seasons', render: (c) => (c.seasons ?? []).join(', ').toLowerCase() },
+                {
+                  title: 'Review',
+                  render: (c) =>
+                    c.reviewed
+                      ? badge('reviewed', 'ok')
+                      : can('agri.reference.manage')
+                        ? action('Mark reviewed', () => api('POST', `/crops/${c.id}:review`, { body: {} }).then(() => toast('Reviewed')), { after: show })
+                        : badge('unreviewed', 'warn'),
+                },
+              ],
+              r.items,
+              'No crops.',
+              { name: 'crops' },
+            ),
+          );
+        },
+      ],
+    ],
+  );
+}
+
+// ---- groups, import, merge, segments ---------------------------------------------------------------------------------------------------------------------------------
+export async function customerToolsPage(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+  return tabbed(ctx, 'ctools', 'Customer tools', 'Bring in old registers, clean up duplicates, build lists and manage groups.', [
+    [
+      'import',
+      'Import customers',
+      can('customer.import'),
+      async (show) => {
+        const [jobs, branches] = await Promise.all([api('GET', '/customers/import-jobs'), api('GET', '/branches')]);
+        const upload = () =>
+          formDialog({
+            title: 'Import customers',
+            intro: 'Upload the CSV, check the preview, then confirm. Nothing is saved until you confirm.',
+            submitLabel: 'Check file',
+            fields: [
+              { name: 'branchId', label: 'Branch (for opening dues)', type: 'select', options: opt(branches.items, 'id', 'name') },
+              { name: 'file', label: 'CSV file', type: 'file', accept: '.csv', required: true },
+              { name: 'asOnDate', label: 'Opening dues as on', type: 'date' },
+            ],
+            submit: async (x) => {
+              const r = await api('POST', '/customers/import', {
+                body: { csv: await x.file.text(), branchId: x.branchId, filename: x.file.name, ...(x.asOnDate ? { asOnDate: x.asOnDate } : {}) },
+              });
+              await preview(r);
+            },
+          }).then(() => show());
+        const preview = (r) =>
+          formDialog({
+            title: `Preview: ${r.totalRows} rows`,
+            intro: `${r.validRows} ready, ${r.duplicateRows} duplicate(s) (will be skipped), ${r.errorRows} with errors. Opening dues: ${money(r.openingTotal)}.${
+              r.errors.length
+                ? ` First problems: ${r.errors
+                    .slice(0, 5)
+                    .map((e) => `row ${e.row} ${e.column}: ${e.message}`)
+                    .join('; ')}`
+                : ''
+            }`,
+            submitLabel: r.errorRows ? 'Import the valid rows' : 'Import',
+            fields: [],
+            submit: async () => {
+              const c = await api('POST', `/customers/import/${r.jobId}/commit`, { body: { mode: 'ROW_WISE' } });
+              toast(`${c.result.created} customers created, ${c.result.skipped} skipped`);
+            },
+          });
+        return h(
+          'div',
+          {},
+          h(
+            'div',
+            { class: 'actions' },
+            action('Upload CSV', upload, { cls: 'btn primary' }),
+            action('Download template', async () =>
+              downloadBlob(
+                'customer-import-template.csv',
+                new Blob([await (await fetch(`${config.apiBase}/customers/import/template`, { headers: await authHeader() })).text()], { type: 'text/csv' }),
+              ),
+            ),
+          ),
+          table(
+            [
+              { title: 'When', render: (j) => fmtDate(j.createdAt) },
+              { title: 'File', render: (j) => j.filename ?? '-' },
+              { title: 'Rows', render: (j) => String(j.totalRows) },
+              { title: 'Created', render: (j) => String(j.result?.created ?? '-') },
+              { title: 'Status', render: (j) => badge(j.status, j.status === 'COMMITTED' ? 'ok' : 'warn') },
+            ],
+            jobs.items,
+            'No imports yet.',
+            { tools: false },
+          ),
+        );
+      },
+    ],
+    [
+      'duplicates',
+      'Duplicates & merge',
+      can('customer.merge') || can('customer.view'),
+      async (show) => {
+        const [g, m] = await Promise.all([api('GET', '/customers/duplicates'), can('customer.merge') ? api('GET', '/customers/merges') : { items: [] }]);
+        return h(
+          'div',
+          {},
+          section(
+            'Possible duplicates',
+            table(
+              [
+                { title: 'Customers', render: (x) => x.customers.map((c) => `${c.code} ${c.name} ${c.mobile ?? ''}`).join('  |  ') },
+                { title: 'Why', render: (x) => `${x.reason ?? 'similar'} (${Math.round(x.score * 100)}%)` },
+                {
+                  title: '',
+                  render: (x) =>
+                    can('customer.merge')
+                      ? action('Merge', () =>
+                          formDialog({
+                            title: 'Merge customers',
+                            intro: 'The record you choose to keep stays; the other one is closed and its history follows. Undo is possible for 7 days.',
+                            fields: [
+                              { name: 'survivorId', label: 'Keep', type: 'select', options: opt(x.customers, 'id', (c) => `${c.code} ${c.name}`) },
+                              { name: 'reason', label: 'Reason', required: true },
+                            ],
+                            submit: async (y) => {
+                              const other = x.customers.find((c) => c.id !== y.survivorId);
+                              await api('POST', '/customers/merge', { body: { survivorId: y.survivorId, mergedId: other.id, reason: y.reason } });
+                              toast('Merged');
+                            },
+                          }).then((r) => r && show()),
+                        )
+                      : '',
+                },
+              ],
+              g.items,
+              'No duplicates found.',
+              { tools: false },
+            ),
+          ),
+          can('customer.merge')
+            ? section(
+                'Merge history',
+                table(
+                  [
+                    { title: 'When', render: (x) => fmtDate(x.mergedAt) },
+                    { title: 'Kept', render: (x) => x.survivorCode },
+                    { title: 'Merged', render: (x) => x.mergedCode },
+                    { title: 'Status', render: (x) => badge(x.status, x.status === 'MERGED' ? 'warn' : 'off') },
+                    {
+                      title: '',
+                      render: (x) =>
+                        x.status === 'MERGED'
+                          ? action('Undo', () => api('POST', `/customers/merges/${x.id}:undo`).then(() => toast('Undone')), { after: show })
+                          : '',
+                    },
+                  ],
+                  m.items,
+                  'No merges yet.',
+                  { tools: false },
+                ),
+              )
+            : null,
+        );
+      },
+    ],
+    [
+      'segments',
+      'Segments',
+      can('customer.segment'),
+      async (show) => {
+        const r = await api('GET', '/customer-segments');
+        return h(
+          'div',
+          {},
+          action(
+            'New segment',
+            () =>
+              formDialog({
+                title: 'New segment',
+                intro: 'A list of customers by rules, e.g. crop = Cotton and land over 2 acres.',
+                fields: [
+                  { name: 'name', label: 'Name', required: true },
+                  {
+                    name: 'field',
+                    label: 'Rule field',
+                    type: 'select',
+                    options: ['crop', 'village', 'category', 'landAcres', 'lastPurchaseDays', 'spend', 'outstanding'].map((x) => ({ value: x, label: x })),
+                  },
+                  { name: 'op', label: 'Operator', type: 'select', options: ['eq', 'gt', 'lt', 'gte', 'lte', 'in'].map((x) => ({ value: x, label: x })) },
+                  { name: 'value', label: 'Value', required: true },
+                ],
+                submit: async (x) => {
+                  const num = ['landAcres', 'lastPurchaseDays', 'spend', 'outstanding'].includes(x.field);
+                  const value = x.op === 'in' ? x.value.split(',').map((s) => s.trim().toLowerCase()) : num ? Number(x.value) : x.value;
+                  await api('POST', '/customer-segments', { body: { name: x.name, rules: [{ field: x.field, op: x.op, value }] } });
+                },
+              }).then((x) => x && show()),
+            { cls: 'btn primary' },
+          ),
+          table(
+            [
+              { title: 'Segment', render: (s) => s.name },
+              { title: 'Rules', render: (s) => s.rules.map((q) => `${q.field} ${q.op} ${q.value}`).join(' and ') },
+              { title: 'Status', render: (s) => badge(s.status, s.status === 'ACTIVE' ? 'ok' : 'off') },
+              {
+                title: '',
+                render: (s) =>
+                  action('Preview', async () => {
+                    const p = await api('GET', `/customer-segments/${s.id}/preview`);
+                    toast(p.belowMinimumCohort ? `${p.count} customers (too few to show details)` : `${p.count} customers`);
+                  }),
+              },
+            ],
+            r.items,
+            'No segments yet.',
+            { tools: false },
+          ),
+        );
+      },
+    ],
+    [
+      'groups',
+      'Groups',
+      true,
+      async (show) => {
+        const r = await api('GET', '/customer-groups');
+        return h(
+          'div',
+          {},
+          can('crm.group.manage')
+            ? action('New group', () =>
+                formDialog({
+                  title: 'New group',
+                  fields: [
+                    { name: 'name', label: 'Name', required: true },
+                    { name: 'kind', label: 'Type', type: 'select', options: ['FPO', 'SHG', 'CO_OP', 'OTHER'].map((x) => ({ value: x, label: x })) },
+                    { name: 'leaderId', label: 'Leader (customer id)', required: true },
+                  ],
+                  submit: async (x) => api('POST', '/customer-groups', { body: { name: x.name, kind: x.kind, leaderCustomerId: x.leaderId } }),
+                }).then((x) => x && show()),
+              )
+            : null,
+          table(
+            [
+              { title: 'Code', render: (g) => g.code },
+              { title: 'Name', render: (g) => g.name },
+              { title: 'Type', render: (g) => g.kind },
+              { title: 'Members', render: (g) => String(g.memberCount) },
+              { title: 'Status', render: (g) => badge(g.status, g.status === 'ACTIVE' ? 'ok' : 'off') },
+            ],
+            r.items,
+            'No groups yet.',
+            { tools: false },
+          ),
+        );
+      },
+    ],
+  ]);
+}
+
+async function authHeader() {
+  const { accessToken } = await import('../auth.js');
+  return { Authorization: `Bearer ${await accessToken()}` };
+}
+
+// ---- engagement: loyalty, consent, calendar, greetings, messages -----------------------------------------------------------------------------------------------
+export async function engagementPage(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+  return tabbed(ctx, 'engage', 'Engagement', 'Loyalty tiers, what customers agreed to, the farming calendar and greetings.', [
+    [
+      'loyalty',
+      'Loyalty tiers',
+      true,
+      async (show) => {
+        const r = await api('GET', '/crm/loyalty/tiers');
+        return h(
+          'div',
+          {},
+          can('crm.loyalty.manage')
+            ? h(
+                'div',
+                { class: 'actions' },
+                action('Add tier', () =>
+                  formDialog({
+                    title: 'New tier',
+                    fields: [
+                      { name: 'name', label: 'Name', required: true },
+                      { name: 'rank', label: 'Rank (1 = lowest)', type: 'number', required: true },
+                      { name: 'minSpend', label: 'Spend needed', required: true },
+                      { name: 'minInvoices', label: 'Bills needed', type: 'number' },
+                      { name: 'discountPct', label: 'Discount %' },
+                      { name: 'benefits', label: 'Benefits' },
+                    ],
+                    submit: async (x) =>
+                      api('POST', '/crm/loyalty/tiers', {
+                        body: {
+                          name: x.name,
+                          rank: Number(x.rank),
+                          minSpend: x.minSpend,
+                          ...(x.minInvoices ? { minInvoices: Number(x.minInvoices) } : {}),
+                          ...(x.discountPct ? { discountPct: x.discountPct } : {}),
+                          ...(x.benefits ? { benefits: x.benefits } : {}),
+                        },
+                      }),
+                  }).then((x) => x && show()),
+                ),
+                action('Recalculate all tiers', async () => {
+                  const p = await api('POST', '/crm/loyalty/recompute', { body: {} });
+                  toast(`${p.changed ?? p.updated ?? 0} customers changed tier`);
+                }),
+              )
+            : null,
+          table(
+            [
+              { title: 'Rank', render: (t) => String(t.rank) },
+              { title: 'Tier', render: (t) => t.name },
+              { title: 'Spend', render: (t) => money(t.minSpend) },
+              { title: 'Bills', render: (t) => String(t.minInvoices ?? 0) },
+              { title: 'Discount', render: (t) => `${t.discountPct ?? 0}%` },
+              { title: 'Benefits', render: (t) => t.benefits ?? '-' },
+            ],
+            r.items,
+            'No tiers yet.',
+            { tools: false },
+          ),
+        );
+      },
+    ],
+    [
+      'consent',
+      'Consent',
+      true,
+      async (show) => {
+        const [p, cov] = await Promise.all([
+          api('GET', '/crm/consent/purposes'),
+          can('privacy.consent.manage') ? api('GET', '/crm/consent/coverage') : { rows: [] },
+        ]);
+        return h(
+          'div',
+          {},
+          section(
+            'Purposes',
+            can('privacy.consent.manage')
+              ? action('Add purpose', () =>
+                  formDialog({
+                    title: 'New purpose',
+                    fields: [
+                      { name: 'code', label: 'Code (CAPITALS)', required: true },
+                      { name: 'name', label: 'Name', required: true },
+                      { name: 'description', label: 'Description' },
+                    ],
+                    submit: async (x) => api('POST', '/crm/consent/purposes', { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
+                  }).then((x) => x && show()),
+                )
+              : null,
+            table(
+              [
+                { title: 'Code', render: (x) => x.code },
+                { title: 'Name', render: (x) => x.name },
+                { title: 'Wording', render: (x) => `v${x.wordingVersion}${String(x.wording?.en ?? '').startsWith('DRAFT') ? ' (draft)' : ''}` },
+                {
+                  title: '',
+                  render: (x) =>
+                    can('privacy.consent.manage')
+                      ? action('New wording', () =>
+                          formDialog({
+                            title: `Wording for ${x.name}`,
+                            intro: 'Customers who agree later are recorded against this version.',
+                            fields: [
+                              { name: 'en', label: 'English', type: 'textarea', value: x.wording?.en ?? '', required: true },
+                              { name: 'hi', label: 'Hindi', type: 'textarea', value: x.wording?.hi ?? '' },
+                              { name: 'mr', label: 'Marathi', type: 'textarea', value: x.wording?.mr ?? '' },
+                            ],
+                            submit: async (y) =>
+                              api('POST', `/crm/consent/purposes/${x.code}/wording`, {
+                                body: Object.fromEntries(Object.entries(y).filter(([, z]) => z !== '')),
+                              }),
+                          }).then((y) => y && show()),
+                        )
+                      : '',
+                },
+              ],
+              p.items,
+              'None.',
+              { tools: false },
+            ),
+          ),
+          can('privacy.consent.manage')
+            ? section(
+                'Coverage: how many customers agreed',
+                table(
+                  [
+                    { title: 'Purpose', render: (x) => x.purpose },
+                    { title: 'Channel', render: (x) => x.channel },
+                    { title: 'Agreed', render: (x) => String(x.granted) },
+                    { title: 'Of customers', render: (x) => String(x.total) },
+                    { title: '%', render: (x) => `${x.coveragePct}%` },
+                  ],
+                  cov.rows,
+                  'No data yet.',
+                  { tools: false },
+                ),
+              )
+            : null,
+        );
+      },
+    ],
+    [
+      'calendar',
+      'Farming calendar',
+      true,
+      async (show) => {
+        const r = await api('GET', `/crm/events${qs({ from: new Date().toISOString().slice(0, 10) })}`);
+        return h(
+          'div',
+          {},
+          can('crm.calendar.manage')
+            ? action('Add event', () =>
+                formDialog({
+                  title: 'New event',
+                  fields: [
+                    { name: 'title', label: 'Title', required: true },
+                    {
+                      name: 'kind',
+                      label: 'Type',
+                      type: 'select',
+                      options: ['FESTIVAL', 'MELA', 'SEASON', 'WEATHER', 'OTHER'].map((x) => ({ value: x, label: x.toLowerCase() })),
+                    },
+                    { name: 'startDate', label: 'Starts', type: 'date', required: true },
+                    { name: 'endDate', label: 'Ends', type: 'date' },
+                    { name: 'source', label: 'Where did you hear of it?' },
+                  ],
+                  submit: async (x) => api('POST', '/crm/events', { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
+                }).then((x) => x && show()),
+              )
+            : null,
+          table(
+            [
+              { title: 'When', render: (e) => `${e.startDate}${e.endDate ? ` to ${e.endDate}` : ''}` },
+              { title: 'Event', render: (e) => e.title },
+              { title: 'Type', render: (e) => e.kind.toLowerCase() },
+              { title: 'Source', render: (e) => e.source ?? '-' },
+            ],
+            r.items,
+            'No events ahead.',
+            { tools: false },
+          ),
+        );
+      },
+    ],
+    [
+      'greetings',
+      'Greetings & messages',
+      can('crm.greeting.manage'),
+      async (show) => {
+        const [rules, msgs] = await Promise.all([api('GET', '/crm/greetings'), api('GET', '/crm/messages?limit=50')]);
+        return h(
+          'div',
+          {},
+          h(
+            'p',
+            { class: 'muted' },
+            'Messages go only to customers who agreed. Until an SMS / WhatsApp provider is connected they stay "queued" and are not sent.',
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            action('Add greeting', () =>
+              formDialog({
+                title: 'New greeting',
+                intro: "Use {name} for the customer's first name.",
+                fields: [
+                  { name: 'name', label: 'Name', required: true },
+                  {
+                    name: 'occasion',
+                    label: 'When',
+                    type: 'select',
+                    options: [
+                      { value: 'DATE', label: 'On a date every year' },
+                      { value: 'BIRTHDAY', label: "On the customer's birthday" },
+                    ],
+                  },
+                  { name: 'month', label: 'Month (for a date)', type: 'number' },
+                  { name: 'day', label: 'Day (for a date)', type: 'number' },
+                  { name: 'channel', label: 'Channel', type: 'select', options: ['SMS', 'WHATSAPP'].map((x) => ({ value: x, label: x })) },
+                  { name: 'templateEn', label: 'Message', type: 'textarea', required: true },
+                ],
+                submit: async (x) =>
+                  api('POST', '/crm/greetings', {
+                    body: Object.fromEntries(
+                      Object.entries(x)
+                        .filter(([, y]) => y !== '')
+                        .map(([k, y]) => [k, k === 'month' || k === 'day' ? Number(y) : y]),
+                    ),
+                  }),
+              }).then((x) => x && show()),
+            ),
+            action(
+              'Run now',
+              async () => {
+                const r = await api('POST', '/crm/comms/process', { body: {} });
+                toast(`${r.greetings.queued} greeting(s) queued${r.providerConfigured ? '' : ' (no provider connected: not sent)'}`);
+              },
+              { after: show },
+            ),
+          ),
+          section(
+            'Greeting rules',
+            table(
+              [
+                { title: 'Name', render: (g) => g.name },
+                { title: 'When', render: (g) => (g.occasion === 'DATE' ? `${g.day}/${g.month}` : g.occasion.toLowerCase()) },
+                { title: 'Channel', render: (g) => g.channel },
+                { title: 'Message', render: (g) => g.templateEn },
+              ],
+              rules.items,
+              'None.',
+              { tools: false },
+            ),
+          ),
+          section(
+            'Recent messages',
+            table(
+              [
+                { title: 'When', render: (m) => fmtDate(m.createdAt) },
+                { title: 'To', render: (m) => m.customerName ?? m.customerId.slice(0, 8) },
+                { title: 'Channel', render: (m) => m.channel },
+                { title: 'Purpose', render: (m) => m.purpose.toLowerCase() },
+                {
+                  title: 'Status',
+                  render: (m) => badge(m.status, m.status === 'SENT' ? 'ok' : m.status === 'SUPPRESSED' || m.status === 'FAILED' ? 'bad' : 'warn'),
+                },
+                { title: 'Why not sent', render: (m) => m.suppressReason ?? '' },
+              ],
+              msgs.items,
+              'No messages yet.',
+              { tools: false },
+            ),
+          ),
+        );
+      },
+    ],
+  ]);
+}

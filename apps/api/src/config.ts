@@ -7,6 +7,11 @@ export interface ApiConfig {
   oidcAudience: string;
   oidcJwksUri: string;
   keycloak: { baseUrl: string; realm: string; adminUser: string; adminPassword: string } | null;
+  /** 32-byte base64 key for KYC document encryption (M08 UC-146); null = KYC endpoints answer 503. */
+  kycKey: string | null;
+  crmScheduleMinutes: number;
+  commsSecret: string | null;
+  portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   corsOrigins: string[];
 }
@@ -38,6 +43,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
           adminPassword: env.KEYCLOAK_ADMIN_PASSWORD,
         }
       : null,
+    // KYC documents are encrypted with this key (32 bytes, base64). Without it the KYC endpoints answer 503 instead of storing a plain file.
+    kycKey: env.KYC_ENCRYPTION_KEY ?? null,
+    // minutes between scheduled CRM passes (SLA sweep, greetings, queued messages); 0 = off
+    crmScheduleMinutes: Math.max(0, Math.min(1440, Number(env.CRM_SCHEDULE_MINUTES ?? 0) || 0)),
+    commsSecret: env.COMMS_SECRET ?? null,
+    // development convenience only (returns the portal sign-in code in the response); ignored in production
+    portalDevOtp: env.PORTAL_DEV_OTP === 'true' && env.NODE_ENV !== 'production',
     tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',
     // Local development serves the web app on 5173; production must list its own origins explicitly (CORS_ORIGINS, comma separated).
     corsOrigins: (env.CORS_ORIGINS ?? (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'))

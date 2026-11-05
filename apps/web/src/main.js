@@ -22,6 +22,8 @@ import { documentsPage } from './pages/documents.js';
 import { configurationPage } from './pages/configuration.js';
 import { importHistoryPage } from './pages/import-history.js';
 import { usersPage } from './pages/users.js';
+import { customersPage } from './pages/customers.js';
+import { complaintsPage, customerToolsPage, engagementPage, territoriesPage } from './pages/crm-admin.js';
 
 const app = document.getElementById('app');
 
@@ -37,6 +39,11 @@ const TENANT_ROUTES = [
   { group: 'Operations', path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
   { group: 'Operations', path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
   { group: 'Operations', path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
+  { group: 'Customers', path: 'customers', label: 'Customers', page: customersPage, need: 'customer.view' },
+  { group: 'Customers', path: 'complaints', label: 'Complaints', page: complaintsPage, need: 'customer.view' },
+  { group: 'Customers', path: 'territories', label: 'Villages & territories', page: territoriesPage, need: 'customer.view' },
+  { group: 'Customers', path: 'customer-tools', label: 'Customer tools', page: customerToolsPage, need: 'customer.view' },
+  { group: 'Customers', path: 'engagement', label: 'Engagement', page: engagementPage, need: 'customer.view' },
   { group: 'Operations', path: 'import-history', label: 'Import history', page: importHistoryPage, need: 'product.import' },
   { group: 'Setup', path: 'settings', label: 'Settings', page: settingsPage, need: 'org.config.view' },
   { group: 'Setup', path: 'configuration', label: 'Configuration', page: configurationPage, need: 'org.settings.manage' },
@@ -195,7 +202,10 @@ async function start() {
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {
-    const key = location.hash.replace(/^#\/?/, '') || routes[0]?.path;
+    // a screen can have a sub-path (#/customers/<id>): the first segment picks the screen, the rest goes to it as ctx.sub
+    const [first, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+    ctx.sub = rest;
+    const key = first || routes[0]?.path;
     const home = routes[0];
     const known = allRoutes.find((x) => x.path === key);
     const denied = known && !routes.some((x) => x.path === known.path); // a real screen this role does not have: say so instead of silently redirecting

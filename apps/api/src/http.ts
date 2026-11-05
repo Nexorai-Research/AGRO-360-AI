@@ -87,7 +87,7 @@ export class AuthGuard implements CanActivate {
           if (!dc.ok) throw new DomainError(dc.reason === 'REVOKED' ? 'DEVICE_REVOKED' : 'DEVICE_INVALID', 'this device is not allowed');
           if (dc.permissions) permissions = permissions.filter((p) => dc.permissions!.includes(p));
         }
-        subject = { ...subject, permissions, branchScope: acc.branchScope };
+        subject = { ...subject, permissions, branchScope: acc.branchScope, directoryUserId: acc.userId };
         req.subject = subject;
       } else if (!this.fallback) {
         // Strict mode: a tenant token whose subject has no directory entry gets nothing (token roles are not trusted for authorization).
@@ -269,6 +269,27 @@ const STATUS: Record<string, number> = {
   ALLOCATION_INVALID: 422,
   BANK_NOT_VERIFIED: 409,
   BRANCH_STATE_MISSING: 422,
+  // M08 Customer, Farmer & Crop Planning
+  AREA_EXCEEDS_FARM: 400,
+  AREA_EXCEEDS_PLOT: 400,
+  CROP_OVERLAP: 409,
+  PLOT_IN_USE: 409,
+  VILLAGE_IN_TERRITORY: 409,
+  BATCH_NOT_PURCHASED: 400,
+  REOPEN_WINDOW_PASSED: 409,
+  SLOT_OVERLAP: 409,
+  SLOT_BOOKED: 409,
+  CUSTOMER_IN_HOUSEHOLD: 409,
+  KYC_NOT_CONFIGURED: 503,
+  COMMS_NOT_CONFIGURED: 503,
+  PORTAL_AUTH_FAILED: 401,
+  UPI_NOT_AVAILABLE: 409,
+  IMPORT_HAS_ERRORS: 409,
+  GSTIN_CONFLICT: 409,
+  MERGE_NOT_UNDOABLE: 409,
+  CUSTOMER_HAS_DUES: 409,
+  INSUFFICIENT_POINTS: 409,
+  SEGMENT_NEEDS_FACTS: 422,
 };
 
 /** Only these detail keys may reach the client; everything else in DomainError.details stays server-side. */

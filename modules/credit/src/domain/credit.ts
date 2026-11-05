@@ -2,7 +2,7 @@ import { Reader, addDays, daysBetween } from '#kernel';
 
 // M09 domain rules: terms, limits, receipts and ageing. Pure functions.
 
-export const TERM_KINDS = ['NET_DAYS', 'FIXED_DATE'] as const;
+export const TERM_KINDS = ['NET_DAYS', 'FIXED_DATE', 'CROP_HARVEST'] as const;
 export const AGING_BUCKETS = ['NOT_DUE', '0-30', '31-60', '61-90', '91-180', '180+'] as const;
 export type AgingBucket = (typeof AGING_BUCKETS)[number];
 
@@ -20,8 +20,14 @@ export interface TermShape {
 }
 const lastDay = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
 /** UC-162: Net N days, or the next occurrence of a calendar date on or after the invoice date (31 Feb becomes the last day of February). Never before the invoice date. */
-export function dueDateFor(t: TermShape, invoiceDate: string): string {
+export function dueDateFor(t: TermShape, invoiceDate: string, expectedHarvest?: string | null, fallbackDays = 0): string {
   if (t.kind === 'NET_DAYS') return addDays(invoiceDate, t.days ?? 0);
+  // Crop-linked term (UC-162 with M08 UC-143): `days` after the expected harvest of the customer's current crop. With no crop plan the franchise default applies.
+  if (t.kind === 'CROP_HARVEST') {
+    if (!expectedHarvest) return addDays(invoiceDate, fallbackDays);
+    const due = addDays(expectedHarvest, t.days ?? 0);
+    return due >= invoiceDate ? due : invoiceDate;
+  }
   const y = Number(invoiceDate.slice(0, 4));
   const pick = (yy: number): string =>
     `${yy}-${String(t.fixedMonth).padStart(2, '0')}-${String(Math.min(t.fixedDay!, lastDay(yy, t.fixedMonth!))).padStart(2, '0')}`;
@@ -37,9 +43,14 @@ export function parseTerm(body: unknown): { name: string; kind: (typeof TERM_KIN
   const fixedMonth = r.int('fixedMonth', 1, 12);
   const fixedDay = r.int('fixedDay', 1, 31);
   if (kind === 'NET_DAYS' && days === undefined) r.fail('days', 'is required for Net N days');
+  if (kind === 'CROP_HARVEST' && days === undefined) r.fail('days', 'is required: the grace in days after the expected harvest (0 for the harvest day itself)');
   if (kind === 'FIXED_DATE' && (fixedMonth === undefined || fixedDay === undefined)) r.fail('fixedMonth', 'month and day are required for a fixed date');
   r.done();
-  return { name: name!, kind: kind!, ...(kind === 'NET_DAYS' ? { days: days as number } : { fixedMonth: fixedMonth as number, fixedDay: fixedDay as number }) };
+  return {
+    name: name!,
+    kind: kind!,
+    ...(kind === 'NET_DAYS' || kind === 'CROP_HARVEST' ? { days: days as number } : { fixedMonth: fixedMonth as number, fixedDay: fixedDay as number }),
+  };
 }
 
 export function parseLimit(body: unknown): { creditLimit: string; seasonLimit: string | null; termId: string | null | undefined; reason: string | null } {

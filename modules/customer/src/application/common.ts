@@ -28,3 +28,10 @@ export async function nextCounter(tx: Tx, name: string): Promise<number> {
 }
 export const lock = (tx: Tx, what: string): Promise<unknown> =>
   tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('customer.${what}:' || shared.current_tenant()::text, 0))`);
+
+/** Today's business date in India (the product's only jurisdiction today), computed by the database so the app and the data agree on "now". */
+export async function today(tx: Tx): Promise<string> {
+  return (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
+}
+
+export const nameKeyOf = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ');

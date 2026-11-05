@@ -3,6 +3,7 @@ import { DomainError, UUID_RE, add, dec, toFixed, uuidv7, writeAudit, withTenant
 import type { Pool, Tx } from '#kernel';
 import { getBranch, getCompanyProfile } from '#org';
 import { amountInWords } from '#compliance';
+import { customerAliases } from '#customer';
 
 // Reading and presenting what sales wrote: invoice view and list (UC-111), purchase history (UC-148), print and share (UC-120), the sales register and HSN summary (UC-139 / UC-203).
 
@@ -207,8 +208,9 @@ export async function customerPurchases(
   f: { from?: string; to?: string; skuId?: string; limit?: number; offset?: number; scope?: readonly string[] } = {},
 ) {
   if (!UUID_RE.test(customerId)) throw notFound('customer');
-  const p: unknown[] = [customerId];
-  let where = 'WHERE i.customer_id::text = $1';
+  // M08 UC-154: invoices stay under the id they were issued to; a merged customer's history is read through everything merged into it
+  const p: unknown[] = [await customerAliases(tx, customerId)];
+  let where = 'WHERE i.customer_id = ANY($1::uuid[])';
   if (f.scope && f.scope.length) {
     p.push([...f.scope]);
     where += ` AND i.branch_id = ANY($${p.length}::uuid[])`;
@@ -490,4 +492,52 @@ export async function hsnSummary(tx: Tx, f: { from: string; to: string; scope?: 
       igst: toFixed(e.igst, 2),
     }));
   return { rows: out.filter((r) => r.hsn !== ''), missingHsn: out.filter((r) => r.hsn === '') };
+}
+
+/**
+ * UC-150 / UC-340: do the customer's purchases (or those of any record merged into it) contain this invoice, product or batch? Returns the facts of the most recent matching line, or null.
+ * M08 uses it so a complaint or an application record can only name a batch the customer really bought.
+ */
+export async function customerPurchaseFacts(
+  tx: Tx,
+  customerIds: readonly string[],
+  f: { invoiceId?: string | null; skuId?: string | null; batchId?: string | null; batchNo?: string | null },
+): Promise<{ invoiceId: string; invoiceNumber: string; skuId: string; batchId: string | null; batchNo: string | null } | null> {
+  const ids = customerIds.filter((c) => UUID_RE.test(c));
+  if (!ids.length) return null;
+  const r = await tx.query(
+    `SELECT i.id::text AS invoice_id, i.number, l.sku_id::text AS sku_id, l.batch_id::text AS batch_id, b.batch_no
+       FROM sales.invoice i JOIN sales.invoice_line l ON l.tenant_id = i.tenant_id AND l.invoice_id = i.id LEFT JOIN inventory.batch b ON b.tenant_id = l.tenant_id AND b.id = l.batch_id
+      WHERE i.customer_id = ANY($1::uuid[]) AND i.status <> 'CANCELLED'
+        AND ($2::uuid IS NULL OR i.id = $2) AND ($3::uuid IS NULL OR l.sku_id = $3) AND ($4::uuid IS NULL OR l.batch_id = $4) AND ($5::text IS NULL OR lower(b.batch_no) = lower($5))
+      ORDER BY i.invoice_date DESC, i.number DESC LIMIT 1`,
+    [ids, f.invoiceId ?? null, f.skuId ?? null, f.batchId ?? null, f.batchNo ?? null],
+  );
+  const x = r.rows[0];
+  return x ? { invoiceId: x.invoice_id, invoiceNumber: x.number, skuId: x.sku_id, batchId: x.batch_id, batchNo: x.batch_no } : null;
+}
+
+/**
+ * Figures per customer over the last `sinceDays` days, for loyalty tiers (UC-345) and segments (UC-156): what they spent (invoice totals of invoices that were not cancelled, GROSS of returns),
+ * how many invoices, and the date of the last one. A record merged into another customer (UC-154) is counted for the customer it was merged into.
+ */
+export async function customerPurchaseStats(tx: Tx, sinceDays = 365): Promise<Map<string, { spend: string; invoices: number; lastDate: string | null }>> {
+  const r = await tx.query<{ cid: string; spend: string; n: number; last: string | null }>(
+    `SELECT coalesce(c.merged_into, i.customer_id)::text AS cid, sum(i.total)::text AS spend, count(*)::int AS n, to_char(max(i.invoice_date),'YYYY-MM-DD') AS last
+       FROM sales.invoice i JOIN customer.customer c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+      WHERE i.customer_id IS NOT NULL AND i.status <> 'CANCELLED' AND i.invoice_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - $1::int GROUP BY 1`,
+    [sinceDays],
+  );
+  return new Map(r.rows.map((x) => [x.cid, { spend: x.spend, invoices: x.n, lastDate: x.last }]));
+}
+/** Customers who bought a product, or any product of a category, in the last `days` days (segment rule "purchased fungicide in the last 60 days"). */
+export async function customersWhoBought(tx: Tx, f: { categoryId?: string; skuId?: string; days: number }): Promise<Set<string>> {
+  const r = await tx.query<{ cid: string }>(
+    `SELECT DISTINCT coalesce(c.merged_into, i.customer_id)::text AS cid FROM sales.invoice i JOIN sales.invoice_line l ON l.tenant_id = i.tenant_id AND l.invoice_id = i.id
+       JOIN customer.customer c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id JOIN catalogue.sku k ON k.tenant_id = l.tenant_id AND k.id = l.sku_id
+      WHERE i.customer_id IS NOT NULL AND i.status <> 'CANCELLED' AND i.invoice_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - $1::int
+        AND ($2::uuid IS NULL OR k.category_id = $2) AND ($3::uuid IS NULL OR k.id = $3)`,
+    [f.days, f.categoryId ?? null, f.skuId ?? null],
+  );
+  return new Set(r.rows.map((x) => x.cid));
 }
