@@ -27,6 +27,7 @@ export {
   customerPurchaseFacts,
   customerPurchaseStats,
   customersWhoBought,
+  customerCohorts,
   renderInvoiceHtml,
   createShareLink,
   sharedInvoiceHtml,

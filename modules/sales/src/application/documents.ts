@@ -541,3 +541,26 @@ export async function customersWhoBought(tx: Tx, f: { categoryId?: string; skuId
   );
   return new Set(r.rows.map((x) => x.cid));
 }
+
+/** UC-350 retention cohorts: customers grouped by the month of their first invoice; for each cohort, how many bought again k months later (k = 0 is the cohort size). Gross of returns. */
+export async function customerCohorts(tx: Tx, months = 6): Promise<{ cohort: string; counts: number[] }[]> {
+  const r = await tx.query<{ cohort: string; k: number; n: number }>(
+    `WITH act AS (
+       SELECT coalesce(c.merged_into, i.customer_id) AS cid, date_trunc('month', i.invoice_date)::date AS m
+         FROM sales.invoice i JOIN customer.customer c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+        WHERE i.customer_id IS NOT NULL AND i.status <> 'CANCELLED' GROUP BY 1, 2),
+     first AS (SELECT cid, min(m) AS fm FROM act GROUP BY cid)
+     SELECT to_char(f.fm, 'YYYY-MM') AS cohort, ((extract(year FROM a.m) - extract(year FROM f.fm)) * 12 + extract(month FROM a.m) - extract(month FROM f.fm))::int AS k, count(DISTINCT a.cid)::int AS n
+       FROM first f JOIN act a ON a.cid = f.cid
+      WHERE f.fm >= (date_trunc('month', (now() AT TIME ZONE 'Asia/Kolkata')::date) - make_interval(months => $1))::date
+      GROUP BY 1, 2 ORDER BY 1, 2`,
+    [months],
+  );
+  const out = new Map<string, number[]>();
+  for (const x of r.rows) {
+    const a = out.get(x.cohort) ?? [];
+    a[x.k] = x.n;
+    out.set(x.cohort, a);
+  }
+  return [...out.entries()].map(([cohort, counts]) => ({ cohort, counts: Array.from(counts, (v) => v ?? 0) }));
+}

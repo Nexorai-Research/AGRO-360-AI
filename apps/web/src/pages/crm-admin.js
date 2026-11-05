@@ -479,6 +479,27 @@ export async function customerToolsPage(ctx) {
       },
     ],
     [
+      'cohorts',
+      'Retention',
+      can('customer.segment'),
+      async () => {
+        const r = await api('GET', '/customer-segments/cohorts?months=6');
+        const width = Math.max(1, ...r.items.map((c) => c.counts.length));
+        const cols = [
+          { title: 'First bought in', render: (c) => c.cohort },
+          { title: 'Customers', render: (c) => (c.hidden ? 'too few to show' : String(c.size)) },
+        ];
+        for (let k = 1; k < width; k++)
+          cols.push({ title: `+${k} mo`, render: (c) => (c.hidden ? '' : `${Math.round(((c.counts[k] ?? 0) / c.size) * 100)}%`) });
+        return h(
+          'div',
+          {},
+          h('p', { class: 'muted' }, `Share of each month's new customers who bought again later. Groups under ${r.minimumCohort} customers are not shown.`),
+          table(cols, r.items, 'No purchases recorded yet.', { tools: false }),
+        );
+      },
+    ],
+    [
       'groups',
       'Groups',
       true,
@@ -566,7 +587,7 @@ export async function engagementPage(ctx) {
                 ),
                 action('Recalculate all tiers', async () => {
                   const p = await api('POST', '/crm/loyalty/recompute', { body: {} });
-                  toast(`${p.changed ?? p.updated ?? 0} customers changed tier`);
+                  toast(`${p.changed ?? 0} customers changed tier, ${p.pointsAdded ?? 0} purchase points added`);
                 }),
               )
             : null,

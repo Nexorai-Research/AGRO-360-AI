@@ -1,4 +1,6 @@
 import { DomainError, uuidv7 } from '#kernel';
+import { scopeFilter } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import type { Tx } from '#kernel';
 import { parseContact, parseGroup, parseHousehold, parseMembers } from '../domain/crm.ts';
 import { assertId, audit, emit, fieldError, nameKeyOf, nextCounter, notFound, staleVersion } from './common.ts';
@@ -68,7 +70,7 @@ async function gviews(tx: Tx, rows: Record<string, unknown>[], withMembers: bool
     };
   });
 }
-export async function listGroups(tx: Tx, f: { q?: string; status?: string; customerId?: string } = {}): Promise<GroupView[]> {
+export async function listGroups(tx: Tx, f: { q?: string; status?: string; customerId?: string; scope?: ScopeWho } = {}): Promise<GroupView[]> {
   const p: unknown[] = [];
   const w: string[] = [];
   if (f.q?.trim()) {
@@ -83,6 +85,9 @@ export async function listGroups(tx: Tx, f: { q?: string; status?: string; custo
     p.push(f.customerId);
     w.push(`id IN (SELECT group_id FROM customer.customer_group_member WHERE customer_id::text = $${p.length} AND left_on IS NULL)`);
   }
+  // UC-158: a scoped user sees the groups that have at least one member in scope
+  if (f.scope)
+    w.push(`id IN (SELECT m.group_id FROM customer.customer_group_member m WHERE m.left_on IS NULL AND ${scopeFilter(f.scope, p, 'm.customer_id')})`);
   const r = await tx.query(`SELECT ${GCOLS} FROM customer.customer_group ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY lower(name)`, p);
   return gviews(tx, r.rows, false);
 }

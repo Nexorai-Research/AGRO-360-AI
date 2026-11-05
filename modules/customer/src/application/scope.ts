@@ -30,3 +30,9 @@ export async function partitionVisible(tx: Tx, who: ScopeWho, ids: string[]): Pr
   for (const row of r.rows) (row.ok ? visible : hidden).add(row.id as string);
   return { visible, hidden };
 }
+
+/** WHERE fragment limiting `col` (a customer id column) to the customers a scoped user may see. Pushes its own parameters onto `p`. */
+export function scopeFilter(who: ScopeWho, p: unknown[], col: string): string {
+  p.push(who.officerId, who.actorIds);
+  return `${col} IN (SELECT x.id FROM customer.customer x WHERE ${scopedCustomersSql('x', `$${p.length - 1}`, `$${p.length}`)})`;
+}

@@ -11,6 +11,7 @@ import { customerProvisioner } from '#customer';
 import { dueDateOn } from '#credit';
 import { financeProvisioner } from '#finance';
 import { SYSTEM_ROLES } from '#identity';
+import { accruePurchasePoints } from '#customer';
 import { createApp } from '../src/app.ts';
 import { createTestDb } from '../../../tests/helpers/db.ts';
 import type { TestDb } from '../../../tests/helpers/db.ts';
@@ -1789,6 +1790,38 @@ test('field officer scope (UC-158): an officer sees only their territories plus 
   const cm = (await call('GET', '/complaints?limit=200', A.fo)).body.items.map((c: { description: string }) => c.description);
   assert.ok(cm.includes('visible one') && !cm.includes('hidden one'));
   assert.ok((await call('GET', '/complaints?limit=200', A.manager)).body.items.some((c: { description: string }) => c.description === 'hidden one'));
+  // groups and the demand estimate follow the scope too
+  const gOut = await call('POST', '/customer-groups', A.admin, { name: 'Scope hidden group', kind: 'FPO', leaderCustomerId: outside.id }, key());
+  const gIn = await call('POST', '/customer-groups', A.admin, { name: 'Scope visible group', kind: 'FPO', leaderCustomerId: inside.id }, key());
+  assert.equal(gOut.status, 201, JSON.stringify(gOut.body));
+  const gn = (await call('GET', '/customer-groups', A.fo)).body.items.map((g: { name: string }) => g.name);
+  assert.ok(gn.includes('Scope visible group') && !gn.includes('Scope hidden group'), JSON.stringify(gn));
+  assert.ok(gIn.body.id);
   // a merge names two customers and an officer cannot do it anyway, but the scope check must see both ids
   assert.equal((await call('POST', '/customers/merge', A.fo, { survivorId: inside.id, mergedId: outside.id, reason: 'x' }, key())).status, 403);
+});
+
+test('loyalty accrual and cohorts: one point per 100 rupees once, never twice; cohorts hide tiny groups and validate input', async () => {
+  const c = await mkCustomer(A);
+  const ctx = { tenantId: A.id, actorId: null, correlationId: 'accrual' };
+  const run = (spend: string) => withTenant(db.app, ctx, (tx) => accruePurchasePoints(tx, c.id, spend));
+  assert.equal(await run('1250.50'), 12, '12 full hundreds');
+  assert.equal(await run('1250.50'), 0, 'the same spend again adds nothing');
+  assert.equal(await run('2000'), 8, 'only the new hundreds');
+  assert.equal(await run('900'), 0, 'a smaller spend (returns) never takes points away');
+  const led = await call('GET', `/customers/${c.id}/loyalty/ledger`, A.cashier);
+  assert.deepEqual(
+    led.body.items.map((x: { points: number }) => x.points),
+    [8, 12],
+  );
+  assert.equal((await call('GET', `/customers/${c.id}/loyalty`, A.cashier)).body.points, 20);
+  const rc = await call('POST', '/crm/loyalty/recompute', A.admin, undefined, key());
+  assert.equal(rc.status, 200, JSON.stringify(rc.body));
+  assert.equal(typeof rc.body.pointsAdded, 'number');
+  const co = await call('GET', '/customer-segments/cohorts?months=6', A.manager);
+  assert.equal(co.status, 200, JSON.stringify(co.body));
+  assert.equal(co.body.minimumCohort, 5);
+  assert.ok(Array.isArray(co.body.items));
+  assert.equal((await call('GET', '/customer-segments/cohorts?months=99', A.manager)).status, 400);
+  assert.equal((await call('GET', '/customer-segments/cohorts', A.cashier)).status, 403);
 });

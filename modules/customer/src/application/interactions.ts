@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { scopeFilter } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import { DomainError, UUID_RE, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
 import { getUser } from '#identity';
@@ -202,7 +204,7 @@ export async function createTask(
 }
 export async function listTasks(
   tx: Tx,
-  f: { assigneeUserId?: string; status?: string; customerId?: string; dueBefore?: string; limit?: number } = {},
+  f: { assigneeUserId?: string; status?: string; customerId?: string; dueBefore?: string; limit?: number; scope?: ScopeWho } = {},
 ): Promise<TaskView[]> {
   const p: unknown[] = [await today(tx)];
   const w: string[] = [];
@@ -214,6 +216,7 @@ export async function listTasks(
   if (f.status) add('t.status = $?', f.status);
   if (f.customerId) add('t.customer_id::text = $?', f.customerId);
   if (f.dueBefore) add('t.due_on <= $?::date', f.dueBefore);
+  if (f.scope) w.push(scopeFilter(f.scope, p, 't.customer_id'));
   p.push(Math.min(Math.max(f.limit ?? 200, 1), 500));
   const r = await tx.query(
     `SELECT t.id, t.customer_id, c.name AS customer_name, t.source_type, t.source_id, t.title, to_char(t.due_on,'YYYY-MM-DD') AS due_on, t.assignee_user_id, t.status, t.done_at, t.version,

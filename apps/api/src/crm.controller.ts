@@ -77,6 +77,7 @@ import {
 import type { ApplicationFacts, KycCipher, PurchaseFacts } from '#customer';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
+import { scopeOf } from './territory-scope.ts';
 import { CrmBase } from './agri.controller.ts';
 import { KYC_CIPHER, PG_POOL } from './tokens.ts';
 
@@ -147,6 +148,7 @@ export class CrmController extends CrmBase {
         ...(f.status ? { status: f.status } : {}),
         ...(f.customerId ? { customerId: f.customerId } : {}),
         ...(f.dueBefore ? { dueBefore: f.dueBefore } : {}),
+        ...scopeOf(req.subject!),
       }),
     }));
   }
@@ -227,6 +229,7 @@ export class CrmController extends CrmBase {
         ...(f.overdue === 'true' ? { overdue: true } : {}),
         ...(f.open === 'true' ? { open: true } : {}),
         ...(f.limit ? { limit: Number(f.limit) } : {}),
+        ...scopeOf(req.subject!),
       }),
     }));
   }
@@ -354,6 +357,7 @@ export class CrmController extends CrmBase {
         ...(f.q ? { q: f.q } : {}),
         ...(f.status ? { status: f.status } : {}),
         ...(f.customerId ? { customerId: f.customerId } : {}),
+        ...scopeOf(req.subject!),
       }),
     }));
   }
@@ -593,7 +597,7 @@ export class CrmController extends CrmBase {
   @Get('crm/applications/by-batch') @RequirePermission('customer.view') byBatch(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ batchNo?: string }>(q, ['batchNo']);
     if (!f.batchNo) throw bad('batchNo', 'is required');
-    return this.read(req, async (tx) => ({ items: await applicationsByBatch(tx, f.batchNo!) }));
+    return this.read(req, async (tx) => ({ items: await applicationsByBatch(tx, f.batchNo!, scopeOf(req.subject!).scope) }));
   }
 
   // ---- UC-342 service cases ------------------------------------------------------------------------------------------------------------------------------------
@@ -678,6 +682,7 @@ export class CrmController extends CrmBase {
         ...(expert ? { expertUserId: expert } : {}),
         ...(f.status ? { status: f.status } : {}),
         ...(f.from ? { from: f.from } : {}),
+        ...scopeOf(req.subject!),
       }),
     }));
   }

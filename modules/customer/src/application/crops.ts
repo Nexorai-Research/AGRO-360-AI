@@ -1,4 +1,6 @@
 import { DomainError, UUID_RE, addDays, dec, toFixed, uuidv7 } from '#kernel';
+import { scopeFilter } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import type { Tx } from '#kernel';
 import {
   acresGreater,
@@ -644,7 +646,7 @@ export function planWindow(season: string, year: number): { from: string; to: st
 /** Demand estimate (UC-341 step 4): what the confirmed plans of a season will need, by product, optionally for one village or territory. */
 export async function demandEstimate(
   tx: Tx,
-  f: { season: string; year: number; villageId?: string; territoryId?: string; includeDraft?: boolean },
+  f: { season: string; year: number; villageId?: string; territoryId?: string; includeDraft?: boolean; scope?: ScopeWho },
 ): Promise<{ skuId: string | null; description: string; qty: string; farmers: number }[]> {
   const p: unknown[] = [f.season, f.year];
   let join = '';
@@ -658,6 +660,7 @@ export async function demandEstimate(
     join = ` JOIN customer.territory_village tv ON tv.tenant_id = c.tenant_id AND tv.village_id = c.village_id`;
     w.push(`tv.territory_id::text = $${p.length}`);
   }
+  if (f.scope) w.push(scopeFilter(f.scope, p, 'pp.customer_id'));
   const r = await tx.query(
     `SELECT l.sku_id, min(l.description) AS description, sum(l.qty) AS qty, count(DISTINCT pp.customer_id) AS farmers
        FROM customer.purchase_plan pp JOIN customer.purchase_plan_line l ON l.tenant_id = pp.tenant_id AND l.plan_id = pp.id

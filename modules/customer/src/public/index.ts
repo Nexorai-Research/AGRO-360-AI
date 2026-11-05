@@ -184,11 +184,13 @@ export {
   getLoyalty,
   adjustPoints,
   creditPoints,
+  accruePurchasePoints,
+  SPEND_PER_POINT,
   pointsLedger,
   tierMigration,
 } from '../application/loyalty.ts';
 export type { TierView, LoyaltyView, LoyaltyStats } from '../application/loyalty.ts';
 export { startPortalOtp, verifyPortalOtp, portalSessionCustomer, revokePortalSession, portalSessions, SESSION_HOURS } from '../application/portal.ts';
 
-export { partitionVisible, scopedCustomersSql } from '../application/scope.ts';
+export { partitionVisible, scopeFilter, scopedCustomersSql } from '../application/scope.ts';
 export type { ScopeWho } from '../application/scope.ts';

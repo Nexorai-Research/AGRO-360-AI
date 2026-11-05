@@ -1,4 +1,6 @@
 import { DomainError, UUID_RE, uuidv7 } from '#kernel';
+import { scopeFilter } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import type { Tx } from '#kernel';
 import { getUser } from '#identity';
 import {
@@ -215,6 +217,8 @@ export interface ComplaintFilter {
   overdue?: boolean;
   open?: boolean;
   limit?: number;
+  /** UC-158: a territory-scoped user only sees complaints of customers in scope */
+  scope?: ScopeWho;
 }
 /** Complaints are searchable by batch (UC-150 acceptance): `batch` matches the batch number text or the batch id. */
 export async function listComplaints(tx: Tx, f: ComplaintFilter = {}): Promise<ComplaintView[]> {
@@ -234,6 +238,7 @@ export async function listComplaints(tx: Tx, f: ComplaintFilter = {}): Promise<C
     else add('c.batch_no ILIKE $?', ilike(f.batch.trim()));
   }
   if (f.q?.trim()) add('(c.ticket_no ILIKE $? OR c.description ILIKE $? OR k.name ILIKE $?)', ilike(f.q.trim()));
+  if (f.scope) w.push(scopeFilter(f.scope, p, 'c.customer_id'));
   if (f.open) w.push(`c.status IN ('OPEN','IN_PROGRESS','ESCALATED_SUPPLIER')`);
   if (f.overdue) w.push(`c.status IN ('OPEN','IN_PROGRESS','ESCALATED_SUPPLIER') AND c.sla_due_at < now()`);
   p.push(Math.min(Math.max(f.limit ?? 100, 1), 500));

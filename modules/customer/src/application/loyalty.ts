@@ -235,6 +235,22 @@ export async function creditPoints(tx: Tx, customerId: string, points: number, r
     [customerId, points],
   );
 }
+/** UC-345 assumption (owner to confirm): one point per 100 rupees of invoiced spend, gross of returns. */
+export const SPEND_PER_POINT = 100n;
+/**
+ * Brings the purchase points of a customer up to date: points = floor(lifetime spend / 100); what was already credited is remembered in accrued_points, so running it again adds nothing.
+ * Never takes points away (a return does not claw back; use an adjustment).
+ */
+export async function accruePurchasePoints(tx: Tx, customerId: string, lifetimeSpend: string): Promise<number> {
+  const earned = Number(dec(lifetimeSpend) / (SPEND_PER_POINT * 1_000_000_000n)); // dec() is scaled by 1e9
+  const cur = (await tx.query(`SELECT accrued_points FROM customer.loyalty_account WHERE customer_id = $1`, [customerId])).rows[0];
+  const done = cur ? Number(cur.accrued_points) : 0;
+  const add = earned - done;
+  if (add <= 0) return 0;
+  await creditPoints(tx, customerId, add, 'Points for purchases (automatic)', 'ACCRUAL');
+  await tx.query(`UPDATE customer.loyalty_account SET accrued_points = accrued_points + $2 WHERE customer_id = $1`, [customerId, add]);
+  return add;
+}
 export async function pointsLedger(
   tx: Tx,
   customerId: string,

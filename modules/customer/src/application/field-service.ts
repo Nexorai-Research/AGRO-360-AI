@@ -1,4 +1,6 @@
 import { DomainError, uuidv7 } from '#kernel';
+import { scopeFilter } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import type { Tx } from '#kernel';
 import { getUser } from '#identity';
 import { LATE_CANCEL_HOURS, hoursBetween, parseApplication, parseBooking, parseCase, parseServiceType, parseSlots } from '../domain/crm.ts';
@@ -141,10 +143,12 @@ export async function verifyApplication(tx: Tx, customerId: string, id: string):
   return getApplication(tx, customerId, id);
 }
 /** Applications by batch across customers - the trace from a batch to the fields it went to (UC-340 acceptance: traceable from sale to field). */
-export async function applicationsByBatch(tx: Tx, batchNo: string): Promise<(ApplicationView & { customerName: string })[]> {
+export async function applicationsByBatch(tx: Tx, batchNo: string, scope?: ScopeWho): Promise<(ApplicationView & { customerName: string })[]> {
+  const p: unknown[] = [batchNo];
+  const extra = scope ? ` AND ${scopeFilter(scope, p, 'a.customer_id')}` : '';
   const r = await tx.query(
-    `SELECT a.*, to_char(a.applied_on,'YYYY-MM-DD') AS applied_on, c.name AS customer_name FROM customer.application_record a JOIN customer.customer c ON c.tenant_id = a.tenant_id AND c.id = a.customer_id WHERE lower(a.batch_no) = lower($1) ORDER BY a.applied_on DESC LIMIT 500`,
-    [batchNo],
+    `SELECT a.*, to_char(a.applied_on,'YYYY-MM-DD') AS applied_on, c.name AS customer_name FROM customer.application_record a JOIN customer.customer c ON c.tenant_id = a.tenant_id AND c.id = a.customer_id WHERE lower(a.batch_no) = lower($1)${extra} ORDER BY a.applied_on DESC LIMIT 500`,
+    p,
   );
   return r.rows.map((x) => ({ ...aview(x), customerName: x.customer_name as string }));
 }
@@ -470,7 +474,7 @@ export async function getBooking(tx: Tx, id: string): Promise<BookingView> {
 }
 export async function listBookings(
   tx: Tx,
-  f: { customerId?: string; expertUserId?: string; status?: string; from?: string; limit?: number } = {},
+  f: { customerId?: string; expertUserId?: string; status?: string; from?: string; limit?: number; scope?: ScopeWho } = {},
 ): Promise<BookingView[]> {
   const p: unknown[] = [];
   const w: string[] = [];
@@ -482,6 +486,7 @@ export async function listBookings(
   if (f.expertUserId) add('s.expert_user_id::text = $?', f.expertUserId);
   if (f.status) add('b.status = $?', f.status);
   if (f.from) add('s.starts_at >= $?::timestamptz', f.from);
+  if (f.scope) w.push(scopeFilter(f.scope, p, 'b.customer_id'));
   p.push(Math.min(Math.max(f.limit ?? 200, 1), 500));
   return (await tx.query(`${BSEL} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY s.starts_at DESC LIMIT $${p.length}`, p)).rows.map(bview);
 }

@@ -15,10 +15,10 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M05 Inventory, Batch & Warehouse | 39 | 5 | 11 | 22 | 1 | [M05-status.md](modules/M05-status.md) |
 | M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
 | M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
-| M08 Customer | 34 | 24 | 10 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
+| M08 Customer | 34 | 25 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
 | M09 Credit & Collections | 15 | 2 | 5 | 8 | 0 | [M09-status.md](modules/M09-status.md) |
 | M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
-| **Tracked so far** | **238** | **78** | **76** | **77** | **7** | |
+| **Tracked so far** | **238** | **79** | **75** | **77** | **7** | |
 
 Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -198,9 +198,9 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 
 ## M08 Customer
 
-**Completed (24):** UC-141 Farmer and Customer Registration; UC-142 Farm Profile; UC-143 Seasonal Crop Plan; UC-144 Customer Categories; UC-147 Consent Management; UC-148 Customer Purchase History; UC-149 Interaction and Field Visit Log; UC-150 Customer Complaints and Feedback; UC-151 Complaint Resolution Workflow; UC-152 Farmer Groups and FPOs; UC-153 Bulk Customer Import; UC-154 Duplicate Detection and Merge; UC-156 Rule-Based Customer Segmentation; UC-157 Village and Territory Master; UC-158 Field Officer Assignment; UC-160 Customer Data Deletion and Anonymization; UC-336 Households and Contacts; UC-337 Multiple Plots per Farm; UC-338 Multiple Farms per Farmer; UC-339 Crop Cycle History; UC-340 Crop Input Application History; UC-341 Seasonal Purchase Plan; UC-343 Expert Consultation Booking; UC-347 Communication Preferences
+**Completed (25):** UC-141 Farmer and Customer Registration; UC-142 Farm Profile; UC-143 Seasonal Crop Plan; UC-144 Customer Categories; UC-147 Consent Management; UC-148 Customer Purchase History; UC-149 Interaction and Field Visit Log; UC-150 Customer Complaints and Feedback; UC-151 Complaint Resolution Workflow; UC-152 Farmer Groups and FPOs; UC-153 Bulk Customer Import; UC-154 Duplicate Detection and Merge; UC-156 Rule-Based Customer Segmentation; UC-157 Village and Territory Master; UC-158 Field Officer Assignment; UC-160 Customer Data Deletion and Anonymization; UC-336 Households and Contacts; UC-337 Multiple Plots per Farm; UC-338 Multiple Farms per Farmer; UC-339 Crop Cycle History; UC-340 Crop Input Application History; UC-341 Seasonal Purchase Plan; UC-343 Expert Consultation Booking; UC-347 Communication Preferences; UC-350 Segments and Retention Cohorts
 
-**Pending / partial / blocked (10):**
+**Pending / partial / blocked (9):**
 
 - **UC-145 Customer 360 View** - PARTIAL: Land, current crops, purchases by season, credit and aging, complaints, interactions, service cases, follow-ups, applications, bookings, household, loyalty, consents. No open orders and no AI insights (not built).
 - **UC-146 Customer KYC Documents** - PARTIAL: AES-256-GCM encrypted in the database (needs KYC_ENCRYPTION_KEY, else 503), number masked, every view and refused view logged, expiry shown. Object storage (M02-OD-14) is still open: files live in the DB.
@@ -208,10 +208,9 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **UC-159 Customer Self-Service Portal** - PARTIAL: Mobile OTP (HMAC, five tries, rate limited), session bound to one customer of one franchise, invoices, ledger, outstanding, loyalty, crops, UPI pay link. Needs COMMS_SECRET; code is returned only with PORTAL_DEV_OTP. Web page por...
 - **UC-342 Agronomist Service Cases** - PARTIAL: Cases with advice that must name its source, earlier advice shown first. No knowledge base, so no suggested advice.
 - **UC-344 Complaint SLA and Trends** - PARTIAL: SLA by severity, breach escalation, trends by category, severity, month and batch. The default SLA hours are an assumption until the owner confirms (UC-344-OD-01). The sweep runs on a timer when CRM_SCHEDULE_MINUTES is set (apps/...
-- **UC-345 Loyalty Tiers** - PARTIAL: Tier ladder rules, grace period, a customer sees why, append-only points ledger, tier migration report. Points are added by hand: automatic accrual from sales and the discount at the counter are not built (UC-134/135).
+- **UC-345 Loyalty Tiers** - PARTIAL: Tier ladder rules, grace period, a customer sees why, append-only points ledger, tier migration report, and purchase points added by the recompute (1 point per 100 rupees of spend, gross of returns, once; the rate is an assumptio...
 - **UC-346 Consent Registry** - PARTIAL: See UC-147. The seeded wording is a DRAFT marked as such and needs legal review (UC-346-OD-01).
 - **UC-348 Farmer Groups, FPOs, Co-operatives** - PARTIAL: See UC-152. Allocation of a group invoice to members is open (UC-348-OD-01).
-- **UC-350 Segments and Retention Cohorts** - PARTIAL: Segments and minimum cohort size done. Retention cohort charts are not built.
 
 ## M09 Credit & Collections
 

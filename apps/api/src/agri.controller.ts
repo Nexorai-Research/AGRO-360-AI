@@ -52,6 +52,7 @@ import { customerPurchases } from '#sales';
 import { parseExpectedVersion } from '#platform';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
+import { scopeOf } from './territory-scope.ts';
 import { readIdempotencyKey, runIdempotent } from './idempotency.ts';
 import { PG_POOL } from './tokens.ts';
 
@@ -435,6 +436,7 @@ export class AgriController extends CrmBase {
         ...(f.villageId ? { villageId: f.villageId } : {}),
         ...(f.territoryId ? { territoryId: f.territoryId } : {}),
         includeDraft: f.includeDraft === 'true',
+        ...scopeOf(req.subject!),
       }),
     }));
   }

@@ -14,11 +14,12 @@ import {
   reclassCustomerBalance,
   undoReclassCustomerBalance,
 } from '#credit';
-import { customerPurchaseStats, customersWhoBought } from '#sales';
+import { customerCohorts, customerPurchaseStats, customersWhoBought } from '#sales';
 import { listBranches } from '#org';
 import {
   adjustPoints,
   anonymizeCustomer,
+  accruePurchasePoints,
   applyTier,
   commitCustomerImport,
   consentCoverage,
@@ -367,6 +368,20 @@ export class CrmAdminController extends CrmBase {
   }
 
   // ---- UC-156 / 350 segments --------------------------------------------------------------------------------------------------------------------------------------
+  /** UC-350: retention cohorts by month of first purchase. A cohort smaller than 5 customers is shown without its figures, because it could point at individuals. */
+  @Get('customer-segments/cohorts') @RequirePermission('customer.segment') cohorts(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ months?: string }>(q, ['months']);
+    const months = f.months === undefined ? 6 : Number(f.months);
+    if (!Number.isInteger(months) || months < 1 || months > 24) throw bad('months', 'must be a whole number from 1 to 24');
+    return this.read(req, async (tx) => ({
+      minimumCohort: 5,
+      items: (await customerCohorts(tx, months)).map((c) =>
+        (c.counts[0] ?? 0) < 5
+          ? { cohort: c.cohort, hidden: true, counts: [] as number[] }
+          : { cohort: c.cohort, hidden: false, size: c.counts[0] ?? 0, counts: c.counts },
+      ),
+    }));
+  }
   @Get('customer-segments') @RequirePermission('customer.segment') segments(@Req() req: AuthedRequest) {
     return this.read(req, async (tx) => ({ items: await listSegments(tx) }));
   }
@@ -456,12 +471,15 @@ export class CrmAdminController extends CrmBase {
     return this.write(req, res, 'customer.loyalty.recompute', async (tx) => {
       const stats = await customerPurchaseStats(tx, 365);
       const ids = (await tx.query<{ id: string }>(`SELECT id::text AS id FROM customer.customer WHERE status = 'ACTIVE'`)).rows.map((x) => x.id);
+      const lifetime = await customerPurchaseStats(tx, 36500);
       let changed = 0;
+      let pointsAdded = 0;
       for (const id of ids) {
         const s = stats.get(id);
         if ((await applyTier(tx, id, { spend: s?.spend ?? '0', invoices: s?.invoices ?? 0 })).changed) changed++;
+        pointsAdded += await accruePurchasePoints(tx, id, lifetime.get(id)?.spend ?? '0'); // UC-345: 1 point per 100 rupees spent, once
       }
-      return { customers: ids.length, changed, spend: toFixed(0n, 2) };
+      return { customers: ids.length, changed, pointsAdded };
     });
   }
   @Get('crm/loyalty/migration') @RequirePermission('crm.loyalty.manage') migration(@Req() req: AuthedRequest, @Query() q: unknown) {
