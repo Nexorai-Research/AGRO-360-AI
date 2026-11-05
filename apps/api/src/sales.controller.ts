@@ -33,16 +33,22 @@ import {
   allocateReceipt,
   createReceipt,
   createTerm,
+  customersOnCreditHold,
   customerLedger,
   getCreditAccount,
   getReceipt,
+  holdHistory,
   limitHistory,
+  listGuarantors,
+  listPromises,
   listReceipts,
   listTerms,
   receivablesAging,
   setCreditHold,
   setCreditLimit,
+  unallocateReceipt,
 } from '#credit';
+import { getEffectiveLimit } from '#identity';
 import {
   addCashMovement,
   cancelInvoice,
@@ -183,8 +189,8 @@ export class CustomerController extends Base {
       q,
       ['q', 'categoryId', 'status', 'villageId', 'territoryId', 'officerId', 'limit'],
     );
-    return this.read(req, async (tx) => ({
-      items: await searchCustomers(tx, {
+    return this.read(req, async (tx) => {
+      const found = await searchCustomers(tx, {
         ...(f.villageId ? { villageId: f.villageId } : {}),
         ...(f.territoryId ? { territoryId: f.territoryId } : {}),
         // UC-158: ?officerId=me lists the customers of the caller's own territories
@@ -194,8 +200,10 @@ export class CustomerController extends Base {
         ...(f.status ? { status: f.status } : {}),
         ...(f.limit ? { limit: Number(f.limit) } : {}),
         ...scopeOf(req.subject!),
-      }),
-    }));
+      });
+      const held = await customersOnCreditHold(tx);
+      return { items: found.map((c) => ({ ...c, creditHold: held.has(c.id) })) };
+    });
   }
   @Post('customers/quick') @RequirePermission('customer.create') quick(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     res.status(201);
@@ -301,6 +309,8 @@ export class CustomerController extends Base {
         credit: finance ? await getCreditAccount(tx, id) : null,
         aging,
         lastPayments: finance ? await listReceipts(tx, { customerId: id, limit: 5, scope }) : null,
+        // M09 UC-170: the promise history belongs on the 360 view
+        promises: finance ? await listPromises(tx, { customerId: id, limit: 10 }) : null,
         consents: (await getConsents(tx, id)).current.filter((c) => c.granted),
         // the CRM sections (UC-145): each is the customer's own records; none exists for "open orders" (no order module yet) or "AI insights" (M15)
         complaints: await customerComplaintSummary(tx, id),
@@ -319,7 +329,18 @@ export class CustomerController extends Base {
 
   // ---- M09: credit account, ledger ------------------------------------------------------------------------------------------------------
   @Get('customers/:id/credit') @RequirePermission('customer.ledger.view') credit(@Req() req: AuthedRequest, @Param('id') id: string) {
-    return this.read(req, async (tx) => ({ account: await getCreditAccount(tx, id), history: await limitHistory(tx, id) }));
+    // the credit review: the account, the limit history, the hold history, the guarantors (with a warning when one of them is overdue) and the promises to pay
+    return this.read(req, async (tx) => {
+      const g = await listGuarantors(tx, id);
+      return {
+        account: await getCreditAccount(tx, id),
+        history: await limitHistory(tx, id),
+        holds: await holdHistory(tx, id),
+        guarantors: g.items,
+        warnings: g.warnings,
+        promises: await listPromises(tx, { customerId: id, limit: 20 }),
+      };
+    });
   }
   @Put('customers/:id/credit-limit') @RequirePermission('credit.limit.manage') putLimit(
     @Req() req: AuthedRequest,
@@ -333,7 +354,16 @@ export class CustomerController extends Base {
       req,
       res,
       'credit.limit.set',
-      (tx) => setCreditLimit(tx, id, this.clean(b), v, { canExceedRoleLimit: this.has(req, 'sales.credit.override'), roleLimit: null }),
+      // UC-161: the approver's own limit (M02, credit_limit_amount); no limit configured = nothing is capped, a limit above it needs the unlimited right
+      async (tx) =>
+        setCreditLimit(tx, id, this.clean(b), v, {
+          canExceedRoleLimit: this.has(req, 'credit.limit.unlimited'),
+          // the limits hang on the directory user (not the IdP subject the token carries)
+          roleLimit:
+            (req.subject!.directoryUserId ?? tx.ctx.actorId)
+              ? await getEffectiveLimit(tx, (req.subject!.directoryUserId ?? tx.ctx.actorId)!, 'credit_limit_amount')
+              : null,
+        }),
       { v },
     );
   }
@@ -351,7 +381,7 @@ export class CustomerController extends Base {
     @Body() body: unknown,
     @Res({ passthrough: true }) res: Res,
   ) {
-    return this.write(req, res, 'credit.release', (tx) => setCreditHold(tx, id, false, body));
+    return this.write(req, res, 'credit.release', (tx) => setCreditHold(tx, id, false, body, { canOverride: this.has(req, 'credit.hold.override') }));
   }
   @Get('customers/:id/ledger') @RequirePermission('customer.ledger.view') ledger(@Req() req: AuthedRequest, @Param('id') id: string, @Query() q: unknown) {
     const f = singleValued<{ from?: string; to?: string }>(q, ['from', 'to']);
@@ -397,6 +427,14 @@ export class CustomerController extends Base {
     @Res({ passthrough: true }) res: Res,
   ) {
     return this.write(req, res, 'credit.receipt.allocate', (tx) => allocateReceipt(tx, id, body, this.scope(req)));
+  }
+  @Post('receipts/:id/unallocate') @HttpCode(200) @RequirePermission('receipt.allocate') unallocate(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'credit.receipt.unallocate', (tx) => unallocateReceipt(tx, id, body, this.scope(req)));
   }
   @Get('reports/receivables/aging') @RequirePermission('reports.receivables') aging(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ asOn?: string; village?: string; categoryId?: string; officerId?: string; territoryId?: string }>(q, [

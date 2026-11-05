@@ -185,11 +185,12 @@ export async function setRoleLimits(tx: Tx, id: string, body: unknown, expectedV
 }
 
 /** Highest limit among the user's roles for one key, or null when none of the roles defines it (domain services decide what unset means). */
+/** `userId` may be the directory user id or the identity-provider subject of the token (RequestContext.actorId): both find the same user (CR-54). */
 export async function getEffectiveLimit(tx: Tx, userId: string, key: LimitKey): Promise<string | null> {
   if (!(LIMIT_KEYS as readonly string[]).includes(key)) throw new DomainError('VALIDATION_FAILED', `unknown limit ${key}`);
   const r = await tx.query<{ v: string | null }>(
     `SELECT max(rl.value)::text AS v FROM identity.user_role ur JOIN identity.role_limit rl ON rl.tenant_id = ur.tenant_id AND rl.role_id = ur.role_id
-      WHERE ur.user_id = $1 AND rl.limit_key = $2`,
+      WHERE (ur.user_id::text = $1::text OR ur.user_id IN (SELECT ua.id FROM identity.user_account ua WHERE ua.keycloak_sub::text = $1::text)) AND rl.limit_key = $2`,
     [userId, key],
   );
   return r.rows[0]?.v ?? null;

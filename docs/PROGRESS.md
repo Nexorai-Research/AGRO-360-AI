@@ -16,9 +16,9 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
 | M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
 | M08 Customer | 34 | 25 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
-| M09 Credit & Collections | 15 | 2 | 5 | 8 | 0 | [M09-status.md](modules/M09-status.md) |
+| M09 Credit & Collections | 15 | 13 | 2 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
 | M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
-| **Tracked so far** | **238** | **79** | **75** | **77** | **7** | |
+| **Tracked so far** | **238** | **90** | **72** | **69** | **7** | |
 
 Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -214,23 +214,12 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 
 ## M09 Credit & Collections
 
-**Completed (2):** UC-164 Receive Customer Payment; UC-167 Receivables Aging Report
+**Completed (13):** UC-161 Credit Limit Setup; UC-162 Credit Terms and Harvest-Linked Due Dates; UC-163 Overdue Interest; UC-164 Receive Customer Payment; UC-165 Payment Allocation; UC-167 Receivables Aging Report; UC-169 Collection Follow-Up Tasks; UC-170 Promise-to-Pay Tracking; UC-171 Cheque Management; UC-172 Credit Hold on Overdue; UC-173 Bad Debt Write-Off; UC-174 Guarantor Records; UC-175 Settlement Discount
 
-**Pending / partial / blocked (13):**
+**Pending / partial / blocked (2):**
 
-- **UC-161 Credit Limit Setup** - PARTIAL: Limit (0 = cash only), optional season limit, history kept, optimistic lock. A limit above the approver's role limit is not enforced yet (the API passes no role limit; APPROVAL_REQUIRED exists in the domain); season limit is stor...
-- **UC-162 Credit Terms and Harvest-Linked Due Dates** - PARTIAL: Net N days and fixed calendar date (31 Feb becomes month end), due date never before the invoice date; falls back to M03 credit.default_days. Crop-linked terms need M08 UC-143
-- **UC-163 Overdue Interest** - PENDING: Not in this slice
-- **UC-165 Payment Allocation** - PARTIAL: FIFO or manual, never above the item balance (database trigger), later allocation of an on-account receipt, append-only entries. Unallocate / re-allocate and interest-note priority are not built
-- **UC-166 Customer Ledger and Statement** - PARTIAL: Ledger from the M10 party sub-ledger with opening and running balance (equals receivables, tested). Statement PDF in the customer language and WhatsApp sharing are not built
-- **UC-168 Automated Collection Reminders** - PENDING: Needs M14 and M16
-- **UC-169 Collection Follow-Up Tasks** - PENDING: Not in this slice
-- **UC-170 Promise-to-Pay Tracking** - PENDING: Not in this slice
-- **UC-171 Cheque Management** - PENDING: Not in this slice
-- **UC-172 Credit Hold on Overdue** - PARTIAL: Manual hold and release with a reason (database CHECK), blocks credit sales and still allows cash. Automatic rules (overdue days / amount, bounced cheque) need the thresholds (M07-OD-07)
-- **UC-173 Bad Debt Write-Off** - PENDING: Not in this slice
-- **UC-174 Guarantor Records** - PENDING: Not in this slice
-- **UC-175 Settlement Discount** - PENDING: Not in this slice
+- **UC-166 Customer Ledger and Statement** - PARTIAL: Ledger from the M10 party sub-ledger with opening and running balance (equals receivables less advances, tested). Statement as printable HTML in English, Hindi or Marathi with the document number of each line, secure share link (...
+- **UC-168 Automated Collection Reminders** - PARTIAL: Rules (days before / on / after the due date, SMS or WhatsApp, text in three languages with placeholders), the daily job queues one message per rule and open item through M14 (service consent, 9 PM to 8 AM moves the send time, a...
 
 ## M11 Compliance & Tax
 
@@ -264,8 +253,9 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - [ADR 0009 - M07 Sales, POS & Billing, R2 slice (with the M08 / M09 / M11 slices it depends on)](adr/0009-m07-sales-pos-billing.md) - PROPOSED - implementation decisions awaiting owner approval. Refines D2706, D2901, the refined UC specs M07 V...
 - [ADR 0010 - Platform configuration (field and menu), document library and bulk-import history](adr/0010-platform-configuration-documents-bulk-history.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Source: the "Mob...
 - [ADR 0011 - M08 Customer, Farmer & Crop Planning](adr/0011-m08-customer-crm.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Source: the M08...
+- [ADR 0012 - M09 Credit & Collections](adr/0012-m09-credit-collections.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M09...
 
-## Conformance register: 28 open or partly mitigated of 41
+## Conformance register: 29 open or partly mitigated of 44
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
@@ -290,11 +280,12 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **CR-46** (Medium) A purchase return is posted in one step; the D2802 lifecycle (approve, dispatch, acknowledge, settle), supplier claims, credit-note receipt and repla... - Open
 - **CR-47** (Medium) The Purchases screens (apps/web/src/pages/purchase.js) were not exercised in a real browser; API behaviour is covered by tests - Open
 - **CR-48** (Medium) The Sales screens (apps/web/src/pages/sales.js) were not exercised in a real browser; keyboard shortcuts are labelled, not bound; API behaviour is co... - Open
-- **CR-49** (Medium) Invoices print as HTML (no PDF), and nothing is delivered by WhatsApp / SMS / e-mail: no PDF library is installed and M14 does not exist; credit-note... - Open
+- **CR-49** (Medium) Invoices print as HTML (no PDF), and nothing is delivered by WhatsApp / SMS / e-mail: no PDF library is installed and M14 has no provider (messages s... - Open
 - **CR-50** (Medium) Where the source says "approval" (discount over limit, price cut, late return, refund over limit, credit over limit, cash difference) M07 requires a... - Open
 - **CR-51** (High) The GST engine, the place-of-supply reading and rounding rules are PROPOSED; no GSTR returns, ITC, reverse charge, TCS, cess, e-invoice or e-way bill... - Open
-- **CR-52** (Medium) Customer data is not anonymised or merged, consent opt-out has no channel, KYC documents and farm / crop data do not exist; credit has no unallocate,... - Open
 - **CR-53** (Low) Sales reports and aging read other modules' tables in SQL joins (customer, catalogue, inventory batch) for names and filters instead of calling ports - Open
+- **CR-55** (Medium) The Collections screens and the new Credit tab of the customer page (apps/web/src/pages/collections.js, customers.js) were not exercised in a real br... - Open
+- **CR-56** (Low) The daily collections pass (promises, hold rules, follow-up list, interest draft, reminders) runs inside the API process under CRM_SCHEDULE_MINUTES,... - Open
 
 ## How to keep this current
 

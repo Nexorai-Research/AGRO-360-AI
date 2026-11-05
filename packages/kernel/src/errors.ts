@@ -24,6 +24,7 @@ const DB_MESSAGE_CODES = [
   'PRICE_ABOVE_MRP',
   'CATEGORY_TREE_INVALID',
   'ALLOCATION_EXCEEDS_BALANCE',
+  'UNALLOCATE_EXCEEDS_ALLOCATION',
 ] as const;
 
 export function mapDbError(e: unknown): unknown {

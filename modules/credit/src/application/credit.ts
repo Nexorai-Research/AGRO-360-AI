@@ -1,28 +1,17 @@
-import { DomainError, UUID_RE, add, dec, min, sub, toFixed, uuidv7, writeAudit, writeOutbox } from '#kernel';
+import { DomainError, add, dec, min, sub, toFixed, uuidv7, writeOutbox } from '#kernel';
 import type { Tx } from '#kernel';
 import { allocateNumber, assertBranchActive, assertPostingDateOpen, getSetting, requireEnabledPaymentMode } from '#org';
-import { customerAliases, expectedHarvestFor, getCustomer, officerCustomersSql } from '#customer';
+import { customerAliases, expectedHarvestFor, getCustomer, officerCustomersSql, seasonOf, seasonWindow } from '#customer';
 import { partyBalance, partyLedger, postJournal, reverseJournal } from '#finance';
 import { addDays } from '#kernel';
 import { agingBucket, AGING_BUCKETS, dueDateFor, parseAllocations, parseHold, parseLimit, parseReceipt, parseTerm } from '../domain/credit.ts';
+import { assertId, audit, getSettings, lockCustomer, notFound, outstandingSql, receiptAllocatedSql, receiptVoidSql, today } from './common.ts';
 
-// M09 Credit & Collections, the slice sales needs: limit + terms + hold (UC-161/162/172), the receivable open items (one per credit invoice), receipts and their allocation (UC-164/165),
+export { outstandingSql };
+
+// M09 Credit & Collections, the core: limit + terms + hold (UC-161/162/172), the receivable open items (one per credit invoice), receipts and their allocation (UC-164/165),
 // the customer ledger from the books (UC-166) and ageing (UC-167). M07 registers an item when an invoice has a credit portion and reduces it on a return or cancellation.
-
-const audit = (tx: Tx, action: string, targetType: string, targetId: string | undefined, detail?: Record<string, unknown>): Promise<void> =>
-  writeAudit(tx, { action, targetType, ...(targetId ? { targetId } : {}), ...(detail ? { detail } : {}) });
-const notFound = (w: string): DomainError => new DomainError('NOT_FOUND', `${w} not found`);
-const assertId = (v: string, w: string): void => {
-  if (!UUID_RE.test(v)) throw notFound(w);
-};
-const today = async (tx: Tx): Promise<string> =>
-  (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
-const lockCustomer = (tx: Tx, customerId: string): Promise<unknown> =>
-  tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('credit.customer:' || $1::text, 0))`, [customerId]);
-
-/** outstanding of a receivable row `r` = amount - everything settled against it, in ONE expression used everywhere. */
-export const outstandingSql = (a: string): string =>
-  `(${a}.amount - coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = ${a}.tenant_id AND e.receivable_id = ${a}.id), 0))`;
+// The follow-up side (promises, tasks, reminders, cheques, interest, write-off, settlement, guarantors, statements) is in the other files of this folder.
 
 // ---- terms (UC-162) ------------------------------------------------------------------------------------------------------------------------
 export interface TermView {
@@ -145,22 +134,96 @@ export async function limitHistory(tx: Tx, customerId: string): Promise<{ oldLim
     )
   ).rows.map((x) => ({ oldLimit: x.old_limit, newLimit: x.new_limit, reason: x.reason, changedAt: new Date(x.changed_at).toISOString() }));
 }
-export async function setCreditHold(tx: Tx, customerId: string, hold: boolean, body: unknown): Promise<CreditAccountView> {
+/** Why the automatic hold rule applies to a customer right now (null = it does not, or the rule is off). Overdue = an open item past its due date. */
+export async function holdRuleBreach(tx: Tx, customerId: string, onDate?: string): Promise<string | null> {
+  const cfg = await getSettings(tx);
+  if (!cfg.autoHoldEnabled) return null;
+  const ids = await customerAliases(tx, customerId);
+  const asOn = onDate ?? (await today(tx));
+  // an approver released the customer over the rule: only dues that fall due AFTER that release count towards the rule again
+  const rel = (
+    await tx.query<{ d: string | null }>(
+      `SELECT to_char(max(created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d FROM credit.hold_history WHERE customer_id = ANY($1::uuid[]) AND source = 'OVERRIDE'`,
+      [ids],
+    )
+  ).rows[0]!.d;
+  const r = (
+    await tx.query<{ amt: string; days: number | null }>(
+      `SELECT coalesce(sum(${outstandingSql('r')}), 0)::text AS amt, ($2::date - min(r.due_date))::int AS days
+         FROM credit.receivable r WHERE r.customer_id = ANY($1::uuid[]) AND r.due_date < $2::date AND ($3::date IS NULL OR r.due_date >= $3::date) AND ${outstandingSql('r')} > 0`,
+      [ids, asOn, rel],
+    )
+  ).rows[0]!;
+  if (cfg.holdOverdueDays !== null && r.days !== null && r.days > cfg.holdOverdueDays)
+    return `overdue for ${r.days} days (rule: more than ${cfg.holdOverdueDays})`;
+  if (cfg.holdOverdueAmount !== null && dec(r.amt) > dec(cfg.holdOverdueAmount)) return `overdue amount ${r.amt} (rule: more than ${cfg.holdOverdueAmount})`;
+  return null;
+}
+export type HoldSource = 'MANUAL' | 'AUTO' | 'CHEQUE_BOUNCE' | 'WRITE_OFF' | 'OVERRIDE';
+/**
+ * UC-172: put a customer on credit hold, or release the hold. Cash sales are never blocked. Every change is kept in the hold history. A manual release while the automatic rule is still
+ * breached needs the caller to hold the override right (and a reason): otherwise the job would simply put the customer back on hold.
+ */
+export async function setCreditHold(
+  tx: Tx,
+  customerId: string,
+  hold: boolean,
+  body: unknown,
+  opts: { source?: HoldSource; canOverride?: boolean } = {},
+): Promise<CreditAccountView> {
+  let source: HoldSource = opts.source ?? 'MANUAL';
   const reason = hold ? parseHold(body).reason : ((body as { reason?: string } | null)?.reason ?? 'released');
   await getCreditAccount(tx, customerId);
+  if (!hold && source === 'MANUAL') {
+    const breach = await holdRuleBreach(tx, customerId);
+    if (breach) {
+      source = 'OVERRIDE';
+      if (!opts.canOverride)
+        throw new DomainError(
+          'HOLD_RULE_BREACHED',
+          `the customer still breaches the hold rule (${breach}); releasing needs an approver with the override right`,
+        );
+      const asked = (body as { reason?: unknown } | null)?.reason;
+      if (typeof asked !== 'string' || asked.trim().length < 3)
+        throw new DomainError('VALIDATION_FAILED', 'reason: is required to release a hold over the rule', {
+          errors: [{ field: 'reason', message: 'is required' }],
+        });
+    }
+  }
   await tx.query(
     `INSERT INTO credit.account (tenant_id, customer_id, hold, hold_reason, hold_by, hold_at, version) VALUES (shared.current_tenant(), $1, $2, $3, $4, now(), 2)
      ON CONFLICT (tenant_id, customer_id) DO UPDATE SET hold = EXCLUDED.hold, hold_reason = EXCLUDED.hold_reason, hold_by = EXCLUDED.hold_by, hold_at = now(), version = credit.account.version + 1, updated_at = now()`,
     [customerId, hold, hold ? reason : null, tx.ctx.actorId],
   );
-  await audit(tx, hold ? 'credit.hold' : 'credit.release', 'credit.account', customerId, { reason });
+  await tx.query(
+    `INSERT INTO credit.hold_history (tenant_id, id, customer_id, action, source, reason, actor_id) VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6)`,
+    [uuidv7(), customerId, hold ? 'HOLD' : 'RELEASE', source, reason, tx.ctx.actorId],
+  );
+  await audit(tx, hold ? 'credit.hold' : 'credit.release', 'credit.account', customerId, { reason, source });
   await writeOutbox(tx, {
     aggregateType: 'Customer',
     aggregateId: customerId,
-    eventType: hold ? 'CreditHoldSet' : 'CreditHoldReleased',
-    payload: { customerId },
+    eventType: hold ? (source === 'MANUAL' ? 'CreditHoldSet' : 'CreditHoldApplied') : 'CreditHoldReleased',
+    payload: { customerId, source },
   });
   return getCreditAccount(tx, customerId);
+}
+export interface HoldHistoryRow {
+  action: string;
+  source: string;
+  reason: string | null;
+  actorId: string | null;
+  at: string;
+}
+export async function holdHistory(tx: Tx, customerId: string): Promise<HoldHistoryRow[]> {
+  assertId(customerId, 'customer');
+  await getCustomer(tx, customerId);
+  return (
+    await tx.query(
+      `SELECT action, source, reason, actor_id::text, created_at FROM credit.hold_history WHERE customer_id = $1 ORDER BY created_at DESC, id DESC`,
+      [customerId],
+    )
+  ).rows.map((x) => ({ action: x.action, source: x.source, reason: x.reason, actorId: x.actor_id, at: new Date(x.created_at).toISOString() }));
 }
 
 // ---- the credit check sales calls (UC-117) ----------------------------------------------------------------------------------------------------
@@ -169,6 +232,21 @@ export interface CreditCheck {
   outstanding: string;
   amount: string;
   overridden: boolean;
+  /** the per-season limit and what is open from this season's invoices, when the customer has a season limit */
+  seasonLimit?: string;
+  seasonOutstanding?: string;
+}
+/** UC-161: open amount of the credit invoices dated in the current season (kharif / rabi / zaid window of M08). */
+export async function seasonOutstanding(tx: Tx, customerId: string, onDate: string): Promise<string> {
+  const { season, year } = seasonOf(onDate);
+  const w = seasonWindow(season, year);
+  const ids = await customerAliases(tx, customerId);
+  const r = await tx.query<{ v: string }>(
+    `SELECT coalesce(sum(${outstandingSql('r')}), 0)::text AS v FROM credit.receivable r
+      WHERE r.customer_id = ANY($1::uuid[]) AND r.doc_type = 'INVOICE' AND r.doc_date BETWEEN $2::date AND $3::date`,
+    [ids, w.from, w.to],
+  );
+  return r.rows[0]!.v;
 }
 /**
  * UC-117, under a per-customer lock so two parallel bills cannot both pass: the customer must exist and be active, must not be on hold, and outstanding + amount must stay within the limit
@@ -176,15 +254,32 @@ export interface CreditCheck {
  */
 export async function checkCredit(
   tx: Tx,
-  p: { customerId: string; amount: string; override?: { allowed: boolean; reason?: string | undefined } },
+  p: { customerId: string; amount: string; override?: { allowed: boolean; reason?: string | undefined }; onDate?: string },
 ): Promise<CreditCheck> {
   await lockCustomer(tx, p.customerId);
   const c = await getCustomer(tx, p.customerId);
   if (c.status !== 'ACTIVE') throw new DomainError('CUSTOMER_INACTIVE', 'the customer is inactive');
   const a = await getCreditAccount(tx, p.customerId);
   if (a.hold) throw new DomainError('CREDIT_HOLD', `the customer is on credit hold: ${a.holdReason ?? ''}`);
+  // the automatic hold rule applies at once, without waiting for the job to set the flag
+  const breach = await holdRuleBreach(tx, p.customerId);
+  if (breach) throw new DomainError('CREDIT_HOLD', `the customer is on credit hold by rule: ${breach}`);
   const total = add(dec(a.outstanding), dec(p.amount));
-  const over = total > dec(a.creditLimit);
+  let over = total > dec(a.creditLimit);
+  let seasonInfo: { seasonLimit: string; seasonOutstanding: string } | null = null;
+  if (a.seasonLimit !== null) {
+    const used = await seasonOutstanding(tx, p.customerId, p.onDate ?? (await today(tx)));
+    seasonInfo = { seasonLimit: a.seasonLimit, seasonOutstanding: used };
+    if (add(dec(used), dec(p.amount)) > dec(a.seasonLimit)) {
+      if (!p.override?.allowed || !p.override.reason?.trim() || p.override.reason.trim().length < 3)
+        throw new DomainError('SEASON_LIMIT_EXCEEDED', `season limit ${a.seasonLimit}; open from this season ${used}; this sale needs ${p.amount} more`, {
+          limit: a.seasonLimit,
+          outstanding: used,
+          requested: p.amount,
+        });
+      over = true;
+    }
+  }
   if (over) {
     if (!p.override?.allowed || !p.override.reason?.trim() || p.override.reason.trim().length < 3)
       throw new DomainError('CREDIT_LIMIT_EXCEEDED', `credit limit ${a.creditLimit}; outstanding ${a.outstanding}; this sale needs ${p.amount} more`, {
@@ -199,7 +294,7 @@ export async function checkCredit(
       reason: p.override.reason.trim(),
     });
   }
-  return { limit: a.creditLimit, outstanding: a.outstanding, amount: p.amount, overridden: over };
+  return { limit: a.creditLimit, outstanding: a.outstanding, amount: p.amount, overridden: over, ...(seasonInfo ?? {}) };
 }
 
 // ---- receivables ------------------------------------------------------------------------------------------------------------------------
@@ -224,7 +319,7 @@ export async function registerReceivable(
   p: {
     customerId: string;
     branchId: string;
-    docType: 'INVOICE' | 'OPENING';
+    docType: 'INVOICE' | 'OPENING' | 'INTEREST' | 'CHARGE';
     docId: string;
     docNumber: string | null;
     docDate: string;
@@ -248,7 +343,7 @@ export async function receivableOf(
 ): Promise<{ id: string; customerId: string; amount: string; outstanding: string; received: string } | null> {
   const r = await tx.query(
     `SELECT r.id::text, r.customer_id::text, r.amount::text, ${outstandingSql('r')}::text AS outstanding,
-       coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = r.tenant_id AND e.receivable_id = r.id AND e.kind = 'RECEIPT'), 0)::text AS received
+       coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = r.tenant_id AND e.receivable_id = r.id AND e.kind IN ('RECEIPT','UNALLOCATE')), 0)::text AS received
        FROM credit.receivable r WHERE r.doc_type = $1 AND r.doc_id = $2 ${lock ? 'FOR UPDATE' : ''}`,
     [docType, docId],
   );
@@ -285,19 +380,27 @@ export interface ReceiptView {
   amount: string;
   allocated: string;
   onAccount: string;
+  /** VOID = cancelled by a bounced cheque: it no longer counts as money received */
+  status: 'ACTIVE' | 'VOID';
+  cheque: { id: string; status: string; chequeNo: string; bank: string; chequeDate: string } | null;
   allocations: { receivableId: string; docNumber: string | null; amount: string }[];
 }
 const RCOLS = `p.id, p.number, p.customer_id, p.branch_id, to_char(p.receipt_date,'YYYY-MM-DD') AS receipt_date, p.mode_code, p.reference, p.amount::text,
-  coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = p.tenant_id AND e.kind = 'RECEIPT' AND e.ref_id = p.id), 0)::text AS allocated`;
+  ${receiptAllocatedSql('p')}::text AS allocated, ${receiptVoidSql('p')} AS voided`;
+const onAccountOf = (r: Record<string, any>): string => (r.voided ? '0.0000' : toFixed(sub(dec(r.amount as string), dec(r.allocated as string)), 4));
 export async function getReceipt(tx: Tx, id: string, scope?: readonly string[]): Promise<ReceiptView> {
   assertId(id, 'receipt');
   const r = (await tx.query(`SELECT ${RCOLS} FROM credit.receipt p WHERE p.id = $1`, [id])).rows[0];
   if (!r) throw notFound('receipt');
   if (scope && scope.length > 0 && !scope.includes(r.branch_id)) throw notFound('receipt');
   const al = await tx.query(
-    `SELECT e.receivable_id, v.doc_number, e.amount::text FROM credit.receivable_entry e JOIN credit.receivable v ON v.tenant_id = e.tenant_id AND v.id = e.receivable_id WHERE e.kind = 'RECEIPT' AND e.ref_id = $1 ORDER BY e.created_at, e.id`,
+    `SELECT e.receivable_id, v.doc_number, sum(e.amount)::text AS amount FROM credit.receivable_entry e JOIN credit.receivable v ON v.tenant_id = e.tenant_id AND v.id = e.receivable_id
+      WHERE e.kind IN ('RECEIPT','UNALLOCATE') AND e.ref_id = $1 GROUP BY e.receivable_id, v.doc_number, v.due_date HAVING sum(e.amount) > 0 ORDER BY v.due_date, e.receivable_id`,
     [id],
   );
+  const ch = (
+    await tx.query(`SELECT id::text, status, cheque_no, bank, to_char(cheque_date,'YYYY-MM-DD') AS cheque_date FROM credit.cheque WHERE receipt_id = $1`, [id])
+  ).rows[0];
   return {
     id: r.id,
     number: r.number,
@@ -308,14 +411,16 @@ export async function getReceipt(tx: Tx, id: string, scope?: readonly string[]):
     reference: r.reference,
     amount: r.amount,
     allocated: r.allocated,
-    onAccount: toFixed(sub(dec(r.amount), dec(r.allocated)), 4),
+    onAccount: onAccountOf(r),
+    status: r.voided ? 'VOID' : 'ACTIVE',
+    cheque: ch ? { id: ch.id, status: ch.status, chequeNo: ch.cheque_no, bank: ch.bank, chequeDate: ch.cheque_date } : null,
     allocations: al.rows.map((x) => ({ receivableId: x.receivable_id, docNumber: x.doc_number, amount: x.amount })),
   };
 }
 export async function listReceipts(
   tx: Tx,
   f: { customerId?: string; limit?: number; scope?: readonly string[] } = {},
-): Promise<Omit<ReceiptView, 'allocations'>[]> {
+): Promise<Omit<ReceiptView, 'allocations' | 'cheque'>[]> {
   const p: unknown[] = [];
   let where = 'WHERE true';
   if (f.scope && f.scope.length) {
@@ -338,7 +443,8 @@ export async function listReceipts(
     reference: x.reference,
     amount: x.amount,
     allocated: x.allocated,
-    onAccount: toFixed(sub(dec(x.amount), dec(x.allocated)), 4),
+    onAccount: onAccountOf(x),
+    status: x.voided ? 'VOID' : 'ACTIVE',
   }));
 }
 
@@ -347,9 +453,11 @@ interface OpenItem {
   outstanding: string;
 }
 async function openItems(tx: Tx, customerId: string, ids?: readonly string[]): Promise<OpenItem[]> {
+  // UC-165: with the setting on, interest and charge notes are paid before invoices; otherwise oldest due date first
+  const first = (await getSettings(tx)).interestFirst ? `(r.doc_type NOT IN ('INTEREST','CHARGE')), ` : '';
   const r = await tx.query<OpenItem>(
     `SELECT r.id::text, ${outstandingSql('r')}::text AS outstanding FROM credit.receivable r WHERE r.customer_id = ANY($1::uuid[]) AND ${outstandingSql('r')} > 0 ${ids ? 'AND r.id = ANY($2::uuid[])' : ''}
-      ORDER BY r.due_date, r.doc_date, r.created_at, r.id FOR UPDATE OF r`,
+      ORDER BY ${first}r.due_date, r.doc_date, r.created_at, r.id FOR UPDATE OF r`,
     ids ? [await customerAliases(tx, customerId), [...ids]] : [await customerAliases(tx, customerId)],
   );
   return r.rows;
@@ -430,6 +538,17 @@ export async function createReceipt(tx: Tx, body: unknown, scope?: readonly stri
       tx.ctx.actorId,
     ],
   );
+  if (i.modeCode === 'CHEQUE') {
+    const chequeId = uuidv7();
+    await tx.query(
+      `INSERT INTO credit.cheque (tenant_id, id, receipt_id, customer_id, branch_id, cheque_no, bank, cheque_date, amount) VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::date,$8::numeric)`,
+      [chequeId, id, i.customerId, i.branchId, i.chequeNo, i.chequeBank, i.chequeDate, i.amount],
+    );
+    await tx.query(
+      `INSERT INTO credit.cheque_event (tenant_id, id, cheque_id, event, event_date, actor_id) VALUES (shared.current_tenant(), $1,$2,'RECEIVED',$3::date,$4)`,
+      [uuidv7(), chequeId, i.receiptDate, tx.ctx.actorId],
+    );
+  }
   const used = i.allocations && i.allocations.length === 0 ? 0n : await allocate(tx, id, i.customerId, i.receiptDate, dec(i.amount), i.allocations);
   await postJournal(tx, {
     journalDate: i.receiptDate,
@@ -456,12 +575,68 @@ export async function allocateReceipt(tx: Tx, receiptId: string, body: unknown, 
   assertId(receiptId, 'receipt');
   await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('credit.receipt:' || $1::text, 0))`, [receiptId]);
   const cur = await getReceipt(tx, receiptId, scope);
+  if (cur.status === 'VOID') throw new DomainError('RECEIPT_VOID', 'the receipt was cancelled by a bounced cheque');
   const free = dec(cur.onAccount);
   if (free <= 0n) throw new DomainError('NO_ADVANCE', 'the receipt is fully allocated');
   await lockCustomer(tx, cur.customerId);
   const used = await allocate(tx, receiptId, cur.customerId, await today(tx), free, requested);
   await audit(tx, 'credit.receipt.allocate', 'credit.receipt', receiptId, { allocated: toFixed(used, 4) });
   return getReceipt(tx, receiptId, scope);
+}
+
+/**
+ * UC-165: take back (part of) what a receipt allocated. Nothing is edited: a NEGATIVE entry is appended per item, so the item's outstanding goes back up and the history stays. With no
+ * list everything the receipt allocated is taken back. The money stays on the receipt as an on-account advance, ready to be allocated again (a new allocation, not an edit).
+ */
+export async function unallocateReceipt(tx: Tx, receiptId: string, body: unknown, scope?: readonly string[]): Promise<ReceiptView> {
+  const requested = parseAllocations(body ?? {});
+  assertId(receiptId, 'receipt');
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('credit.receipt:' || $1::text, 0))`, [receiptId]);
+  const cur = await getReceipt(tx, receiptId, scope);
+  if (cur.status === 'VOID') throw new DomainError('RECEIPT_VOID', 'the receipt was cancelled by a bounced cheque');
+  await lockCustomer(tx, cur.customerId);
+  const taken = await takeBack(tx, receiptId, requested, await today(tx));
+  await audit(tx, 'credit.receipt.unallocate', 'credit.receipt', receiptId, { takenBack: toFixed(taken, 4) });
+  await writeOutbox(tx, {
+    aggregateType: 'Receipt',
+    aggregateId: receiptId,
+    eventType: 'PaymentUnallocated',
+    payload: { receiptId, amount: toFixed(taken, 4) },
+  });
+  return getReceipt(tx, receiptId, scope);
+}
+/** Appends the UNALLOCATE entries; `requested` null = all of it. Returns the total taken back. Used by the bounce flow too. */
+export async function takeBack(tx: Tx, receiptId: string, requested: { receivableId: string; amount: string }[] | null, date: string): Promise<bigint> {
+  const have = await tx.query<{ receivable_id: string; amt: string }>(
+    `SELECT e.receivable_id::text, sum(e.amount)::text AS amt FROM credit.receivable_entry e WHERE e.kind IN ('RECEIPT','UNALLOCATE') AND e.ref_id = $1
+      GROUP BY e.receivable_id HAVING sum(e.amount) > 0 ORDER BY e.receivable_id`,
+    [receiptId],
+  );
+  const mine = new Map(have.rows.map((x) => [x.receivable_id, x.amt]));
+  const plan: { receivableId: string; amount: string }[] = [];
+  if (requested) {
+    for (const [i, a] of requested.entries()) {
+      const there = mine.get(a.receivableId);
+      if (there === undefined)
+        throw new DomainError('UNALLOCATE_EXCEEDS_ALLOCATION', `allocations[${i}].receivableId: the receipt has nothing allocated to this item`);
+      if (dec(a.amount) > dec(there))
+        throw new DomainError('UNALLOCATE_EXCEEDS_ALLOCATION', `allocations[${i}]: ${a.amount} is more than the ${there} the receipt allocated to this item`, {
+          allocated: there,
+        });
+      plan.push(a);
+    }
+  } else for (const [rid, amt] of mine) plan.push({ receivableId: rid, amount: amt });
+  if (plan.length === 0) throw new DomainError('NOTHING_TO_UNALLOCATE', 'the receipt has no allocation to take back');
+  let total = 0n;
+  for (const a of plan) {
+    await tx.query(`SELECT 1 FROM credit.receivable WHERE id = $1 FOR UPDATE`, [a.receivableId]);
+    await tx.query(
+      `INSERT INTO credit.receivable_entry (tenant_id, id, receivable_id, kind, amount, ref_id, entry_date, created_by) VALUES (shared.current_tenant(), $1,$2,'UNALLOCATE',$3::numeric,$4,$5::date,$6)`,
+      [uuidv7(), a.receivableId, `-${toFixed(dec(a.amount), 4)}`, receiptId, date, tx.ctx.actorId],
+    );
+    total = add(total, dec(a.amount));
+  }
+  return total;
 }
 
 // ---- ledger and ageing (UC-166 / UC-167) -------------------------------------------------------------------------------------------------------
@@ -530,9 +705,11 @@ export async function receivablesAging(
     totals[b] = add(totals[b]!, dec(x.due_amt));
     by.set(x.customer_id, row);
   }
+  // advances on account as on the date: receipts up to it, less what was allocated up to it, less receipts cancelled by a bounced cheque up to it
   const adv = await tx.query(
-    `SELECT coalesce(c.merged_into, p.customer_id)::text AS customer_id, sum(p.amount - coalesce((SELECT sum(e.amount) FROM credit.receivable_entry e WHERE e.tenant_id = p.tenant_id AND e.kind='RECEIPT' AND e.ref_id = p.id),0))::text AS adv
-       FROM credit.receipt p JOIN customer.customer c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id WHERE p.receipt_date <= $1::date GROUP BY coalesce(c.merged_into, p.customer_id)`,
+    `SELECT coalesce(c.merged_into, p.customer_id)::text AS customer_id, sum(p.amount - ${receiptAllocatedSql('p', '$1')})::text AS adv
+       FROM credit.receipt p JOIN customer.customer c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+      WHERE p.receipt_date <= $1::date AND NOT ${receiptVoidSql('p', '$1')} GROUP BY coalesce(c.merged_into, p.customer_id)`,
     [asOn],
   );
   for (const a of adv.rows) {

@@ -1,6 +1,6 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
-import { api, qs } from '../api.js';
+import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
 
 const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -728,20 +728,194 @@ async function customerPage(ctx, id) {
     return h('div', {}, h('div', { class: 'toolbar' }, sel, yr, can('sales.pos.use') ? reorder : null), host);
   }
 
-  // ---- credit -------------------------------------------------------------------------------------------------------------------------------------------------------
+  // ---- credit (UC-161 limit, UC-166 ledger and statement, UC-170 promises, UC-172 hold, UC-174 guarantors) ------------------------------------------------------------
   async function credit() {
     const [r, led] = await Promise.all([api('GET', `/customers/${id}/credit`), api('GET', `/customers/${id}/ledger`)]);
     const a = r.account;
+    const redo = async () => {
+      await reload();
+      await show();
+    };
+    const setLimit = () =>
+      formDialog({
+        title: 'Credit limit',
+        intro: 'Zero means cash only. A limit above your own approval limit needs the franchise admin.',
+        fields: [
+          { name: 'creditLimit', label: 'Credit limit', type: 'number', required: true, value: Number(a.creditLimit) },
+          { name: 'seasonLimit', label: 'Limit for one season (optional)', type: 'number', value: a.seasonLimit ? Number(a.seasonLimit) : '' },
+          { name: 'reason', label: 'Reason for the change' },
+        ],
+        submit: (x) =>
+          api('PUT', `/customers/${id}/credit-limit`, {
+            version: a.version,
+            body: { creditLimit: x.creditLimit, seasonLimit: x.seasonLimit || null, ...(x.reason ? { reason: x.reason } : {}) },
+          }),
+      });
+    const hold = () =>
+      formDialog({
+        title: 'Put on credit hold',
+        intro: 'No new credit sales until the hold is released. Cash sales continue.',
+        fields: [{ name: 'reason', label: 'Reason', required: true }],
+        submit: (x) => api('POST', `/customers/${id}/credit-hold`, { body: { reason: x.reason } }),
+      });
+    const release = () =>
+      formDialog({
+        title: 'Release the credit hold',
+        intro: 'If the customer still breaks the franchise overdue rule, only a role with the override right can release the hold.',
+        fields: [{ name: 'reason', label: 'Reason', required: true }],
+        submit: (x) => api('POST', `/customers/${id}/credit-release`, { body: { reason: x.reason } }),
+      });
+    const promise = () =>
+      formDialog({
+        title: 'Promise to pay',
+        fields: [
+          { name: 'amount', label: 'Amount promised', type: 'number', required: true },
+          { name: 'promiseDate', label: 'Promised date', type: 'date', required: true },
+          { name: 'note', label: 'Note', type: 'textarea' },
+        ],
+        submit: (x) =>
+          api('POST', `/customers/${id}/promises`, { body: { amount: x.amount, promiseDate: x.promiseDate, ...(x.note ? { note: x.note } : {}) } }),
+      });
+    const guarantor = async () => {
+      const cs = await api('GET', '/customers?limit=500');
+      return formDialog({
+        title: 'Add a guarantor',
+        fields: [
+          {
+            name: 'guarantorCustomerId',
+            label: 'An existing customer',
+            type: 'select',
+            options: [
+              { value: '', label: '- someone who is not a customer -' },
+              ...opt(
+                cs.items.filter((c) => c.id !== id),
+                'id',
+                (c) => `${c.name} - ${c.mobile ?? ''}`,
+              ),
+            ],
+          },
+          { name: 'name', label: 'Name (if not a customer)' },
+          { name: 'mobile', label: 'Mobile (10 digits)' },
+          { name: 'relationship', label: 'Relationship', required: true },
+          { name: 'documentRef', label: 'Document reference' },
+          { name: 'limitCovered', label: 'Amount covered', type: 'number' },
+        ],
+        submit: (x) =>
+          api('POST', `/customers/${id}/guarantors`, {
+            body: {
+              relationship: x.relationship,
+              ...(x.guarantorCustomerId ? { guarantorCustomerId: x.guarantorCustomerId } : {}),
+              ...(x.name ? { name: x.name } : {}),
+              ...(x.mobile ? { mobile: x.mobile } : {}),
+              ...(x.documentRef ? { documentRef: x.documentRef } : {}),
+              ...(x.limitCovered ? { limitCovered: x.limitCovered } : {}),
+            },
+          }),
+      });
+    };
+    const settle = () =>
+      formDialog({
+        title: 'Settle the account for less',
+        intro: 'Record the payment first (Sales, Receipts). This closes everything still open on the customer; another person approves the discount.',
+        fields: [{ name: 'reason', label: 'Reason', required: true }],
+        submit: (x) => api('POST', '/credit/settlements', { body: { customerId: id, reason: x.reason } }),
+      });
+    const statement = async () => {
+      const text = await apiText(`/customers/${id}/statement.html`);
+      const url = URL.createObjectURL(new Blob([text], { type: 'text/html' }));
+      window.open(url, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    const share = () =>
+      formDialog({
+        title: 'Share the statement',
+        intro: 'Makes a private link that works for a limited time. It can also go to the customer on WhatsApp if they agreed to service messages.',
+        fields: [
+          {
+            name: 'language',
+            label: 'Language',
+            type: 'select',
+            options: [
+              { value: '', label: "Customer's language" },
+              { value: 'en', label: 'English' },
+              { value: 'hi', label: 'Hindi' },
+              { value: 'mr', label: 'Marathi' },
+            ],
+          },
+          { name: 'ttlDays', label: 'Link works for (days)', type: 'number', value: 30 },
+          { name: 'send', label: 'Send it on WhatsApp now', type: 'checkbox' },
+        ],
+        submit: async (x) => {
+          const s = await api('POST', `/customers/${id}/statement/share`, {
+            body: { ...(x.language ? { language: x.language } : {}), ttlDays: Number(x.ttlDays || 30), send: x.send },
+          });
+          try {
+            await navigator.clipboard.writeText(s.url);
+            toast(`Link copied. ${s.message ? `WhatsApp: ${s.message.status.toLowerCase()}${s.message.reason ? ` (${s.message.reason})` : ''}.` : ''}`);
+          } catch {
+            toast(s.url);
+          }
+        },
+      });
     return h(
       'div',
       {},
+      (r.warnings ?? []).map((w) => h('p', { class: 'form-error', role: 'status' }, w)),
       h(
         'div',
         { class: 'home-stats' },
-        tile('Credit limit', money(a.creditLimit)),
+        tile('Credit limit', money(a.creditLimit), a.seasonLimit ? `season limit ${money(a.seasonLimit)}` : ''),
         tile('Outstanding', money(a.outstanding)),
         tile('Available', money(a.available)),
         tile('Credit', a.hold ? 'ON HOLD' : 'open', a.holdReason ?? ''),
+      ),
+      h(
+        'div',
+        { class: 'toolbar' },
+        can('credit.limit.manage') ? action('Set credit limit', async () => void (await setLimit()), { after: redo }) : null,
+        can('credit.hold')
+          ? a.hold
+            ? action('Release hold', async () => void (await release()), { after: redo })
+            : action('Put on hold', async () => void (await hold()), { after: redo })
+          : null,
+        can('credit.promise') ? action('Promise to pay', async () => void (await promise()), { after: redo }) : null,
+        can('credit.guarantor') ? action('Add guarantor', async () => void (await guarantor()), { after: redo }) : null,
+        can('credit.settlement') ? action('Settle for less', async () => void (await settle())) : null,
+        action('Open statement', statement),
+        action('Share statement', async () => void (await share())),
+      ),
+      section(
+        'Promises to pay',
+        table(
+          [
+            { title: 'Promised', render: (x) => money(x.promisedAmount) },
+            { title: 'By', render: (x) => fmtDate(x.promiseDate) },
+            { title: 'Received', render: (x) => money(x.receivedAmount) },
+            { title: 'Status', render: (x) => badge(x.status, { KEPT: 'ok', PENDING: 'warn', PARTIAL: 'warn', BROKEN: 'bad' }[x.status] ?? 'off') },
+            { title: 'Note', render: (x) => x.note ?? '' },
+          ],
+          r.promises ?? [],
+          'No promises recorded.',
+        ),
+      ),
+      section(
+        'Guarantors',
+        table(
+          [
+            { title: 'Name', render: (x) => x.name },
+            { title: 'Mobile', render: (x) => x.mobile },
+            { title: 'Relationship', render: (x) => x.relationship },
+            { title: 'Covers', render: (x) => (x.limitCovered ? money(x.limitCovered) : '') },
+            { title: 'Overdue', render: (x) => (x.overdue ? badge(money(x.overdue), 'bad') : '') },
+            {
+              title: '',
+              render: (x) =>
+                can('credit.guarantor') ? action('Remove', async () => void (await api('DELETE', `/customers/${id}/guarantors/${x.id}`)), { after: redo }) : '',
+            },
+          ],
+          r.guarantors ?? [],
+          'No guarantor recorded.',
+        ),
       ),
       section(
         'Last payments',
@@ -758,16 +932,53 @@ async function customerPage(ctx, id) {
       ),
       section(
         'Ledger',
+        h('p', { class: 'muted' }, `Opening ${money(led.opening)} - closing ${money(led.closing)}`),
         table(
           [
-            { title: 'Date', render: (x) => x.date ?? x.journalDate ?? '' },
-            { title: 'Narration', render: (x) => x.narration ?? x.purpose ?? x.sourceType ?? '' },
-            { title: 'Debit', render: (x) => money(x.debit) },
-            { title: 'Credit', render: (x) => money(x.credit) },
+            { title: 'Date', render: (x) => x.date },
+            { title: 'Entry', render: (x) => x.purpose.replace(/_/g, ' ').toLowerCase() },
+            { title: 'Debit', render: (x) => (Number(x.debit) ? money(x.debit) : '') },
+            { title: 'Credit', render: (x) => (Number(x.credit) ? money(x.credit) : '') },
             { title: 'Balance', render: (x) => money(x.balance) },
           ],
-          led.rows ?? led.lines ?? [],
+          led.entries ?? [],
           'Nothing posted yet.',
+        ),
+      ),
+      section(
+        'Credit hold history',
+        table(
+          [
+            { title: 'When', render: (x) => fmtDate(x.at) },
+            { title: 'What', render: (x) => (x.action === 'HOLD' ? 'Put on hold' : 'Released') },
+            {
+              title: 'By',
+              render: (x) =>
+                ({
+                  MANUAL: 'a person',
+                  AUTO: 'the overdue rule',
+                  CHEQUE_BOUNCE: 'a bounced cheque',
+                  WRITE_OFF: 'a write-off',
+                  OVERRIDE: 'approver over the rule',
+                })[x.source] ?? x.source,
+            },
+            { title: 'Reason', render: (x) => x.reason ?? '' },
+          ],
+          r.holds ?? [],
+          'No hold history.',
+        ),
+      ),
+      section(
+        'Limit history',
+        table(
+          [
+            { title: 'When', render: (x) => fmtDate(x.changedAt) },
+            { title: 'From', render: (x) => money(x.oldLimit) },
+            { title: 'To', render: (x) => money(x.newLimit) },
+            { title: 'Reason', render: (x) => x.reason ?? '' },
+          ],
+          r.history ?? [],
+          'No changes yet.',
         ),
       ),
     );

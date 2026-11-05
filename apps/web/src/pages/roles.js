@@ -10,6 +10,7 @@ const LIMITS = [
   ['po_value_without_approval', 'Purchase order without approval (amount)'],
   ['stock_adjustment_value', 'Stock adjustment (amount)'],
   ['cash_refund_amount', 'Cash refund (amount)'],
+  ['credit_limit_amount', 'Credit limit you may set (amount)'],
 ];
 
 export async function rolesPage(ctx) {

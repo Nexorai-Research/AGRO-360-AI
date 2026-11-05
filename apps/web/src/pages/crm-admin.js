@@ -10,7 +10,7 @@ const money = (v) => Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDig
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
 
 /** Tabs helper: tabs = [[key, label, allowed, render]]; remembers the last tab per screen for the session. */
-function tabbed(ctx, name, title, sub, tabs) {
+export function tabbed(ctx, name, title, sub, tabs) {
   const ok = tabs.filter((t) => t[2]);
   const host = h('div');
   const bar = h('div', { class: 'tabs', role: 'tablist' });

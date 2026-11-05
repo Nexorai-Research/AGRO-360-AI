@@ -228,6 +228,12 @@ export async function seedWorld(
     ['4020', 'Sales returns (contra)', 'INCOME'],
     ['4030', 'Discounts allowed (contra)', 'INCOME'],
     ['6900', 'Rounding', 'EXPENSE'],
+    // M09 collections post to these (migration 0024)
+    ['4040', 'Settlement discount allowed (contra)', 'INCOME'],
+    ['4900', 'Other income', 'INCOME'],
+    ['4910', 'Interest on overdue dues', 'INCOME'],
+    ['4920', 'Bad debts recovered', 'INCOME'],
+    ['5050', 'Bad debts written off', 'EXPENSE'],
   ] as const) {
     await q(`INSERT INTO finance.account (tenant_id, id, code, name, type) VALUES ($1, $2, $3, $4, $5)`, [w.tenantId, uuidv7(), c, n, t]);
   }

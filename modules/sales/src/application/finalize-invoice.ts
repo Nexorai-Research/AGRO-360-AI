@@ -447,6 +447,7 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
       customerId: customer.id,
       amount: toFixed(credit, 4),
       override: { allowed: access.creditOverride, reason: cmd.creditOverrideReason },
+      onDate: cmd.invoiceDate,
     });
     dueDate = await dueDateOn(tx, customer.id, cmd.invoiceDate);
   } else if (tendersIn.length === 0) throw new DomainError('PAYMENT_REQUIRED', 'send the payment: tenders, or tenderMode');

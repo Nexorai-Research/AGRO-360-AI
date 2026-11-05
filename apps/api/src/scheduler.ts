@@ -6,17 +6,24 @@ import { log } from '#observability';
 import { dispatchQueued, processCrmEvents, runGreetingJob } from '#comms';
 import type { MessageSender } from '#comms';
 import { escalateBreachedComplaints } from '#customer';
+import { collectionsPass } from './collections-jobs.ts';
 
 export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null): Promise<number> {
   const tenants = await platformPool.query<{ id: string }>(`SELECT id FROM platform.tenant WHERE status = 'ACTIVE'`);
   let ok = 0;
   for (const t of tenants.rows) {
     try {
+      // M09 first, in its own transaction: promises, hold rules, follow-up list, interest draft (never posted), due reminders. A failure here must not stop the CRM jobs below.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => collectionsPass(tx));
+      } catch (e) {
+        log('error', 'collections scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
       await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
         await escalateBreachedComplaints(tx);
         await processCrmEvents(tx);
         await runGreetingJob(tx);
-        await dispatchQueued(tx, sender);
+        await dispatchQueued(tx, sender); // sends what is due, including the reminders queued just above
       });
       ok++;
     } catch (e) {

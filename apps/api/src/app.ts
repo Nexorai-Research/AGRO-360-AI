@@ -33,6 +33,7 @@ import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
+import { CollectionsController } from './collections.controller.ts';
 import { AgriController } from './agri.controller.ts';
 import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
@@ -157,6 +158,7 @@ export function buildAppModule(deps: AppDeps) {
       PortalController,
       CustomerController,
       SalesController,
+      CollectionsController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },

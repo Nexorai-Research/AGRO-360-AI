@@ -45,7 +45,7 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 ## Done for other modules because they depended on this one
 
 - **M07**: the counter attaches a customer, derives the category for price lists and the GSTIN / state for place of supply; purchase facts for segments; reorder from history.
-- **M09 Credit**: crop-harvest credit term (expected harvest + N days), opening dues as real receivables, merge reclass journal and its undo, aging by field officer and territory, customers over a limit or on hold for segments.
+- **M09 Credit**: crop-harvest credit term (expected harvest + N days), opening dues as real receivables, merge reclass journal and its undo, aging by field officer and territory, customers over a limit or on hold for segments. All built; M09 now also shows the promise history on the 360 view and the guarantors / hold history in the credit review.
 - **M14 Communications (slice)**: `modules/comms` outbox with consent, preferences, quiet hours, weekly cap, opt-out and a provider port. No provider adapter yet.
 - **M04**: product basics lookup for complaints and demand estimates.
 

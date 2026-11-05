@@ -369,3 +369,26 @@ export async function recordUnstoredDelivery(
     [uuidv7(), p.customerId, p.channel, p.purpose, p.templateKey, p.ok ? 'SENT' : 'FAILED', p.error ?? null],
   );
 }
+
+/** Delivery state of the given messages (id -> status, reason, error, attempts, sent time): lets other modules show their delivery log without reading comms tables. */
+export async function messagesByIds(
+  tx: Tx,
+  ids: string[],
+): Promise<Map<string, { status: string; channel: string; suppressReason: string | null; error: string | null; attempts: number; sentAt: string | null }>> {
+  const out = new Map<
+    string,
+    { status: string; channel: string; suppressReason: string | null; error: string | null; attempts: number; sentAt: string | null }
+  >();
+  if (ids.length === 0) return out;
+  const r = await tx.query(`SELECT id::text, status, channel, suppress_reason, error, attempts, sent_at FROM comms.message WHERE id = ANY($1::uuid[])`, [ids]);
+  for (const x of r.rows)
+    out.set(x.id, {
+      status: x.status,
+      channel: x.channel,
+      suppressReason: x.suppress_reason,
+      error: x.error,
+      attempts: x.attempts,
+      sentAt: x.sent_at ? new Date(x.sent_at).toISOString() : null,
+    });
+  return out;
+}

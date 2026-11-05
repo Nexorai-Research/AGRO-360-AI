@@ -13,5 +13,6 @@ export {
   processCrmEvents,
   runGreetingJob,
   recordUnstoredDelivery,
+  messagesByIds,
 } from '../application/outbox.ts';
 export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';

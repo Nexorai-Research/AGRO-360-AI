@@ -4,7 +4,7 @@
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
-import { action, badge, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
 
 const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -167,7 +167,14 @@ export async function salesPage(ctx) {
       drawLines();
       preview();
     });
-    const custLabel = h('span', {}, cart.customer ? `${cart.customer.name} (${cart.customer.mobile ?? '-'})` : 'Walk-in customer');
+    const custLabel = h('span');
+    // UC-172: the hold badge in the counter - credit sales are refused for this customer, cash sales are not
+    const showCustomer = () =>
+      custLabel.replaceChildren(
+        cart.customer ? `${cart.customer.name} (${cart.customer.mobile ?? '-'}) ` : 'Walk-in customer',
+        cart.customer?.creditHold ? badge('CREDIT HOLD - cash only', 'bad') : '',
+      );
+    showCustomer();
     const pickCustomer = async () => {
       const v = await formDialog({
         title: 'Customer',
@@ -179,7 +186,7 @@ export async function salesPage(ctx) {
       if (v === null) return;
       if (!v.q) {
         cart.customer = null;
-        custLabel.textContent = 'Walk-in customer';
+        showCustomer();
         return preview();
       }
       const r = await api('GET', `/customers${qs({ q: v.q, limit: 8 })}`);
@@ -198,7 +205,7 @@ export async function salesPage(ctx) {
         },
       });
       if (pick !== null) {
-        custLabel.textContent = `${cart.customer.name} (${cart.customer.mobile ?? '-'})`;
+        showCustomer();
         preview();
       }
     };
@@ -500,6 +507,29 @@ export async function salesPage(ctx) {
           { title: 'Mode', render: (x) => x.modeCode },
           { title: 'Amount', render: (x) => money(x.amount) },
           { title: 'On account', render: (x) => (Number(x.onAccount) ? money(x.onAccount) : '') },
+          { title: 'State', render: (x) => (x.status === 'VOID' ? badge('cheque bounced', 'bad') : '') },
+          {
+            title: '',
+            render: (x) =>
+              can('receipt.allocate') && x.status !== 'VOID' && Number(x.allocated) > 0
+                ? action(
+                    'Take back allocation',
+                    async () => {
+                      if (
+                        !(await confirmDialog(
+                          'Take back the allocation',
+                          `The ${money(x.allocated)} paid against ${x.number} becomes an advance on account again. You can allocate it afresh.`,
+                          'Take back',
+                        ))
+                      )
+                        return;
+                      await api('POST', `/receipts/${x.id}/unallocate`, { body: {} });
+                      toast('Allocation taken back.');
+                    },
+                    { after: show },
+                  )
+                : '',
+          },
         ],
         r.items,
         'No receipts yet.',

@@ -44,6 +44,24 @@ export async function api(method, path, { body, version, headers } = {}) {
   return data;
 }
 
+/** A GET whose answer is text (a CSV export, a printable statement), with the same sign-in as every other call. */
+export async function apiText(path) {
+  const token = await accessToken();
+  if (!token) throw new ApiError(401, { title: 'You are signed out' });
+  const r = await fetch(config.apiBase + path, { headers: { Authorization: `Bearer ${token}` } });
+  const text = await r.text();
+  if (!r.ok) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+    throw new ApiError(r.status, data);
+  }
+  return text;
+}
+
 export const qs = (o) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, v);

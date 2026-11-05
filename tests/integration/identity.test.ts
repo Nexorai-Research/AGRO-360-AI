@@ -79,6 +79,7 @@ test('provisioner: system roles with default permissions are created per franchi
   assert.equal(roles.filter((r) => r.isSystem).length, 9);
   assert.deepEqual((await roleByKey(t, 'franchise_admin')).permissions.sort(), [...ALL].sort());
   assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), [
+    'credit.promise',
     'crm.preferences.manage',
     'customer.complaint',
     'customer.create',
@@ -173,6 +174,7 @@ test('users: branch scope is validated (foreign branch, default outside the list
   const all = await tx(t, (x) => createUser(x, deps, ALL, body(t, [cashier.id], { allBranches: true, branchIds: undefined })));
   assert.equal(all.allBranches, true);
   const limited = new Set([
+    'credit.promise',
     'crm.preferences.manage',
     'customer.complaint',
     'customer.crop',
@@ -422,6 +424,11 @@ test("role limits: validated, highest limit across a user's roles, unset stays u
   assert.equal(await tx(t, (x) => getEffectiveLimit(x, u.id, 'line_discount_pct')), '8.0000');
   assert.equal(await tx(t, (x) => getEffectiveLimit(x, u.id, 'cash_refund_amount')), '1000.5000');
   assert.equal(await tx(t, (x) => getEffectiveLimit(x, u.id, 'po_value_without_approval')), null);
+  // CR-54: the token subject (RequestContext.actorId) finds the same user's limit as the directory id
+  const sub = uuidv7();
+  await tx(t, (x) => linkIdentity(x, u.id, sub));
+  assert.equal(await tx(t, (x) => getEffectiveLimit(x, sub, 'line_discount_pct')), '8.0000');
+  assert.equal(await tx(t, (x) => getEffectiveLimit(x, uuidv7(), 'line_discount_pct')), null, 'an unknown subject has no limit');
   const cur = (await tx(t, (x) => listRoles(x))).find((r) => r.id === a.id)!;
   for (const bad of [{ line_discount_pct: 101 }, { line_discount_pct: -1 }, { cash_refund_amount: 'abc' }, { unknown_limit: 1 }]) {
     await codeOf(
