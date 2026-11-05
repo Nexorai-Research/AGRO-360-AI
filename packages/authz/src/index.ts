@@ -330,6 +330,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'org.config.view',
     'product.view',
     'customer.view',
+    'customer.scope.territory',
     'customer.create',
     'customer.farm',
     'customer.crop',

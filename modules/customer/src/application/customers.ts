@@ -3,6 +3,8 @@ import type { Tx } from '#kernel';
 import { CONSENT_CHANNELS, nameKey, normName, parseCategory, parseConsents, parseCustomer } from '../domain/customer.ts';
 import type { CustomerInput } from '../domain/customer.ts';
 import { officerCustomersSql } from './territory.ts';
+import { scopedCustomersSql } from './scope.ts';
+import type { ScopeWho } from './scope.ts';
 import { customerAliases } from './merge.ts';
 import { assertId, audit, emit, fieldError, ilike, lock, nextCounter, notFound, staleVersion } from './common.ts';
 
@@ -121,7 +123,7 @@ export async function getCustomer(tx: Tx, id: string): Promise<CustomerView> {
 /** UC-112: search by mobile, name, village or code. */
 export async function searchCustomers(
   tx: Tx,
-  f: { q?: string; categoryId?: string; status?: string; villageId?: string; territoryId?: string; officerId?: string; limit?: number } = {},
+  f: { q?: string; categoryId?: string; status?: string; villageId?: string; territoryId?: string; officerId?: string; limit?: number; scope?: ScopeWho } = {},
 ): Promise<CustomerView[]> {
   const p: unknown[] = [];
   const where: string[] = [];
@@ -149,6 +151,11 @@ export async function searchCustomers(
   if (f.officerId) {
     p.push(f.officerId);
     where.push(officerCustomersSql('c', `$${p.length}`));
+  }
+  // UC-158: a territory-scoped user only ever sees their own territories' customers and the ones they registered
+  if (f.scope) {
+    p.push(f.scope.officerId, f.scope.actorIds);
+    where.push(scopedCustomersSql('c', `$${p.length - 1}`, `$${p.length}`));
   }
   p.push(Math.min(Math.max(f.limit ?? 50, 1), 500));
   const r = await tx.query(`SELECT ${COLS} FROM ${FROM} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.name LIMIT $${p.length}`, p);

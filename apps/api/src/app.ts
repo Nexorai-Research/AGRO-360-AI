@@ -1,7 +1,7 @@
 // Platform shell only: health + session. No business endpoints - those arrive with their modules.
 import { Controller, Get, Inject, Module, Req } from '@nestjs/common';
 import type { NestModule, MiddlewareConsumer } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
@@ -34,6 +34,7 @@ import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
 import { AgriController } from './agri.controller.ts';
+import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
 import { CrmAdminController } from './crm-admin.controller.ts';
 import { PortalController } from './portal.controller.ts';
@@ -199,6 +200,7 @@ export function buildAppModule(deps: AppDeps) {
       { provide: RATE_LIMIT, useValue: deps.rateLimit ?? { windowMs: 60_000, max: 300 } },
       { provide: APP_GUARD, useClass: RateLimitGuard },
       { provide: APP_GUARD, useClass: AuthGuard },
+      { provide: APP_INTERCEPTOR, useClass: TerritoryScopeInterceptor },
       { provide: APP_FILTER, useClass: ProblemFilter },
     ],
   })

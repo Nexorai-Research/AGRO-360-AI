@@ -333,6 +333,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
       'org.config.view',
       'product.view',
       'customer.view',
+      'customer.scope.territory',
       'customer.create',
       'customer.farm',
       'customer.crop',

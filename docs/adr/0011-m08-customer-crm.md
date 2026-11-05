@@ -18,6 +18,7 @@ Status: **PROPOSED - implementation decisions awaiting owner approval.** Design 
 8. **Segments use a closed rule list.** Rule fields are fixed in code (no religion, caste, health, etc.); values are parameters; a cohort below the minimum size is shown as a flag, not a list; members are returned only with a consent purpose and channel.
 9. **KYC files are encrypted in the application** (AES-256-GCM, `KYC_ENCRYPTION_KEY`; the endpoint answers 503 when the key is missing) and stored in the database until the object-store decision is made.
 10. **`Subject.directoryUserId`** was added: the token subject is the identity-provider id, but officers, assignees and tasks refer to directory users.
+11. **Territory scope is a restriction permission.** `customer.scope.territory` (granted to Field Officer) limits a user to their assigned territories plus customers they registered. Enforced in one place (`apps/api/src/territory-scope.ts`, a global interceptor): requests naming a customer are 403 outside the scope, list answers are filtered, the customer search filters in SQL. Roles without the permission are unchanged. Group lists and the village demand estimate are aggregates and not filtered.
 
 ## Open decisions (owner)
 
@@ -32,6 +33,5 @@ Status: **PROPOSED - implementation decisions awaiting owner approval.** Design 
 - **SMS / WhatsApp provider adapter** (M14): no vendor chosen. Messages queue.
 - **Scheduler**: runs in the API process when `CRM_SCHEDULE_MINUTES` is set (every active franchise, no overlap); a separate worker process is not built.
 - **Points accrual and counter discount** (UC-134/135) and the loyalty discount at POS.
-- **Field-officer read scoping by territory**: filters exist, enforcement does not.
 - **Knowledge base advice** and AI insights in the 360 view; open orders in the 360 view.
 - **XLSX import**, retention cohort charts.

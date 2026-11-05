@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPair, SignJWT } from 'jose';
 import { uuidv7, withTenant } from '#kernel';
 import { ProvisionerRegistry, createFranchise, parseCreateFranchise } from '#platform';
-import { identityProvisioner, createUser, linkIdentity, listRoles } from '#identity';
+import { identityProvisioner, createUser, linkIdentity, listRoles, createRole } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import { catalogueProvisioner } from '#catalogue';
 import { customerProvisioner } from '#customer';
@@ -34,6 +34,8 @@ interface F {
   keeper: string;
   officer: string;
   fo: string;
+  /** a field-officer-like user WITHOUT the territory restriction, for tests that are not about scope */
+  foWide: string;
   foUserId: string;
   auditor: string;
   manager: string;
@@ -111,6 +113,24 @@ async function franchise(): Promise<F> {
     });
     return token({ tid: id, roles: ['field_officer'] }, sub);
   };
+  const wideRole = await withTenant(db.app, ctx, async (tx) => {
+    const base = SYSTEM_ROLES.find((r) => r.key === 'field_officer')!.permissions.filter((x) => x !== 'customer.scope.territory');
+    return createRole(tx, ALL_PERMS, { name: 'Field officer (all customers)', permissions: base });
+  });
+  const mkWide = async () => {
+    const sub = uuidv7();
+    await withTenant(db.app, ctx, async (tx) => {
+      const u = await createUser(tx, { branches: { allExist: allBranchesExist } }, ALL_PERMS, {
+        username: 'fo-wide',
+        fullName: 'Wide Officer',
+        mobile: '9000000011',
+        roleIds: [wideRole.id],
+        allBranches: true,
+      });
+      await linkIdentity(tx, u.id, sub);
+    });
+    return token({ tid: id, roles: ['field_officer'] }, sub);
+  };
   const f: F = {
     id,
     admin: await mk('owner1', '9000000001', 'franchise_admin'),
@@ -119,6 +139,7 @@ async function franchise(): Promise<F> {
     officer: await mk('buyer1', '9000000004', 'purchase_officer'),
     manager: await mk('mgr1', '9000000005', 'branch_manager'),
     fo: await mkFo('fo1', '9000000007'),
+    foWide: await mkWide(),
     foUserId,
     auditor: await mk('aud1', '9000000008', 'auditor'),
     acct: await mk('acct1', '9000000006', 'accountant'),
@@ -189,7 +210,7 @@ test('permissions: villages and territories are for the owner; the manager assig
   assert.equal((await call('GET', '/villages', A.auditor)).status, 200);
   const c = await mkCustomer(A);
   assert.equal((await call('POST', `/customers/${c.id}/farms`, A.auditor, { name: 'F' }, key())).status, 403);
-  assert.equal((await call('POST', `/customers/${c.id}/farms`, A.fo, { name: 'Home farm' }, key())).status, 201);
+  assert.equal((await call('POST', `/customers/${c.id}/farms`, A.foWide, { name: 'Home farm' }, key())).status, 201);
   assert.equal((await call('POST', `/customers/${c.id}/crop-plans`, A.auditor, {}, key())).status, 403);
   assert.equal((await call('POST', `/crops/${uuidv7()}:review`, A.manager, {}, key())).status, 403, 'only the owner reviews reference data');
   assert.equal((await call('POST', `/customers/${c.id}/purchase-plans`, A.cashier, {}, key())).status, 403, 'crm.plan.manage');
@@ -278,13 +299,13 @@ test('territories and officers: a village is in one territory, only Field Office
 
 test('farms and plots: acres are the base unit, plots fit the farm, the survey number is masked, a location needs consent and is hidden from people who do not maintain farms', async () => {
   const c = await mkCustomer(A);
-  const farm = await call('POST', `/customers/${c.id}/farms`, A.fo, { name: 'Riverside', ownership: 'LEASED', areaValue: '10', areaUnit: 'ACRE' }, key());
+  const farm = await call('POST', `/customers/${c.id}/farms`, A.foWide, { name: 'Riverside', ownership: 'LEASED', areaValue: '10', areaUnit: 'ACRE' }, key());
   assert.equal(farm.status, 201, JSON.stringify(farm.body));
   assert.equal(farm.body.areaAcres, '10.0000');
   const ha = await call(
     'POST',
     `/customers/${c.id}/plots`,
-    A.fo,
+    A.foWide,
     {
       farmId: farm.body.id,
       name: 'Plot A',
@@ -300,56 +321,56 @@ test('farms and plots: acres are the base unit, plots fit the farm, the survey n
   assert.equal(ha.status, 201, JSON.stringify(ha.body));
   assert.equal(ha.body.areaAcres, '2.4711', '1 hectare = 2.4711 acres');
   assert.equal(ha.body.surveyNoMasked, '*******4567', 'only the last four characters are kept');
-  const gu = await call('POST', `/customers/${c.id}/plots`, A.fo, { farmId: farm.body.id, name: 'Plot B', areaValue: '40', areaUnit: 'GUNTHA' }, key());
+  const gu = await call('POST', `/customers/${c.id}/plots`, A.foWide, { farmId: farm.body.id, name: 'Plot B', areaValue: '40', areaUnit: 'GUNTHA' }, key());
   assert.equal(gu.body.areaAcres, '1.0000', '40 guntha = 1 acre');
-  const big = await call('POST', `/customers/${c.id}/plots`, A.fo, { farmId: farm.body.id, name: 'Too big', areaValue: '7', areaUnit: 'ACRE' }, key());
+  const big = await call('POST', `/customers/${c.id}/plots`, A.foWide, { farmId: farm.body.id, name: 'Too big', areaValue: '7', areaUnit: 'ACRE' }, key());
   assert.equal(big.status, 400);
   assert.equal(big.body.title, 'AREA_EXCEEDS_FARM', JSON.stringify(big.body));
   assert.equal(
-    (await call('POST', `/customers/${c.id}/plots`, A.fo, { name: 'Zero', areaValue: '0', areaUnit: 'ACRE' }, key())).status,
+    (await call('POST', `/customers/${c.id}/plots`, A.foWide, { name: 'Zero', areaValue: '0', areaUnit: 'ACRE' }, key())).status,
     400,
     'area must be greater than 0',
   );
-  assert.equal((await call('POST', `/customers/${c.id}/plots`, A.fo, { name: 'No unit', areaValue: '1' }, key())).status, 400);
-  assert.equal((await call('POST', `/customers/${uuidv7()}/plots`, A.fo, { name: 'Ghost', areaValue: '1', areaUnit: 'ACRE' }, key())).status, 404);
+  assert.equal((await call('POST', `/customers/${c.id}/plots`, A.foWide, { name: 'No unit', areaValue: '1' }, key())).status, 400);
+  assert.equal((await call('POST', `/customers/${uuidv7()}/plots`, A.foWide, { name: 'Ghost', areaValue: '1', areaUnit: 'ACRE' }, key())).status, 404);
 
   // a location needs the farmer's consent; it is rounded to about a kilometre
   assert.equal(
-    (await call('PATCH', `/customers/${c.id}/plots/${ha.body.id}`, A.fo, { geoLat: 18.52043, geoLng: 73.85674, expectedVersion: ha.body.version }, key()))
+    (await call('PATCH', `/customers/${c.id}/plots/${ha.body.id}`, A.foWide, { geoLat: 18.52043, geoLng: 73.85674, expectedVersion: ha.body.version }, key()))
       .status,
     400,
   );
   const geo = await call(
     'PATCH',
     `/customers/${c.id}/plots/${ha.body.id}`,
-    A.fo,
+    A.foWide,
     { geoLat: 18.52043, geoLng: 73.85674, geoConsent: true, expectedVersion: ha.body.version },
     key(),
   );
   assert.equal(geo.status, 200, JSON.stringify(geo.body));
   assert.deepEqual([geo.body.geoLat, geo.body.geoLng], ['18.52', '73.86']);
   const seen = (tok: string) => call('GET', `/customers/${c.id}/farms`, tok);
-  assert.equal((await seen(A.fo)).body.items[0].plots[0].geoLat, '18.52');
+  assert.equal((await seen(A.foWide)).body.items[0].plots[0].geoLat, '18.52');
   assert.equal((await seen(A.auditor)).body.items[0].plots[0].geoLat, null, 'the auditor does not see the location');
-  const withdrawn = await call('PATCH', `/customers/${c.id}/plots/${ha.body.id}`, A.fo, { geoConsent: false, expectedVersion: geo.body.version }, key());
+  const withdrawn = await call('PATCH', `/customers/${c.id}/plots/${ha.body.id}`, A.foWide, { geoConsent: false, expectedVersion: geo.body.version }, key());
   assert.equal(withdrawn.body.geoLat, null, 'withdrawing consent removes the stored location');
 
   // totals and the 360 view
-  const land = (await call('GET', `/customers/${c.id}/360`, A.fo)).body.land;
+  const land = (await call('GET', `/customers/${c.id}/360`, A.foWide)).body.land;
   assert.deepEqual(land, { farms: 1, plots: 2, totalAcres: '3.4711' });
   assert.equal(
-    (await call('PATCH', `/customers/${c.id}/farms/${farm.body.id}`, A.fo, { areaValue: '3', areaUnit: 'ACRE', expectedVersion: farm.body.version }, key()))
+    (await call('PATCH', `/customers/${c.id}/farms/${farm.body.id}`, A.foWide, { areaValue: '3', areaUnit: 'ACRE', expectedVersion: farm.body.version }, key()))
       .status >= 400,
     true,
     'the farm cannot become smaller than its plots',
   );
   assert.equal((await call('GET', `/customers/${c.id}/farms`, B.admin)).status, 404, 'another franchise cannot see this customer');
   // a plot added without a farm lands on the first one
-  const loose = await call('POST', `/customers/${c.id}/plots`, A.fo, { name: 'Loose', areaValue: '1', areaUnit: 'ACRE' }, key());
+  const loose = await call('POST', `/customers/${c.id}/plots`, A.foWide, { name: 'Loose', areaValue: '1', areaUnit: 'ACRE' }, key());
   assert.equal(loose.body.farmId, farm.body.id);
   const fresh = await mkCustomer(A);
-  const first = await call('POST', `/customers/${fresh.id}/plots`, A.fo, { name: 'First', areaValue: '2', areaUnit: 'ACRE' }, key());
-  assert.equal((await call('GET', `/customers/${fresh.id}/farms`, A.fo)).body.items[0].name, 'Main farm');
+  const first = await call('POST', `/customers/${fresh.id}/plots`, A.foWide, { name: 'First', areaValue: '2', areaUnit: 'ACRE' }, key());
+  assert.equal((await call('GET', `/customers/${fresh.id}/farms`, A.foWide)).body.items[0].name, 'Main farm');
   assert.equal(first.status, 201);
 });
 
@@ -362,14 +383,14 @@ test("crop master: a starter list that is marked unreviewed, local crops, review
   assert.match(cotton.source, /not reviewed/);
   assert.equal(cotton.stages.length, 4);
   assert.equal(cotton.stages[0].fromDay, 0);
-  const local = await call('POST', '/crops', A.fo, { name: 'Dragon fruit', durationDays: 300, seasons: ['PERENNIAL'] }, key());
+  const local = await call('POST', '/crops', A.foWide, { name: 'Dragon fruit', durationDays: 300, seasons: ['PERENNIAL'] }, key());
   assert.equal(local.status, 201, JSON.stringify(local.body));
   assert.equal(local.body.isLocal, true);
   assert.equal(local.body.stages.length, 4);
-  assert.equal((await call('POST', '/crops', A.fo, { name: 'dragon fruit', durationDays: 300 }, key())).status, 409);
-  assert.equal((await call('POST', '/crops', A.fo, { name: 'Odd', durationDays: 0 }, key())).status, 400);
-  assert.equal((await call('POST', '/crops', A.fo, { name: 'Odd2', durationDays: 90, seasons: ['MONSOON'] }, key())).status, 400);
-  const v = await call('POST', `/crops/${local.body.id}/varieties`, A.fo, { name: 'Red', durationDays: 280 }, key());
+  assert.equal((await call('POST', '/crops', A.foWide, { name: 'dragon fruit', durationDays: 300 }, key())).status, 409);
+  assert.equal((await call('POST', '/crops', A.foWide, { name: 'Odd', durationDays: 0 }, key())).status, 400);
+  assert.equal((await call('POST', '/crops', A.foWide, { name: 'Odd2', durationDays: 90, seasons: ['MONSOON'] }, key())).status, 400);
+  const v = await call('POST', `/crops/${local.body.id}/varieties`, A.foWide, { name: 'Red', durationDays: 280 }, key());
   assert.equal(v.status, 201);
   assert.equal(v.body.varieties[0].durationDays, 280);
   const rev = await call('POST', `/crops/${cotton.id}:review`, A.admin, { durationDays: 180 }, key());
@@ -386,14 +407,14 @@ test("crop master: a starter list that is marked unreviewed, local crops, review
 
 test('crop plans: harvest and stage are derived, area fits the plot, overlaps are refused unless intercropped, status only moves forward and every move is logged', async () => {
   const c = await mkCustomer(A);
-  const plot = (await call('POST', `/customers/${c.id}/plots`, A.fo, { name: 'Black soil', areaValue: '5', areaUnit: 'ACRE' }, key())).body;
+  const plot = (await call('POST', `/customers/${c.id}/plots`, A.foWide, { name: 'Black soil', areaValue: '5', areaUnit: 'ACRE' }, key())).body;
   const soy = await crop(A, 'Soybean');
   const t = todayIso();
   const sown = addDays(t, -50);
   const plan = await call(
     'POST',
     `/customers/${c.id}/crop-plans`,
-    A.fo,
+    A.foWide,
     { season: 'KHARIF', seasonYear: 2026, cropId: soy.id, plotId: plot.id, areaValue: '3', areaUnit: 'ACRE', sowingDate: sown },
     key(),
   );
@@ -403,16 +424,16 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   assert.equal(plan.body.stage, 'Not sown yet');
 
   // the stage follows the sowing date once the crop is sown: day 50 of 100 is "Vegetative growth" (from day 25) because "Flowering" starts on day 55
-  const s1 = await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.fo, { status: 'SOWN', date: sown }, key());
+  const s1 = await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.foWide, { status: 'SOWN', date: sown }, key());
   assert.equal(s1.status, 200, JSON.stringify(s1.body));
   assert.equal(s1.body.stage, 'Vegetative growth');
   assert.equal(
-    (await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.fo, { status: 'PLANNED' }, key())).status,
+    (await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.foWide, { status: 'PLANNED' }, key())).status,
     409,
     'never backwards',
   );
   assert.equal(
-    (await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.fo, { status: 'HARVESTED' }, key())).status,
+    (await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/transition`, A.foWide, { status: 'HARVESTED' }, key())).status,
     400,
     'the harvest date is required',
   );
@@ -421,7 +442,7 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   const over = await call(
     'POST',
     `/customers/${c.id}/crop-plans`,
-    A.fo,
+    A.foWide,
     { season: 'KHARIF', seasonYear: 2026, cropId: soy.id, plotId: plot.id, areaValue: '6', areaUnit: 'ACRE', sowingDate: addDays(t, 200) },
     key(),
   );
@@ -430,7 +451,7 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   const clash = await call(
     'POST',
     `/customers/${c.id}/crop-plans`,
-    A.fo,
+    A.foWide,
     { season: 'KHARIF', seasonYear: 2026, cropId: soy.id, plotId: plot.id, areaValue: '1', areaUnit: 'ACRE', sowingDate: addDays(t, -10) },
     key(),
   );
@@ -442,7 +463,7 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
       await call(
         'POST',
         `/customers/${c.id}/crop-plans`,
-        A.fo,
+        A.foWide,
         {
           season: 'KHARIF',
           seasonYear: 2026,
@@ -460,13 +481,13 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
     'both must be marked intercrop',
   );
   assert.equal(
-    (await call('PATCH', `/customers/${c.id}/crop-plans/${plan.body.id}`, A.fo, { intercrop: true, expectedVersion: s1.body.version }, key())).status,
+    (await call('PATCH', `/customers/${c.id}/crop-plans/${plan.body.id}`, A.foWide, { intercrop: true, expectedVersion: s1.body.version }, key())).status,
     200,
   );
   const inter = await call(
     'POST',
     `/customers/${c.id}/crop-plans`,
-    A.fo,
+    A.foWide,
     { season: 'KHARIF', seasonYear: 2026, cropId: maize.id, plotId: plot.id, areaValue: '1', areaUnit: 'ACRE', sowingDate: addDays(t, -10), intercrop: true },
     key(),
   );
@@ -476,7 +497,7 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
       await call(
         'POST',
         `/customers/${c.id}/crop-plans`,
-        A.fo,
+        A.foWide,
         { season: 'KHARIF', seasonYear: 2026, cropId: uuidv7(), areaValue: '1', areaUnit: 'ACRE', sowingDate: t },
         key(),
       )
@@ -486,11 +507,11 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   );
 
   // observed stages are history and must come from the crop's own stage list
-  assert.equal((await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/stage`, A.fo, { stage: 'Made up', observedOn: t }, key())).status, 400);
+  assert.equal((await call('POST', `/customers/${c.id}/crop-plans/${plan.body.id}/stage`, A.foWide, { stage: 'Made up', observedOn: t }, key())).status, 400);
   const logged = await call(
     'POST',
     `/customers/${c.id}/crop-plans/${plan.body.id}/stage`,
-    A.fo,
+    A.foWide,
     { stage: 'vegetative growth', observedOn: t, note: 'good canopy' },
     key(),
   );
@@ -504,7 +525,7 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   const done = await call(
     'POST',
     `/customers/${c.id}/crop-plans/${plan.body.id}/transition`,
-    A.fo,
+    A.foWide,
     { status: 'HARVESTED', date: t, yieldQty: '12.5', yieldUnit: 'quintal' },
     key(),
   );
@@ -512,20 +533,20 @@ test('crop plans: harvest and stage are derived, area fits the plot, overlaps ar
   assert.equal(done.body.stage, 'Harvested');
   assert.equal(done.body.yieldQty, '12.500');
   assert.equal(
-    (await call('PATCH', `/customers/${c.id}/crop-plans/${plan.body.id}`, A.fo, { notes: 'late edit', expectedVersion: done.body.version }, key())).status,
+    (await call('PATCH', `/customers/${c.id}/crop-plans/${plan.body.id}`, A.foWide, { notes: 'late edit', expectedVersion: done.body.version }, key())).status,
     409,
     'harvested crops are history',
   );
   assert.equal(
-    (await call('POST', `/customers/${c.id}/crop-plans/${inter.body.id}/transition`, A.fo, { status: 'ABANDONED' }, key())).status,
+    (await call('POST', `/customers/${c.id}/crop-plans/${inter.body.id}/transition`, A.foWide, { status: 'ABANDONED' }, key())).status,
     400,
     'a reason is required',
   );
   assert.equal(
-    (await call('POST', `/customers/${c.id}/crop-plans/${inter.body.id}/transition`, A.fo, { status: 'ABANDONED', note: 'hail damage' }, key())).status,
+    (await call('POST', `/customers/${c.id}/crop-plans/${inter.body.id}/transition`, A.foWide, { status: 'ABANDONED', note: 'hail damage' }, key())).status,
     200,
   );
-  const hist = await call('GET', `/customers/${c.id}/plots/${plot.id}/history`, A.fo);
+  const hist = await call('GET', `/customers/${c.id}/plots/${plot.id}/history`, A.foWide);
   assert.equal(hist.body.items.length, 2, 'the plot keeps both cycles');
   assert.equal((await call('GET', `/customers/${c.id}/crop-plans/${plan.body.id}`, B.admin)).status, 404);
 });
@@ -537,12 +558,12 @@ test('crop plans feed the 360 view and a crop-linked credit term (expected harve
   const p = await call(
     'POST',
     `/customers/${c.id}/crop-plans`,
-    A.fo,
+    A.foWide,
     { season: 'KHARIF', seasonYear: 2026, cropId: cotton.id, areaValue: '4', areaUnit: 'ACRE', sowingDate: addDays(t, -20) },
     key(),
   );
-  await call('POST', `/customers/${c.id}/crop-plans/${p.body.id}/transition`, A.fo, { status: 'SOWN', date: addDays(t, -20) }, key());
-  const view = await call('GET', `/customers/${c.id}/360`, A.fo);
+  await call('POST', `/customers/${c.id}/crop-plans/${p.body.id}/transition`, A.foWide, { status: 'SOWN', date: addDays(t, -20) }, key());
+  const view = await call('GET', `/customers/${c.id}/360`, A.foWide);
   assert.equal(view.status, 200, JSON.stringify(view.body));
   assert.equal(view.body.currentCrops[0].cropName, 'Cotton');
   assert.equal(view.body.credit, null, 'finance sections are hidden without customer.ledger.view');
@@ -585,7 +606,7 @@ test('seasonal purchase plans: draft, confirm (then locked), demand estimate by 
     call(
       'POST',
       `/customers/${cid}/purchase-plans`,
-      A.fo,
+      A.foWide,
       {
         season: 'RABI',
         seasonYear: 2026,
@@ -602,44 +623,44 @@ test('seasonal purchase plans: draft, confirm (then locked), demand estimate by 
   assert.equal(pa.status, 201, JSON.stringify(pa.body));
   assert.equal(pa.body.status, 'DRAFT');
   assert.equal(
-    (await call('POST', `/customers/${a.id}/purchase-plans`, A.fo, { season: 'RABI', seasonYear: 2026, lines: [{ description: 'x', qty: '0' }] }, key()))
+    (await call('POST', `/customers/${a.id}/purchase-plans`, A.foWide, { season: 'RABI', seasonYear: 2026, lines: [{ description: 'x', qty: '0' }] }, key()))
       .status,
     400,
   );
   assert.equal(
-    (await call('POST', `/customers/${a.id}/purchase-plans/${pa.body.id}/status`, A.fo, { status: 'CLOSED' }, key())).status,
+    (await call('POST', `/customers/${a.id}/purchase-plans/${pa.body.id}/status`, A.foWide, { status: 'CLOSED' }, key())).status,
     409,
     'a draft cannot be closed before it is confirmed',
   );
   const edited = await call(
     'PATCH',
     `/customers/${a.id}/purchase-plans/${pa.body.id}`,
-    A.fo,
+    A.foWide,
     { notes: 'after the first rain', expectedVersion: pa.body.version },
     key(),
   );
   assert.equal(edited.status, 200);
   assert.equal(edited.body.lines.length, 2, 'lines are kept when only the notes change');
-  const conf = await call('POST', `/customers/${a.id}/purchase-plans/${pa.body.id}/status`, A.fo, { status: 'CONFIRMED' }, key());
+  const conf = await call('POST', `/customers/${a.id}/purchase-plans/${pa.body.id}/status`, A.foWide, { status: 'CONFIRMED' }, key());
   assert.equal(conf.status, 200, JSON.stringify(conf.body));
   assert.ok(conf.body.lines.every((l: { confirmed: boolean }) => l.confirmed));
   assert.equal(
-    (await call('PATCH', `/customers/${a.id}/purchase-plans/${pa.body.id}`, A.fo, { notes: 'x', expectedVersion: conf.body.version }, key())).status,
+    (await call('PATCH', `/customers/${a.id}/purchase-plans/${pa.body.id}`, A.foWide, { notes: 'x', expectedVersion: conf.body.version }, key())).status,
     409,
     'a confirmed plan is not edited',
   );
-  await call('POST', `/customers/${b.id}/purchase-plans/${pb.body.id}/status`, A.fo, { status: 'CONFIRMED' }, key());
+  await call('POST', `/customers/${b.id}/purchase-plans/${pb.body.id}/status`, A.foWide, { status: 'CONFIRMED' }, key());
 
-  const dem = await call('GET', `/crm/demand-estimate?season=RABI&year=2026&villageId=${village.id}`, A.fo);
+  const dem = await call('GET', `/crm/demand-estimate?season=RABI&year=2026&villageId=${village.id}`, A.foWide);
   assert.equal(dem.status, 200);
   const dap = dem.body.items.find((x: { description: string }) => x.description === 'DAP 50 kg bag');
   assert.deepEqual([dap.qty, dap.farmers], ['10.000', 2], 'the confirmed plans of the village add up');
-  assert.equal((await call('GET', '/crm/demand-estimate?season=RABI', A.fo)).status, 400);
+  assert.equal((await call('GET', '/crm/demand-estimate?season=RABI', A.foWide)).status, 400);
   const rem = await call('GET', '/crm/purchase-reminders?days=14', A.manager);
   assert.equal(rem.body.items.length, 1, 'only the line due within 14 days');
   assert.equal(rem.body.items[0].customerId, a.id);
   assert.equal((await call('GET', '/crm/purchase-reminders', A.auditor)).status, 403);
-  const vari = await call('GET', `/customers/${a.id}/purchase-plans/${pa.body.id}/variation`, A.fo);
+  const vari = await call('GET', `/customers/${a.id}/purchase-plans/${pa.body.id}/variation`, A.foWide);
   assert.equal(vari.status, 200, JSON.stringify(vari.body));
   assert.equal(vari.body.lines.length, 2);
   assert.equal(vari.body.lines[0].actual, null, 'a line without a product has no actual');
@@ -662,11 +683,12 @@ const userId = async (f: F, q: string) => (await call('GET', `/users?q=${q}`, f.
 test('interactions: a visit keeps a rounded location only with consent, at most 5 photos, a follow-up becomes a task the officer can finish; photos are protected', async () => {
   const c = await mkCustomer(A);
   const bad = (over: Record<string, unknown>) =>
-    call('POST', `/customers/${c.id}/interactions`, A.fo, { kind: 'VISIT', notes: 'Checked the cotton field', ...over }, key());
+    call('POST', `/customers/${c.id}/interactions`, A.foWide, { kind: 'VISIT', notes: 'Checked the cotton field', ...over }, key());
   assert.equal((await call('POST', `/customers/${c.id}/interactions`, A.auditor, { kind: 'CALL', notes: 'x' }, key())).status, 403);
   assert.equal((await bad({ geoLat: 18.5, geoLng: 73.8 })).status, 400, "a location needs the farmer's consent");
   assert.equal(
-    (await call('POST', `/customers/${c.id}/interactions`, A.fo, { kind: 'CALL', notes: 'rang', geoLat: 18.5, geoLng: 73.8, geoConsent: true }, key())).status,
+    (await call('POST', `/customers/${c.id}/interactions`, A.foWide, { kind: 'CALL', notes: 'rang', geoLat: 18.5, geoLng: 73.8, geoConsent: true }, key()))
+      .status,
     400,
     'only visits carry a location',
   );
@@ -692,20 +714,20 @@ test('interactions: a visit keeps a rounded location only with consent, at most 
   });
   assert.equal(ok.status, 201, JSON.stringify(ok.body));
   assert.deepEqual([ok.body.geoLat, ok.body.geoLng, ok.body.photos.length], ['18.52', '73.86', 2]);
-  const tasks = await call('GET', '/crm/tasks?assignee=me&status=OPEN', A.fo);
+  const tasks = await call('GET', '/crm/tasks?assignee=me&status=OPEN', A.foWide);
   assert.equal(tasks.body.items.length, 1, "the follow-up became the officer's task");
   assert.equal(tasks.body.items[0].dueOn, addDays(t, 3));
   assert.equal(tasks.body.items[0].customerId, c.id);
-  const done = await call('POST', `/crm/tasks/${tasks.body.items[0].id}/done`, A.fo, { note: 'called back' }, key());
+  const done = await call('POST', `/crm/tasks/${tasks.body.items[0].id}/done`, A.foWide, { note: 'called back' }, key());
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(done.body.status, 'DONE');
-  assert.equal((await call('POST', `/crm/tasks/${tasks.body.items[0].id}/done`, A.fo, {}, key())).status, 409, 'a finished task stays finished');
-  assert.equal((await call('GET', '/crm/tasks?assignee=me&status=OPEN', A.fo)).body.items.length, 0);
+  assert.equal((await call('POST', `/crm/tasks/${tasks.body.items[0].id}/done`, A.foWide, {}, key())).status, 409, 'a finished task stays finished');
+  assert.equal((await call('GET', '/crm/tasks?assignee=me&status=OPEN', A.foWide)).body.items.length, 0);
   assert.equal((await call('GET', '/crm/tasks', A.auditor)).status, 403);
   // the timeline: the location is for people who log visits, the photo is fetched through its own route
   assert.equal((await call('GET', `/customers/${c.id}/interactions`, A.auditor)).body.items[0].geoLat, null);
-  assert.equal((await call('GET', `/customers/${c.id}/interactions`, A.fo)).body.items[0].geoLat, '18.52');
-  const photo = await call('GET', `/customers/${c.id}/interactions/${ok.body.id}/photos/${ok.body.photos[0].id}`, A.fo);
+  assert.equal((await call('GET', `/customers/${c.id}/interactions`, A.foWide)).body.items[0].geoLat, '18.52');
+  const photo = await call('GET', `/customers/${c.id}/interactions/${ok.body.id}/photos/${ok.body.photos[0].id}`, A.foWide);
   assert.equal(photo.status, 200);
   assert.equal(photo.body.contentBase64, PNG);
   assert.equal((await call('GET', `/customers/${c.id}/interactions/${ok.body.id}/photos/${ok.body.photos[0].id}`, A.auditor)).status, 403);
@@ -903,7 +925,7 @@ test('households and contacts: members stay separate customers, one household ea
   const h = await call(
     'POST',
     '/crm/households',
-    A.fo,
+    A.foWide,
     {
       name: 'Patil family',
       decisionMakerId: a.id,
@@ -918,17 +940,20 @@ test('households and contacts: members stay separate customers, one household ea
   assert.equal(h.status, 201, JSON.stringify(h.body));
   assert.equal(h.body.members.length, 2);
   assert.equal(
-    (await call('POST', '/crm/households', A.fo, { name: 'Other', members: [{ customerId: a.id }] }, key())).status,
+    (await call('POST', '/crm/households', A.foWide, { name: 'Other', members: [{ customerId: a.id }] }, key())).status,
     409,
     'a person belongs to one household',
   );
-  assert.equal((await call('POST', '/crm/households', A.fo, { name: 'Bad payer', payerId: c.id, members: [{ customerId: a.id }] }, key())).status >= 400, true);
+  assert.equal(
+    (await call('POST', '/crm/households', A.foWide, { name: 'Bad payer', payerId: c.id, members: [{ customerId: a.id }] }, key())).status >= 400,
+    true,
+  );
   assert.equal((await call('GET', `/customers/${a.id}/household`, A.cashier)).body.household.name, 'Patil family');
   assert.equal((await call('GET', `/customers/${c.id}/household`, A.cashier)).body.household, null);
   const added = await call(
     'PATCH',
     `/crm/households/${h.body.id}`,
-    A.fo,
+    A.foWide,
     {
       members: [
         { customerId: a.id, relationship: 'SELF' },
@@ -941,21 +966,21 @@ test('households and contacts: members stay separate customers, one household ea
   );
   assert.equal(added.body.members.length, 3);
   assert.equal(
-    (await call('POST', `/crm/households/${h.body.id}/members/${b.id}:remove`, A.fo, undefined, key())).status,
+    (await call('POST', `/crm/households/${h.body.id}/members/${b.id}:remove`, A.foWide, undefined, key())).status,
     400,
     'the payer cannot just be removed',
   );
-  assert.equal((await call('POST', `/crm/households/${h.body.id}/members/${c.id}:remove`, A.fo, undefined, key())).body.members.length, 2);
+  assert.equal((await call('POST', `/crm/households/${h.body.id}/members/${c.id}:remove`, A.foWide, undefined, key())).body.members.length, 2);
   assert.equal((await call('GET', `/crm/households/${h.body.id}/history`, A.cashier)).status, 200);
   assert.equal((await call('GET', `/crm/households/${h.body.id}`, B.admin)).status, 404);
 
   const phone = '9876500001';
-  const contact = await call('POST', `/customers/${a.id}/contacts`, A.fo, { name: 'Son Rahul', phone, relation: 'son', isPrimary: true }, key());
+  const contact = await call('POST', `/customers/${a.id}/contacts`, A.foWide, { name: 'Son Rahul', phone, relation: 'son', isPrimary: true }, key());
   assert.equal(contact.status, 201, JSON.stringify(contact.body));
   assert.equal(contact.body.items[0].phone, phone);
-  assert.equal((await call('POST', `/customers/${a.id}/contacts`, A.fo, { name: 'Same', phone }, key())).status, 409);
-  assert.equal((await call('POST', `/customers/${a.id}/contacts`, A.fo, { name: 'Bad', phone: '123' }, key())).status, 400);
-  const after = await call('POST', `/customers/${a.id}/contacts/${contact.body.items[0].id}:remove`, A.fo, undefined, key());
+  assert.equal((await call('POST', `/customers/${a.id}/contacts`, A.foWide, { name: 'Same', phone }, key())).status, 409);
+  assert.equal((await call('POST', `/customers/${a.id}/contacts`, A.foWide, { name: 'Bad', phone: '123' }, key())).status, 400);
+  const after = await call('POST', `/customers/${a.id}/contacts/${contact.body.items[0].id}:remove`, A.foWide, undefined, key());
   assert.equal(after.body.items.length, 0);
 });
 
@@ -964,22 +989,26 @@ test('applications and service cases: reported entries are marked, verified reco
   const t = todayIso();
   const base = { productName: 'Neem oil', qty: '2.5', unit: 'litre', appliedOn: addDays(t, -2), method: 'spray' };
   assert.equal((await call('POST', `/customers/${c.id}/applications`, A.cashier, base, key())).status, 403);
-  assert.equal((await call('POST', `/customers/${c.id}/applications`, A.fo, { ...base, appliedOn: addDays(t, 3) }, key())).status, 400, 'not in the future');
   assert.equal(
-    (await call('POST', `/customers/${c.id}/applications`, A.fo, { ...base, invoiceId: uuidv7() }, key())).status,
+    (await call('POST', `/customers/${c.id}/applications`, A.foWide, { ...base, appliedOn: addDays(t, 3) }, key())).status,
+    400,
+    'not in the future',
+  );
+  assert.equal(
+    (await call('POST', `/customers/${c.id}/applications`, A.foWide, { ...base, invoiceId: uuidv7() }, key())).status,
     400,
     'an invoice that is not theirs',
   );
-  assert.equal((await call('POST', `/customers/${c.id}/applications`, A.fo, { ...base, productName: undefined }, key())).status, 400);
-  const rec = await call('POST', `/customers/${c.id}/applications`, A.fo, { ...base, batchNo: 'NEEM-22', areaValue: '1', areaUnit: 'HECTARE' }, key());
+  assert.equal((await call('POST', `/customers/${c.id}/applications`, A.foWide, { ...base, productName: undefined }, key())).status, 400);
+  const rec = await call('POST', `/customers/${c.id}/applications`, A.foWide, { ...base, batchNo: 'NEEM-22', areaValue: '1', areaUnit: 'HECTARE' }, key());
   assert.equal(rec.status, 201, JSON.stringify(rec.body));
   assert.equal(rec.body.source, 'REPORTED', 'farmer-reported entries are marked as reported');
   assert.equal(rec.body.areaAcres, '2.4711');
   assert.equal(rec.body.verified, false);
-  const ver = await call('POST', `/customers/${c.id}/applications/${rec.body.id}:verify`, A.fo, undefined, key());
+  const ver = await call('POST', `/customers/${c.id}/applications/${rec.body.id}:verify`, A.foWide, undefined, key());
   assert.equal(ver.status, 200);
   assert.equal(ver.body.verified, true);
-  assert.equal((await call('POST', `/customers/${c.id}/applications/${rec.body.id}:verify`, A.fo, undefined, key())).status, 409);
+  assert.equal((await call('POST', `/customers/${c.id}/applications/${rec.body.id}:verify`, A.foWide, undefined, key())).status, 409);
   await assert.rejects(
     db.admin.query(`UPDATE customer.application_record SET qty = 9 WHERE id = $1`, [rec.body.id]),
     /IMMUTABLE_RECORD/,
@@ -994,7 +1023,7 @@ test('applications and service cases: reported entries are marked, verified reco
   const first = await call(
     'POST',
     `/customers/${c.id}/service-cases`,
-    A.fo,
+    A.foWide,
     {
       kind: 'ADVICE',
       queryText: 'Aphids on cotton',
@@ -1012,11 +1041,11 @@ test('applications and service cases: reported entries are marked, verified reco
   assert.equal(first.body.case.photos.length, 1);
   assert.match(first.body.case.caseNo, /^SVC-\d{5}$/);
   assert.equal(
-    (await call('POST', `/customers/${c.id}/service-cases`, A.fo, { kind: 'ADVICE', queryText: 'q', adviceText: 'try this' }, key())).status,
+    (await call('POST', `/customers/${c.id}/service-cases`, A.foWide, { kind: 'ADVICE', queryText: 'q', adviceText: 'try this' }, key())).status,
     400,
     'advice must name its source',
   );
-  const second = await call('POST', `/customers/${c.id}/service-cases`, A.fo, { kind: 'QUERY', queryText: 'Leaves still curling' }, key());
+  const second = await call('POST', `/customers/${c.id}/service-cases`, A.foWide, { kind: 'QUERY', queryText: 'Leaves still curling' }, key());
   assert.equal(second.body.priorAdvice.length, 1, 'the person answering sees what the farmer was told before');
   assert.equal(second.body.priorAdvice[0].adviceReference, 'Dr. Kulkarni, KVK Pune');
   assert.equal((await call('GET', `/customers/${c.id}/service-cases`, A.auditor)).body.items.length, 2);
@@ -1024,7 +1053,7 @@ test('applications and service cases: reported entries are marked, verified reco
   const close = await call(
     'PATCH',
     `/customers/${c.id}/service-cases/${second.body.case.id}`,
-    A.fo,
+    A.foWide,
     { status: 'CLOSED', expectedVersion: second.body.case.version },
     key(),
   );
@@ -1032,7 +1061,7 @@ test('applications and service cases: reported entries are marked, verified reco
   const closed = await call(
     'PATCH',
     `/customers/${c.id}/service-cases/${second.body.case.id}`,
-    A.fo,
+    A.foWide,
     { status: 'CLOSED', outcome: 'Recovered after spray', expectedVersion: second.body.case.version },
     key(),
   );
@@ -1341,7 +1370,7 @@ test('duplicates and merge: fuzzy detection, different GSTINs refused, the balan
   await call('POST', `/customers/import/${job.body.jobId}/commit`, A.admin, { mode: 'ROW_WISE' }, key());
   const old = (await call('GET', '/customers?q=9822100009', A.admin)).body.items[0];
   await consentFor(old.id, A.admin, 'TRANSACTIONAL', 'SMS', false);
-  const farm = await call('POST', `/customers/${old.id}/farms`, A.fo, { name: 'Old farm' }, key());
+  const farm = await call('POST', `/customers/${old.id}/farms`, A.foWide, { name: 'Old farm' }, key());
   assert.equal(farm.status, 201);
 
   assert.equal((await call('POST', '/customers/merge', A.cashier, { survivorId: keep.id, mergedId: old.id, reason: 'same person' }, key())).status, 403);
@@ -1363,7 +1392,7 @@ test('duplicates and merge: fuzzy detection, different GSTINs refused, the balan
   assert.equal(m.body.ledger.amount, '4000.0000');
   assert.equal(m.body.moved['customer.farm'], 1);
   assert.equal((await call('GET', `/customers/${old.id}`, A.admin)).body.status, 'MERGED');
-  assert.equal((await call('GET', `/customers/${keep.id}/farms`, A.fo)).body.items.length, 1, 'the farm moved to the survivor');
+  assert.equal((await call('GET', `/customers/${keep.id}/farms`, A.foWide)).body.items.length, 1, 'the farm moved to the survivor');
   const credit = await call('GET', `/customers/${keep.id}/credit`, A.admin);
   assert.equal(credit.body.account.outstanding, '4000.0000', 'the survivor owes what the old record owed');
   assert.equal(
@@ -1390,7 +1419,7 @@ test('duplicates and merge: fuzzy detection, different GSTINs refused, the balan
   assert.equal(un.body.status, 'UNDONE');
   assert.equal((await call('GET', `/customers/${old.id}`, A.admin)).body.status, 'ACTIVE');
   assert.equal(Number((await call('GET', `/customers/${keep.id}/credit`, A.admin)).body.account.outstanding), 0, 'the balance went back');
-  assert.equal((await call('GET', `/customers/${old.id}/farms`, A.fo)).body.items.length, 1, 'and so did the farm');
+  assert.equal((await call('GET', `/customers/${old.id}/farms`, A.foWide)).body.items.length, 1, 'and so did the farm');
   assert.equal((await call('POST', `/customers/merges/${m.body.id}:undo`, A.manager, undefined, key())).status, 409);
 
   // after 7 days a merge stays
@@ -1410,12 +1439,12 @@ test('segments: closed rule list, parameterised rules, preview with a minimum co
   const cotton = await crop(A, 'Cotton');
   const t = todayIso();
   for (const [i, f] of farmers.entries()) {
-    const plot = (await call('POST', `/customers/${f.id}/plots`, A.fo, { name: 'P', areaValue: String(i + 1), areaUnit: 'ACRE' }, key())).body;
+    const plot = (await call('POST', `/customers/${f.id}/plots`, A.foWide, { name: 'P', areaValue: String(i + 1), areaUnit: 'ACRE' }, key())).body;
     if (i < 4)
       await call(
         'POST',
         `/customers/${f.id}/crop-plans`,
-        A.fo,
+        A.foWide,
         { season: 'KHARIF', seasonYear: 2026, cropId: cotton.id, plotId: plot.id, areaValue: '1', areaUnit: 'ACRE', sowingDate: addDays(t, 1) },
         key(),
       );
@@ -1463,8 +1492,8 @@ test('anonymisation: typed confirmation, blocked by dues, personal data gone, se
   const c = await call('POST', '/customers', A.admin, cust({ name: 'Erase Me Patil', gstin: '27ABCDE1234F1Z5', stateCode: '27', villageId: undefined }), key());
   assert.equal(c.status, 201, JSON.stringify(c.body));
   const id = c.body.id;
-  await call('POST', `/customers/${id}/contacts`, A.fo, { name: 'Brother', phone: '9822200001' }, key());
-  await call('POST', `/customers/${id}/interactions`, A.fo, { kind: 'CALL', notes: 'Called about his daughter wedding loan', cropIssue: 'x' }, key());
+  await call('POST', `/customers/${id}/contacts`, A.foWide, { name: 'Brother', phone: '9822200001' }, key());
+  await call('POST', `/customers/${id}/interactions`, A.foWide, { kind: 'CALL', notes: 'Called about his daughter wedding loan', cropIssue: 'x' }, key());
   await call(
     'POST',
     `/customers/${id}/documents`,
@@ -1476,7 +1505,7 @@ test('anonymisation: typed confirmation, blocked by dues, personal data gone, se
     await call(
       'POST',
       `/customers/${id}/plots`,
-      A.fo,
+      A.foWide,
       { name: 'P', areaValue: '1', areaUnit: 'ACRE', surveyNo: 'S-998877', geoLat: 18.5, geoLng: 73.8, geoConsent: true },
       key(),
     )
@@ -1520,10 +1549,10 @@ test('anonymisation: typed confirmation, blocked by dues, personal data gone, se
   assert.equal((await call('GET', `/customers?q=${c.body.mobile}`, A.admin)).body.items.length, 0, 'the old mobile finds nothing');
   assert.equal((await call('GET', '/customers?q=Erase', A.admin)).body.items.length, 0);
   assert.equal((await call('GET', `/customers/${id}/credit`, A.admin)).body.account.outstanding, before.body.account.outstanding, 'financial totals unchanged');
-  assert.equal((await call('GET', `/customers/${id}/interactions`, A.fo)).body.items[0].notes, null, 'the personal text is gone');
+  assert.equal((await call('GET', `/customers/${id}/interactions`, A.foWide)).body.items[0].notes, null, 'the personal text is gone');
   assert.equal((await call('GET', `/customers/${id}/documents`, A.manager)).body.items.length, 0);
-  assert.equal((await call('GET', `/customers/${id}/contacts`, A.fo)).body.items.length, 0);
-  assert.equal((await call('GET', `/customers/${id}/farms`, A.fo)).body.items[0].plots[0].geoLat, null);
+  assert.equal((await call('GET', `/customers/${id}/contacts`, A.foWide)).body.items.length, 0);
+  assert.equal((await call('GET', `/customers/${id}/farms`, A.foWide)).body.items[0].plots[0].geoLat, null);
   assert.equal((await call('POST', `/customers/${id}/anonymize`, A.admin, { reason: 'again please', confirm: `ANONYMIZE ${c.body.code}` }, key())).status, 409);
   assert.equal((await call('GET', '/crm/privacy-requests', A.admin)).body.items[0].customerCode, c.body.code);
   assert.equal((await call('GET', '/crm/privacy-requests', A.manager)).status, 403);
@@ -1715,4 +1744,51 @@ test('calendar, category defaults and registration extras: events by village, a 
     'consents',
   ])
     assert.ok(k in v360.body, `360 has ${k}`);
+});
+
+test('field officer scope (UC-158): an officer sees only their territories plus the customers they registered; everything that names a customer is refused outside it', async () => {
+  const mkVillage = async (name: string) =>
+    (await call('POST', '/villages', A.admin, { stateCode: '27', district: 'Latur', taluka: 'Ausa', name }, key())).body;
+  const [inV, outV] = [await mkVillage('Scope-In'), await mkVillage('Scope-Out')];
+  const terr = await call('POST', '/territories', A.admin, { name: 'Scope Territory', villageIds: [inV.id] }, key());
+  assert.equal(terr.status, 201, JSON.stringify(terr.body));
+  await call('PUT', `/territories/${terr.body.id}/assignees`, A.manager, { userIds: [A.foUserId] }, key());
+  const inside = await mkCustomer(A, { villageId: inV.id });
+  const outside = await mkCustomer(A, { villageId: outV.id });
+  const own = (await call('POST', '/customers', A.fo, cust({ villageId: outV.id }), key())).body; // registered by the officer, in a village that is not theirs
+  assert.ok(own.id, 'an officer can register a customer');
+
+  const list = await call('GET', '/customers?limit=500', A.fo);
+  const ids = list.body.items.map((x: { id: string }) => x.id);
+  assert.ok(ids.includes(inside.id) && ids.includes(own.id) && !ids.includes(outside.id), 'territory + own registrations, nothing else');
+  assert.ok(
+    (await call('GET', '/customers?limit=500', A.manager)).body.items.some((x: { id: string }) => x.id === outside.id),
+    'an unrestricted role sees everyone',
+  );
+  assert.equal((await call('GET', `/customers?q=${outside.mobile}`, A.fo)).body.items.length, 0, 'search cannot find them either');
+
+  for (const [m, path, body] of [
+    ['GET', `/customers/${outside.id}`, undefined],
+    ['GET', `/customers/${outside.id}/360`, undefined],
+    ['GET', `/customers/${outside.id}/farms`, undefined],
+    ['POST', `/customers/${outside.id}/farms`, { name: 'x' }],
+    ['POST', `/customers/${outside.id}/interactions`, { kind: 'CALL', notes: 'hello' }],
+    ['PUT', `/customers/${outside.id}/consents`, { consents: [{ purpose: 'PROMOTIONAL', channel: 'SMS', granted: true }] }],
+    ['GET', `/complaints?customerId=${outside.id}`, undefined],
+  ] as const) {
+    const r = await call(m, path, A.fo, body, m === 'GET' ? undefined : key());
+    assert.equal(r.status, 403, `${m} ${path}: ${JSON.stringify(r.body)}`);
+    assert.match(r.body.detail, /outside your territory/);
+  }
+  for (const id of [inside.id, own.id]) assert.equal((await call('GET', `/customers/${id}/360`, A.fo)).status, 200, 'visible customers work as before');
+  assert.equal((await call('GET', `/customers/${uuidv7()}`, A.fo)).status, 404, 'an id that does not exist is still a plain 404');
+
+  // lists that carry customers are filtered row by row
+  await call('POST', '/complaints', A.manager, { customerId: outside.id, category: 'SERVICE', description: 'hidden one' }, key());
+  await call('POST', '/complaints', A.manager, { customerId: inside.id, category: 'SERVICE', description: 'visible one' }, key());
+  const cm = (await call('GET', '/complaints?limit=200', A.fo)).body.items.map((c: { description: string }) => c.description);
+  assert.ok(cm.includes('visible one') && !cm.includes('hidden one'));
+  assert.ok((await call('GET', '/complaints?limit=200', A.manager)).body.items.some((c: { description: string }) => c.description === 'hidden one'));
+  // a merge names two customers and an officer cannot do it anyway, but the scope check must see both ids
+  assert.equal((await call('POST', '/customers/merge', A.fo, { survivorId: inside.id, mergedId: outside.id, reason: 'x' }, key())).status, 403);
 });

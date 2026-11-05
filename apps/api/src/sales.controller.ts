@@ -79,6 +79,7 @@ import type { FinalizeInvoiceCommand, SalesAccess, SalesDeps } from '#sales';
 import { parseExpectedVersion } from '#platform';
 import { Public, RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
+import { scopeOf } from './territory-scope.ts';
 import { readIdempotencyKey, runIdempotent } from './idempotency.ts';
 import { PG_POOL, SALES_DEPS } from './tokens.ts';
 
@@ -192,6 +193,7 @@ export class CustomerController extends Base {
         ...(f.categoryId ? { categoryId: f.categoryId } : {}),
         ...(f.status ? { status: f.status } : {}),
         ...(f.limit ? { limit: Number(f.limit) } : {}),
+        ...scopeOf(req.subject!),
       }),
     }));
   }
