@@ -243,7 +243,7 @@ export async function createSalesReturn(
       if (!damaged)
         throw new DomainError(
           'NO_DAMAGED_WAREHOUSE',
-          'this return goes to the damaged warehouse, but the branch has none; create one in Organisation settings',
+          'this return goes to the damaged warehouse, but the branch has none; create one under Settings > Branches',
         );
       wh = damaged;
     }

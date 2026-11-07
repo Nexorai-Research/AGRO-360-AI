@@ -1,7 +1,7 @@
 // M02 UC-031 sessions, UC-033 preferences, UC-398 devices: everything a signed-in person manages about themselves.
 import { api } from '../api.js';
 import { logout } from '../auth.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, section, table, toast } from '../ui.js';
 
 export async function accountPage(ctx) {
   const root = h('div');
@@ -80,6 +80,7 @@ export async function accountPage(ctx) {
               for (const [k, el] of Object.entries(prefInputs)) body[k] = el.value.trim() === '' && k === 'printer' ? null : el.value.trim();
               const saved = await api('PUT', '/me/preferences', { body });
               ctx.applyTheme(saved.theme);
+              setDatePrefs({ dateFormat: saved.dateFormat });
               toast('Preferences saved');
             },
             { cls: 'btn primary', after: load },

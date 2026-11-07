@@ -1,4 +1,4 @@
-import { DomainError, UUID_RE } from '#kernel';
+import { DomainError, MOBILE_MESSAGE, MOBILE_PATTERN, UUID_RE, isRepeatedDigits, normalizeMobile } from '#kernel';
 
 // M02 rules from the refined UC spec (UC-027..030, 034). Values are those stated there; unresolved policies are NOT guessed (ADR 0004, M02-OD-*).
 
@@ -409,7 +409,6 @@ export const LIMIT_KEYS = [
 export type LimitKey = (typeof LIMIT_KEYS)[number];
 
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,40}$/;
-const MOBILE_RE = /^[0-9]{10}$/;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MONEY_RE = /^\d{1,15}(\.\d{1,4})?$/;
 
@@ -465,8 +464,9 @@ export function parseCreateUser(body: unknown): UserInput {
   const username = text(body, 'username', errs, 3, 40);
   if (username !== null && !USERNAME_RE.test(username)) errs.push({ field: 'username', message: 'may contain letters, digits, ".", "_" and "-"' });
   const fullName = text(body, 'fullName', errs, 2, 120);
-  const mobile = text(body, 'mobile', errs, 10, 10);
-  if (mobile !== null && !MOBILE_RE.test(mobile)) errs.push({ field: 'mobile', message: 'must be 10 digits' });
+  // "+91 90000 66120" and "90000 66120" are accepted and stored as 10 digits; the number must start 6-9 and not be one repeated digit
+  const mobile = text({ ...body, mobile: typeof body.mobile === 'string' ? normalizeMobile(body.mobile.trim()) : body.mobile }, 'mobile', errs, 10, 10);
+  if (mobile !== null && (!MOBILE_PATTERN.test(mobile) || isRepeatedDigits(mobile))) errs.push({ field: 'mobile', message: MOBILE_MESSAGE });
   const email = text(body, 'email', errs, 3, 254, true);
   if (email !== null && !EMAIL_RE.test(email)) errs.push({ field: 'email', message: 'is not a valid email address' });
   const roleIds = uuidList(body, 'roleIds', errs, { min: 1, max: 20 });
@@ -491,6 +491,7 @@ export function parseCreateUser(body: unknown): UserInput {
 
 export interface UserPatch {
   fullName?: string;
+  mobile?: string;
   email?: string | null;
   roleIds?: string[];
   branchIds?: string[];
@@ -500,15 +501,21 @@ export interface UserPatch {
 export function parsePatchUser(body: unknown): UserPatch {
   const errs: FieldError[] = [];
   if (!isObj(body)) throw validationError([{ field: 'body', message: 'must be a JSON object' }]);
-  const allowed = new Set(['fullName', 'email', 'roleIds', 'branchIds', 'allBranches', 'defaultBranchId']);
+  const allowed = new Set(['fullName', 'mobile', 'email', 'roleIds', 'branchIds', 'allBranches', 'defaultBranchId']);
   for (const k of Object.keys(body)) {
     if (!allowed.has(k))
-      errs.push({ field: k, message: ['username', 'mobile', 'status', 'keycloakSub'].includes(k) ? 'cannot be changed here' : 'is not an accepted field' });
+      errs.push({ field: k, message: ['username', 'status', 'keycloakSub'].includes(k) ? 'cannot be changed here' : 'is not an accepted field' });
   }
   const p: UserPatch = {};
   if (body.fullName !== undefined) {
     const v = text(body, 'fullName', errs, 2, 120);
     if (v !== null) p.fullName = v;
+  }
+  if (body.mobile !== undefined) {
+    // a typo in the mobile can now be fixed here; same rule as on create
+    const v = text({ mobile: typeof body.mobile === 'string' ? normalizeMobile(body.mobile.trim()) : body.mobile }, 'mobile', errs, 10, 10);
+    if (v !== null && (!MOBILE_PATTERN.test(v) || isRepeatedDigits(v))) errs.push({ field: 'mobile', message: MOBILE_MESSAGE });
+    else if (v !== null) p.mobile = v;
   }
   if (body.email !== undefined) {
     if (body.email === null) p.email = null;

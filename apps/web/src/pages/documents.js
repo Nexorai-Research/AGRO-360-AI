@@ -1,7 +1,7 @@
 // Document library (M03): upload, find, preview/download, replace (keeps every version), deactivate and restore. The server checks the file's real content and
 // refuses a file already in the library.
 import { api, qs } from '../api.js';
-import { action, badge, downloadBlob, fileToBase64, fmtDate, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
 
 const STATUS = { ACTIVE: ['Active', 'ok'], EXPIRING_SOON: ['Expiring soon', 'warn'], EXPIRED: ['Expired', 'bad'], INACTIVE: ['Inactive', 'off'] };
 const CATEGORIES = ['GENERAL', 'LICENCE', 'CERTIFICATE', 'CONTRACT', 'INVOICE', 'COMPLIANCE', 'OTHER'];
@@ -152,20 +152,20 @@ export async function documentsPage(ctx) {
           'div',
           { class: 'home-stats' },
           tile('All documents', d.total, ''),
-          tile('Active', d.byStatus.ACTIVE, 'ACTIVE'),
+          tile('Valid (no expiry soon)', d.byStatus.ACTIVE, 'ACTIVE'),
           tile('Expiring in 30 days', d.byStatus.EXPIRING_SOON, 'EXPIRING_SOON'),
           tile('Expired', d.byStatus.EXPIRED, 'EXPIRED'),
         ),
         h(
           'div',
           { class: 'toolbar' },
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'documents',
             placeholder: 'Search title or file name',
             value: filter.q,
-            onChange: (e) => {
-              filter.q = e.target.value.trim();
-              load().catch(show);
+            onSearch: (q) => {
+              filter.q = q;
+              return load().catch(show);
             },
           }),
           select(

@@ -95,7 +95,7 @@ test('GST: intra-state splits CGST + SGST, the invoice recomputes tax on the ser
 
 test('GST: a customer with a GSTIN in another state is an inter-state supply (IGST); prices that include tax are split back out', async () => {
   const w = await world('s2');
-  const dealer = await newCustomer(w, 'Karnataka Agro Dealers', '9000000010', { gstin: '29ABCDE1234F1Z5', stateCode: '29' });
+  const dealer = await newCustomer(w, 'Karnataka Agro Dealers', '9000000010', { gstin: '29ABCDE1234F1ZW', stateCode: '29' });
   const r = await fin(db.app, w.ctx, sale(w, { customerId: dealer.id, wholesale: true }), FULL_SALES_ACCESS);
   const inv = await run(w, (tx) => getInvoice(tx, r.invoiceId));
   assert.deepEqual([num(inv.igstTotal), num(inv.cgstTotal), inv.placeOfSupply, inv.isB2b], [360, 0, '29', true]);

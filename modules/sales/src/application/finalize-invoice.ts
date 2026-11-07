@@ -1,6 +1,6 @@
 import { DomainError, UUID_RE, add, dec, idempotent, mul, requestHash, sub, toFixed, uuidv7, withTenant, writeAudit, writeOutbox } from '#kernel';
 import type { Pool, RequestContext, Tx } from '#kernel';
-import { mrpCeiling, priceFor, toBaseQuantity } from '#catalogue';
+import { mrpCeiling, priceFor, toBaseQuantity, assertBaseQuantityFits } from '#catalogue';
 import {
   allocateNumber,
   assertBranchActive,
@@ -185,6 +185,7 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
   const inputs: TaxLineInput[] = [];
   let needsState = false;
   for (const [i, l] of cmd.lines.entries()) {
+    if (!l.uomId) await assertBaseQuantityFits(tx, { skuId: l.skuId, qty: l.qty, field: `lines[${i}].qty` }); // 2.5 of a 0-decimal unit is refused in the preview, not only at finalize
     const qty = l.uomId ? (await toBaseQuantity(tx, { skuId: l.skuId, uomId: l.uomId, qty: l.qty })).baseQty : l.qty;
     let unitPrice: string;
     let list: DraftLine['list'] = null;
@@ -288,9 +289,13 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
   // a composition dealer cannot charge tax (UC-119)
   if (setting.compositionScheme) for (const x of inputs) x.ratePct = '0';
   if (needsState && !branchState && !setting.compositionScheme)
-    throw new DomainError('BRANCH_STATE_MISSING', 'the branch (or the company profile) has no GST state; set it in Organisation settings before selling', {
-      branchId: cmd.branchId,
-    });
+    throw new DomainError(
+      'BRANCH_STATE_MISSING',
+      'the branch (or the company profile) has no GST state; set the state under Settings > Company (or Settings > Branches) before selling',
+      {
+        branchId: cmd.branchId,
+      },
+    );
   const pos = placeOfSupply({ buyerGstin, branchState: branchState ?? '00' });
   const intraState = !branchState || pos === branchState;
   const doc = computeTaxDocument(inputs, { intraState, pricesIncludeTax, roundToRupee });

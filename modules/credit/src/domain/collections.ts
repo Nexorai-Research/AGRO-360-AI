@@ -1,4 +1,4 @@
-import { Reader, addDays, dec, ratio } from '#kernel';
+import { MOBILE_MESSAGE, MOBILE_PATTERN, Reader, normalizeMobile, addDays, dec, ratio } from '#kernel';
 
 // M09 collections domain rules (UC-163..175): parsers for every command, and the pure calculations (interest, promise state, quiet hours). No database here.
 
@@ -263,11 +263,12 @@ export function parseGuarantor(body: unknown): GuarantorInput {
   const r = new Reader(body, ['guarantorCustomerId', 'name', 'mobile', 'relationship', 'documentRef', 'limitCovered']);
   const guarantorCustomerId = r.uuid('guarantorCustomerId', { nullable: true });
   const name = r.str('name', { min: 2, max: 120, nullable: true });
-  const mobile = r.str('mobile', { min: 10, max: 10, pattern: /^[0-9]{10}$/, msg: 'must be a 10 digit mobile number', nullable: true });
+  const mobile = r.str('mobile', { min: 10, max: 10, pattern: MOBILE_PATTERN, msg: MOBILE_MESSAGE, normalize: normalizeMobile, nullable: true });
   const relationship = r.str('relationship', { min: 2, max: 60, required: true });
   const documentRef = r.str('documentRef', { max: 200, nullable: true });
   const limitCovered = r.decimal('limitCovered', { dp: 4, nullable: true, max: '999999999999' });
-  if (!guarantorCustomerId && (!name || !mobile)) r.fail('name', 'name and mobile are required for a guarantor who is not a customer');
+  if (!guarantorCustomerId && (!name || !mobile) && !r.errs.some((e) => e.field === 'mobile'))
+    r.fail('name', 'name and mobile are required for a guarantor who is not a customer');
   r.done();
   return {
     guarantorCustomerId: guarantorCustomerId ?? null,

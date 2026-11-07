@@ -53,6 +53,12 @@ export async function businessToday(tx: Tx): Promise<string> {
   return r.rows[0]!.d;
 }
 
+/** A document date cannot be later than today (business date): supplier invoices, manufacturing dates and payments record what has already happened. */
+export async function assertNotFuture(tx: Tx, date: string | null | undefined, field: string, what: string): Promise<void> {
+  if (!date) return;
+  if (date > (await businessToday(tx))) throw fieldError(field, `${what} cannot be in the future`);
+}
+
 /** Per-franchise counter (supplier code). The UPDATE takes the row lock, so concurrent callers get distinct numbers. */
 export async function nextCounter(tx: Tx, name: string): Promise<number> {
   await tx.query(`INSERT INTO procurement.counter (tenant_id, name) VALUES (shared.current_tenant(), $1) ON CONFLICT DO NOTHING`, [name]);
@@ -67,9 +73,13 @@ export async function isIntraState(tx: Tx, branchId: string, supplierState: stri
   const b = await getBranch(tx, branchId);
   const state = b.stateCode ?? (await getCompanyProfile(tx)).stateCode;
   if (!state)
-    throw new DomainError('BRANCH_STATE_MISSING', 'the branch (or the company profile) has no GST state; set it in Organisation settings before buying', {
-      branchId,
-    });
+    throw new DomainError(
+      'BRANCH_STATE_MISSING',
+      'the branch (or the company profile) has no GST state; set the state under Settings > Company (or Settings > Branches) before buying',
+      {
+        branchId,
+      },
+    );
   return state === supplierState;
 }
 

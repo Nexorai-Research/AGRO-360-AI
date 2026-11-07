@@ -48,16 +48,43 @@ export function htmlPreview(host, html) {
 export function toast(message, kind = 'ok') {
   const box = document.getElementById('toasts') ?? document.body.appendChild(h('div', { id: 'toasts', 'aria-live': 'polite' }));
   const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status' }, message);
+  // a success replaces an earlier error (and a repeat replaces its twin) so "Preferences saved" never sits next to the old failure
+  for (const old of box.querySelectorAll(kind === 'err' ? '.toast.err, .toast.ok' : '.toast.err'))
+    if (kind === 'ok' || old.textContent === message) old.remove();
   box.append(t);
   setTimeout(() => t.remove(), kind === 'err' ? 8000 : 3500);
 }
 
 export const badge = (text, kind) => h('span', { class: `badge ${kind ?? String(text).toLowerCase()}` }, text);
 
+// Every date on screen goes through fmtDate so the signed-in user's "Date format" and timezone preferences apply everywhere.
+let datePrefs = { dateFormat: 'DD/MM/YYYY', timezone: undefined };
+export function setDatePrefs({ dateFormat, timezone } = {}) {
+  datePrefs = {
+    dateFormat: ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'].includes(dateFormat) ? dateFormat : datePrefs.dateFormat,
+    timezone: timezone === undefined ? datePrefs.timezone : timezone || undefined, // only an explicit timezone changes it
+  };
+}
+const pad2 = (n) => String(n).padStart(2, '0');
+const layout = (y, m, d) => {
+  const [dd, mm] = [pad2(d), pad2(m)];
+  return datePrefs.dateFormat === 'MM/DD/YYYY' ? `${mm}/${dd}/${y}` : datePrefs.dateFormat === 'YYYY-MM-DD' ? `${y}-${mm}-${dd}` : `${dd}/${mm}/${y}`;
+};
+/** A date (YYYY-MM-DD, no time) or a timestamp -> text in the user's date format. A bare date never shifts with timezones and never shows a time. */
 export function fmtDate(v) {
   if (!v) return '-';
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v));
+  if (bare) return layout(bare[1], bare[2], bare[3]);
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleString();
+  if (Number.isNaN(d.getTime())) return String(v);
+  const opts = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: datePrefs.timezone };
+  let parts;
+  try {
+    parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', opts).formatToParts(d).map((p) => [p.type, p.value]));
+  } catch {
+    parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { ...opts, timeZone: undefined }).formatToParts(d).map((p) => [p.type, p.value]));
+  }
+  return `${layout(parts.year, parts.month, parts.day)} ${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`;
 }
 
 /** CSV text for the given columns/rows. Cells that start with = + - @ get a leading quote so a spreadsheet never runs them as a formula. */
@@ -142,6 +169,24 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       ),
     ),
   );
+  // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  [...grid.tHead.rows[0].cells].forEach((th, i) => {
+    if (!columns[i].title || rows.length < 2) return;
+    th.classList.add('sortable');
+    th.tabIndex = 0;
+    th.setAttribute('role', 'columnheader');
+    const sort = () => {
+      const dir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+      for (const other of grid.tHead.rows[0].cells) other.removeAttribute('aria-sort');
+      th.setAttribute('aria-sort', dir);
+      const body = grid.tBodies[0];
+      const sorted = [...body.rows].sort((a, b) => collator.compare(a.cells[i].innerText, b.cells[i].innerText) * (dir === 'ascending' ? 1 : -1));
+      body.append(...sorted);
+    };
+    th.addEventListener('click', sort);
+    th.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), sort()));
+  });
   const wrap = h('div', { class: 'table-wrap' }, grid);
   if (!tools) return wrap;
 
@@ -205,10 +250,79 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
 }
 
 /**
- * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple? }]. Resolves with the values, or null if cancelled.
+ * The API reports field problems as "fieldName: message; other: message". Show them under the field's own label ("Mobile: must be ...") and focus the first
+ * offending input, instead of leaking internal keys like "branchIds" or "limits.line_discount_pct" to the person filling the form.
+ */
+/** "lines[0].discountPct" -> "Line 1 discount pct"; "tenders[1].amount" -> "Payment 2 amount"; "branchIds" -> "Branch ids". */
+function humanizeKey(key) {
+  const words = (s) =>
+    s
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .replace(/[._]/g, ' ')
+      .toLowerCase();
+  const m = /^(\w+)\[(\d+)\]\.?(.*)$/.exec(key);
+  if (!m) {
+    const w = words(key);
+    return w.charAt(0).toUpperCase() + w.slice(1);
+  }
+  const noun = { lines: 'Line', tenders: 'Payment', allocations: 'Allocation' }[m[1]] ?? words(m[1]).replace(/s$/, '');
+  return `${noun} ${Number(m[2]) + 1}${m[3] ? ' ' + words(m[3]) : ''}`;
+}
+function friendlyFieldErrors(message, fields, inputs) {
+  if (typeof message !== 'string' || !message.includes(': ')) return message;
+  let focused = false;
+  const parts = message.split('; ').map((part) => {
+    const at = part.indexOf(': ');
+    if (at < 1) return part;
+    const key = part.slice(0, at);
+    const f = fields.find((x) => x.name === key);
+    if (!f) return `${humanizeKey(key)}: ${part.slice(at + 2)}`;
+    if (!focused && inputs[f.name]) {
+      inputs[f.name].setAttribute('aria-invalid', 'true');
+      inputs[f.name].focus?.();
+      focused = true;
+    }
+    return `${f.label}: ${part.slice(at + 2)}`;
+  });
+  return parts.join('; ');
+}
+
+/**
+ * Search box that filters as you type (300 ms after the last key). Pages repaint their whole toolbar after a search, so the helper puts the cursor back
+ * into the new box once `onSearch` finishes. `id` must be unique on the page.
+ */
+export function liveSearch({ id, placeholder, value = '', onSearch }) {
+  let timer = null;
+  const input = h('input', { type: 'search', placeholder, 'aria-label': placeholder, value, 'data-live-search': id, autocomplete: 'off' });
+  const run = async () => {
+    timer = null;
+    await onSearch(input.value.trim());
+    const next = document.querySelector(`[data-live-search="${id}"]`);
+    if (next) {
+      next.focus();
+      next.setSelectionRange?.(next.value.length, next.value.length);
+    }
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => run().catch((e) => toast(e.message, 'err')), 300);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(timer);
+      run().catch((x) => toast(x.message, 'err'));
+    }
+  });
+  return input;
+}
+
+/**
+ * `warn(values)` may return a sentence (or a promise of one) when the entry is allowed but unusual; the person must confirm it before `submit` runs.
+ * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
  * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen }) {
+export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn }) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
@@ -226,13 +340,23 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           ),
         );
       } else if (f.type === 'textarea') {
-        input = h('textarea', { name: f.name, rows: 3, required: f.required, value: f.value ?? '' });
+        input = h('textarea', { name: f.name, rows: 3, required: f.required, value: f.value ?? '', ...f.attrs });
       } else if (f.type === 'file') {
         input = h('input', { type: 'file', name: f.name, required: f.required, accept: f.accept });
       } else if (f.type === 'checkbox') {
         input = h('input', { type: 'checkbox', name: f.name, checked: f.value ? true : null });
       } else {
-        input = h('input', { type: f.type ?? 'text', name: f.name, required: f.required, value: f.value ?? '', autocomplete: 'off' });
+        // Number inputs default to step="any": the browser's implicit step=1 blocks paise (2500.50) and decimal rates (12.5).
+        // The server still enforces whole-number fields; pass `step` on a field to tighten it.
+        input = h('input', {
+          type: f.type ?? 'text',
+          name: f.name,
+          required: f.required,
+          value: f.value ?? '',
+          autocomplete: 'off',
+          step: f.type === 'number' ? (f.step ?? 'any') : undefined,
+          ...f.attrs, // minlength / maxlength / pattern / inputmode / min / max
+        });
       }
       inputs[f.name] = input;
       return h(
@@ -270,10 +394,22 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           err.textContent = '';
           try {
             const v = read();
+            // `required` passes for spaces; the values are trimmed, so catch the empty ones here with the field's own label
+            const blank = fields.find((f) => f.required && !f.multiple && !['checkbox', 'file', 'select'].includes(f.type) && v[f.name] === '');
+            if (blank) {
+              inputs[blank.name].setAttribute('aria-invalid', 'true');
+              inputs[blank.name].focus?.();
+              throw new Error(`${blank.label} is required`);
+            }
+            const warning = warn ? await warn(v) : null;
+            if (warning && !(await confirmDialog('Please check', warning, 'Yes, continue'))) {
+              save.disabled = false;
+              return;
+            }
             if (submit) await submit(v);
             close(v);
           } catch (x) {
-            err.textContent = x.message;
+            err.textContent = friendlyFieldErrors(x.message, fields, inputs);
             save.disabled = false;
           }
         },

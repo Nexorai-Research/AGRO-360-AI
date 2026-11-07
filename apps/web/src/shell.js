@@ -31,6 +31,33 @@ export function groupRoutes(routes) {
   return groups;
 }
 
+// One distinct icon per screen (the first letter alone made six screens "C" and three "P"/"S")
+const ICONS = {
+  home: '\u{1F3E0}',
+  account: '\u{1F464}',
+  users: '\u{1F465}',
+  roles: '\u{1F6E1}\uFE0F',
+  security: '\u{1F512}',
+  'audit-log': '\u{1F4DC}',
+  documents: '\u{1F4C4}',
+  products: '\u{1F4E6}',
+  inventory: '\u{1F3ED}',
+  purchase: '\u{1F6D2}',
+  sales: '\u{1F9FE}',
+  customers: '\u{1F9D1}\u200D\u{1F33E}',
+  collections: '\u{1F4B0}',
+  complaints: '\u{1F4E3}',
+  territories: '\u{1F5FA}\uFE0F',
+  'customer-tools': '\u{1F9F0}',
+  engagement: '\u{1F91D}',
+  'import-history': '\u{1F4E5}',
+  settings: '\u2699\uFE0F',
+  configuration: '\u{1F39B}\uFE0F',
+  franchises: '\u{1F3EA}',
+  plans: '\u{1F4CB}',
+  audit: '\u{1F4DC}',
+};
+
 /** Sidebar links under group labels. `current` is the active route. */
 export function renderNav(nav, routes, current) {
   nav.replaceChildren(
@@ -40,7 +67,7 @@ export function renderNav(nav, routes, current) {
         h(
           'a',
           { href: `#/${x.path}`, title: t(x.label), 'aria-current': current && x.path === current.path ? 'page' : null },
-          h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, x.icon ?? t(x.label).charAt(0)),
+          h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, x.icon ?? ICONS[x.path] ?? t(x.label).charAt(0)),
           h('span', { class: 'nav-label' }, t(x.label)),
         ),
       ),
@@ -58,6 +85,17 @@ export function breadcrumbs(route, home) {
     'nav',
     { class: 'crumbs', 'aria-label': 'Breadcrumb' },
     parts.flatMap((p, i) => (i ? [h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '/'), p] : [p])),
+  );
+}
+
+/** Shown for an address that is not a screen at all (a mistyped or old link), instead of silently showing Home under the wrong URL. */
+export function notFound(home) {
+  return h(
+    'div',
+    { class: 'empty denied', role: 'alert' },
+    h('strong', {}, t('Page not found')),
+    h('p', {}, 'There is no screen at this address. Use the menu, or press Ctrl+K to search for a screen.'),
+    home ? h('a', { class: 'btn primary', href: `#/${home.path}` }, t('Back to home')) : null,
   );
 }
 
@@ -118,6 +156,8 @@ export function commandPalette(routes, go) {
     }
   });
   dlg.addEventListener('click', (e) => e.target === dlg && close());
+  dlg.addEventListener('cancel', close); // Esc closes the palette
+  input.addEventListener('keydown', (e) => e.key === 'Escape' && (e.preventDefault(), close())); // a type=search box swallows the first Esc to clear itself
   dlg.append(input, list);
   document.body.append(dlg);
   const open = () => {

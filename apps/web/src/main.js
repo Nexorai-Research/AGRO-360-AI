@@ -3,9 +3,9 @@
 // This only shapes the screen; the API authorises every call itself.
 import { api } from './api.js';
 import { claims, init, login, logout, signedIn } from './auth.js';
-import { clear, h, toast } from './ui.js';
+import { clear, h, setDatePrefs, toast } from './ui.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
-import { accessDenied, breadcrumbs, commandPalette, headerTools, watchIdle, renderNav, setSidebarCollapsed, sidebarCollapsed } from './shell.js';
+import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav, setSidebarCollapsed, sidebarCollapsed } from './shell.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
 import { inventoryPage } from './pages/inventory.js';
@@ -119,6 +119,7 @@ async function start() {
     try {
       const me = await api('GET', '/me');
       perms = me.permissions ?? [];
+      api('POST', '/me/sign-in-seen', { body: {} }).catch(() => {}); // lets the security centre and audit trail show this sign-in
       routes = TENANT_ROUTES.filter((r) => r.need === null || perms.includes(r.need));
       menuConfig = await api('GET', '/config/menu').catch(() => null); // names and order only; a failure just keeps the defaults
       const prefs = await api('GET', '/me/preferences').catch(() => null);
@@ -126,6 +127,7 @@ async function start() {
         if (!stored()) paint(prefs.theme); // the account preference is the default; a choice made on this device wins
         who = prefs.displayName || who;
         timezone = prefs.timezone ?? null;
+        setDatePrefs({ dateFormat: prefs.dateFormat, timezone });
         if (!storedLang() && prefs.language) setLang(prefs.language);
       }
     } catch (e) {
@@ -146,7 +148,7 @@ async function start() {
   const nav = h('nav', { 'aria-label': 'Main' });
   const main = h('main', { id: 'main', tabindex: '-1' });
   const crumbs = h('div', { class: 'crumbs-slot' });
-  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who };
+  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
   const go = (r) => {
     location.hash = `#/${r.path}`;
   };
@@ -158,7 +160,8 @@ async function start() {
       type: 'button',
       class: 'btn small icon',
       'aria-label': 'Collapse or expand the menu',
-      onClick: () => setSidebarCollapsed(!shell.classList.contains('collapsed')),
+      onClick: () =>
+        window.matchMedia('(max-width: 760px)').matches ? shell.classList.toggle('menu-open') : setSidebarCollapsed(!shell.classList.contains('collapsed')),
     },
     '\u2630',
   );
@@ -205,14 +208,24 @@ async function start() {
 
   async function route() {
     // a screen can have a sub-path (#/customers/<id>): the first segment picks the screen, the rest goes to it as ctx.sub
-    const [first, ...rest] = location.hash.replace(/^#\/?/, '').split('/');
+    const [first, ...rest] = location.hash
+      .replace(/^#\/?/, '')
+      .split('/')
+      .filter((part, i) => i === 0 || part !== '');
     ctx.sub = rest;
     const key = first || routes[0]?.path;
     const home = routes[0];
     const known = allRoutes.find((x) => x.path === key);
+    // an address that is no screen (or extra path parts on a screen that takes none) is "not found", not Home under the wrong URL
+    if (routes.length && (!known || (rest.length && key !== 'customers'))) {
+      renderNav(nav, routes, null);
+      crumbs.replaceChildren(h('span', {}, t('Page not found')));
+      return main.replaceChildren(notFound(home));
+    }
     const denied = known && !routes.some((x) => x.path === known.path); // a real screen this role does not have: say so instead of silently redirecting
     const r = denied ? known : (routes.find((x) => x.path === key) ?? home);
     renderNav(nav, routes, denied ? null : r);
+    shell.classList.remove('menu-open'); // on a phone the drawer closes once a screen is chosen
     if (!r) return main.replaceChildren(h('p', { class: 'empty' }, 'Your role has no screens in this release.'));
     crumbs.replaceChildren(breadcrumbs(r, home));
     if (denied) return main.replaceChildren(accessDenied(r, home));

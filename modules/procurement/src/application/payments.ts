@@ -3,7 +3,7 @@ import type { Tx } from '#kernel';
 import { allocateNumber, assertBranchActive, assertPostingDateOpen, requireEnabledPaymentMode } from '#org';
 import { postJournal } from '#finance';
 import { parseAllocations, parsePayment } from '../domain/procurement.ts';
-import { assertId, assertInScope, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
+import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
 import { outstandingSql } from './bills.ts';
 
 // UC-104 supplier payments. A payment is one voucher (Dr supplier payables, Cr the payment mode's ledger from M03) and a set of allocations to bills - FIFO by due date when the
@@ -140,6 +140,7 @@ async function allocate(
 
 export async function createPayment(tx: Tx, body: unknown, scope?: readonly string[]): Promise<PaymentView> {
   const input = parsePayment(body);
+  await assertNotFuture(tx, input.paymentDate, 'paymentDate', 'the payment date');
   assertInScope(scope, input.branchId, 'branch');
   await assertBranchActive(tx, input.branchId);
   const sup = await tx.query<{ code: string }>(`SELECT code FROM procurement.supplier WHERE id = $1`, [input.supplierId]);

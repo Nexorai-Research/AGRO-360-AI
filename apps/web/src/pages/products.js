@@ -1,7 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
 
 const TABS = [
   ['products', 'Products'],
@@ -406,6 +406,10 @@ export async function productsPage(ctx) {
                       ...(cost ? [{ name: 'purchasePrice', label: 'Purchase price (cost)' }] : []),
                       { name: 'reason', label: 'Reason' },
                     ],
+                    warn: (v) =>
+                      v.purchasePrice && v.sellingPrice && Number(v.purchasePrice) > Number(v.sellingPrice)
+                        ? `The cost (${v.purchasePrice}) is higher than the selling price (${v.sellingPrice}), so every sale will make a loss.`
+                        : null,
                     submit: (v) => {
                       const b = {};
                       for (const [k, x] of Object.entries(v)) if (x !== '') b[k] = x;
@@ -423,7 +427,7 @@ export async function productsPage(ctx) {
         const hs = await api('GET', `/products/${id}/history`);
         return table(
           [
-            { title: 'When', render: (x) => new Date(x.at).toLocaleString() },
+            { title: 'When', render: (x) => fmtDate(x.at) },
             { title: 'Action', render: (x) => x.action },
             { title: 'Field', render: (x) => x.field },
             { title: 'Old', render: (x) => x.oldValue ?? '-' },
@@ -486,9 +490,12 @@ export async function productsPage(ctx) {
           {
             type: 'button',
             class: `tab${k === st ? ' on' : ''}`,
-            onClick: () => {
+            onClick: (e) => {
               st = k;
               sessionStorageSet('agro360.productSub', k);
+              // show the new tab at once: highlight it and replace the old content with a loading line while the data arrives
+              for (const b of e.currentTarget.parentElement.children) b.classList.toggle('on', b === e.currentTarget);
+              sub.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Loading...'));
               renderDetail();
             },
           },

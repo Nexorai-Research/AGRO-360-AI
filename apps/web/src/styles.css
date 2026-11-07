@@ -1022,22 +1022,40 @@ summary {
     padding: 10px;
     gap: 10px;
   }
+  /* the menu is a drawer: hidden until the hamburger opens it, closed again after a link is chosen */
+  html,
+  body {
+    overflow-x: hidden;
+  }
   aside {
-    position: static;
+    display: none;
+    position: fixed;
+    inset: 8px;
+    z-index: 50;
     height: auto;
     padding: 14px;
+    overflow-y: auto;
   }
-  nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .nav-group {
-    flex-basis: 100%;
-    margin: 4px 8px 0;
+  .shell.menu-open aside {
+    display: flex;
   }
   .topbar {
     top: 10px;
     margin: 0 2px 6px;
+    flex-wrap: wrap;
+  }
+  .search-btn {
+    min-width: 0;
+    flex: 1 1 140px;
+  }
+  .search-btn kbd,
+  .clock {
+    display: none;
+  }
+  .tools {
+    margin-left: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .shell.collapsed {
     grid-template-columns: 1fr;
@@ -1212,4 +1230,39 @@ summary {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* sortable table headings (click or Enter) */
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+th.sortable:hover,
+th.sortable:focus-visible {
+  color: var(--brand);
+}
+th[aria-sort='ascending']::after {
+  content: ' \25B2';
+  font-size: 0.7em;
+}
+th[aria-sort='descending']::after {
+  content: ' \25BC';
+  font-size: 0.7em;
+}
+
+/* totals that are being recalculated */
+.card.stale {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+/* a button that reads as a link (ticket numbers that open a detail view) */
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--brand);
+  cursor: pointer;
+  text-decoration: underline;
 }

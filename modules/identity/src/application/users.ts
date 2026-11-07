@@ -237,8 +237,8 @@ export async function updateUser(tx: Tx, deps: Deps, actor: ReadonlySet<string>,
   try {
     await tx.query(
       `UPDATE identity.user_account SET full_name = COALESCE($2, full_name), email = CASE WHEN $3::boolean THEN $4 ELSE email END,
-              all_branches = $5, default_branch_id = $6, version = version + 1, updated_at = now() WHERE id = $1`,
-      [id, patch.fullName ?? null, patch.email !== undefined, patch.email ?? null, allBranches, def],
+              all_branches = $5, default_branch_id = $6, mobile = COALESCE($7, mobile), version = version + 1, updated_at = now() WHERE id = $1`,
+      [id, patch.fullName ?? null, patch.email !== undefined, patch.email ?? null, allBranches, def, patch.mobile ?? null],
     );
   } catch (e) {
     await tx.query('ROLLBACK TO SAVEPOINT user_up');
@@ -264,7 +264,7 @@ export async function updateUser(tx: Tx, deps: Deps, actor: ReadonlySet<string>,
       roles: patch.roleIds ? { from: before.roleIds, to: after.roleIds } : undefined,
       branches:
         patch.branchIds || patch.allBranches !== undefined ? { from: before.branchIds, to: after.branchIds, allBranches: after.allBranches } : undefined,
-      fields: [patch.fullName !== undefined && 'fullName', patch.email !== undefined && 'email'].filter(Boolean), // values are PII: names only
+      fields: [patch.fullName !== undefined && 'fullName', patch.mobile !== undefined && 'mobile', patch.email !== undefined && 'email'].filter(Boolean), // values are PII: names only
     },
   });
   if (patch.roleIds || patch.branchIds || patch.allBranches !== undefined)

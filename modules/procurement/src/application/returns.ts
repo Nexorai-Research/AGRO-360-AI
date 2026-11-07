@@ -4,7 +4,7 @@ import { allocateNumber, assertBranchActive, assertPostingDateOpen, assertWareho
 import { postMovement } from '#inventory';
 import { postJournal } from '#finance';
 import { lineTaxable, parseReturn, taxOn } from '../domain/procurement.ts';
-import { assertId, assertInScope, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
+import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
 
 // UC-103 purchase return and debit note, UC-298 / D2802. A return is posted against a POSTED bill: outward stock at the batch's cost, a numbered debit note that reduces what we owe
 // (and reverses input GST), and any difference between the billed value and the stock cost goes to purchase price variance. Quantity is capped at billed minus already returned.
@@ -110,8 +110,9 @@ export async function listReturns(
 
 export async function createReturn(tx: Tx, body: unknown, scope?: readonly string[]): Promise<ReturnView> {
   const input = parseReturn(body);
-  const b = await tx.query<{ status: string; kind: string; supplier_id: string; branch_id: string; number: string | null }>(
-    `SELECT status, kind, supplier_id::text, branch_id::text, number FROM procurement.purchase_bill WHERE id = $1 FOR UPDATE`,
+  await assertNotFuture(tx, input.returnDate, 'returnDate', 'the return date');
+  const b = await tx.query<{ status: string; kind: string; supplier_id: string; branch_id: string; number: string | null; invoice_date: string }>(
+    `SELECT status, kind, supplier_id::text, branch_id::text, number, to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date FROM procurement.purchase_bill WHERE id = $1 FOR UPDATE`,
     [input.billId],
   );
   const bill = b.rows[0];
@@ -120,6 +121,7 @@ export async function createReturn(tx: Tx, body: unknown, scope?: readonly strin
   if (bill.status !== 'POSTED' || bill.kind === 'OPENING')
     throw new DomainError('BILL_NOT_POSTED', 'goods can be returned only against a posted purchase bill');
   await assertBranchActive(tx, bill.branch_id);
+  if (input.returnDate < bill.invoice_date) throw fieldError('returnDate', `cannot be before the bill date (${bill.invoice_date})`);
   const period = await assertPostingDateOpen(tx, input.returnDate);
   const id = uuidv7();
   const rows: {

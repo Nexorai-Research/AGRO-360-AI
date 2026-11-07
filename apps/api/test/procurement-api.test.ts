@@ -154,7 +154,7 @@ test('permissions: 401 without a token, 403 per route and role (the cashier has 
 });
 
 test('validation and idempotency: field errors are 400, a missing key is refused, a replay returns the first result once', async () => {
-  const bad = await call('POST', '/procurement/suppliers', A.officer, { name: 'X', stateCode: '27', gstin: '29AAACC1234F1Z5' }, key());
+  const bad = await call('POST', '/procurement/suppliers', A.officer, { name: 'X', stateCode: '27', gstin: '29AAACC1234F1Z4' }, key());
   assert.equal(bad.status, 400);
   assert.ok(bad.body.errors?.some((e: any) => e.field === 'name') || bad.body.errors?.some((e: any) => e.field === 'gstin'), JSON.stringify(bad.body));
   const unknown = await call('POST', '/procurement/suppliers', A.officer, { ...supplierBody(A), role: 'admin' }, key());

@@ -303,7 +303,7 @@ export async function requireActiveCustomer(tx: Tx, id: string): Promise<Custome
 export async function findDuplicates(tx: Tx): Promise<{ reason: string; customers: { id: string; code: string; name: string }[] }[]> {
   const out: { reason: string; customers: { id: string; code: string; name: string }[] }[] = [];
   const a = await tx.query(
-    `SELECT mobile AS k, json_agg(json_build_object('id', id, 'code', code, 'name', name)) AS c FROM customer.customer WHERE mobile IS NOT NULL GROUP BY mobile HAVING count(*) > 1`,
+    `SELECT mobile AS k, json_agg(json_build_object('id', id, 'code', code, 'name', name)) AS c FROM customer.customer WHERE mobile IS NOT NULL AND NOT shared_mobile GROUP BY mobile HAVING count(*) > 1`,
   );
   for (const x of a.rows) out.push({ reason: `same mobile ${x.k}`, customers: x.c });
   const b = await tx.query(

@@ -514,13 +514,22 @@ export interface PriceInput {
   purchasePrice?: string | null;
   reason?: string | null;
 }
+/** Retail prices (MRP, selling price) are rupees and paise: more than 2 decimals is a typing slip, not a price. Stored with 4 decimals like every other amount. */
+function rupeesAndPaise(src: Reader, field: string): void {
+  const raw = src.body[field];
+  const s = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  if (/^\d+\.\d*[1-9]\d*$/.test(s) && (s.split('.')[1] ?? '').replace(/0+$/, '').length > 2)
+    src.fail(field, 'can have at most 2 decimal places (rupees and paise)');
+}
 function readPrice(src: Reader, o: { requireSelling: boolean }): PriceInput {
   const out: PriceInput = {};
   const ef = src.date('effectiveFrom');
   if (typeof ef === 'string') out.effectiveFrom = ef;
-  const mrp = src.decimal('mrp', { dp: 4, nullable: true });
+  const mrp = src.decimal('mrp', { dp: 4, positive: true, nullable: true });
+  rupeesAndPaise(src, 'mrp');
   if (mrp !== undefined) out.mrp = mrp;
-  const sp = src.decimal('sellingPrice', { dp: 4, required: o.requireSelling });
+  const sp = src.decimal('sellingPrice', { dp: 4, positive: true, required: o.requireSelling });
+  rupeesAndPaise(src, 'sellingPrice');
   if (typeof sp === 'string') out.sellingPrice = sp;
   const pp = src.decimal('purchasePrice', { dp: 4, nullable: true });
   if (pp !== undefined) out.purchasePrice = pp;
@@ -675,6 +684,7 @@ export function parseProductCreate(body: unknown, o: { variant?: boolean } = {})
   const gb = r.bool('generateBarcode');
   if (gb !== undefined) out.generateBarcode = gb;
   if (out.barcode && out.generateBarcode) r.fail('barcode', 'give a barcode or ask for one to be generated, not both');
+  if (out.barcode && !/^[0-9]+$/.test(out.barcode)) r.fail('barcode', 'a manufacturer barcode is digits only (add text codes afterwards with kind OTHER)');
   if (r.has('composition')) {
     const rows = r.arr('composition', 50);
     if (rows) out.composition = readComposition(r, rows, 'composition');
@@ -778,6 +788,8 @@ export function parseBarcode(body: unknown): BarcodeInput {
   if (out.kind === 'EAN13' && out.barcode && isInternalEan13(out.barcode))
     r.fail('barcode', 'starts with 2, the range reserved for in-store codes; use generate instead');
   if (out.kind === 'UPC' && out.barcode && !/^[0-9]{12}$/.test(out.barcode)) r.fail('barcode', 'a UPC is 12 digits');
+  // a manufacturer barcode is numeric; any other text code must say so (kind OTHER), otherwise a typo becomes the printed primary barcode
+  if (!out.kind && out.barcode && !/^[0-9]+$/.test(out.barcode)) r.fail('barcode', 'a manufacturer barcode is digits only; choose kind OTHER for a text code');
   r.done();
   return out;
 }

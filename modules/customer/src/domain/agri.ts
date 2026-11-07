@@ -1,4 +1,4 @@
-import { Reader, addDays, cmp, daysBetween, dec, isIsoDate, isObj, mul, toFixed } from '#kernel';
+import { GST_STATE_MESSAGE, Reader, isGstStateCode, addDays, cmp, daysBetween, dec, isIsoDate, isObj, mul, toFixed } from '#kernel';
 
 // M08 domain rules for villages, territories, farms, plots, the crop master, crop plans / cycles and purchase plans (UC-142, 143, 157, 158, 337..339, 341).
 // Pure functions: no database, and no clock except where a date is passed in.
@@ -103,7 +103,14 @@ export interface VillageInput {
 export function parseVillage(body: unknown, mode: 'create' | 'update'): Partial<VillageInput> {
   const r = new Reader(body, ['stateCode', 'district', 'taluka', 'name', 'pin', 'status', 'expectedVersion']);
   const req = mode === 'create';
-  const stateCode = r.str('stateCode', { min: 2, max: 2, pattern: STATE_RE, msg: 'must be a 2-digit GST state code', required: req });
+  const stateCode = r.str('stateCode', {
+    min: 2,
+    max: 2,
+    pattern: STATE_RE,
+    msg: GST_STATE_MESSAGE,
+    check: (v) => (isGstStateCode(v) ? null : GST_STATE_MESSAGE),
+    required: req,
+  });
   const district = r.str('district', { min: 2, max: 80, required: req });
   const taluka = r.str('taluka', { min: 2, max: 80, required: req });
   const name = r.str('name', { min: 2, max: 80, required: req });
@@ -271,7 +278,7 @@ export function parseCrop(body: unknown): CropInput {
   const r = new Reader(body, ['name', 'durationDays', 'seasons', 'stages', 'varieties']);
   const name = r.str('name', { min: 2, max: 60, required: true });
   const durationDays = r.int('durationDays', 1, 730);
-  if (durationDays === undefined) r.fail('durationDays', 'is required');
+  if (durationDays === undefined && !r.has('durationDays')) r.fail('durationDays', 'is required');
   const rawSeasons = r.arr('seasons', 4) ?? [];
   const seasons = rawSeasons.filter((s): s is Season => typeof s === 'string' && (SEASONS as readonly string[]).includes(s));
   if (rawSeasons.length !== seasons.length) r.fail('seasons', `must be from ${SEASONS.join(', ')}`);
@@ -329,7 +336,7 @@ export function parsePlan(body: unknown, mode: 'create' | 'update'): Partial<Pla
   const create = mode === 'create';
   const season = r.oneOf('season', SEASONS, create);
   const seasonYear = r.int('seasonYear', 2000, 2100);
-  if (create && seasonYear === undefined) r.fail('seasonYear', 'is required');
+  if (create && seasonYear === undefined && !r.has('seasonYear')) r.fail('seasonYear', 'is required');
   const cropId = r.uuid('cropId', { required: create });
   const varietyId = r.uuid('varietyId', { nullable: true });
   const plotId = r.uuid('plotId', { nullable: true });
@@ -402,7 +409,7 @@ export function parsePurchasePlan(body: unknown, mode: 'create' | 'update'): Par
   const create = mode === 'create';
   const season = r.oneOf('season', SEASONS, create);
   const seasonYear = r.int('seasonYear', 2000, 2100);
-  if (create && seasonYear === undefined) r.fail('seasonYear', 'is required');
+  if (create && seasonYear === undefined && !r.has('seasonYear')) r.fail('seasonYear', 'is required');
   const notes = r.str('notes', { max: 500, nullable: true });
   const lines: PurchasePlanInput['lines'] = [];
   const raw = r.arr('lines', 100, { required: create });

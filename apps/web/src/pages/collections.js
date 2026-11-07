@@ -1,7 +1,7 @@
 // M09 Credit & Collections screens: the follow-up list for the day, promises to pay, the cheque register, ageing, overdue interest, write-offs, settlement discounts, reminders and
 // the franchise's credit settings. Each tab shows only when the signed-in role holds its permission (the API checks again); every number comes from the API.
 import { api, apiText, qs } from '../api.js';
-import { action, badge, downloadBlob, fmtDate, formDialog, h, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, section, table, toast } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 
 const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -42,7 +42,8 @@ const saveText = async (name, path, type) => downloadBlob(name, new Blob([await 
 
 export async function collectionsPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
-  const customers = async () => (await api('GET', '/customers?limit=500')).items.map((c) => ({ value: c.id, label: `${c.name} - ${c.mobile ?? ''}` }));
+  const customers = async () =>
+    (await api('GET', '/customers?status=ACTIVE&limit=500')).items.map((c) => ({ value: c.id, label: `${c.name} - ${c.mobile ?? ''}` }));
   const people = async () => {
     try {
       return (await api('GET', '/users')).items.map((u) => ({ value: u.id, label: u.fullName ?? u.username }));
@@ -123,7 +124,7 @@ export async function collectionsPage(ctx) {
           },
         ],
         r.items,
-        'No overdue customers to follow up today.',
+        'No follow-up tasks in the list. The list is built by the daily pass, so a customer who became overdue today may not be on it yet. Use "Refresh the list" above to rebuild it now.',
       ),
     );
   };
@@ -159,7 +160,16 @@ export async function collectionsPage(ctx) {
           {
             title: '',
             render: (x) =>
-              x.status === 'PENDING' ? action('Cancel', () => api('POST', `/credit/promises/${x.id}/cancel`, { body: {} }), { after: show }) : '',
+              x.status === 'PENDING'
+                ? action(
+                    'Cancel',
+                    async () => {
+                      if (await confirmDialog('Cancel this promise', 'The customer will no longer be expected to pay on the promised date.', 'Cancel promise'))
+                        await api('POST', `/credit/promises/${x.id}/cancel`, { body: {} });
+                    },
+                    { after: show },
+                  )
+                : '',
           },
         ],
         r.items,
@@ -217,7 +227,7 @@ export async function collectionsPage(ctx) {
           },
         ],
         r.items,
-        'No cheques yet.',
+        'No cheques yet. A cheque appears here when it is received: use Sales > Receipts & dues > Receive payment with mode CHEQUE.',
       ),
     );
   };

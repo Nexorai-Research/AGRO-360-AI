@@ -4,7 +4,7 @@ import { allocateNumber, assertBranchActive, assertPostingDateOpen, financialYea
 import { postJournal } from '#finance';
 import { addDays, lineTaxable, normInvoice, parseBill, parseReason } from '../domain/procurement.ts';
 import type { BillInput } from '../domain/procurement.ts';
-import { assertId, assertInScope, audit, emit, fieldError, isIntraState, loadSettings, notFound, scopeClause } from './common.ts';
+import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, isIntraState, loadSettings, notFound, scopeClause } from './common.ts';
 import { priceLine, totalsOf } from './lines.ts';
 import type { PricedLine } from './lines.ts';
 import { insertGrnDraft, receiveGrn } from './receipts.ts';
@@ -303,6 +303,7 @@ async function loadSupplier(tx: Tx, id: string): Promise<{ stateCode: string; cr
 /** UC-101: enter a supplier bill against posted receipts. Stored as DRAFT with its match result; nothing is booked until it is posted. */
 export async function createBill(tx: Tx, body: unknown, scope?: readonly string[]): Promise<BillView> {
   const input = parseBill(body, false);
+  await assertNotFuture(tx, input.invoiceDate, 'invoiceDate', 'the supplier invoice date');
   assertInScope(scope, input.branchId, 'branch');
   await assertBranchActive(tx, input.branchId);
   const sup = await loadSupplier(tx, input.supplierId);
@@ -538,6 +539,8 @@ export async function directPurchase(tx: Tx, body: unknown, scope?: readonly str
   const st = await loadSettings(tx);
   if (!st.allowDirectPurchase) throw new DomainError('DIRECT_PURCHASE_DISABLED', 'this franchise requires a purchase order; direct purchase is switched off');
   const input = parseBill(body, true);
+  await assertNotFuture(tx, input.invoiceDate, 'invoiceDate', 'the supplier invoice date');
+  for (const [i, l] of input.lines.entries()) await assertNotFuture(tx, l.mfgDate, `lines[${i}].mfgDate`, 'the manufacturing date');
   assertInScope(scope, input.branchId, 'branch');
   const sup = await requireActiveSupplier(tx, input.supplierId);
   const fy = await financialYearLabelFor(tx, input.invoiceDate);

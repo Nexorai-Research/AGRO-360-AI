@@ -70,7 +70,8 @@ export async function rolesPage(ctx) {
   function detail(role, allPerms) {
     const have = new Set(role.permissions);
     const checks = new Map();
-    const groups = Map.groupBy(allPerms, (p) => p.code.split('.').slice(0, 2).join('.'));
+    // group by the area (first part) only: grouping by two parts made 'product.create' a group of itself with the same legend and label
+    const groups = Map.groupBy(allPerms, (p) => p.code.split('.')[0]);
     const matrix = h(
       'div',
       { class: 'matrix' },
