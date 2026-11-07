@@ -26,6 +26,13 @@ test('requestHash: key order does not matter, content does', () => {
   assert.notEqual(requestHash({ a: 1 }), requestHash({ a: 2 }));
 });
 
+test('uuidv7: ids made one after another sort in creation order, even inside one millisecond', () => {
+  const ids = Array.from({ length: 20_000 }, () => uuidv7());
+  for (let i = 1; i < ids.length; i++) assert.ok(ids[i - 1]! < ids[i]!, `id ${i} sorts after id ${i - 1}`);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids.slice(0, 50)) assert.match(id, UUID_RE);
+});
+
 test('uuidv7: valid, version 7, time-ordered', () => {
   const a = uuidv7(1_700_000_000_000);
   const b = uuidv7(1_700_000_000_001);
