@@ -50,8 +50,17 @@ export interface DuplicateGroup {
  */
 export async function findDuplicateGroups(tx: Tx): Promise<DuplicateGroup[]> {
   const rows = (
-    await tx.query<{ id: string; code: string; name: string; name_norm: string; mobile: string | null; village: string | null; gstin: string | null }>(
-      `SELECT id, code, name, name_norm, mobile, village, gstin FROM customer.customer WHERE status IN ('ACTIVE','INACTIVE') ORDER BY code LIMIT 20000`,
+    await tx.query<{
+      id: string;
+      code: string;
+      name: string;
+      name_norm: string;
+      mobile: string | null;
+      village: string | null;
+      gstin: string | null;
+      shared_mobile: boolean;
+    }>(
+      `SELECT id, code, name, name_norm, mobile, village, gstin, shared_mobile FROM customer.customer WHERE status IN ('ACTIVE','INACTIVE') ORDER BY code LIMIT 20000`,
     )
   ).rows;
   const out: DuplicateGroup[] = [];
@@ -64,7 +73,8 @@ export async function findDuplicateGroups(tx: Tx): Promise<DuplicateGroup[]> {
     gstin: c.gstin,
   });
   const byMobile = new Map<string, typeof rows>();
-  for (const c of rows) if (c.mobile) byMobile.set(c.mobile, [...(byMobile.get(c.mobile) ?? []), c]);
+  // a customer saved with the "family / shared phone" flag has said the mobile is shared on purpose: not a duplicate
+  for (const c of rows) if (c.mobile && !c.shared_mobile) byMobile.set(c.mobile, [...(byMobile.get(c.mobile) ?? []), c]);
   const pairKey = new Set<string>();
   for (const [m, list] of byMobile)
     if (list.length > 1) {

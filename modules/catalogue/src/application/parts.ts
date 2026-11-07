@@ -404,6 +404,14 @@ export async function setUnits(tx: Tx, skuId: string, body: unknown): Promise<Un
  * Converts a quantity entered in any defined unit of a product to its BASE unit - the only unit stock is stored in (UC-051). "Selling 2 Bags reduces stock by 100 Kg"
  * (1 Bag = 50 Kg). Refuses a quantity more precise than its unit allows, and a result more precise than the base unit allows (D2901 rule 3). Exact decimal arithmetic.
  */
+/** A quantity typed in the product's own base unit must fit that unit's decimals (2.5 packets is not possible when packets have 0 decimals). */
+export async function assertBaseQuantityFits(tx: Tx, p: { skuId: string; qty: string; field?: string }): Promise<void> {
+  const sku = await loadSku(tx, p.skuId);
+  const u = (await tx.query<{ code: string; precision: number }>(`SELECT code, "precision" FROM catalogue.uom WHERE id = $1`, [sku.base_uom_id])).rows[0];
+  if (u && !quantityFitsPrecision(p.qty.replace(/0+$/, '').replace(/\.$/, ''), u.precision))
+    throw new DomainError('QUANTITY_PRECISION', `${u.code} allows at most ${u.precision} decimal places`, { field: p.field ?? 'qty' });
+}
+
 export async function toBaseQuantity(
   tx: Tx,
   p: { skuId: string; uomId: string; qty: string },

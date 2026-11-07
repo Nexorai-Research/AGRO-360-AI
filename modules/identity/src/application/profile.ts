@@ -95,6 +95,9 @@ export async function updatePreferences(tx: Tx, userId: string, body: unknown): 
     next.displayName,
     next.defaultBranchId,
   ]);
+  // field names only: the values are personal (name, printer)
+  const changed = (Object.keys(next) as (keyof Preferences)[]).filter((k) => next[k] !== cur[k]);
+  await writeAudit(tx, { action: 'identity.preferences.update', targetType: 'identity.user', targetId: userId, detail: { fields: changed } });
   return next;
 }
 

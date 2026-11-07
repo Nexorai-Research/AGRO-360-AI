@@ -2,7 +2,7 @@
 // Each screen is a set of tabs; a tab shows only when the signed-in role holds its permission (the API checks again).
 import { api, qs } from '../api.js';
 import { config } from '../config.js';
-import { action, badge, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
 import { complaintTable } from './customers.js';
 
 const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
@@ -51,7 +51,7 @@ export async function complaintsPage(ctx) {
       'Open tickets',
       true,
       async (show) => {
-        const r = await api('GET', `/complaints${qs({ status: 'OPEN,IN_PROGRESS,ESCALATED_SUPPLIER', limit: 200 })}`);
+        const r = await api('GET', `/complaints${qs({ open: 'true', limit: 200 })}`);
         return h(
           'div',
           {},
@@ -77,26 +77,50 @@ export async function complaintsPage(ctx) {
           'div',
           {},
           section(
-            'By product / batch',
+            'Summary',
+            h(
+              'p',
+              {},
+              `${r.total} complaints, ${r.open} open, ${r.breached} past their due date`,
+              r.avgResolutionHours === null ? '' : `, average ${r.avgResolutionHours} hours to resolve`,
+              r.avgRating === null ? '' : `, average rating ${r.avgRating}`,
+              '.',
+            ),
+          ),
+          section(
+            'By batch',
             table(
               [
-                { title: 'Product', render: (x) => x.skuName ?? x.skuCode ?? '-' },
-                { title: 'Batch', render: (x) => x.batchNo ?? '-' },
-                { title: 'Complaints', render: (x) => String(x.count) },
+                { title: 'Batch', render: (x) => x.batchNo },
+                { title: 'Complaints', render: (x) => String(x.complaints) },
               ],
-              r.byBatch ?? r.items ?? [],
-              'No complaints yet.',
+              r.byBatch ?? [],
+              'No complaint names a batch yet.',
+              { tools: false },
             ),
           ),
           section(
             'By category',
             table(
               [
-                { title: 'Category', render: (x) => x.category },
-                { title: 'Count', render: (x) => String(x.count) },
+                { title: 'Category', render: (x) => x[0].replace(/_/g, ' ').toLowerCase() },
+                { title: 'Complaints', render: (x) => String(x[1]) },
               ],
-              r.byCategory ?? [],
-              'None.',
+              Object.entries(r.byCategory ?? {}),
+              'No complaints yet.',
+              { tools: false },
+            ),
+          ),
+          section(
+            'By severity',
+            table(
+              [
+                { title: 'Severity', render: (x) => x[0].toLowerCase() },
+                { title: 'Complaints', render: (x) => String(x[1]) },
+              ],
+              Object.entries(r.bySeverity ?? {}),
+              'No complaints yet.',
+              { tools: false },
             ),
           ),
         );
@@ -147,7 +171,10 @@ export async function territoriesPage(ctx) {
                       fields: [{ name: 'file', label: 'CSV file', type: 'file', accept: '.csv', required: true }],
                       submit: async (x) => {
                         const rr = await api('POST', '/villages/import', { body: { csv: await x.file.text() } });
-                        toast(`${rr.created} added, ${rr.skipped ?? 0} skipped`);
+                        const parts = [`${rr.created} added`, `${rr.duplicates ?? 0} already existed`, `${rr.failed ?? 0} rejected`];
+                        // say which rows were rejected and why, instead of dropping them without a word
+                        const why = (rr.errors ?? []).slice(0, 5).map((e) => `row ${e.row}: ${e.message}`);
+                        toast(`${parts.join(', ')} (of ${rr.total} rows).${why.length ? ' ' + why.join(' | ') : ''}`, rr.failed ? 'err' : 'ok');
                       },
                     }).then((x) => x && show()),
                   ),
@@ -160,6 +187,46 @@ export async function territoriesPage(ctx) {
                 { title: 'District', render: (v) => v.district },
                 { title: 'PIN', render: (v) => v.pin ?? '-' },
                 { title: 'Status', render: (v) => badge(v.status, v.status === 'ACTIVE' ? 'ok' : 'off') },
+                {
+                  title: '',
+                  render: (v) =>
+                    can('territory.manage')
+                      ? h(
+                          'span',
+                          { class: 'row-actions' },
+                          action('Edit', () =>
+                            formDialog({
+                              title: `Edit ${v.name}`,
+                              fields: [
+                                { name: 'stateCode', label: 'State code', value: v.stateCode, required: true, hint: 'GST state code: 27 for Maharashtra' },
+                                { name: 'district', label: 'District', value: v.district, required: true },
+                                { name: 'taluka', label: 'Taluka', value: v.taluka, required: true },
+                                { name: 'name', label: 'Village', value: v.name, required: true },
+                                { name: 'pin', label: 'PIN', value: v.pin ?? '' },
+                              ],
+                              submit: async (x) => api('PATCH', `/villages/${v.id}`, { version: v.version, body: { ...x, pin: x.pin === '' ? null : x.pin } }),
+                            }).then((x) => x && show()),
+                          ),
+                          action(
+                            v.status === 'ACTIVE' ? 'Deactivate' : 'Activate',
+                            async () => {
+                              const off = v.status === 'ACTIVE';
+                              if (
+                                off &&
+                                !(await confirmDialog(
+                                  'Deactivate village',
+                                  `${v.name} will no longer be offered for new customers. Existing customers keep it.`,
+                                  'Deactivate',
+                                ))
+                              )
+                                return;
+                              await api('PATCH', `/villages/${v.id}`, { version: v.version, body: { status: off ? 'INACTIVE' : 'ACTIVE' } });
+                            },
+                            { after: show },
+                          ),
+                        )
+                      : '',
+                },
               ],
               r.items,
               'No villages yet.',
@@ -175,6 +242,10 @@ export async function territoriesPage(ctx) {
         async (show) => {
           const [r, vs] = await Promise.all([api('GET', '/territories'), api('GET', '/villages?limit=1000')]);
           const users = can('territory.assign') ? await api('GET', '/users').catch(() => ({ items: [] })) : { items: [] };
+          // only users who hold the Field Officer role can be assigned (the server refuses anyone else), so offer only them
+          const roleList = can('territory.assign') ? await api('GET', '/roles').catch(() => null) : null;
+          const officerRole = roleList?.items?.find((x) => x.systemKey === 'field_officer');
+          if (officerRole) users.items = users.items.filter((u) => u.status !== 'DEACTIVATED' && (u.roleIds ?? []).includes(officerRole.id));
           return h(
             'div',
             {},
@@ -189,7 +260,7 @@ export async function territoriesPage(ctx) {
                         label: 'Villages (a village belongs to one territory)',
                         type: 'select',
                         multiple: true,
-                        options: opt(vs.items, 'id', (v) => `${v.name} (${v.taluka})`),
+                        options: opt(vs.items, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`),
                       },
                     ],
                     submit: async (x) => api('POST', '/territories', { body: { name: x.name, villageIds: x.villageIds } }),
@@ -200,29 +271,64 @@ export async function territoriesPage(ctx) {
               [
                 { title: 'Territory', render: (t) => t.name },
                 { title: 'Villages', render: (t) => String(t.villageCount ?? t.villages?.length ?? 0) },
-                { title: 'Field officers', render: (t) => (t.assignees ?? []).map((a) => a.name ?? a.userId.slice(0, 8)).join(', ') || '-' },
+                { title: 'Field officers', render: (t) => (t.assignees ?? []).map((a) => a.fullName ?? a.name ?? a.userId.slice(0, 8)).join(', ') || '-' },
                 {
                   title: '',
                   render: (t) =>
-                    can('territory.assign')
-                      ? action('Assign officers', () =>
-                          formDialog({
-                            title: `Officers for ${t.name}`,
-                            intro: 'Only users with the Field Officer role can be assigned. The previous assignment is kept as history.',
-                            fields: [
-                              {
-                                name: 'userIds',
-                                label: 'Officers',
-                                type: 'select',
-                                multiple: true,
-                                value: (t.assignees ?? []).map((a) => a.userId),
-                                options: opt(users.items, 'id', (u) => u.displayName ?? u.name ?? u.email ?? u.id),
-                              },
-                            ],
-                            submit: async (x) => api('PUT', `/territories/${t.id}/assignees`, { body: { userIds: x.userIds } }),
-                          }).then((x) => x && show()),
-                        )
-                      : '',
+                    h(
+                      'span',
+                      { class: 'row-actions' },
+                      can('territory.manage')
+                        ? action('Edit', async () => {
+                            const cur = await api('GET', `/territories/${t.id}`);
+                            await formDialog({
+                              title: `Edit ${cur.name}`,
+                              intro: 'A village belongs to one territory: moving it here takes it out of the other.',
+                              fields: [
+                                { name: 'name', label: 'Name', value: cur.name, required: true },
+                                {
+                                  name: 'status',
+                                  label: 'Status',
+                                  type: 'select',
+                                  value: cur.status,
+                                  options: [
+                                    { value: 'ACTIVE', label: 'Active' },
+                                    { value: 'INACTIVE', label: 'Inactive' },
+                                  ],
+                                },
+                                {
+                                  name: 'villageIds',
+                                  label: 'Villages',
+                                  type: 'select',
+                                  multiple: true,
+                                  value: cur.villages.map((x) => x.id),
+                                  options: opt(vs.items, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`),
+                                },
+                              ],
+                              submit: async (x) => api('PATCH', `/territories/${t.id}`, { version: cur.version, body: x }),
+                            }).then((x) => x && show());
+                          })
+                        : null,
+                      can('territory.assign')
+                        ? action('Assign officers', () =>
+                            formDialog({
+                              title: `Officers for ${t.name}`,
+                              intro: 'Only users with the Field Officer role can be assigned. The previous assignment is kept as history.',
+                              fields: [
+                                {
+                                  name: 'userIds',
+                                  label: 'Officers',
+                                  type: 'select',
+                                  multiple: true,
+                                  value: (t.assignees ?? []).map((a) => a.userId),
+                                  options: opt(users.items, 'id', (u) => u.fullName ?? u.displayName ?? u.name ?? u.username ?? u.email ?? u.id),
+                                },
+                              ],
+                              submit: async (x) => api('PUT', `/territories/${t.id}/assignees`, { body: { userIds: x.userIds } }),
+                            }).then((x) => x && show()),
+                          )
+                        : null,
+                    ),
                 },
               ],
               r.items,
@@ -505,29 +611,75 @@ export async function customerToolsPage(ctx) {
       true,
       async (show) => {
         const r = await api('GET', '/customer-groups');
+        const manage = can('customer.group'); // the API's permission for groups (it was checked under a code that does not exist, so the buttons never showed)
+        const customerOptions = async () =>
+          (await api('GET', `/customers${qs({ status: 'ACTIVE', limit: 500 })}`)).items.map((c) => ({
+            value: c.id,
+            label: `${c.name} - ${c.mobile ?? c.code}`,
+          }));
+        const KINDS = [
+          ['FARMER_GROUP', 'Farmer group'],
+          ['FPO', 'FPO'],
+          ['SHG', 'Self-help group'],
+          ['COOPERATIVE', 'Cooperative'],
+          ['OTHER', 'Other'],
+        ];
+        const members = async (g0) => {
+          const g = await api('GET', `/customer-groups/${g0.id}`);
+          const cust = await customerOptions();
+          const inGroup = new Set(g.members.map((m) => m.customerId));
+          await formDialog({
+            title: `Members of ${g.name}`,
+            intro: `${g.members.length} member${g.members.length === 1 ? '' : 's'}: ${g.members.map((m) => `${m.name} (${m.role.toLowerCase()})`).join(', ') || 'none yet'}.`,
+            submitLabel: 'Apply',
+            fields: [
+              {
+                name: 'add',
+                label: 'Add customers',
+                type: 'select',
+                multiple: true,
+                options: cust.filter((c) => !inGroup.has(c.value)),
+                hint: 'Hold Ctrl / Cmd to pick more than one',
+              },
+              {
+                name: 'remove',
+                label: 'Remove members',
+                type: 'select',
+                multiple: true,
+                options: g.members.map((m) => ({ value: m.customerId, label: `${m.name} (${m.role.toLowerCase()})` })),
+              },
+            ],
+            submit: async (x) => {
+              if (!x.add.length && !x.remove.length) throw new Error('Pick customers to add or members to remove');
+              await api('POST', `/customer-groups/${g.id}/members`, { body: { add: x.add.map((customerId) => ({ customerId })), remove: x.remove } });
+            },
+          }).then((x) => x && show());
+        };
         return h(
           'div',
           {},
-          can('crm.group.manage')
-            ? action('New group', () =>
-                formDialog({
+          manage
+            ? action('New group', async () => {
+                const cust = await customerOptions();
+                await formDialog({
                   title: 'New group',
                   fields: [
                     { name: 'name', label: 'Name', required: true },
-                    { name: 'kind', label: 'Type', type: 'select', options: ['FPO', 'SHG', 'CO_OP', 'OTHER'].map((x) => ({ value: x, label: x })) },
-                    { name: 'leaderId', label: 'Leader (customer id)', required: true },
+                    { name: 'kind', label: 'Type', type: 'select', options: KINDS.map(([value, label]) => ({ value, label })) },
+                    { name: 'leaderId', label: 'Leader', type: 'select', required: true, options: cust },
                   ],
                   submit: async (x) => api('POST', '/customer-groups', { body: { name: x.name, kind: x.kind, leaderCustomerId: x.leaderId } }),
-                }).then((x) => x && show()),
-              )
+                }).then((x) => x && show());
+              })
             : null,
           table(
             [
               { title: 'Code', render: (g) => g.code },
               { title: 'Name', render: (g) => g.name },
-              { title: 'Type', render: (g) => g.kind },
+              { title: 'Type', render: (g) => KINDS.find(([k]) => k === g.kind)?.[1] ?? g.kind },
               { title: 'Members', render: (g) => String(g.memberCount) },
               { title: 'Status', render: (g) => badge(g.status, g.status === 'ACTIVE' ? 'ok' : 'off') },
+              { title: '', render: (g) => (manage && g.status === 'ACTIVE' ? action('Members', () => members(g)) : '') },
             ],
             r.items,
             'No groups yet.',
@@ -638,7 +790,11 @@ export async function engagementPage(ctx) {
               [
                 { title: 'Code', render: (x) => x.code },
                 { title: 'Name', render: (x) => x.name },
-                { title: 'Wording', render: (x) => `v${x.wordingVersion}${String(x.wording?.en ?? '').startsWith('DRAFT') ? ' (draft)' : ''}` },
+                {
+                  title: 'Wording',
+                  render: (x) =>
+                    x.wordingVersion === null ? 'No wording yet' : `v${x.wordingVersion}${String(x.wording?.en ?? '').startsWith('DRAFT') ? ' (draft)' : ''}`,
+                },
                 {
                   title: '',
                   render: (x) =>
@@ -674,7 +830,7 @@ export async function engagementPage(ctx) {
                     { title: 'Purpose', render: (x) => x.purpose },
                     { title: 'Channel', render: (x) => x.channel },
                     { title: 'Agreed', render: (x) => String(x.granted) },
-                    { title: 'Of customers', render: (x) => String(x.total) },
+                    { title: 'Of customers', render: () => String(cov.activeCustomers) },
                     { title: '%', render: (x) => `${x.coveragePct}%` },
                   ],
                   cov.rows,

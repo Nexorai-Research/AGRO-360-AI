@@ -1,7 +1,7 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
 import { api, apiText, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
 
 const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const opt = (list, v, l) => list.map((x) => ({ value: typeof v === 'function' ? v(x) : x[v], label: typeof l === 'function' ? l(x) : x[l] }));
@@ -54,17 +54,17 @@ export async function customersPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'customers',
             placeholder: 'Search name, mobile, village, code',
             value: f.q,
-            onChange: (e) => ((f.q = e.target.value.trim()), load()),
+            onSearch: (q) => ((f.q = q), load()),
           }),
           sel('categoryId', 'All categories', opt(cats.items, 'id', 'name')),
           sel(
             'villageId',
             'All villages',
-            opt(villages.items, 'id', (v) => `${v.name} (${v.taluka})`),
+            opt(villages.items, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`),
           ),
           sel('territoryId', 'All territories', opt(territories.items, 'id', 'name')),
           can('territory.assign') || can('territory.manage')
@@ -95,7 +95,7 @@ export async function customersPage(ctx) {
       screen: 'customers.create',
       fields: [
         { name: 'name', label: 'Name', required: true },
-        { name: 'mobile', label: 'Mobile (10 digits)', required: true },
+        { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true },
         { name: 'altMobile', label: 'Alternate mobile' },
         {
           name: 'villageId',
@@ -259,7 +259,20 @@ async function customerPage(ctx, id) {
         }),
         action(
           p.status === 'ACTIVE' ? 'Deactivate' : 'Activate',
-          () => api('POST', `/customers/${id}/status`, { body: { status: p.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' } }).then(() => toast('Status changed')),
+          async () => {
+            const off = p.status === 'ACTIVE';
+            if (
+              off &&
+              !(await confirmDialog(
+                'Deactivate customer',
+                `${p.name} will no longer be offered at the counter or in pickers. You can activate them again later.`,
+                'Deactivate',
+              ))
+            )
+              return;
+            await api('POST', `/customers/${id}/status`, { body: { status: off ? 'INACTIVE' : 'ACTIVE' } });
+            toast(off ? 'Customer deactivated' : 'Customer activated');
+          },
           { after: reload },
         ),
       );
@@ -348,7 +361,7 @@ async function customerPage(ctx, id) {
             ['Village', [p.village, p.taluka, p.district].filter(Boolean).join(', ')],
             ['PIN', p.pin],
             ['GSTIN', p.gstin],
-            ['Language', p.language],
+            ['Language', { en: 'English', hi: 'Hindi', mr: 'Marathi' }[p.language] ?? p.language],
             ['Household', v.household ? `${v.household.name} (${v.household.members.length} members)` : null],
           ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val || '-')]),
         ),
@@ -777,7 +790,7 @@ async function customerPage(ctx, id) {
           api('POST', `/customers/${id}/promises`, { body: { amount: x.amount, promiseDate: x.promiseDate, ...(x.note ? { note: x.note } : {}) } }),
       });
     const guarantor = async () => {
-      const cs = await api('GET', '/customers?limit=500');
+      const cs = await api('GET', '/customers?status=ACTIVE&limit=500');
       return formDialog({
         title: 'Add a guarantor',
         fields: [
@@ -795,7 +808,7 @@ async function customerPage(ctx, id) {
             ],
           },
           { name: 'name', label: 'Name (if not a customer)' },
-          { name: 'mobile', label: 'Mobile (10 digits)' },
+          { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)' },
           { name: 'relationship', label: 'Relationship', required: true },
           { name: 'documentRef', label: 'Document reference' },
           { name: 'limitCovered', label: 'Amount covered', type: 'number' },
@@ -955,7 +968,7 @@ async function customerPage(ctx, id) {
               title: 'By',
               render: (x) =>
                 ({
-                  MANUAL: 'a person',
+                  MANUAL: 'a staff member',
                   AUTO: 'the overdue rule',
                   CHEQUE_BOUNCE: 'a bounced cheque',
                   WRITE_OFF: 'a write-off',
@@ -1182,6 +1195,7 @@ async function customerPage(ctx, id) {
               ],
               submit: async (x) => {
                 if (!x.file) throw new Error('Choose a file');
+                if (x.file.size > 2 * 1024 * 1024) throw new Error('This file is larger than 2 MB. Choose a smaller PDF, JPEG or PNG.');
                 await api('POST', `/customers/${id}/documents`, {
                   body: {
                     docType: x.docType,
@@ -1410,7 +1424,7 @@ async function customerPage(ctx, id) {
                 title: 'Link a phone',
                 fields: [
                   { name: 'name', label: 'Name', required: true },
-                  { name: 'phone', label: 'Mobile (10 digits)', required: true },
+                  { name: 'phone', label: 'Mobile (10 digits, starts 6-9)', required: true },
                   { name: 'relation', label: 'Relation' },
                 ],
                 submit: async (x) => api('POST', `/customers/${id}/contacts`, { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
@@ -1546,6 +1560,114 @@ async function customerPage(ctx, id) {
 }
 
 /** Shared by the customer page and the complaints board. */
+/** One complaint: what was reported, who has it, the timeline of everything that happened, and the two things a handler does besides moving it on - comment and assign. */
+async function complaintDetail(c0, can, refresh) {
+  const c = await api('GET', `/complaints/${c0.id}`);
+  const canWork = can('customer.complaint.resolve') && ['OPEN', 'IN_PROGRESS', 'ESCALATED_SUPPLIER'].includes(c.status);
+  const users = canWork
+    ? await api('GET', '/users')
+        .then((r) => r.items.filter((u) => u.status !== 'DEACTIVATED'))
+        .catch(() => null)
+    : null;
+  const dlg = h('dialog', { class: 'modal wide' });
+  const close = () => (dlg.close(), dlg.remove());
+  const reopen = async () => {
+    close();
+    await complaintDetail(c0, can, refresh);
+    await refresh();
+  };
+  const KIND = {
+    CREATED: 'Raised',
+    COMMENT: 'Note',
+    TRANSITION: 'Status change',
+    ASSIGN: 'Assigned',
+    CLAIM: 'Supplier claim',
+    CREATE: 'Raised',
+    RATING: 'Rating',
+  };
+  const comment = h('input', { type: 'text', placeholder: 'Add a note for the team', maxlength: 500, 'aria-label': 'Note' });
+  const who = h('select', { 'aria-label': 'Assign to' }, [
+    h('option', { value: '' }, '- choose a person -'),
+    ...(users ?? []).map((u) => h('option', { value: u.id, selected: u.id === c.assigneeUserId || null }, u.fullName ?? u.username)),
+  ]);
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  const run = (fn) => async () => {
+    err.textContent = '';
+    try {
+      await fn();
+      await reopen();
+    } catch (e) {
+      err.textContent = e.message;
+    }
+  };
+  dlg.append(
+    h('h2', {}, `${c.ticketNo} - ${c.category.replace(/_/g, ' ').toLowerCase()}`),
+    h(
+      'p',
+      {},
+      st(c.status),
+      ' ',
+      badge(c.severity.toLowerCase(), c.severity === 'CRITICAL' || c.severity === 'HIGH' ? 'bad' : c.severity === 'MEDIUM' ? 'warn' : 'off'),
+      c.overdue ? [' ', badge('late', 'bad')] : null,
+    ),
+    h('p', {}, c.description),
+    h(
+      'p',
+      { class: 'muted small' },
+      `Customer ${c.customerName ?? '-'} | Batch ${c.batchNo ?? '-'} | Due ${fmtDate(c.slaDueAt)} | Raised ${fmtDate(c.createdAt)}`,
+    ),
+    h('h3', {}, 'Timeline'),
+    table(
+      [
+        { title: 'When', render: (e) => fmtDate(e.at) },
+        { title: 'What', render: (e) => KIND[e.kind] ?? e.kind },
+        {
+          title: 'Status',
+          render: (e) =>
+            e.toStatus ? `${e.fromStatus ? e.fromStatus.replace(/_/g, ' ').toLowerCase() + ' > ' : ''}${e.toStatus.replace(/_/g, ' ').toLowerCase()}` : '',
+        },
+        { title: 'Note', render: (e) => e.text ?? '' },
+      ],
+      c.events ?? [],
+      'Nothing has happened on this ticket yet.',
+      { tools: false },
+    ),
+    can('customer.complaint.resolve')
+      ? h(
+          'div',
+          { class: 'toolbar' },
+          comment,
+          action(
+            'Add note',
+            run(async () => {
+              if (!comment.value.trim()) throw new Error('Write a note first');
+              await api('POST', `/complaints/${c.id}/comments`, { body: { text: comment.value.trim() } });
+            }),
+          ),
+        )
+      : null,
+    canWork && users
+      ? h(
+          'div',
+          { class: 'toolbar' },
+          who,
+          action(
+            'Assign',
+            run(async () => {
+              if (!who.value) throw new Error('Choose a person to assign this ticket to');
+              await api('POST', `/complaints/${c.id}/assign`, { body: { assigneeUserId: who.value } });
+            }),
+          ),
+        )
+      : null,
+    err,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onClick: close }, 'Close')),
+  );
+  document.body.append(dlg);
+  dlg.addEventListener('cancel', close);
+  dlg.showModal();
+}
+
 export function complaintTable(items, can, refresh) {
   const move = (c, to, needsText) =>
     formDialog({
@@ -1582,7 +1704,11 @@ export function complaintTable(items, can, refresh) {
   };
   return table(
     [
-      { title: 'Ticket', render: (c) => c.ticketNo },
+      {
+        title: 'Ticket',
+        render: (c) =>
+          h('button', { type: 'button', class: 'link', onClick: () => complaintDetail(c, can, refresh).catch((e) => toast(e.message, 'err')) }, c.ticketNo),
+      },
       { title: 'Customer', render: (c) => (c.customerName ? h('a', { href: `#/customers/${c.customerId}` }, c.customerName) : '-') },
       {
         title: 'Problem',

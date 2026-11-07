@@ -1,6 +1,6 @@
 import { DomainError, ZERO_UUID, add, dec, mul, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
-import { getTracking } from '#catalogue';
+import { assertBaseQuantityFits, getTracking } from '#catalogue';
 import { assertWarehousesUsable } from '#org';
 import { postJournal } from '#finance';
 import { invalid, parseOpening } from '../domain/inventory.ts';
@@ -59,18 +59,30 @@ export async function postOpeningStock(tx: Tx, a: { scope: readonly string[]; ca
     let total = 0n;
     // Lines are processed in a fixed (product, batch) order so concurrent postings take the balance rows in the same order (no deadlocks).
     const ordered = [...input.lines].sort((x, y) => (x.skuId + (x.batchNo ?? '')).localeCompare(y.skuId + (y.batchNo ?? '')));
+    const problems: { field: string; message: string; error: DomainError }[] = [];
     for (const [i, line] of ordered.entries()) {
       const trk = await getTracking(tx, line.skuId);
       if (trk.status !== 'ACTIVE')
         throw new DomainError('PRODUCT_INACTIVE', `product ${trk.code} is ${trk.status.toLowerCase()}; opening stock needs an active product`, { line: i });
-      const batchId = await ensureBatch(tx, {
-        skuId: line.skuId,
-        batchNo: line.batchNo,
-        mfgDate: line.mfgDate,
-        expiryDate: line.expiryDate,
-        receivedDate: input.asOnDate,
-        unitCost: line.unitCost,
-      });
+      await assertBaseQuantityFits(tx, { skuId: line.skuId, qty: line.qty, field: `lines[${i}].qty` }); // 2.5 of a whole-unit product is not possible
+      let batchId: string;
+      try {
+        batchId = await ensureBatch(tx, {
+          skuId: line.skuId,
+          batchNo: line.batchNo,
+          mfgDate: line.mfgDate,
+          expiryDate: line.expiryDate,
+          receivedDate: input.asOnDate,
+          unitCost: line.unitCost,
+        });
+      } catch (e) {
+        // collect every line's batch / expiry problem so the check reports all bad rows, not just the first
+        if (e instanceof DomainError && (e.code === 'BATCH_REQUIRED' || e.code === 'EXPIRY_REQUIRED')) {
+          problems.push({ field: `lines[${i}]`, message: e.message, error: e });
+          continue;
+        }
+        throw e;
+      }
       const key = `${line.skuId}|${batchId}`;
       if (seen.has(key)) throw invalid([{ field: `lines[${i}]`, message: 'the same product and batch appears twice' }]);
       seen.add(key);
@@ -88,6 +100,8 @@ export async function postOpeningStock(tx: Tx, a: { scope: readonly string[]; ca
       total = add(total, value);
       prepared.push({ line, lineId: uuidv7(), batchId, value });
     }
+    if (problems.length === 1) throw problems[0]!.error; // one problem keeps its own code
+    if (problems.length > 1) throw invalid(problems.map(({ field, message }) => ({ field, message })));
     const totalValue = toFixed(total, 4);
     let journalId: string | null = null;
     if (total > 0n) {

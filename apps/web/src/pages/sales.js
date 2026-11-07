@@ -74,6 +74,11 @@ export async function salesPage(ctx) {
     const linesHost = h('div');
     const preview = async () => {
       if (!cart.lines.length) return totals.replaceChildren(h('p', { class: 'muted' }, 'Add products to see the bill.'));
+      // say so at once if a quantity is not usable, instead of leaving the previous totals on screen until the server answers
+      const badLine = cart.lines.findIndex((l) => !(Number(l.qty) > 0));
+      if (badLine >= 0) return totals.replaceChildren(h('p', { class: 'form-error' }, `Line ${badLine + 1}: quantity must be greater than 0`));
+      totals.classList.add('stale'); // the numbers shown are the last answer until the new one arrives
+      totals.setAttribute('aria-busy', 'true');
       try {
         const p = await api('POST', '/sales/invoices/preview', { body: command(false) });
         totals.replaceChildren(
@@ -86,6 +91,9 @@ export async function salesPage(ctx) {
         cart.total = p.totals.total;
       } catch (e) {
         totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
+      } finally {
+        totals.classList.remove('stale');
+        totals.removeAttribute('aria-busy');
       }
     };
     const command = (withKey) => {
@@ -189,14 +197,14 @@ export async function salesPage(ctx) {
         showCustomer();
         return preview();
       }
-      const r = await api('GET', `/customers${qs({ q: v.q, limit: 8 })}`);
+      const r = await api('GET', `/customers${qs({ q: v.q, status: 'ACTIVE', limit: 8 })}`);
       const pick = await formDialog({
         title: r.items.length ? 'Choose a customer' : 'Not found - add a quick customer',
         fields: r.items.length
           ? [{ name: 'id', label: 'Customer', type: 'select', options: opt(r.items, 'id', (c) => `${c.name} - ${c.mobile ?? ''} - ${c.village ?? ''}`) }]
           : [
               { name: 'name', label: 'Name', required: true },
-              { name: 'mobile', label: 'Mobile (10 digits)', required: true },
+              { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true },
               { name: 'village', label: 'Village', required: true },
             ],
         submit: async (x) => {
@@ -404,7 +412,7 @@ export async function salesPage(ctx) {
       title: c ? `Edit ${c.name}` : 'New customer',
       fields: [
         { name: 'name', label: 'Name', required: true, value: c?.name },
-        { name: 'mobile', label: 'Mobile (10 digits)', required: true, value: c?.mobile },
+        { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true, value: c?.mobile },
         { name: 'village', label: 'Village', value: c?.village },
         { name: 'gstin', label: 'GSTIN (business customers)', value: c?.gstin },
       ],
@@ -464,7 +472,7 @@ export async function salesPage(ctx) {
     if (!lookups.modes) await lookup();
     const [r, aging] = await Promise.all([api('GET', '/receipts?limit=50'), can('reports.receivables') ? api('GET', '/reports/receivables/aging') : null]);
     const record = async () => {
-      const cs = await api('GET', '/customers?limit=500');
+      const cs = await api('GET', '/customers?status=ACTIVE&limit=500');
       const v = await formDialog({
         title: 'Receive payment',
         intro: 'Allocated to the oldest dues first; the rest stays on account.',
@@ -473,9 +481,13 @@ export async function salesPage(ctx) {
           { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
           { name: 'modeCode', label: 'Mode', type: 'select', required: true, options: lookups.modes.map((m) => ({ value: m.code, label: m.code })) },
           { name: 'amount', label: 'Amount', type: 'number', required: true },
-          { name: 'reference', label: 'Reference' },
+          { name: 'reference', label: 'Reference (UPI / card / transfer)' },
+          { name: 'chequeNo', label: 'Cheque number', hint: 'Only for a cheque payment' },
+          { name: 'chequeBank', label: 'Cheque bank', hint: 'Only for a cheque payment' },
+          { name: 'chequeDate', label: 'Cheque date', type: 'date', hint: 'Only for a cheque payment' },
         ],
-        submit: async (x) => api('POST', '/receipts', { body: { ...x, receiptDate: today(), reference: x.reference || undefined } }),
+        // blank optional boxes are left out, so a cash receipt never carries an empty cheque date
+        submit: async (x) => api('POST', '/receipts', { body: { ...Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')), receiptDate: today() } }),
       });
       if (v !== null) toast('Receipt recorded.');
     };

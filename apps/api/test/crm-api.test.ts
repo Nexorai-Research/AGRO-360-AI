@@ -1376,8 +1376,8 @@ test('duplicates and merge: fuzzy detection, different GSTINs refused, the balan
 
   assert.equal((await call('POST', '/customers/merge', A.cashier, { survivorId: keep.id, mergedId: old.id, reason: 'same person' }, key())).status, 403);
   assert.equal((await call('POST', '/customers/merge', A.manager, { survivorId: keep.id, mergedId: keep.id, reason: 'same person' }, key())).status, 400);
-  const g1 = await mk('GST One', '9822100011', { gstin: '27ABCDE1234F1Z5', stateCode: '27' });
-  const g2 = await mk('GST Two', '9822100012', { gstin: '27ABCDE9999F1Z5', stateCode: '27' });
+  const g1 = await mk('GST One', '9822100011', { gstin: '27ABCDE1234F1Z0', stateCode: '27' });
+  const g2 = await mk('GST Two', '9822100012', { gstin: '27ABCDE9999F1ZW', stateCode: '27' });
   const conflict = await call('POST', '/customers/merge', A.manager, { survivorId: g1.id, mergedId: g2.id, reason: 'same firm' }, key());
   assert.equal(conflict.status, 409);
   assert.equal(conflict.body.title, 'GSTIN_CONFLICT');
@@ -1490,7 +1490,7 @@ test('segments: closed rule list, parameterised rules, preview with a minimum co
 
 test('anonymisation: typed confirmation, blocked by dues, personal data gone, search by the old mobile finds nothing, money untouched, the record stays for the tax books', async () => {
   const branchId = await branchOf(A);
-  const c = await call('POST', '/customers', A.admin, cust({ name: 'Erase Me Patil', gstin: '27ABCDE1234F1Z5', stateCode: '27', villageId: undefined }), key());
+  const c = await call('POST', '/customers', A.admin, cust({ name: 'Erase Me Patil', gstin: '27ABCDE1234F1Z0', stateCode: '27', villageId: undefined }), key());
   assert.equal(c.status, 201, JSON.stringify(c.body));
   const id = c.body.id;
   await call('POST', `/customers/${id}/contacts`, A.foWide, { name: 'Brother', phone: '9822200001' }, key());
@@ -1546,7 +1546,7 @@ test('anonymisation: typed confirmation, blocked by dues, personal data gone, se
   assert.ok(done.body.removed.interactions >= 1 && done.body.removed.kycDocuments === 1 && done.body.removed.contacts === 1);
   const after = await call('GET', `/customers/${id}`, A.admin);
   assert.deepEqual([after.body.name, after.body.mobile, after.body.village, after.body.status], [`Anonymised ${c.body.code}`, null, null, 'ANONYMIZED']);
-  assert.equal(after.body.gstin, '27ABCDE1234F1Z5', 'the GSTIN stays: a tax invoice must keep it');
+  assert.equal(after.body.gstin, '27ABCDE1234F1Z0', 'the GSTIN stays: a tax invoice must keep it');
   assert.equal((await call('GET', `/customers?q=${c.body.mobile}`, A.admin)).body.items.length, 0, 'the old mobile finds nothing');
   assert.equal((await call('GET', '/customers?q=Erase', A.admin)).body.items.length, 0);
   assert.equal((await call('GET', `/customers/${id}/credit`, A.admin)).body.account.outstanding, before.body.account.outstanding, 'financial totals unchanged');

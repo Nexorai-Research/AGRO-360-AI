@@ -1,5 +1,6 @@
 import { DomainError, dec, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
+import { listTaxRates } from '#org';
 import {
   IMPORT_COLUMNS,
   MAX_EXPORT_ROWS,
@@ -105,6 +106,7 @@ interface Lookups {
   skus: Map<string, ProductView>;
   barcodes: Map<string, string>;
   catPathById: Map<string, string>;
+  taxCodes: Set<string>;
 }
 async function lookups(tx: Tx, access: Access): Promise<Lookups> {
   const cats = (
@@ -142,7 +144,8 @@ async function lookups(tx: Tx, access: Access): Promise<Lookups> {
       )
     ).rows.map((b) => [b.barcode, b.code]),
   );
-  return { catByPath, catByName, catDefault, brands, uoms, skus, barcodes, catPathById };
+  const taxCodes = new Set((await listTaxRates(tx)).current.map((t) => t.code));
+  return { catByPath, catByName, catDefault, brands, uoms, skus, barcodes, catPathById, taxCodes };
 }
 
 function resolveRow(cells: Cells, L: Lookups, access: Access, confirmUnknownHsn: boolean): { stored: Stored; errors: RowError[]; key: string | null } {
@@ -201,6 +204,8 @@ function resolveRow(cells: Cells, L: Lookups, access: Access, confirmUnknownHsn:
   if (purchase !== undefined && !access.canSeeCost) bad('purchasePrice', 'you are not allowed to import cost prices (needs inventory.value.view)');
   const regulated = v('regulatedType');
   const barcode = v('barcode');
+  // an unknown tax code used to pass the preview and fail only at commit
+  if (v('taxCode') && !L.taxCodes.has(v('taxCode')!.toUpperCase())) bad('taxCode', `${v('taxCode')} is not a configured tax category (Settings > Tax)`);
   // a regulated type that merely repeats the default is not a change, so it must not demand the permission to change it
   const regBase = existing?.regulatedType ?? (categoryId ? L.catDefault.get(categoryId)?.regulated : undefined) ?? 'NONE';
   const regChange = regulated !== undefined && regulated.toUpperCase() !== regBase ? regulated.toUpperCase() : undefined;
@@ -235,7 +240,7 @@ function resolveRow(cells: Cells, L: Lookups, access: Access, confirmUnknownHsn:
     try {
       parseProductCreate(body);
     } catch (e) {
-      errors.push(...errorsOf(e));
+      for (const x of errorsOf(e)) if (!(x.message === 'is required' && errors.some((y) => y.column === x.column))) errors.push(x); // "not found" already says it; do not add "is required" on the same cell
     }
     if (barcode && L.barcodes.has(barcode)) bad('barcode', `already belongs to product ${L.barcodes.get(barcode)}`);
     return { stored: { kind: 'CREATE', body }, errors, key: code ? code.toLowerCase() : null };
@@ -280,7 +285,7 @@ function resolveRow(cells: Cells, L: Lookups, access: Access, confirmUnknownHsn:
     try {
       parseProductPatch(patch);
     } catch (e) {
-      errors.push(...errorsOf(e));
+      for (const x of errorsOf(e)) if (!(x.message === 'is required' && errors.some((y) => y.column === x.column))) errors.push(x); // "not found" already says it; do not add "is required" on the same cell
     }
   }
   const nothing = Object.keys(patch).length === 0 && Object.keys(tax).length === 0 && !newBarcode;

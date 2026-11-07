@@ -36,11 +36,13 @@ export async function listPurposes(tx: Tx): Promise<PurposeView[]> {
 }
 export async function savePurpose(tx: Tx, body: unknown): Promise<PurposeView[]> {
   const i = parsePurpose(body);
-  await tx.query(
+  // a code that already exists is a duplicate, not an edit: overwriting would silently rename a purpose customers have already consented to
+  const made = await tx.query(
     `INSERT INTO customer.consent_purpose (tenant_id, code, name, description, required_for_service) VALUES (shared.current_tenant(), $1,$2,$3,$4)
-     ON CONFLICT (tenant_id, code) DO UPDATE SET name = $2, description = $3, required_for_service = $4`,
+     ON CONFLICT (tenant_id, code) DO NOTHING RETURNING code`,
     [i.code, i.name, i.description, i.requiredForService],
   );
+  if (!made.rowCount) throw new DomainError('DUPLICATE', `a consent purpose with the code ${i.code} already exists`);
   await audit(tx, 'customer.consent_purpose.save', 'customer.consent_purpose', undefined, { code: i.code });
   return listPurposes(tx);
 }

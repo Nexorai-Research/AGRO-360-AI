@@ -1,8 +1,9 @@
 import { DomainError, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
+import { taxRateOn } from '#org';
 import { MAX_CATEGORY_LEVEL, parseCategory } from '../domain/catalogue.ts';
 import type { CategoryInput } from '../domain/catalogue.ts';
-import { audit, emit, fieldError, lockCatalogue, notFound, staleVersion } from './common.ts';
+import { audit, businessToday, emit, fieldError, lockCatalogue, notFound, staleVersion } from './common.ts';
 
 // UC-046 Product category hierarchy: up to 4 levels, names unique among siblings, defaults that products inherit (HSN, tax category, batch, expiry, regulated type).
 // A category that holds products is never deleted - it is MERGED into another (products and sub-categories move, the source stays as a MERGED record).
@@ -89,10 +90,23 @@ function checkFlags(batch: boolean, expiry: boolean): void {
   if (expiry && !batch) throw fieldError('expiryRequired', 'an expiring product must also be batch tracked (expiry dates live on batches)');
 }
 
+/** A default tax category must be one the franchise has configured (Settings > Tax); otherwise every product made from it would fail later. */
+async function assertTaxCode(tx: Tx, code: string | null | undefined): Promise<void> {
+  if (!code) return;
+  try {
+    await taxRateOn(tx, code, await businessToday(tx));
+  } catch (e) {
+    if (e instanceof DomainError && e.code === 'TAX_RATE_NOT_FOUND')
+      throw fieldError('defaultTaxCode', `${code} is not a configured tax category (Settings > Tax)`);
+    throw e;
+  }
+}
+
 export async function createCategory(tx: Tx, body: unknown): Promise<CategoryView> {
   const input = parseCategory(body, 'create');
   await lockCatalogue(tx, 'category');
   const parent = input.parentId ? await activeParent(tx, input.parentId) : null;
+  await assertTaxCode(tx, input.defaultTaxCode);
   const level = (parent?.level ?? 0) + 1;
   if (level > MAX_CATEGORY_LEVEL) throw fieldError('parentId', `categories can be nested up to ${MAX_CATEGORY_LEVEL} levels`);
   if (await siblingTaken(tx, parent?.id ?? null, input.name!)) throw fieldError('name', 'another category with this name exists at this level', 'DUPLICATE');
@@ -184,6 +198,7 @@ export async function updateCategory(tx: Tx, id: string, body: unknown, expected
   const batch = patch.batchRequired ?? c.batchRequired;
   const expiry = patch.expiryRequired ?? c.expiryRequired;
   checkFlags(batch, expiry);
+  if (next.defaultTaxCode !== undefined && next.defaultTaxCode !== c.defaultTaxCode) await assertTaxCode(tx, next.defaultTaxCode);
   await tx.query(
     `UPDATE catalogue.category SET parent_id = $2, name = $3, level = $4, sort_order = $5, default_hsn = $6, default_tax_code = $7, batch_required = $8, expiry_required = $9,
             regulated_type = $10, version = version + 1, updated_at = now() WHERE id = $1`,

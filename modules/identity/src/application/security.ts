@@ -19,6 +19,7 @@ export const RULES = { loginFailedWindowMinutes: 15, loginFailedCount: 5, loginF
 /** IPv4 -> a.b.*.* ; IPv6 -> first two groups ; anything else fully masked. Stored in full, displayed masked (UC-031). */
 export function maskIp(ip: string | null): string | null {
   if (ip === null) return null;
+  ip = ip.replace(/^::ffff:/i, ''); // an IPv4 address seen through a dual-stack socket
   const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(ip);
   if (v4) return `${v4[1]}.${v4[2]}.*.*`;
   if (ip.includes(':')) return `${ip.split(':').slice(0, 2).join(':')}::*`;
@@ -231,6 +232,7 @@ export async function addIncidentNote(tx: Tx, id: string, note: unknown): Promis
     tx.ctx.actorId,
     note.trim(),
   ]);
+  await writeAudit(tx, { action: 'identity.incident.note', targetType: 'identity.incident', targetId: id, detail: { length: note.trim().length } });
   return getIncident(tx, id);
 }
 
@@ -239,6 +241,9 @@ export interface AuditEventView {
   id: string;
   at: string;
   actorId: string | null;
+  /** The person behind actorId (their directory record), so the trail can show a name instead of an id. */
+  actorName: string | null;
+  actorUsername: string | null;
   action: string;
   targetType: string;
   targetId: string | null;
@@ -261,15 +266,21 @@ export async function listAuditEvents(
   };
   if (q.actor !== undefined) {
     if (!UUID_RE.test(q.actor)) errs.push({ field: 'actor', message: 'must be a user id (uuid)' });
-    else where.push(`actor_id = ${bind(q.actor)}`);
+    else {
+      // events store the sign-in subject; the user list shows the directory id: accept either
+      const a = bind(q.actor);
+      where.push(
+        `(e.actor_id = ${a}::uuid OR e.actor_id IN (SELECT keycloak_sub FROM identity.user_account WHERE id = ${a}::uuid AND keycloak_sub IS NOT NULL))`,
+      );
+    }
   }
   if (q.action !== undefined) {
     if (!/^[a-z][a-z0-9_.]{1,80}$/.test(q.action)) errs.push({ field: 'action', message: 'is not a valid action code' });
-    else where.push(`action = ${bind(q.action)}`);
+    else where.push(`e.action = ${bind(q.action)}`);
   }
   if (q.entity !== undefined) {
     if (!/^[A-Za-z][A-Za-z0-9_.]{1,60}$/.test(q.entity)) errs.push({ field: 'entity', message: 'is not a valid entity name' });
-    else where.push(`target_type = ${bind(q.entity)}`);
+    else where.push(`e.target_type = ${bind(q.entity)}`);
   }
   for (const [field, op] of [
     ['from', '>='],
@@ -278,7 +289,7 @@ export async function listAuditEvents(
     const v = q[field];
     if (v === undefined) continue;
     if (!ISO_DATE.test(v) || Number.isNaN(Date.parse(v))) errs.push({ field, message: 'must be an ISO-8601 date or timestamp (with offset)' });
-    else where.push(`at ${op} ${bind(v)}::timestamptz`);
+    else where.push(`e.at ${op} ${bind(v)}::timestamptz`);
   }
   let limit = 50;
   if (q.limit !== undefined) {
@@ -290,7 +301,7 @@ export async function listAuditEvents(
     try {
       const c = JSON.parse(Buffer.from(q.cursor, 'base64url').toString('utf8')) as { t: string; id: string };
       if (typeof c.t !== 'string' || Number.isNaN(Date.parse(c.t)) || !UUID_RE.test(c.id)) throw new Error('bad');
-      where.push(`(at, id) < (${bind(c.t)}::timestamptz, ${bind(c.id)}::uuid)`);
+      where.push(`(e.at, e.id) < (${bind(c.t)}::timestamptz, ${bind(c.id)}::uuid)`);
     } catch {
       errs.push({ field: 'cursor', message: 'is not a valid cursor' });
     }
@@ -300,14 +311,18 @@ export async function listAuditEvents(
     id: string;
     at: Date;
     actor_id: string | null;
+    actor_name: string | null;
+    actor_username: string | null;
     action: string;
     target_type: string;
     target_id: string | null;
     outcome: string;
     correlation_id: string | null;
   }>(
-    `SELECT id, at, actor_id, action, target_type, target_id, outcome, correlation_id FROM shared.audit_event
-      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT ${bind(limit + 1)}`,
+    `SELECT e.id, e.at, e.actor_id, u.full_name AS actor_name, u.username AS actor_username, e.action, e.target_type, e.target_id, e.outcome, e.correlation_id
+       FROM shared.audit_event e
+       LEFT JOIN identity.user_account u ON u.id = e.actor_id OR u.keycloak_sub = e.actor_id
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.at DESC, e.id DESC LIMIT ${bind(limit + 1)}`,
     p,
   );
   const rows = r.rows.slice(0, limit);
@@ -317,6 +332,8 @@ export async function listAuditEvents(
       id: e.id,
       at: e.at.toISOString(),
       actorId: e.actor_id,
+      actorName: e.actor_name,
+      actorUsername: e.actor_username,
       action: e.action,
       targetType: e.target_type,
       targetId: e.target_id,

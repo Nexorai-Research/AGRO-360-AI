@@ -151,16 +151,23 @@ export async function listDocuments(tx: Tx, f: DocumentFilter): Promise<{ items:
     else where.push(`d.category = ${bind(f.category)}`);
   }
   if (f.status !== undefined) {
-    const t = bind(today);
-    const soon = `(${t}::date + 30)`;
-    const s: Record<string, string> = {
-      ACTIVE: `d.active AND (d.expires_on IS NULL OR d.expires_on > ${soon})`,
-      EXPIRING_SOON: `d.active AND d.expires_on >= ${t}::date AND d.expires_on <= ${soon}`,
-      EXPIRED: `d.active AND d.expires_on < ${t}::date`,
-      INACTIVE: `NOT d.active`,
+    // Bind `today` only for the statuses that use it: an unreferenced $n parameter makes Postgres fail with
+    // "could not determine data type of parameter", which surfaced as a 500 for the INACTIVE filter.
+    const s: Record<string, () => string> = {
+      ACTIVE: () => {
+        const t = bind(today);
+        return `d.active AND (d.expires_on IS NULL OR d.expires_on > (${t}::date + 30))`;
+      },
+      EXPIRING_SOON: () => {
+        const t = bind(today);
+        return `d.active AND d.expires_on >= ${t}::date AND d.expires_on <= (${t}::date + 30)`;
+      },
+      EXPIRED: () => `d.active AND d.expires_on < ${bind(today)}::date`,
+      INACTIVE: () => `NOT d.active`,
     };
-    if (!s[f.status]) errs.push({ field: 'status', message: 'must be ACTIVE, EXPIRING_SOON, EXPIRED or INACTIVE' });
-    else where.push(s[f.status]!);
+    const build = Object.hasOwn(s, f.status) ? s[f.status] : undefined;
+    if (!build) errs.push({ field: 'status', message: 'must be ACTIVE, EXPIRING_SOON, EXPIRED or INACTIVE' });
+    else where.push(build());
   }
   let limit = 50;
   if (f.limit !== undefined) {

@@ -460,7 +460,7 @@ export function parseServiceType(
   const name = r.str('name', { min: 2, max: 80, required: create });
   const kind = r.oneOf('kind', SERVICE_KINDS, create);
   const durationMinutes = r.int('durationMinutes', 15, 480);
-  if (create && durationMinutes === undefined) r.fail('durationMinutes', 'is required');
+  if (create && durationMinutes === undefined && !r.has('durationMinutes')) r.fail('durationMinutes', 'is required');
   const fee = r.decimal('fee', { dp: 4, max: '999999999' });
   const status = r.oneOf('status', ['ACTIVE', 'INACTIVE'] as const);
   r.done();

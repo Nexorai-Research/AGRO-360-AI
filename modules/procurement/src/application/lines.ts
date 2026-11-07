@@ -1,6 +1,6 @@
 import { DomainError, add, dec, toFixed } from '#kernel';
 import type { Tx } from '#kernel';
-import { getTracking, taxFor, toBaseQuantity } from '#catalogue';
+import { assertBaseQuantityFits, getTracking, taxFor, toBaseQuantity } from '#catalogue';
 import { lineTaxable, netUnitCost, splitGst, taxOn, trimZeros } from '../domain/procurement.ts';
 
 export interface PricedLine {
@@ -38,6 +38,12 @@ export async function priceLine(
     );
   let qty = p.qty;
   let enteredQty: string | null = null;
+  // one line cannot be larger than ten million units: 1,000,000,000 is a slipped key, not an order
+  if (dec(p.qty) > dec('10000000'))
+    throw new DomainError('VALIDATION_FAILED', `${field}.qty: must not exceed 10,000,000`, {
+      errors: [{ field: `${field}.qty`, message: 'must not exceed 10,000,000' }],
+    });
+  if (!p.uomId) await assertBaseQuantityFits(tx, { skuId: p.skuId, qty: p.qty, field: `${field}.qty` });
   if (p.uomId) {
     enteredQty = trimZeros(p.qty);
     qty = (await toBaseQuantity(tx, { skuId: p.skuId, uomId: p.uomId, qty: enteredQty })).baseQty;

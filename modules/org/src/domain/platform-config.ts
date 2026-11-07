@@ -26,14 +26,26 @@ export const FIELD_REGISTRY: Readonly<Record<string, Readonly<Record<string, Fie
     email: { label: 'Email' },
     roleIds: { label: 'Roles', locked: true },
     allBranches: { label: 'Access to all branches' },
-    branchIds: { label: 'Branch ids' },
+    branchIds: { label: 'Branches' },
   },
   'users.edit': {
     fullName: { label: 'Full name', locked: true },
     email: { label: 'Email' },
     roleIds: { label: 'Roles', locked: true },
     allBranches: { label: 'Access to all branches' },
-    branchIds: { label: 'Branch ids' },
+    branchIds: { label: 'Branches' },
+  },
+  'customers.create': {
+    name: { label: 'Name', locked: true },
+    mobile: { label: 'Mobile', locked: true },
+    altMobile: { label: 'Alternate mobile' },
+    villageId: { label: 'Village (from the master)' },
+    village: { label: 'Village (if not in the master)' },
+    categoryId: { label: 'Category' },
+    language: { label: 'Preferred language' },
+    gstin: { label: 'GSTIN (business customers)' },
+    sharedMobile: { label: 'This phone is shared by family members' },
+    promo: { label: 'Agrees to offers and greetings by SMS' },
   },
   'documents.upload': {
     title: { label: 'Title', locked: true },
@@ -63,6 +75,12 @@ export const MENU_REGISTRY: Readonly<Record<string, MenuDef>> = {
   settings: { label: 'Settings', order: 120 },
   'import-history': { label: 'Import history', order: 130 },
   configuration: { label: 'Configuration', order: 140 },
+  customers: { label: 'Customers', order: 150 },
+  collections: { label: 'Collections', order: 160 },
+  complaints: { label: 'Complaints', order: 170 },
+  territories: { label: 'Villages & territories', order: 180 },
+  'customer-tools': { label: 'Customer tools', order: 190 },
+  engagement: { label: 'Engagement', order: 200 },
 };
 
 const err = (field: string, message: string): DomainError => new DomainError('VALIDATION_FAILED', `${field}: ${message}`, { errors: [{ field, message }] });

@@ -1,4 +1,4 @@
-import { DomainError, UUID_RE, cmp, dec, mul, sub, toFixed } from '#kernel';
+import { GSTIN_CHECKSUM_MESSAGE, GST_STATE_MESSAGE, DomainError, gstinChecksumOk, isGstStateCode, UUID_RE, cmp, dec, mul, sub, toFixed } from '#kernel';
 
 // M06 domain rules: field validation (allow-lists, exact decimals), money arithmetic shared by order, receipt and bill so the three always agree, GST split and ageing buckets.
 // Pure functions - no database - so the same rules run in the API, in workers and in tests.
@@ -73,7 +73,16 @@ export class Reader {
   }
   str(
     k: string,
-    o: { min?: number; max: number; pattern?: RegExp; msg?: string; upper?: boolean; nullable?: boolean; required?: boolean },
+    o: {
+      min?: number;
+      max: number;
+      pattern?: RegExp;
+      msg?: string;
+      upper?: boolean;
+      nullable?: boolean;
+      required?: boolean;
+      check?: (v: string) => string | null;
+    },
   ): string | null | undefined {
     if (!this.has(k)) return o.required ? this.err(k, 'is required') : undefined;
     const raw = this.body[k];
@@ -84,6 +93,8 @@ export class Reader {
     if (v === '' && o.nullable) return null;
     if (v.length < (o.min ?? 1) || v.length > o.max) return this.err(k, `must be ${o.min ?? 1}-${o.max} characters`);
     if (o.pattern && !o.pattern.test(v)) return this.err(k, o.msg ?? 'has an invalid format');
+    const bad = o.check?.(v);
+    if (bad) return this.err(k, bad);
     return v;
   }
   bool(k: string): boolean | undefined {
@@ -226,11 +237,26 @@ export function parseSupplier(body: unknown, mode: 'create' | 'update'): Supplie
   if (name !== undefined) out.name = name as string;
   const type = r.oneOf('type', SUPPLIER_TYPES);
   if (type !== undefined) out.type = type;
-  const gstin = r.str('gstin', { min: 15, max: 15, upper: true, pattern: GSTIN_RE, msg: 'is not a valid GSTIN', nullable: true });
+  const gstin = r.str('gstin', {
+    min: 15,
+    max: 15,
+    upper: true,
+    pattern: GSTIN_RE,
+    msg: 'is not a valid GSTIN',
+    check: (v) => (gstinChecksumOk(v) ? null : GSTIN_CHECKSUM_MESSAGE),
+    nullable: true,
+  });
   if (gstin !== undefined) out.gstin = gstin;
   const pan = r.str('pan', { min: 10, max: 10, upper: true, pattern: PAN_RE, msg: 'is not a valid PAN', nullable: true });
   if (pan !== undefined) out.pan = pan;
-  const state = r.str('stateCode', { min: 2, max: 2, pattern: /^[0-9]{2}$/, msg: 'must be the 2-digit GST state code', required: create });
+  const state = r.str('stateCode', {
+    min: 2,
+    max: 2,
+    pattern: /^[0-9]{2}$/,
+    msg: GST_STATE_MESSAGE,
+    check: (v) => (isGstStateCode(v) ? null : GST_STATE_MESSAGE),
+    required: create,
+  });
   if (state !== undefined) out.stateCode = state as string;
   // UC-091: the GSTIN state must match the state
   const stateForCheck = out.stateCode;

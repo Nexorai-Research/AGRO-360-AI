@@ -52,7 +52,19 @@ export class Reader {
   }
   str(
     k: string,
-    o: { min?: number; max: number; pattern?: RegExp; msg?: string; upper?: boolean; nullable?: boolean; required?: boolean },
+    o: {
+      min?: number;
+      max: number;
+      pattern?: RegExp;
+      msg?: string;
+      upper?: boolean;
+      nullable?: boolean;
+      required?: boolean;
+      /** Rewrites the trimmed text before it is measured and matched (for example a mobile typed as "+91 90000 66120"). */
+      normalize?: (v: string) => string;
+      /** Extra rule after the pattern: return a message to reject the value. */
+      check?: (v: string) => string | null;
+    },
   ): string | null | undefined {
     if (!this.has(k)) return o.required ? this.err(k, 'is required') : undefined;
     const raw = this.body[k];
@@ -60,9 +72,12 @@ export class Reader {
     if (typeof raw !== 'string') return this.err(k, 'must be text');
     let v = raw.trim();
     if (o.upper) v = v.toUpperCase();
+    if (o.normalize) v = o.normalize(v);
     if (v === '' && o.nullable) return null;
     if (v.length < (o.min ?? 1) || v.length > o.max) return this.err(k, `must be ${o.min ?? 1}-${o.max} characters`);
     if (o.pattern && !o.pattern.test(v)) return this.err(k, o.msg ?? 'has an invalid format');
+    const bad = o.check?.(v);
+    if (bad) return this.err(k, bad);
     return v;
   }
   bool(k: string): boolean | undefined {

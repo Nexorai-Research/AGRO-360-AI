@@ -1,4 +1,16 @@
-import { DomainError, add, dec, toFixed, uuidv7 } from '#kernel';
+import {
+  DomainError,
+  GST_STATE_MESSAGE,
+  MOBILE_MESSAGE,
+  add,
+  dec,
+  gstinChecksumOk,
+  isGstStateCode,
+  isRepeatedDigits,
+  normalizeMobile,
+  toFixed,
+  uuidv7,
+} from '#kernel';
 import type { Tx } from '#kernel';
 import { MAX_IMPORT_ROWS, csvCell, parseCsv, rowsAsObjects, toCsv } from '../domain/csv.ts';
 import { IMPORT_COLUMNS, parseImportBody, parseImportCommit } from '../domain/privacy.ts';
@@ -31,8 +43,8 @@ export interface ImportSummary {
   result: { mode: string; created: number; skipped: number; failed: number; openingPosted: string } | null;
 }
 const FIELD_RE: Record<string, RegExp> = {
-  mobile: /^[0-9]{10}$/,
-  altMobile: /^[0-9]{10}$/,
+  mobile: /^[6-9][0-9]{9}$/,
+  altMobile: /^[6-9][0-9]{9}$/,
   pin: /^[0-9]{6}$/,
   stateCode: /^[0-9]{2}$/,
   gstin: /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/,
@@ -71,19 +83,17 @@ export async function validateCustomerImport(tx: Tx, body: unknown, defaultBranc
     if (o.name.length < 2 || o.name.length > 120) errors.push({ column: 'name', message: 'must be 2-120 characters' });
     else data.name = o.name;
     for (const c of ['mobile', 'altMobile', 'pin', 'stateCode', 'gstin'] as const) {
-      const v = c === 'gstin' ? o[c]!.toUpperCase() : o[c]!;
+      const v = c === 'gstin' ? o[c]!.toUpperCase() : c === 'mobile' || c === 'altMobile' ? normalizeMobile(o[c]!.trim()) : o[c]!;
       if (v === '') continue;
-      if (!FIELD_RE[c]!.test(v))
+      if (
+        !FIELD_RE[c]!.test(v) ||
+        (c === 'mobile' || c === 'altMobile' ? isRepeatedDigits(v) : false) ||
+        (c === 'stateCode' && !isGstStateCode(v)) ||
+        (c === 'gstin' && !gstinChecksumOk(v))
+      )
         errors.push({
           column: c,
-          message:
-            c === 'gstin'
-              ? 'is not a valid GSTIN'
-              : c === 'pin'
-                ? 'must be 6 digits'
-                : c === 'stateCode'
-                  ? 'must be a 2-digit GST state code'
-                  : 'must be a 10-digit mobile number',
+          message: c === 'gstin' ? 'is not a valid GSTIN' : c === 'pin' ? 'must be 6 digits' : c === 'stateCode' ? GST_STATE_MESSAGE : MOBILE_MESSAGE,
         });
       else data[c] = v;
     }
@@ -100,7 +110,8 @@ export async function validateCustomerImport(tx: Tx, body: unknown, defaultBranc
     }
     if (data.gstin && data.stateCode && (data.gstin as string).slice(0, 2) !== data.stateCode)
       errors.push({ column: 'gstin', message: 'the first two digits must match the state code' });
-    if (o.openingDue) {
+    // 0 (or 0.00) in the optional openingDue column means "nothing owed" and is treated like a blank cell
+    if (o.openingDue && !/^0+(\.0+)?$/.test(o.openingDue)) {
       if (!/^\d{1,12}(\.\d{1,2})?$/.test(o.openingDue) || dec(o.openingDue) <= 0n)
         errors.push({ column: 'openingDue', message: 'must be an amount greater than 0, e.g. 12500.00' });
       else if (!branch) errors.push({ column: 'openingDue', message: 'needs a branch: send branchId with the file' });

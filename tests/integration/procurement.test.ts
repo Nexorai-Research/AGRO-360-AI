@@ -98,7 +98,7 @@ async function world(code: string, opts: { supplierState?: string } = {}): Promi
     (tx) =>
       createSupplier(tx, {
         name: 'Coromandel Agro Pvt Ltd',
-        gstin: `${opts.supplierState ?? '27'}AAACC1234F1Z5`,
+        gstin: (opts.supplierState ?? '27') === '29' ? '29AAACC1234F1Z4' : '27AAACC1234F1Z8',
         stateCode: opts.supplierState ?? '27',
         creditDays: 30,
       }),
@@ -136,7 +136,7 @@ async function receipt(w: PW, po: { id: string; lines: { id: string }[] }, over:
 test('supplier master: GSTIN must match the state, duplicates warn until confirmed, opening balance posts a journal and the ledger starts there (UC-091)', async () => {
   const w = await world('p-sup');
   await refused(
-    run(w, (tx) => createSupplier(tx, { name: 'Wrong State Traders', gstin: '29AAACC1234F1Z5', stateCode: '27' })),
+    run(w, (tx) => createSupplier(tx, { name: 'Wrong State Traders', gstin: '29AAACC1234F1Z4', stateCode: '27' })),
     'VALIDATION_FAILED',
   );
   await refused(
@@ -144,10 +144,10 @@ test('supplier master: GSTIN must match the state, duplicates warn until confirm
     'VALIDATION_FAILED',
   );
   await refused(
-    run(w, (tx) => createSupplier(tx, { name: 'Coromandel Agro Pvt Ltd', gstin: '27AAACC1234F1Z5', stateCode: '27' })),
+    run(w, (tx) => createSupplier(tx, { name: 'Coromandel Agro Pvt Ltd', gstin: '27AAACC1234F1Z8', stateCode: '27' })),
     'DUPLICATE_WARNING',
   );
-  const dup = await run(w, (tx) => createSupplier(tx, { name: 'Coromandel Agro Pvt Ltd', gstin: '27AAACC1234F1Z5', stateCode: '27', confirmDuplicate: true }));
+  const dup = await run(w, (tx) => createSupplier(tx, { name: 'Coromandel Agro Pvt Ltd', gstin: '27AAACC1234F1Z8', stateCode: '27', confirmDuplicate: true }));
   assert.match(dup.code, /^SUP-\d{5}$/);
   const unreg = await run(w, (tx) => createSupplier(tx, { name: 'Local Wholesaler', stateCode: '27', type: 'WHOLESALER' }));
   assert.equal(unreg.gstin, null, 'an unregistered supplier is allowed (UC-091)');

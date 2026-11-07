@@ -185,6 +185,39 @@ export class SecurityController {
   putPrefs(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'identity.preferences.update', async (tx) => updatePreferences(tx, (await this.self(tx, req)).userId, body));
   }
+  /**
+   * The web app calls this once after it boots. It records one sign-in per interactive login (told apart by the token's auth_time), so the security centre and the
+   * audit trail show when people signed in. The IdP does not push these events to us in this release.
+   */
+  @Post('me/sign-in-seen')
+  @HttpCode(200)
+  @RequirePermission('identity.session.view')
+  signInSeen(@Req() req: AuthedRequest) {
+    // read-style transaction, not `write()`: this is called on every app boot and mostly records nothing, so it must not take an idempotency row or flush the tenant's access cache
+    return this.read(req, async (tx) => {
+      const { userId } = await this.self(tx, req);
+      const marker = req.authTime === undefined ? null : String(req.authTime);
+      if (marker === null) return { recorded: false };
+      // two tabs / a reload and a retry can arrive together: serialise per user and login so only one records it
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`signin:${userId}:${marker}`]);
+      const seen = await tx.query(`SELECT 1 FROM identity.security_event WHERE type = 'LOGIN_SUCCESS' AND user_id = $1 AND detail->>'authTime' = $2 LIMIT 1`, [
+        userId,
+        marker,
+      ]);
+      if (seen.rowCount) return { recorded: false };
+      await recordSecurityEvent(tx, {
+        type: 'LOGIN_SUCCESS',
+        userId,
+        ip:
+          (req as unknown as { ip?: string; socket?: { remoteAddress?: string } }).ip ??
+          (req as unknown as { socket?: { remoteAddress?: string } }).socket?.remoteAddress ??
+          null,
+        detail: { authTime: marker },
+      });
+      await writeAudit(tx, { action: 'identity.session.sign_in', targetType: 'identity.user', targetId: userId });
+      return { recorded: true };
+    });
+  }
   @Get('settings/security')
   @RequirePermission('identity.security.manage')
   policy(@Req() req: AuthedRequest) {

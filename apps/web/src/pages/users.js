@@ -1,6 +1,6 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
-import { action, badge, fmtDate, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', PENDING_INVITE: 'warn', DEACTIVATED: 'off' };
 
@@ -40,11 +40,11 @@ export async function usersPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'users',
             placeholder: 'Search name, username, mobile',
             value: filter.q,
-            onChange: (e) => ((filter.q = e.target.value.trim()), load()),
+            onSearch: (q) => ((filter.q = q), load()),
           }),
           h(
             'select',
@@ -64,6 +64,31 @@ export async function usersPage(ctx) {
   }
 
   const roleOptions = (roles) => roles.map((r) => ({ value: r.id, label: r.name }));
+  // Branches come from the branch list so nobody has to type ids; if the list is not available to this role the old comma-separated box is the fallback.
+  async function branchField(selected = []) {
+    const list = await api('GET', '/branches').catch(() => null);
+    const items = list?.items ?? list;
+    if (!Array.isArray(items) || !items.length)
+      return { name: 'branchIds', label: 'Branch ids (comma separated)', value: selected.join(', '), hint: 'Needed unless "all branches" is ticked.' };
+    return {
+      name: 'branchIds',
+      label: 'Branches',
+      type: 'select',
+      multiple: true,
+      value: selected,
+      options: items.map((b) => ({ value: b.id, label: b.name })),
+      hint: 'Needed unless "all branches" is ticked. Hold Ctrl / Cmd to pick more than one.',
+    };
+  }
+  const branchIdsOf = (v) =>
+    Array.isArray(v.branchIds)
+      ? v.branchIds
+      : v.branchIds
+        ? v.branchIds
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
 
   async function createUser(roles) {
     await formDialog({
@@ -72,10 +97,28 @@ export async function usersPage(ctx) {
       intro: 'The login name will be <username>@<your franchise code>. An invitation is emailed if you give an email address.',
       submitLabel: 'Create user',
       fields: [
-        { name: 'fullName', label: 'Full name', required: true },
-        { name: 'username', label: 'Username', required: true, hint: 'Letters, digits, dot, dash, underscore' },
-        { name: 'mobile', label: 'Mobile (10 digits)', required: true },
-        { name: 'email', label: 'Email', type: 'email' },
+        { name: 'fullName', label: 'Full name', required: true, attrs: { minlength: 2, maxlength: 120 } },
+        {
+          name: 'username',
+          label: 'Username',
+          required: true,
+          hint: 'Letters, digits, dot, dash, underscore (3 to 40 characters). Names that differ only in capital letters count as the same.',
+          attrs: { minlength: 3, maxlength: 40, pattern: '[A-Za-z0-9._\\-]{3,40}', title: 'Letters, digits, dot, dash and underscore, 3 to 40 characters' },
+        },
+        {
+          name: 'mobile',
+          label: 'Mobile',
+          required: true,
+          hint: '10 digits starting 6, 7, 8 or 9. A +91 prefix or spaces are fine.',
+          attrs: { type: 'tel', inputmode: 'tel', minlength: 10, maxlength: 16, title: 'A 10-digit mobile number starting 6 to 9' },
+        },
+        {
+          name: 'email',
+          label: 'Email',
+          type: 'email',
+          hint: 'Needed to send the invitation. Without an email the person cannot set a password or sign in.',
+          attrs: { maxlength: 254, pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'name@example.com' },
+        },
         {
           name: 'roleIds',
           label: 'Roles',
@@ -86,7 +129,7 @@ export async function usersPage(ctx) {
           hint: 'Hold Ctrl / Cmd to pick more than one',
         },
         { name: 'allBranches', label: 'Access to all branches', type: 'checkbox' },
-        { name: 'branchIds', label: 'Branch ids (comma separated)', hint: 'Needed unless "all branches" is ticked. Branch management arrives with M03.' },
+        await branchField(),
       ],
       submit: async (v) => {
         await api('POST', '/users', {
@@ -97,15 +140,15 @@ export async function usersPage(ctx) {
             email: v.email || null,
             roleIds: v.roleIds,
             allBranches: v.allBranches,
-            branchIds: v.branchIds
-              ? v.branchIds
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-              : [],
+            branchIds: branchIdsOf(v),
           },
         });
-        toast('User created. The invitation is sent in the background.');
+        toast(
+          v.email
+            ? 'User created. The invitation is sent in the background.'
+            : 'User created, but no email was given so no invitation was sent. Add an email so they can sign in.',
+          v.email ? 'ok' : 'err',
+        );
       },
     }).then((r) => r && load());
   }
@@ -127,7 +170,16 @@ export async function usersPage(ctx) {
               title: 'Deactivate user',
               intro: `${u.fullName} will be signed out and cannot sign in again until reactivated.`,
               submitLabel: 'Deactivate',
-              fields: [{ name: 'reason', label: 'Reason (recorded in the audit trail)', type: 'textarea', required: true, hint: 'At least 10 characters' }],
+              fields: [
+                {
+                  name: 'reason',
+                  label: 'Reason (recorded in the audit trail)',
+                  type: 'textarea',
+                  required: true,
+                  hint: 'At least 10 characters',
+                  attrs: { minlength: 10, maxlength: 500 },
+                },
+              ],
               submit: async (v) => {
                 await api('POST', `/users/${u.id}:deactivate`, { body: { reason: v.reason } });
                 toast('User deactivated');
@@ -150,7 +202,16 @@ export async function usersPage(ctx) {
     await formDialog({
       title,
       intro,
-      fields: [{ name: 'reason', label: 'Reason (recorded in the audit trail)', type: 'textarea', required: true, hint: 'At least 10 characters' }],
+      fields: [
+        {
+          name: 'reason',
+          label: 'Reason (recorded in the audit trail)',
+          type: 'textarea',
+          required: true,
+          hint: 'At least 10 characters',
+          attrs: { minlength: 10, maxlength: 500 },
+        },
+      ],
       submit: async (v) => {
         await api('POST', path, { body: { reason: v.reason } });
         toast(done);
@@ -163,26 +224,31 @@ export async function usersPage(ctx) {
       title: `Edit ${u.username}`,
       screen: 'users.edit',
       fields: [
-        { name: 'fullName', label: 'Full name', value: u.fullName, required: true },
-        { name: 'email', label: 'Email', type: 'email', value: u.email ?? '' },
+        { name: 'fullName', label: 'Full name', value: u.fullName, required: true, attrs: { minlength: 2, maxlength: 120 } },
+        {
+          name: 'mobile',
+          label: 'Mobile',
+          value: u.mobile,
+          required: true,
+          hint: '10 digits starting 6, 7, 8 or 9.',
+          attrs: { type: 'tel', inputmode: 'tel', minlength: 10, maxlength: 16 },
+        },
+        { name: 'email', label: 'Email', type: 'email', value: u.email ?? '', attrs: { maxlength: 254 } },
         { name: 'roleIds', label: 'Roles', type: 'select', multiple: true, value: u.roleIds, options: roleOptions(roles) },
         { name: 'allBranches', label: 'Access to all branches', type: 'checkbox', value: u.allBranches },
-        { name: 'branchIds', label: 'Branch ids (comma separated)', value: u.branchIds.join(', ') },
+        await branchField(u.branchIds),
       ],
       submit: async (v) => {
         await api('PATCH', `/users/${u.id}`, {
           version: u.version,
           body: {
             fullName: v.fullName,
+            // only a changed number is sent: an older number that no longer passes the mobile rule must not block a role or branch edit
+            ...(v.mobile !== u.mobile ? { mobile: v.mobile } : {}),
             email: v.email || null,
             roleIds: v.roleIds,
             allBranches: v.allBranches,
-            branchIds: v.branchIds
-              ? v.branchIds
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-              : [],
+            branchIds: branchIdsOf(v),
           },
         });
         toast('User updated');

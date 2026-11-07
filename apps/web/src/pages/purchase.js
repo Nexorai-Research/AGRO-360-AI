@@ -448,7 +448,10 @@ export async function purchasePage(ctx) {
           : null,
         p.status === 'SUBMITTED' && can('purchase.order.approve')
           ? [
-              act('Approve', () => api('POST', `/procurement/purchase-orders/${p.id}/approve`, { body: {} })),
+              // maker-checker: the person who raised the order cannot approve it, so do not offer a button that can only answer 403
+              p.createdBy && p.createdBy === ctx.userSub
+                ? h('span', { class: 'muted small' }, 'Another approver must approve this order')
+                : act('Approve', () => api('POST', `/procurement/purchase-orders/${p.id}/approve`, { body: {} })),
               act('Reject', async () => {
                 const r = await reason('Reject order');
                 if (r) await api('POST', `/procurement/purchase-orders/${p.id}/reject`, { body: { reason: r.reason } });
@@ -788,6 +791,16 @@ export async function purchasePage(ctx) {
         { name: 'amount', label: 'Amount', type: 'number', required: true },
         { name: 'reference', label: 'Reference' },
       ],
+      // a payment far above what is owed is allowed (it becomes an advance) but is usually a typing slip
+      warn: async (val) => {
+        if (!val.supplierId || !val.amount) return null;
+        const l = await api('GET', `/procurement/suppliers/${val.supplierId}/ledger`).catch(() => null);
+        const due = Number(l?.outstandingBills ?? 0);
+        const amt = Number(val.amount);
+        return l && amt > due
+          ? `You are paying ${money(amt)} but only ${money(due)} is due on open bills. The extra ${money(amt - due)} will be kept as an advance to this supplier.`
+          : null;
+      },
       submit: async (val) => {
         await api('POST', '/procurement/supplier-payments', { body: clean(val) });
       },

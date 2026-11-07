@@ -1,4 +1,4 @@
-import { DomainError, UUID_RE } from '#kernel';
+import { DomainError, GST_STATE_MESSAGE, UUID_RE, isGstStateCode } from '#kernel';
 
 // M03 rules from the refined UC spec (UC-036..045). Values come from that spec; anything it leaves open is marked PROPOSED and recorded in ADR 0005 (M03-OD-*).
 
@@ -132,7 +132,16 @@ export class Reader {
   }
   str(
     k: string,
-    o: { min?: number; max: number; pattern?: RegExp; msg?: string; upper?: boolean; nullable?: boolean; required?: boolean },
+    o: {
+      min?: number;
+      max: number;
+      pattern?: RegExp;
+      msg?: string;
+      upper?: boolean;
+      nullable?: boolean;
+      required?: boolean;
+      check?: (v: string) => string | null;
+    },
   ): string | null | undefined {
     if (!this.has(k)) return o.required ? this.err(k, 'is required') : undefined;
     const raw = this.body[k];
@@ -143,6 +152,8 @@ export class Reader {
     if (v === '' && o.nullable) return null;
     if (v.length < (o.min ?? 1) || v.length > o.max) return this.err(k, `must be ${o.min ?? 1}-${o.max} characters`);
     if (o.pattern && !o.pattern.test(v)) return this.err(k, o.msg ?? 'has an invalid format');
+    const bad = o.check?.(v);
+    if (bad) return this.err(k, bad);
     return v;
   }
   bool(k: string, required = false): boolean | undefined {
@@ -229,7 +240,17 @@ export function parseCompany(body: unknown): CompanyInput {
   set('tradeName', r.str('tradeName', { min: 2, max: 200, nullable: true }));
   set('gstin', r.str('gstin', { min: 15, max: 15, upper: true, pattern: GSTIN_RE, msg: 'is not a valid 15-character GSTIN', nullable: true }));
   set('pan', r.str('pan', { min: 10, max: 10, upper: true, pattern: PAN_RE, msg: 'must be 5 letters, 4 digits, 1 letter', nullable: true }));
-  set('stateCode', r.str('stateCode', { min: 2, max: 2, pattern: STATE_RE, msg: 'must be a 2-digit state code', nullable: true }));
+  set(
+    'stateCode',
+    r.str('stateCode', {
+      min: 2,
+      max: 2,
+      pattern: STATE_RE,
+      msg: 'must be a 2-digit state code',
+      check: (v) => (isGstStateCode(v) ? null : GST_STATE_MESSAGE),
+      nullable: true,
+    }),
+  );
   set('address', r.str('address', { max: 500, nullable: true }));
   set('contactPhone', r.str('contactPhone', { min: 6, max: 20, pattern: PHONE_RE, nullable: true }));
   set('contactEmail', r.str('contactEmail', { max: 200, pattern: EMAIL_RE, msg: 'is not a valid email address', nullable: true }));
@@ -279,7 +300,17 @@ export function parseBranch(body: unknown, mode: 'create' | 'patch'): BranchInpu
   if (name !== undefined) out.name = name;
   for (const [k, v] of [
     ['address', r.str('address', { max: 500, nullable: true })],
-    ['stateCode', r.str('stateCode', { min: 2, max: 2, pattern: STATE_RE, msg: 'must be a 2-digit state code', nullable: true })],
+    [
+      'stateCode',
+      r.str('stateCode', {
+        min: 2,
+        max: 2,
+        pattern: STATE_RE,
+        msg: 'must be a 2-digit state code',
+        check: (v) => (isGstStateCode(v) ? null : GST_STATE_MESSAGE),
+        nullable: true,
+      }),
+    ],
     ['gstin', r.str('gstin', { min: 15, max: 15, upper: true, pattern: GSTIN_RE, msg: 'is not a valid 15-character GSTIN', nullable: true })],
     ['phone', r.str('phone', { min: 6, max: 20, pattern: PHONE_RE, nullable: true })],
     ['managerUserId', r.uuid('managerUserId', { nullable: true })],

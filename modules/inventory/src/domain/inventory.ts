@@ -12,6 +12,8 @@ export function invalid(errors: FieldError[]): DomainError {
 
 export const ZERO_BATCH = '00000000-0000-0000-0000-000000000000';
 export const ADJUST_REASONS = ['DAMAGE', 'LEAKAGE', 'THEFT', 'SAMPLE', 'FOUND', 'OTHER'] as const;
+// LEAKAGE and OTHER may carry a count correction in either direction; these three can only remove stock
+const LOSS_REASONS: readonly string[] = ['DAMAGE', 'THEFT', 'SAMPLE'];
 export const DAMAGE_REASONS = ['DAMAGED', 'LEAKAGE', 'PEST', 'MOISTURE', 'EXPIRED', 'OTHER'] as const;
 export const TRANSFER_PURPOSES = ['TRANSFER', 'QUARANTINE', 'DAMAGE'] as const;
 
@@ -180,6 +182,9 @@ export function parseOpening(body: unknown): OpeningInput {
     const qty = l.qty('qty');
     const unitCost = l.cost('unitCost');
     if (mfgDate && expiryDate && expiryDate < mfgDate) l.fail('expiryDate', 'cannot be before the manufacturing date');
+    // zero-cost stock has no value and would block a corrected re-post; stock that has already expired on the opening date is not usable stock
+    if (unitCost && /^0+(\.0+)?$/.test(unitCost)) l.fail('unitCost', 'must be greater than 0');
+    if (expiryDate && asOnDate && expiryDate < asOnDate) l.fail('expiryDate', `is before the as-on date (${asOnDate}); expired stock cannot be opened`);
     r.errs.push(...l.errs);
     if (skuId && qty && unitCost)
       lines.push({ skuId, qty, unitCost, ...(batchNo ? { batchNo } : {}), ...(mfgDate ? { mfgDate } : {}), ...(expiryDate ? { expiryDate } : {}) });
@@ -217,6 +222,13 @@ export function parseAdjustment(body: unknown): AdjustmentInput {
     const batchId = l.uuid('batchId', true);
     const qtyDelta = l.signedQty('qtyDelta');
     const unitCost = l.cost('unitCost', true);
+    if (qtyDelta) {
+      const gain = !qtyDelta.startsWith('-');
+      // a loss reason cannot add stock and FOUND cannot remove it; extra stock needs a cost or it is booked at value 0
+      if (gain && reasonCode && LOSS_REASONS.includes(reasonCode)) l.fail('qtyDelta', `must be negative for ${reasonCode.toLowerCase()} (stock is leaving)`);
+      if (!gain && reasonCode === 'FOUND') l.fail('qtyDelta', 'must be positive for found stock');
+      if (gain && (!unitCost || /^0+(\.0+)?$/.test(unitCost))) l.fail('unitCost', 'is required (greater than 0) when stock is added');
+    }
     r.errs.push(...l.errs);
     if (warehouseId && skuId && qtyDelta) lines.push({ warehouseId, skuId, qtyDelta, ...(batchId ? { batchId } : {}), ...(unitCost ? { unitCost } : {}) });
   });
