@@ -1,4 +1,4 @@
-import { DomainError, UUID_RE } from '#kernel';
+import { DomainError, UUID_RE, isFutureDay } from '#kernel';
 
 // Pure validation for M05 (no database). Quantities are decimal strings with at most 6 places, costs at most 6 (stored) - money totals are rounded to 4 by the callers.
 
@@ -171,6 +171,7 @@ export function parseOpening(body: unknown): OpeningInput {
   const r = new Reader(body, ['warehouseId', 'asOnDate', 'reason', 'lines']);
   const warehouseId = r.uuid('warehouseId');
   const asOnDate = r.date('asOnDate');
+  if (asOnDate && isFutureDay(asOnDate)) r.fail('asOnDate', 'cannot be in the future');
   const reason = r.text('reason', 3, 500, true);
   const lines: OpeningLineInput[] = [];
   r.array('lines', 1, MAX_OPENING_LINES).forEach((raw, i) => {
@@ -214,6 +215,7 @@ export function parseAdjustment(body: unknown): AdjustmentInput {
   const reasonCode = r.oneOf('reasonCode', ADJUST_REASONS);
   const remarks = r.text('remarks', 1, 500, true);
   const adjustmentDate = r.date('adjustmentDate', true);
+  if (adjustmentDate && isFutureDay(adjustmentDate)) r.fail('adjustmentDate', 'cannot be in the future');
   const lines: AdjustmentLineInput[] = [];
   r.array('lines', 1, 200).forEach((raw, i) => {
     const l = new Reader(raw, ['warehouseId', 'skuId', 'batchId', 'qtyDelta', 'unitCost'], `lines[${i}]`);
@@ -257,6 +259,7 @@ export function parseTransfer(body: unknown): TransferInput {
   const toWarehouseId = r.uuid('toWarehouseId');
   if (fromWarehouseId && toWarehouseId && fromWarehouseId === toWarehouseId) r.fail('toWarehouseId', 'must differ from the source warehouse');
   const transferDate = r.date('transferDate', true);
+  if (transferDate && isFutureDay(transferDate)) r.fail('transferDate', 'cannot be in the future');
   const reasonCode = r.text('reasonCode', 1, 40, true);
   const remarks = r.text('remarks', 1, 500, true);
   const lines: TransferLineInput[] = [];

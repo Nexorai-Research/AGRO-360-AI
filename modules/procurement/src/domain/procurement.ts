@@ -44,6 +44,9 @@ const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
  * Validates a JSON body against an allow-list (unknown keys are errors: mass-assignment guard). Getters return `undefined` when the key is absent, `null` for an
  * explicit null (only where allowed), else the validated value. Errors accumulate; `done()` throws them all at once (400 with field errors).
  */
+/** A document date that has not happened yet. One day of slack, so a branch ahead of UTC (India) can still book today. */
+const isFutureDay = (d: string): boolean => d > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+
 export class Reader {
   readonly errs: FieldError[] = [];
   readonly body: Record<string, unknown>;
@@ -364,6 +367,7 @@ export function parseOrder(body: unknown, mode: 'create' | 'update'): Partial<Or
     if (v) out[k] = v;
   }
   const od = r.date('orderDate', { required: create });
+  if (od && isFutureDay(od)) r.fail('orderDate', 'cannot be in the future');
   if (od) out.orderDate = od;
   const ed = r.date('expectedDate', { nullable: true });
   if (ed !== undefined) out.expectedDate = ed;
@@ -440,6 +444,7 @@ export function parseGrn(body: unknown): GrnInput {
   const warehouseId = r.uuid('warehouseId', { nullable: true });
   const rejectWarehouseId = r.uuid('rejectWarehouseId', { nullable: true });
   const receiptDate = r.date('receiptDate', { required: true }) as string | undefined;
+  if (receiptDate && isFutureDay(receiptDate)) r.fail('receiptDate', 'cannot be in the future');
   const challanNo = r.str('challanNo', { max: 60, nullable: true });
   const notes = r.str('notes', { max: 1000, nullable: true });
   if (!poId && !(supplierId && branchId && warehouseId))
@@ -549,6 +554,7 @@ export function parseBill(body: unknown, direct: boolean): BillInput {
   const invNo = r.str('supplierInvoiceNo', { max: 60, required: true }) as string | undefined;
   if (invNo && !/[A-Za-z0-9]/.test(invNo)) r.fail('supplierInvoiceNo', 'must contain letters or digits');
   const invoiceDate = r.date('invoiceDate', { required: true }) as string | undefined;
+  if (invoiceDate && isFutureDay(invoiceDate)) r.fail('invoiceDate', 'cannot be in the future');
   const dueDate = r.date('dueDate', { nullable: true });
   if (dueDate && invoiceDate && dueDate < invoiceDate) r.fail('dueDate', 'cannot be before the invoice date');
   const notes = r.str('notes', { max: 1000, nullable: true });
@@ -605,6 +611,7 @@ export function parseReturn(body: unknown): ReturnInput {
   const r = new Reader(body, ['billId', 'returnDate', 'reason', 'note', 'lines']);
   const billId = r.uuid('billId', { required: true }) as string | undefined;
   const returnDate = r.date('returnDate', { required: true }) as string | undefined;
+  if (returnDate && isFutureDay(returnDate)) r.fail('returnDate', 'cannot be in the future');
   const reason = r.oneOf('reason', RETURN_REASONS, true);
   const note = r.str('note', { max: 1000, nullable: true });
   const arr = r.arr('lines', 200, { required: true, min: 1 });
@@ -637,6 +644,7 @@ export function parsePayment(body: unknown): PaymentInput {
   const supplierId = r.uuid('supplierId', { required: true }) as string | undefined;
   const branchId = r.uuid('branchId', { required: true }) as string | undefined;
   const paymentDate = r.date('paymentDate', { required: true }) as string | undefined;
+  if (paymentDate && isFutureDay(paymentDate)) r.fail('paymentDate', 'cannot be in the future');
   const modeCode = r.str('modeCode', { max: 20, upper: true, pattern: /^[A-Z_]{2,20}$/, msg: 'is not a payment mode code', required: true }) as
     string | undefined;
   const reference = r.str('reference', { max: 80, nullable: true });
