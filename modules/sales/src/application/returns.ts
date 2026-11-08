@@ -1,4 +1,4 @@
-import { DomainError, UUID_RE, ZERO_UUID, add, dec, mul, sub, toFixed, uuidv7, writeAudit, writeOutbox, Reader } from '#kernel';
+import { DomainError, UUID_RE, ZERO_UUID, add, dec, mul, sub, toFixed, uuidv7, writeAudit, writeOutbox, Reader, isFutureDay } from '#kernel';
 import type { Tx } from '#kernel';
 import { allocateNumber, assertBranchActive, assertPostingDateOpen, requireEnabledPaymentMode } from '#org';
 import { receiveStock } from '#inventory';
@@ -31,6 +31,7 @@ export function parseReturn(body: unknown): ReturnInput {
   const r = new Reader(body, ['invoiceId', 'returnDate', 'reason', 'refundMode', 'refundReference', 'lines']);
   const invoiceId = r.uuid('invoiceId', { required: true });
   const returnDate = r.date('returnDate', { required: true });
+  if (returnDate && isFutureDay(returnDate)) r.fail('returnDate', 'cannot be in the future');
   const reason = r.str('reason', { min: 2, max: 300, required: true });
   const refundMode = r.oneOf('refundMode', REFUND_MODES, true);
   const refundReference = r.str('refundReference', { max: 100, nullable: true });

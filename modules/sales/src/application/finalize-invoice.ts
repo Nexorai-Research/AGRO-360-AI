@@ -96,6 +96,8 @@ function validate(cmd: FinalizeInvoiceCommand): void {
   if (!cmd.idempotencyKey) throw new DomainError('VALIDATION_FAILED', 'idempotencyKey is required');
   if (!UUID_RE.test(cmd.branchId)) throw new DomainError('VALIDATION_FAILED', 'branchId must be a uuid');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.invoiceDate)) throw new DomainError('VALIDATION_FAILED', 'invoiceDate must be YYYY-MM-DD');
+  if (cmd.invoiceDate > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10))
+    throw new DomainError('VALIDATION_FAILED', 'invoiceDate cannot be in the future');
   if (cmd.tenderMode !== undefined && !(cmd.tenderMode in TENDER_MODE))
     throw new DomainError(
       'NOT_SUPPORTED',

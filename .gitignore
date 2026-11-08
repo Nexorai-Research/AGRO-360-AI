@@ -17,3 +17,8 @@ __pycache__/
 .tmp-smoke/
 ci-out/
 junit-*.xml
+
+# translation work files (inputs to scripts/i18n/merge-hand.mjs); the finished dictionaries are apps/web/src/i18n/*.js
+apps/web/i18n/jobs/
+apps/web/i18n/jobs2/
+apps/web/i18n/hand/

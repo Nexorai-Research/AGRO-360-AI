@@ -25,7 +25,7 @@ export async function usersPage(ctx) {
           { title: 'Roles', render: (u) => u.roleIds.map((id) => roleName.get(id) ?? '?').join(', ') || '-' },
           { title: 'Branches', render: (u) => (u.allBranches ? 'All branches' : u.branchIds.length ? `${u.branchIds.length} assigned` : 'None (no access)') },
           { title: 'Status', render: (u) => badge(u.status.replace('_', ' '), STATUS_KIND[u.status]) },
-          { title: '', render: (u) => rowActions(u, roles.items) },
+          { title: '', heading: 'Actions', render: (u) => rowActions(u, roles.items) },
         ],
         loaded,
         'No users match.',

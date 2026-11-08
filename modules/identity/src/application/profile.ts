@@ -1,11 +1,11 @@
-import { DomainError, UUID_RE, writeAudit } from '#kernel';
+import { DomainError, UUID_RE, UI_LANGUAGES, writeAudit } from '#kernel';
 import type { Tx } from '#kernel';
 import { isObj, validationError } from '../domain/identity.ts';
 import type { FieldError } from '../domain/identity.ts';
 
 // UC-033 preferences (own profile only: the user id comes from the verified token's directory entry, never from the request), UC-025/026 franchise security policy.
 
-export const LANGUAGES = ['en', 'hi', 'mr'] as const;
+export const LANGUAGES = UI_LANGUAGES; // the app's own display language: English and the 22 scheduled languages of India
 export const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'] as const; // proposed set: the source names the setting, not the formats
 export const THEMES = ['light', 'dark'] as const;
 
