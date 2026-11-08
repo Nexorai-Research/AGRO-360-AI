@@ -1,8 +1,8 @@
 // Platform configuration rules (M03): which form fields and menu entries a franchise may configure, and the document-library file rules.
 // Pure functions: no database, no clock except where passed in.
-import { DomainError } from '#kernel';
+import { DomainError, UI_LANGUAGES } from '#kernel';
 
-export const LANGUAGES = ['en', 'hi', 'mr'] as const;
+export const LANGUAGES = UI_LANGUAGES;
 export type Language = (typeof LANGUAGES)[number];
 
 export interface FieldDef {
@@ -91,7 +91,8 @@ function parseLabels(v: unknown, path: string): Record<string, string> {
   if (!isObj(v)) throw err(path, 'must be an object of language -> text');
   const out: Record<string, string> = {};
   for (const [k, raw] of Object.entries(v)) {
-    if (!(LANGUAGES as readonly string[]).includes(k)) throw err(`${path}.${k}`, 'is not a supported language (en, hi, mr)');
+    if (!(LANGUAGES as readonly string[]).includes(k))
+      throw err(`${path}.${k}`, 'is not a supported language (English or one of the 22 scheduled languages of India)');
     if (typeof raw !== 'string') throw err(`${path}.${k}`, 'must be text');
     const t = raw.trim();
     if (t.length > 80) throw err(`${path}.${k}`, 'must be at most 80 characters');

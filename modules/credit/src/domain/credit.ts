@@ -1,4 +1,4 @@
-import { Reader, addDays, daysBetween } from '#kernel';
+import { Reader, addDays, daysBetween, isFutureDay } from '#kernel';
 
 // M09 domain rules: terms, limits, receipts and ageing. Pure functions.
 
@@ -97,6 +97,7 @@ export function parseReceipt(body: unknown): ReceiptInput {
   const customerId = r.uuid('customerId', { required: true });
   const branchId = r.uuid('branchId', { required: true });
   const receiptDate = r.date('receiptDate', { required: true });
+  if (receiptDate && isFutureDay(receiptDate)) r.fail('receiptDate', 'cannot be in the future');
   const modeCode = r.str('modeCode', { max: 20, upper: true, required: true });
   const amount = r.decimal('amount', { dp: 2, positive: true, required: true, max: '999999999999' });
   const reference = r.str('reference', { max: 100, nullable: true });
