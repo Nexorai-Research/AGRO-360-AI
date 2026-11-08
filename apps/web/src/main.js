@@ -3,9 +3,11 @@
 // This only shapes the screen; the API authorises every call itself.
 import { api } from './api.js';
 import { claims, init, login, logout, signedIn } from './auth.js';
-import { clear, h, setDatePrefs, toast } from './ui.js';
+import { applyFieldRules, clear, h, setDatePrefs, toast } from './ui.js';
+import { ico } from './icons.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
-import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav, setSidebarCollapsed, sidebarCollapsed } from './shell.js';
+import { useLanguage } from './i18n-dom.js';
+import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
 import { inventoryPage } from './pages/inventory.js';
@@ -58,11 +60,6 @@ const PLATFORM_ROUTES = [
 
 const IDLE_MS = 30 * 60 * 1000;
 const THEME_KEY = 'agro360.theme';
-const THEMES = [
-  ['light', 'Light'],
-  ['dark', 'Dark'],
-  ['system', 'Auto'],
-];
 const stored = () => {
   try {
     return localStorage.getItem(THEME_KEY);
@@ -96,6 +93,8 @@ function signInScreen(message) {
 }
 
 async function start() {
+  setLang(storedLang() ?? 'en');
+  await useLanguage(getLang()); // the sign-in page and every screen after it speak the language chosen last time
   let ok = false;
   let problem = null;
   try {
@@ -128,7 +127,10 @@ async function start() {
         who = prefs.displayName || who;
         timezone = prefs.timezone ?? null;
         setDatePrefs({ dateFormat: prefs.dateFormat, timezone });
-        if (!storedLang() && prefs.language) setLang(prefs.language);
+        if (!storedLang() && prefs.language) {
+          setLang(prefs.language);
+          await useLanguage(getLang());
+        }
       }
     } catch (e) {
       return signInScreen(`Your account cannot use the application: ${e.message}`);
@@ -145,7 +147,7 @@ async function start() {
     // The home screen always stays first; everything else follows the configured order.
     routes = routes.map(named).sort((a, b) => (a.path === 'home' ? -1 : b.path === 'home' ? 1 : a.order - b.order));
   }
-  const nav = h('nav', { 'aria-label': 'Main' });
+  const nav = h('nav', { 'aria-label': 'Main', class: 'topnav' });
   const main = h('main', { id: 'main', tabindex: '-1' });
   const crumbs = h('div', { class: 'crumbs-slot' });
   const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
@@ -153,57 +155,59 @@ async function start() {
     location.hash = `#/${r.path}`;
   };
   const openPalette = commandPalette(routes, go);
-  const shell = h('div', { class: sidebarCollapsed() ? 'shell collapsed' : 'shell' });
-  const collapse = h(
-    'button',
-    {
-      type: 'button',
-      class: 'btn small icon',
-      'aria-label': 'Collapse or expand the menu',
-      onClick: () =>
-        window.matchMedia('(max-width: 760px)').matches ? shell.classList.toggle('menu-open') : setSidebarCollapsed(!shell.classList.contains('collapsed')),
-    },
-    '\u2630',
+  const shell = h('div', { class: 'shell topshell' });
+  const tools = h(
+    'div',
+    { class: 'navtools' },
+    h('button', { type: 'button', class: 'search-btn', onClick: openPalette }, h('span', {}, t('Search screens...')), h('kbd', {}, 'Ctrl K')),
+    headerTools({
+      timezone,
+      languages: LANGS,
+      lang: getLang(),
+      onTheme: applyTheme,
+      onLang: (l) => {
+        setLang(l);
+        if (!isPlatform) api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
+        start().catch((e) => signInScreen(e.message)); // repaint the shell in the new language
+      },
+    }),
   );
+  const signedAs = h(
+    'div',
+    { class: 'who-top' },
+    h('span', { class: 'welcome' }, 'Welcome, ', h('b', {}, who)),
+    h('button', { type: 'button', class: 'power', 'aria-label': t('Sign out'), title: t('Sign out'), onClick: () => logout() }, ico('power')),
+  );
+  const hide = h(
+    'button',
+    { type: 'button', class: 'nav-hide', 'aria-expanded': 'true' },
+    h('span', { 'aria-hidden': 'true' }, ico('chevron-up')),
+    h('span', {}, 'Hide'),
+  );
+  const navbar = h('div', { class: 'navbar' }, nav, hide);
+  hide.addEventListener('click', () => {
+    const off = shell.classList.toggle('header-hidden');
+    hide.setAttribute('aria-expanded', String(!off));
+    hide.lastChild.textContent = off ? 'Show' : 'Hide';
+    hide.firstChild.replaceChildren(ico(off ? 'chevron-down' : 'chevron-up'));
+  });
   shell.append(
     h(
-      'aside',
-      {},
-      h('div', { class: 'brand' }, 'AGRO 360 AI', h('small', {}, isPlatform ? 'Platform console' : 'Franchise')),
-      nav,
-      h(
-        'div',
-        { class: 'theme-switch', role: 'group', 'aria-label': 'Colour theme' },
-        THEMES.map(([v, l]) => h('button', { type: 'button', 'data-theme': v, 'aria-pressed': 'false', onClick: () => applyTheme(v) }, l)),
-      ),
-      h('div', { class: 'who' }, h('span', {}, who), h('button', { class: 'btn small', onClick: () => logout() }, t('Sign out'))),
+      'header',
+      { class: 'brandbar' },
+      h('img', { class: 'brand-logo', src: '/src/assets/medhavya-logo.jpg', alt: 'Medhavya Systems', width: 96, height: 64 }),
+      isPlatform ? h('span', { class: 'platform-tag' }, 'Platform console') : null,
+      tools,
+      signedAs,
     ),
-    h(
-      'div',
-      { class: 'content' },
-      h(
-        'header',
-        { class: 'topbar' },
-        collapse,
-        h('button', { type: 'button', class: 'search-btn', onClick: openPalette }, h('span', {}, t('Search screens...')), h('kbd', {}, 'Ctrl K')),
-        headerTools({
-          timezone,
-          languages: LANGS,
-          lang: getLang(),
-          onTheme: applyTheme,
-          onLang: (l) => {
-            setLang(l);
-            if (!isPlatform) api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
-            start().catch((e) => signInScreen(e.message)); // repaint the shell in the new language
-          },
-        }),
-      ),
-      crumbs,
-      main,
-    ),
+    navbar,
+    h('div', { class: 'content' }, crumbs, main),
   );
   clear(app);
   app.append(shell);
+  // Validation by field name on every box the screens and dialogs draw (mobile, e-mail, PIN, GSTIN, amounts, percentages, no future dates for past events).
+  applyFieldRules(document.body);
+  new MutationObserver(() => applyFieldRules(document.body)).observe(document.body, { childList: true, subtree: true });
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {
@@ -225,7 +229,6 @@ async function start() {
     const denied = known && !routes.some((x) => x.path === known.path); // a real screen this role does not have: say so instead of silently redirecting
     const r = denied ? known : (routes.find((x) => x.path === key) ?? home);
     renderNav(nav, routes, denied ? null : r);
-    shell.classList.remove('menu-open'); // on a phone the drawer closes once a screen is chosen
     if (!r) return main.replaceChildren(h('p', { class: 'empty' }, 'Your role has no screens in this release.'));
     crumbs.replaceChildren(breadcrumbs(r, home));
     if (denied) return main.replaceChildren(accessDenied(r, home));

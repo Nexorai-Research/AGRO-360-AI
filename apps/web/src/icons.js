@@ -1,0 +1,56 @@
+// Formal line icons (24x24, 2px stroke, drawn with currentColor so they follow the text colour in both themes).
+// Built with createElementNS and attributes only: no inline styles and no raw HTML, as the page CSP and the source-safety test require.
+const NS = 'http://www.w3.org/2000/svg';
+
+const P = (d, extra = {}) => ['path', { d, ...extra }];
+const C = (cx, cy, r) => ['circle', { cx, cy, r }];
+const R = (x, y, width, height, rx = 0) => ['rect', { x, y, width, height, rx }];
+
+const SHAPES = {
+  home: [P('M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z')],
+  user: [C(12, 8, 4), P('M4 21a8 8 0 0 1 16 0')],
+  users: [P('M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'), C(9, 7, 4), P('M22 21v-2a4 4 0 0 0-3-3.87'), P('M16 3.13a4 4 0 0 1 0 7.75')],
+  shield: [P('M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z')],
+  lock: [R(5, 11, 14, 10, 2), P('M8 11V7a4 4 0 0 1 8 0v4')],
+  file: [P('M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'), P('M14 3v5h5'), P('M9 13h6'), P('M9 17h6')],
+  package: [P('M21 8l-9-5-9 5v8l9 5 9-5z'), P('M3 8l9 5 9-5'), P('M12 13v8')],
+  building: [P('M3 21V9l9-5 9 5v12'), P('M9 21v-6h6v6')],
+  cart: [C(9, 20, 1), C(18, 20, 1), P('M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 7H6')],
+  receipt: [P('M6 3h12v18l-3-2-3 2-3-2-3 2z'), P('M9 8h6'), P('M9 12h6')],
+  sprout: [P('M12 21v-8'), P('M12 13c0-4 3-6 7-6 0 4-3 6-7 6z'), P('M12 16c0-3-2-5-6-5 0 3 2 5 6 5z')],
+  wallet: [R(3, 6, 18, 13, 2), P('M3 10h18'), P('M16 14.5h2')],
+  message: [P('M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z')],
+  map: [P('M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z'), P('M9 4v14'), P('M15 6v14')],
+  wrench: [P('M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z')],
+  heart: [P('M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6-8 11-8 11z')],
+  download: [P('M12 3v12'), P('M7 10l5 5 5-5'), P('M4 21h16')],
+  sliders: [P('M4 21v-7'), P('M4 10V3'), P('M12 21v-9'), P('M12 8V3'), P('M20 21v-5'), P('M20 12V3'), P('M1 14h6'), P('M9 8h6'), P('M17 16h6')],
+  store: [P('M3 9l1.5-5h15L21 9'), P('M3 9v11h18V9'), P('M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0'), P('M9 20v-6h6v6')],
+  clipboard: [R(8, 2, 8, 4, 1), P('M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2')],
+  maximize: [P('M8 3H5a2 2 0 0 0-2 2v3'), P('M21 8V5a2 2 0 0 0-2-2h-3'), P('M3 16v3a2 2 0 0 0 2 2h3'), P('M16 21h3a2 2 0 0 0 2-2v-3')],
+  contrast: [C(12, 12, 9), P('M12 3a9 9 0 0 1 0 18z', { fill: 'currentColor' })],
+  power: [P('M12 2v10'), P('M18.4 6.6a9 9 0 1 1-12.8 0')],
+  'chevron-up': [P('M6 15l6-6 6 6')],
+  'chevron-down': [P('M6 9l6 6 6-6')],
+  alert: [P('M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'), P('M12 9v4'), P('M12 17h.01')],
+  truck: [P('M1 3h15v13H1z'), P('M16 8h4l3 3v5h-7z'), C(5.5, 18.5, 2.5), C(18.5, 18.5, 2.5)],
+  calendar: [R(3, 4, 18, 18, 2), P('M16 2v4'), P('M8 2v4'), P('M3 10h18')],
+  refresh: [P('M21 12a9 9 0 1 1-3-6.7'), P('M21 3v6h-6')],
+  rupee: [P('M6 3h12'), P('M6 8h12'), P('M6 13l8.5 8'), P('M6 13h3a4 4 0 0 0 0-8')],
+  circle: [C(12, 12, 8)],
+};
+
+/** An inline SVG icon by name; an unknown name gives an empty icon, never an error. */
+export function ico(name, cls = 'ico') {
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  for (const [tag, attrs] of SHAPES[name] ?? []) {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    svg.append(el);
+  }
+  return svg;
+}

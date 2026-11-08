@@ -1,70 +1,794 @@
-// Home: where a signed-in user lands. A greeting, live numbers the user is allowed to see (each loads on its own and fails quietly) and shortcuts to the screens their role has.
+// Home: the shop's control room. A hero with today's sales goal, six headline numbers, the week's sales and how they were paid, plain-language insights,
+// what needs attention, customer dues and who owes most, batches close to expiry, the latest bills and the biggest stock lines, then shortcuts.
+// Every widget loads on its own from the same API the screens use, shows only what the user's role may see, and disappears quietly (or shows a dash) when its
+// call fails - one slow report never blocks the page. The page refreshes itself every two minutes while it is open.
 import { api } from '../api.js';
-import { h, page } from '../ui.js';
+import { h } from '../ui.js';
+import { ico } from '../icons.js';
+import { getLang } from '../i18n.js';
 
-const money = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-const greeting = () => {
+const NS = 'http://www.w3.org/2000/svg';
+const svg = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const k of kids) if (k) el.append(k);
+  return el;
+};
+const svgText = (attrs, text) => {
+  const el = svg('text', attrs);
+  el.textContent = text;
+  return el;
+};
+const num = (v) => Number(v ?? 0) || 0;
+const inr = (v) => `₹${num(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+/** 1,23,456 -> 1.23 L; 1,23,45,678 -> 1.23 Cr, so a headline never overflows its card. */
+const inrShort = (v) => {
+  const n = num(v);
+  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return inr(n);
+};
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const greetingFor = (who) => {
   const hr = new Date().getHours();
-  return hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  return fill(hr < 12 ? 'Good morning, {0}' : hr < 17 ? 'Good afternoon, {0}' : 'Good evening, {0}', who);
+};
+const list = async (path) => (await api('GET', path)).items ?? [];
+/** Fills {0}, {1} ... into a sentence. Every sentence is written out whole (never glued from pieces) so it can be translated whole. */
+const fill = (text, ...v) => text.replace(/\{(\d+)\}/g, (_, i) => String(v[Number(i)] ?? ''));
+const sel = (n, one, many) => (n === 1 ? one : many);
+/** Dates and times in the language the user chose (falls back to English for a language the browser has no calendar for); digits stay 0-9. */
+// Only languages whose month and day names the browser really has; for the others it would print things like "M11 8", so English dates are used there.
+const DATE_LANGS = new Set(['hi', 'bn', 'te', 'mr', 'ta', 'ur', 'gu', 'kn', 'ml', 'or', 'pa', 'as', 'ne']);
+const locales = () => (DATE_LANGS.has(getLang()) ? [`${getLang()}-IN-u-nu-latn`, 'en-IN'] : ['en-IN']);
+
+const GOAL_KEY = 'agro360.dailyGoal';
+const readGoal = () => {
+  try {
+    const v = Number(localStorage.getItem(GOAL_KEY));
+    return v >= 1000 ? v : 25000;
+  } catch {
+    return 25000; // blocked storage: the default goal
+  }
+};
+const saveGoal = (v) => {
+  try {
+    localStorage.setItem(GOAL_KEY, String(v));
+  } catch {
+    /* not remembered */
+  }
 };
 
-const SHORTCUTS = [
-  { path: 'purchase', need: 'purchase.view', title: 'Purchases', text: 'Orders, receipts, bills, returns and payments', icon: '\u{1F69A}' },
-  { path: 'inventory', need: 'inventory.view', title: 'Inventory', text: 'Stock by batch, transfers, adjustments, alerts', icon: '\u{1F4E6}' },
-  { path: 'products', need: 'product.view', title: 'Products', text: 'Catalogue, prices, tax and barcodes', icon: '\u{1F331}' },
-  { path: 'users', need: 'identity.user.manage', title: 'Users', text: 'People, roles and branch access', icon: '\u{1F465}' },
-  { path: 'settings', need: 'org.config.view', title: 'Settings', text: 'Company, branches, GST, numbering, payment modes', icon: '\u2699\uFE0F' },
-  { path: 'account', need: null, title: 'My account', text: 'Preferences, sessions and devices', icon: '\u{1F464}' },
+const ACTIONS = [
+  { path: 'sales', need: 'sales.view', title: 'New bill', text: 'Open the billing counter', icon: 'receipt' },
+  { path: 'purchase', need: 'purchase.view', title: 'Purchase order', text: 'Buy stock from a supplier', icon: 'truck' },
+  { path: 'products', need: 'product.view', title: 'Add product', text: 'Catalogue, price and tax', icon: 'package' },
+  { path: 'customers', need: 'customer.view', title: 'Add customer', text: 'Farmer, village and crops', icon: 'sprout' },
+  { path: 'inventory', need: 'inventory.view', title: 'Stock', text: 'Batches, expiry and alerts', icon: 'building' },
+  { path: 'collections', need: null, title: 'Collections', text: 'Dues, cheques and promises', icon: 'wallet' },
 ];
+
+/** A card that fills itself: `load()` resolves with what to draw into it. A rejected load removes the card. */
+function widget({ cls = '', title, sub, link, load, draw }) {
+  const body = h('div', { class: 'pd-body' }, h('div', { class: 'pd-skel' }), h('div', { class: 'pd-skel short' }));
+  const card = h(
+    'section',
+    { class: `pd-card ${cls}` },
+    h(
+      'header',
+      {},
+      h('div', {}, h('h2', {}, title), sub ? h('small', {}, sub) : null),
+      link ? h('a', { href: `#/${link}`, class: 'pd-more' }, 'View all ›') : null,
+    ),
+    body,
+  );
+  load()
+    .then((data) => body.replaceChildren(draw(data)))
+    .catch(() => card.remove());
+  return card;
+}
+
+/** Headline number: coloured icon, label, big value, a one-line note, and optionally a tiny trend line. */
+function kpi({ tone, icon, label, path, load }) {
+  const value = h('strong', {}, '—');
+  const note = h('small', {}, ' ');
+  const spark = h('span', { class: 'pd-spark' });
+  const card = h(
+    'a',
+    { class: `pd-kpi ${tone}`, href: `#/${path}` },
+    h('span', { class: 'pd-kpi-ico', 'aria-hidden': 'true' }, ico(icon)),
+    h('div', { class: 'pd-kpi-body' }, h('span', { class: 'pd-kpi-label' }, label), value, note),
+    spark,
+  );
+  load()
+    .then((r) => {
+      value.textContent = r.value;
+      note.textContent = r.note ?? '';
+      if (r.series?.some((n) => n > 0)) spark.replaceChildren(sparkline(r.series));
+    })
+    .catch(() => card.remove());
+  return card;
+}
+
+function sparkline(series) {
+  const w = 84;
+  const hgt = 30;
+  const max = Math.max(...series, 1);
+  const step = w / Math.max(series.length - 1, 1);
+  const pts = series.map((v, i) => [i * step, hgt - 3 - (v / max) * (hgt - 8)]);
+  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  return svg(
+    'svg',
+    { viewBox: `0 0 ${w} ${hgt}`, class: 'pd-spark-svg', 'aria-hidden': 'true' },
+    svg('path', { d: `${line} L${w} ${hgt} L0 ${hgt} Z`, class: 'spark-area' }),
+    svg('path', { d: line, class: 'spark-line', fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+  );
+}
+
+/** A ring from SVG attributes only (the page CSP forbids inline styles): `parts` are [fraction, className]; they are drawn one after another. */
+function ring(parts, size, stroke, centre) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const el = svg('svg', { viewBox: `0 0 ${size} ${size}`, class: 'pd-ring', role: 'img' });
+  el.append(svg('circle', { cx: size / 2, cy: size / 2, r, class: 'ring-track', fill: 'none', 'stroke-width': stroke }));
+  let used = 0;
+  for (const [frac, cls] of parts) {
+    const f = Math.max(0, Math.min(1 - used, frac));
+    if (f <= 0) continue;
+    el.append(
+      svg('circle', {
+        cx: size / 2,
+        cy: size / 2,
+        r,
+        class: `ring-seg ${cls}`,
+        fill: 'none',
+        'stroke-width': stroke,
+        'stroke-linecap': parts.length === 1 ? 'round' : 'butt',
+        'stroke-dasharray': `${c * f} ${c}`,
+        'stroke-dashoffset': -c * used,
+        transform: `rotate(-90 ${size / 2} ${size / 2})`,
+      }),
+    );
+    used += f;
+  }
+  if (centre) el.append(svgText({ x: size / 2, y: size / 2 + 5, 'text-anchor': 'middle', class: 'ring-centre' }, centre));
+  return el;
+}
+
+function barChart(days) {
+  const W = 560;
+  const H = 210;
+  const padL = 8;
+  const padB = 30;
+  const padT = 18;
+  const max = Math.max(...days.map((d) => d.total), 1);
+  const slot = (W - padL * 2) / days.length;
+  const bw = Math.min(46, slot * 0.58);
+  const chart = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    class: 'pd-chart',
+    role: 'img',
+    'aria-label': 'Sales for the last seven days. Move over a bar for the details.',
+  });
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + ((H - padT - padB) * g) / 3;
+    chart.append(svg('line', { x1: padL, x2: W - padL, y1: y, y2: y, class: 'grid-line' }));
+  }
+  const wrap = h('div', { class: 'pd-chart-wrap' }, chart);
+  const tip = h('div', { class: 'pd-tip', role: 'status', hidden: true });
+  wrap.append(tip);
+  const bars = [];
+  const show = (i, clientX, clientY) => {
+    const d = days[i];
+    bars.forEach((b, k) => b.classList.toggle('hot', k === i));
+    const when = new Date(`${d.key}T12:00:00`).toLocaleDateString(locales(), { weekday: 'long', day: 'numeric', month: 'short' });
+    tip.replaceChildren(
+      h('strong', {}, i === days.length - 1 ? fill('{0} (today)', when) : when),
+      h('span', {}, h('i', { class: 'tip-dot' }), 'Sales ', h('b', {}, inr(d.total))),
+      h('span', {}, 'Bills ', h('b', {}, String(d.count))),
+      h('span', {}, 'Average bill ', h('b', {}, d.count ? inr(d.total / d.count) : '—')),
+    );
+    tip.hidden = false;
+    const box = wrap.getBoundingClientRect();
+    const x = (clientX ?? box.left + ((padL + slot * (i + 0.5)) / W) * box.width) - box.left;
+    const y = (clientY ?? box.top + box.height / 3) - box.top;
+    const w = tip.offsetWidth;
+    tip.style.left = `${Math.max(4, Math.min(box.width - w - 4, x - w / 2))}px`;
+    tip.style.top = `${Math.max(4, y - tip.offsetHeight - 14)}px`;
+  };
+  const hide = () => {
+    tip.hidden = true;
+    bars.forEach((b) => b.classList.remove('hot'));
+  };
+  days.forEach((d, i) => {
+    const bh = Math.max(d.total > 0 ? 4 : 0, (d.total / max) * (H - padT - padB));
+    const x = padL + slot * i + (slot - bw) / 2;
+    const y = H - padB - bh;
+    const last = i === days.length - 1;
+    const bar = svg('rect', { x, y, width: bw, height: bh, rx: 6, class: last ? 'bar bar-today' : 'bar' });
+    bars.push(bar);
+    chart.append(bar);
+    if (d.total > 0) chart.append(svgText({ x: x + bw / 2, y: y - 6, 'text-anchor': 'middle', class: 'bar-val' }, inrShort(d.total).replace('₹', '')));
+    chart.append(svgText({ x: x + bw / 2, y: H - 9, 'text-anchor': 'middle', class: 'bar-lbl' }, d.label));
+    // the whole day column is the hover / focus target, so a short or empty bar is just as easy to point at
+    const hit = svg('rect', {
+      x: padL + slot * i,
+      y: 0,
+      width: slot,
+      height: H,
+      class: 'bar-hit',
+      tabindex: 0,
+      'aria-label': `${d.label}: ${inr(d.total)} from ${d.count} bills`,
+    });
+    hit.addEventListener('pointerenter', (e) => show(i, e.clientX, e.clientY));
+    hit.addEventListener('pointermove', (e) => show(i, e.clientX, e.clientY));
+    hit.addEventListener('pointerleave', hide);
+    hit.addEventListener('focus', () => show(i));
+    hit.addEventListener('blur', hide);
+    chart.append(hit);
+  });
+  return wrap;
+}
+
+const AGE_BUCKETS = [
+  ['NOT_DUE', 'Not due', 'ok'],
+  ['0-30', '0–30 days', 'info'],
+  ['31-60', '31–60 days', 'warn'],
+  ['61-90', '61–90 days', 'warn2'],
+  ['91-180', '91–180 days', 'bad'],
+  ['180+', 'Over 180 days', 'bad2'],
+];
+const DIGITAL = /(upi|card|bank|neft|rtgs|imps|wallet|online|qr|cheque)/i;
 
 export async function homePage(ctx, who = 'there') {
   const can = (p) => p === null || ctx.perms.includes(p);
-  const stats = h('div', { class: 'home-stats' });
-  const stat = (label, valueP, hint, path) => {
-    const value = h('strong', {}, '\u2026');
-    const box = h('a', { class: 'home-stat', href: `#/${path}` }, h('span', {}, label), value, h('small', {}, hint));
-    stats.append(box);
-    valueP.then((v) => (value.textContent = v)).catch(() => box.remove());
+  const root = h('div', { class: 'pd' });
+  let timer = null;
+
+  const paint = (now) => {
+    // seven days of sales (and how they were paid), shared by the headline cards, the chart, the goal ring and the insights
+    const weekly = (async () => {
+      const days = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(now.getTime() - i * 864e5);
+        days.push({ key: localDay(d), label: d.toLocaleDateString(locales(), { weekday: 'short' }), total: 0, count: 0 });
+      }
+      const mix = { cash: 0, digital: 0, credit: 0 };
+      const r = await api('GET', `/reports/sales-register?from=${days[0].key}&to=${days[6].key}`);
+      for (const row of r.rows ?? []) {
+        if (row.status && row.status !== 'FINALIZED') continue;
+        const d = days.find((x) => x.key === String(row.date).slice(0, 10));
+        if (!d) continue;
+        d.total += num(row.total);
+        d.count += 1;
+        const credit = Math.min(num(row.creditAmount), num(row.total));
+        mix.credit += credit;
+        mix[DIGITAL.test(String(row.paymentModes ?? '')) ? 'digital' : 'cash'] += num(row.total) - credit;
+      }
+      days.mix = mix;
+      return days;
+    })();
+    weekly.catch(() => {});
+    const valuation = api('GET', '/inventory/valuation');
+    valuation.catch(() => {});
+    const aging = api('GET', `/reports/receivables/aging?asOn=${localDay(now)}`);
+    aging.catch(() => {});
+    const approvals = list('/procurement/purchase-orders/approvals');
+    approvals.catch(() => {});
+    const expiring = list('/inventory/batches?expiringWithinDays=60&limit=200');
+    expiring.catch(() => {});
+
+    const kpis = [];
+    if (can('sales.view')) {
+      kpis.push(
+        kpi({
+          tone: 'green',
+          icon: 'rupee',
+          label: "Today's sales",
+          path: 'sales',
+          load: async () => {
+            const d = await weekly;
+            const t = d[6];
+            return { value: inrShort(t.total), note: sel(t.count, '1 bill today', fill('{0} bills today', t.count)), series: d.map((x) => x.total) };
+          },
+        }),
+        kpi({
+          tone: 'blue',
+          icon: 'receipt',
+          label: 'Last 7 days',
+          path: 'sales',
+          load: async () => {
+            const d = await weekly;
+            const total = d.reduce((a, x) => a + x.total, 0);
+            const bills = d.reduce((a, x) => a + x.count, 0);
+            return { value: inrShort(total), note: `${bills} bills · avg ${inrShort(bills ? total / bills : 0)}` };
+          },
+        }),
+      );
+    }
+    if (can('inventory.view')) {
+      kpis.push(
+        kpi({
+          tone: 'purple',
+          icon: 'package',
+          label: 'Stock value',
+          path: 'inventory',
+          load: async () => {
+            const v = await valuation;
+            return { value: inrShort(v.totalValue), note: fill('{0} units on hand', num(v.totalQty).toLocaleString('en-IN', { maximumFractionDigits: 0 })) };
+          },
+        }),
+        kpi({
+          tone: 'red',
+          icon: 'alert',
+          label: 'Stock alerts',
+          path: 'inventory',
+          load: async () => {
+            const r = await api('GET', '/alerts?status=OPEN&limit=100');
+            const n = r.total ?? (r.items ?? []).length;
+            return { value: String(n), note: n ? 'Low stock or near expiry' : 'All clear' };
+          },
+        }),
+      );
+    }
+    if (can('sales.view') || can('customer.view')) {
+      kpis.push(
+        kpi({
+          tone: 'orange',
+          icon: 'wallet',
+          label: 'To collect',
+          path: 'collections',
+          load: async () => {
+            const r = await aging;
+            const total = Object.values(r.totals ?? {}).reduce((a, v) => a + num(v), 0);
+            return { value: inrShort(total), note: sel((r.rows ?? []).length, 'From 1 customer', fill('From {0} customers', (r.rows ?? []).length)) };
+          },
+        }),
+      );
+    }
+    if (can('purchase.supplier.ledger.view')) {
+      kpis.push(
+        kpi({
+          tone: 'brown',
+          icon: 'truck',
+          label: 'To pay',
+          path: 'purchase',
+          load: async () => ({ value: inrShort((await api('GET', '/procurement/reports/payables-aging')).total), note: 'Owed to suppliers' }),
+        }),
+      );
+    }
+
+    // ---- widgets, in the order they appear on the page ----
+    const W = {};
+    if (can('sales.view')) {
+      W.week = widget({
+        cls: 'span-2',
+        title: 'Sales this week',
+        sub: 'Finalised bills, last 7 days',
+        link: 'sales',
+        load: () => weekly,
+        draw: (days) => (days.some((d) => d.total > 0) ? barChart(days) : h('p', { class: 'empty' }, 'No bills in the last 7 days yet.')),
+      });
+      W.mix = widget({
+        title: 'How customers paid',
+        sub: 'Last 7 days',
+        link: 'sales',
+        load: async () => (await weekly).mix,
+        draw: (m) => {
+          const total = m.cash + m.digital + m.credit;
+          if (!total) return h('p', { class: 'empty' }, 'No sales to split yet.');
+          const rows = [
+            ['Cash', m.cash, 'ok'],
+            ['UPI / card / bank', m.digital, 'info'],
+            ['On credit', m.credit, 'warn2'],
+          ];
+          return h(
+            'div',
+            { class: 'pd-mix' },
+            ring(
+              rows.map(([, v, cls]) => [v / total, cls]),
+              132,
+              16,
+              inrShort(total).replace('₹', '₹ '),
+            ),
+            h(
+              'ul',
+              {},
+              rows.map(([label, v, cls]) =>
+                h(
+                  'li',
+                  {},
+                  h('i', { class: `dot ${cls}` }),
+                  h('span', {}, label),
+                  h('b', {}, `${Math.round((v / total) * 100)}%`),
+                  h('small', {}, inrShort(v)),
+                ),
+              ),
+            ),
+          );
+        },
+      });
+      W.bills = widget({
+        cls: 'span-2',
+        title: 'Latest bills',
+        link: 'sales',
+        load: async () => (await list('/sales/invoices?limit=6')).slice(0, 6),
+        draw: (rows) =>
+          rows.length
+            ? h(
+                'table',
+                { class: 'pd-table' },
+                h(
+                  'thead',
+                  {},
+                  h(
+                    'tr',
+                    {},
+                    ['Bill', 'Date', 'Customer', 'Paid by', 'Amount'].map((c, i) => h('th', { class: i === 4 ? 'r' : '' }, c)),
+                  ),
+                ),
+                h(
+                  'tbody',
+                  {},
+                  rows.map((r) =>
+                    h(
+                      'tr',
+                      {},
+                      h('td', {}, h('a', { href: '#/sales' }, r.number)),
+                      h('td', {}, r.invoiceDate),
+                      h('td', {}, r.customerName ?? 'Walk-in'),
+                      h('td', {}, h('span', { class: 'pd-tag' }, num(r.creditAmount) > 0 ? 'CREDIT' : (r.tenderMode ?? '—'))),
+                      h('td', { class: 'r' }, inr(r.total)),
+                    ),
+                  ),
+                ),
+              )
+            : h('p', { class: 'empty' }, 'No bills yet. Open the billing counter to make the first one.'),
+      });
+      W.dues = widget({
+        title: 'Customer dues',
+        sub: 'By how long they are overdue',
+        link: 'collections',
+        load: async () => (await aging).totals ?? {},
+        draw: (totals) => {
+          const sum = Object.values(totals).reduce((a, v) => a + num(v), 0);
+          if (!sum) return h('p', { class: 'empty' }, 'Nothing is outstanding. Every customer is paid up.');
+          return h(
+            'div',
+            { class: 'pd-aging' },
+            h(
+              'div',
+              { class: 'pd-stack', role: 'img', 'aria-label': 'Dues by age' },
+              AGE_BUCKETS.filter(([k]) => num(totals[k]) > 0).map(([k, , tone]) => {
+                const seg = h('span', { class: `seg ${tone}`, title: `${k}: ${inr(totals[k])}` });
+                seg.style.flexGrow = String(num(totals[k]));
+                return seg;
+              }),
+            ),
+            h(
+              'ul',
+              {},
+              AGE_BUCKETS.map(([k, label, tone]) => h('li', {}, h('i', { class: `dot ${tone}` }), h('span', {}, label), h('b', {}, inr(totals[k])))),
+            ),
+          );
+        },
+      });
+      W.debtors = widget({
+        cls: 'span-1',
+        title: 'Collect from',
+        sub: 'Customers who owe the most',
+        link: 'collections',
+        load: async () =>
+          [...((await aging).rows ?? [])]
+            .map((r) => ({ id: r.customerId, name: r.customerName, total: num(r.total), late: num(r.total) - num(r.buckets?.NOT_DUE) }))
+            .filter((r) => r.total > 0)
+            .sort((a, b) => b.total - a.total)
+            .slice(0, 5),
+        draw: (rows) => {
+          if (!rows.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
+          const max = Math.max(...rows.map((r) => r.total), 1);
+          return h(
+            'ul',
+            { class: 'pd-rank' },
+            rows.map((r) => {
+              const fill = h('i', {});
+              fill.style.width = `${Math.max(4, (r.total / max) * 100)}%`;
+              return h(
+                'li',
+                {},
+                h('div', {}, h('span', {}, r.name), h('b', {}, inr(r.total))),
+                h('span', { class: 'pd-bar warm' }, fill),
+                r.late > 0 ? h('small', { class: 'late' }, `${inr(r.late)} overdue`) : null,
+              );
+            }),
+          );
+        },
+      });
+    }
+    if (can('inventory.view')) {
+      W.expiring = widget({
+        title: 'Expiring soon',
+        sub: 'Batches that expire within 60 days',
+        link: 'inventory',
+        load: async () =>
+          [...(await expiring)]
+            .filter((b) => num(b.onHand) > 0)
+            .sort((a, b) => num(a.daysToExpiry) - num(b.daysToExpiry))
+            .slice(0, 5),
+        draw: (rows) =>
+          rows.length
+            ? h(
+                'ul',
+                { class: 'pd-expiry' },
+                rows.map((b) =>
+                  h(
+                    'li',
+                    {},
+                    h(
+                      'div',
+                      {},
+                      h('strong', {}, b.skuName),
+                      h('small', {}, fill('Batch {0} · {1} in stock', b.batchNo, num(b.onHand).toLocaleString('en-IN', { maximumFractionDigits: 0 }))),
+                    ),
+                    h('span', { class: `pd-days ${num(b.daysToExpiry) <= 15 ? 'hot' : num(b.daysToExpiry) <= 30 ? 'warm' : ''}` }, `${b.daysToExpiry}d`),
+                  ),
+                ),
+              )
+            : h('p', { class: 'empty' }, 'Nothing expires in the next 60 days.'),
+      });
+      W.stock = widget({
+        cls: 'span-2',
+        title: 'Biggest stock lines',
+        sub: 'By value on hand',
+        link: 'inventory',
+        load: async () => {
+          const v = await valuation;
+          const by = new Map();
+          for (const r of v.rows ?? []) by.set(r.skuName, (by.get(r.skuName) ?? 0) + num(r.value));
+          return [...by].sort((a, b) => b[1] - a[1]).slice(0, 5);
+        },
+        draw: (rows) => {
+          const max = Math.max(...rows.map((r) => r[1]), 1);
+          return rows.length
+            ? h(
+                'ul',
+                { class: 'pd-rank' },
+                rows.map(([name, val]) => {
+                  const fill = h('i', {});
+                  fill.style.width = `${Math.max(4, (val / max) * 100)}%`;
+                  return h('li', {}, h('div', {}, h('span', {}, name), h('b', {}, inrShort(val))), h('span', { class: 'pd-bar' }, fill));
+                }),
+              )
+            : h('p', { class: 'empty' }, 'No stock on hand yet.');
+        },
+      });
+    }
+
+    // plain-language insights, worked out from the same numbers
+    const insights = [];
+    if (can('sales.view'))
+      insights.push(async () => {
+        const d = await weekly;
+        const total = d.reduce((a, x) => a + x.total, 0);
+        if (!total) return null;
+        const best = [...d].sort((a, b) => b.total - a.total)[0];
+        const out = [
+          {
+            icon: 'rupee',
+            tone: 'green',
+            text: fill(
+              sel(best.count, 'Best day this week was {0}: {1} from 1 bill.', 'Best day this week was {0}: {1} from {2} bills.'),
+              best.label,
+              inr(best.total),
+              best.count,
+            ),
+          },
+        ];
+        const creditShare = Math.round((d.mix.credit / total) * 100);
+        if (creditShare >= 1)
+          out.push({
+            icon: 'wallet',
+            tone: creditShare > 40 ? 'red' : 'orange',
+            text: `${creditShare}% of this week's sales (${inr(d.mix.credit)}) went on credit${creditShare > 40 ? ' — follow up on dues' : ''}.`,
+          });
+        const today = d[6];
+        const others = d.slice(0, 6).filter((x) => x.count);
+        if (today.count && others.length) {
+          const avgToday = today.total / today.count;
+          const avgWeek = others.reduce((a, x) => a + x.total, 0) / others.reduce((a, x) => a + x.count, 0);
+          const diff = Math.round((avgToday / avgWeek - 1) * 100);
+          if (Math.abs(diff) >= 5)
+            out.push({
+              icon: 'receipt',
+              tone: diff > 0 ? 'green' : 'orange',
+              text: `Today's average bill is ${inr(avgToday)}, ${Math.abs(diff)}% ${diff > 0 ? 'above' : 'below'} the rest of the week.`,
+            });
+        }
+        return out;
+      });
+    if (can('inventory.view'))
+      insights.push(async () => {
+        const rows = (await expiring).filter((b) => num(b.onHand) > 0);
+        if (!rows.length) return [{ icon: 'package', tone: 'green', text: 'No stock expires in the next 60 days.' }];
+        const risk = rows.reduce((a, b) => a + num(b.valueAtRisk), 0);
+        return [
+          {
+            icon: 'alert',
+            tone: 'red',
+            text: fill(
+              sel(
+                rows.length,
+                '1 batch expires within 60 days, {1} of stock at risk. Sell or return it first.',
+                '{0} batches expire within 60 days, {1} of stock at risk. Sell or return them first.',
+              ),
+              rows.length,
+              inr(risk),
+            ),
+          },
+        ];
+      });
+    if (can('purchase.order.approve'))
+      insights.push(async () => {
+        const n = (await approvals).length;
+        return n
+          ? [
+              {
+                icon: 'file',
+                tone: 'purple',
+                text: fill(sel(n, '1 purchase order is waiting for your approval.', '{0} purchase orders are waiting for your approval.'), n),
+              },
+            ]
+          : null;
+      });
+    if (insights.length)
+      W.insights = widget({
+        title: 'Insights',
+        sub: 'What the numbers are saying',
+        load: async () => (await Promise.all(insights.map((f) => f().catch(() => null)))).flat().filter(Boolean),
+        draw: (rows) =>
+          rows.length
+            ? h(
+                'ul',
+                { class: 'pd-insights' },
+                rows.map((r) => h('li', {}, h('span', { class: `pd-chip ${r.tone}` }, ico(r.icon)), h('p', {}, r.text))),
+              )
+            : h('p', { class: 'empty' }, 'Nothing unusual. Business as usual.'),
+      });
+
+    const attention = [];
+    if (can('purchase.order.approve'))
+      attention.push({ icon: 'file', tone: 'purple', label: 'Purchase orders to approve', path: 'purchase', load: async () => (await approvals).length });
+    if (can('customer.view'))
+      attention.push({
+        icon: 'message',
+        tone: 'orange',
+        label: 'Open customer complaints',
+        path: 'complaints',
+        load: async () => (await list('/complaints?status=OPEN&limit=200')).length,
+      });
+    if (can('inventory.view'))
+      attention.push({
+        icon: 'alert',
+        tone: 'red',
+        label: 'Stock alerts to review',
+        path: 'inventory',
+        load: async () => (await api('GET', '/alerts?status=OPEN&limit=100')).total ?? 0,
+      });
+    if (can('sales.view'))
+      attention.push({
+        icon: 'wallet',
+        tone: 'blue',
+        label: 'Recent bills sold on credit',
+        path: 'sales',
+        load: async () => (await list('/sales/invoices?limit=100')).filter((i) => num(i.creditAmount) > 0).length,
+      });
+    if (attention.length)
+      W.attention = widget({
+        title: 'Needs your attention',
+        sub: 'Quick wins for today',
+        load: () => Promise.all(attention.map(async (a) => ({ ...a, n: await a.load().catch(() => null) }))),
+        draw: (rows) =>
+          h(
+            'ul',
+            { class: 'pd-todo' },
+            rows.map((r) =>
+              h(
+                'li',
+                {},
+                h(
+                  'a',
+                  { href: `#/${r.path}`, class: r.n ? '' : 'done' },
+                  h('span', { class: `pd-chip ${r.tone}` }, ico(r.icon)),
+                  h('span', { class: 'lbl' }, r.label),
+                  h('b', {}, r.n === null ? '—' : r.n),
+                ),
+              ),
+            ),
+          ),
+      });
+
+    const wide = [W.week, W.mix, W.bills, W.attention, W.insights, W.dues, W.expiring, W.stock, W.debtors].filter(Boolean);
+    const actions = ACTIONS.filter((a) => can(a.need)).map((a) =>
+      h(
+        'a',
+        { class: 'pd-action', href: `#/${a.path}` },
+        h('span', { class: 'pd-chip green' }, ico(a.icon)),
+        h('div', {}, h('strong', {}, a.title), h('small', {}, a.text)),
+      ),
+    );
+    return { kpis, wide, actions, weekly };
   };
 
-  if (can('purchase.order.approve'))
-    stat(
-      'Orders waiting for approval',
-      api('GET', '/procurement/purchase-orders/approvals').then((r) => String(r.items.length)),
-      'Purchase orders',
-      'purchase',
-    );
-  if (can('purchase.supplier.ledger.view'))
-    stat(
-      'Payable to suppliers',
-      api('GET', '/procurement/reports/payables-aging').then((r) => `\u20B9 ${money(r.total)}`),
-      'Outstanding bills',
-      'purchase',
-    );
-  if (can('inventory.view'))
-    stat(
-      'Open stock alerts',
-      api('GET', '/alerts?status=OPEN&limit=100').then((r) => String((r.items ?? []).length)),
-      'Low stock and near expiry',
-      'inventory',
-    );
+  /** Today's sales against a goal the owner sets (kept on this device). */
+  const goalCard = (weekly) => {
+    const box = h('div', { class: 'pd-goal' });
+    const edit = () => {
+      const input = h('input', { type: 'number', min: 1000, max: 100000000, step: 500, value: readGoal(), 'aria-label': 'Daily sales goal in rupees' });
+      const save = () => {
+        const v = Math.round(num(input.value));
+        if (v >= 1000 && v <= 100000000) saveGoal(v);
+        render();
+      };
+      input.addEventListener('keydown', (e) => (e.key === 'Enter' ? save() : e.key === 'Escape' && render()));
+      input.addEventListener('blur', save);
+      label.replaceChildren(h('span', {}, 'Goal ₹'), input);
+      input.focus();
+    };
+    const label = h('div', { class: 'pd-goal-label' });
+    const ringHost = h('div', { class: 'pd-goal-ring' });
+    const render = () => {
+      const goal = readGoal();
+      weekly
+        .then((d) => {
+          const today = d[6].total;
+          const pct = today / goal;
+          ringHost.replaceChildren(ring([[Math.min(pct, 1), 'goal']], 92, 10, `${Math.round(pct * 100)}%`));
+          label.replaceChildren(
+            h('strong', {}, `${inrShort(today)} of ${inrShort(goal)}`),
+            h('small', {}, pct >= 1 ? 'Goal reached today — well done!' : `${inrShort(goal - today)} to go`),
+            h('button', { type: 'button', class: 'pd-goal-edit', onClick: edit }, 'Change goal'),
+          );
+        })
+        .catch(() => box.remove());
+    };
+    box.append(ringHost, label);
+    render();
+    return box;
+  };
 
-  const cards = SHORTCUTS.filter((s) => can(s.need)).map((s) =>
-    h(
-      'a',
-      { class: 'home-card', href: `#/${s.path}` },
-      h('span', { class: 'home-ico', 'aria-hidden': 'true' }, s.icon),
-      h('div', {}, h('strong', {}, s.title), h('small', {}, s.text)),
-    ),
-  );
+  const draw = () => {
+    const now = new Date();
+    const { kpis, wide, actions, weekly } = paint(now);
+    const stamp = h('span', { class: 'pd-updated' }, fill('Updated {0}', now.toLocaleTimeString(locales(), { hour: '2-digit', minute: '2-digit' })));
+    const banner = h(
+      'div',
+      { class: 'pd-hero' },
+      h(
+        'div',
+        { class: 'pd-hero-main' },
+        h('span', { class: 'pd-eyebrow' }, now.toLocaleDateString(locales(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })),
+        h('h1', {}, greetingFor(who)),
+        h('p', {}, 'Here is how the shop is doing. Everything below is live from your own data.'),
+        h(
+          'div',
+          { class: 'pd-hero-tools' },
+          h('button', { type: 'button', class: 'pd-refresh', 'aria-label': 'Refresh the dashboard', onClick: draw }, ico('refresh'), 'Refresh'),
+          stamp,
+        ),
+      ),
+      can('sales.view') ? goalCard(weekly) : null,
+    );
+    root.replaceChildren(
+      banner,
+      kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
+      wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
+      h('h2', { class: 'pd-h' }, 'Quick actions'),
+      h('div', { class: 'pd-actions' }, actions),
+    );
+  };
 
-  ctx.mount(
-    page(
-      `${greeting()}, ${who}`,
-      'Here is what needs your attention today.',
-      stats,
-      h('h2', { class: 'home-h' }, 'Go to'),
-      h('div', { class: 'home-grid' }, cards),
-    ),
-  );
+  draw();
+  ctx.mount(root);
+  // keep the numbers fresh while the dashboard is open; the timer stops by itself once another screen replaces this one
+  timer = setInterval(() => (root.isConnected ? draw() : clearInterval(timer)), 120_000);
 }
