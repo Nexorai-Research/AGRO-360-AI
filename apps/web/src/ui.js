@@ -127,7 +127,8 @@ function download(name, text) {
 }
 
 /**
- * Table from column definitions: [{ title, render(row) -> string|Node }].
+ * Table from column definitions: [{ title, render(row) -> string|Node }]. A column with no title (e.g. row buttons) can still show a
+ * heading via `heading`; it is not sortable and is left out of the CSV (but can be hidden/shown in the column picker).
  * opts.tools adds a column picker and a CSV download of what is on screen (opts.name = file name); the picker is remembered per table on this device.
  */
 export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) {
@@ -154,7 +155,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       h(
         'tr',
         {},
-        columns.map((c, i) => h('th', { hidden: hidden.has(i) || null }, c.title)),
+        columns.map((c, i) => h('th', { hidden: hidden.has(i) || null }, c.title || c.heading || '')),
       ),
     ),
     h(
@@ -164,13 +165,14 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
         h(
           'tr',
           {},
-          columns.map((c, i) => h('td', { 'data-label': c.title, hidden: hidden.has(i) || null }, c.render(r))),
+          columns.map((c, i) => h('td', { 'data-label': c.title || c.heading, hidden: hidden.has(i) || null }, c.render(r))),
         ),
       ),
     ),
   );
   // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  let view = () => {}; // set below: re-applies the search text and the page after any change
   [...grid.tHead.rows[0].cells].forEach((th, i) => {
     if (!columns[i].title || rows.length < 2) return;
     th.classList.add('sortable');
@@ -183,12 +185,62 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       const body = grid.tBodies[0];
       const sorted = [...body.rows].sort((a, b) => collator.compare(a.cells[i].innerText, b.cells[i].innerText) * (dir === 'ascending' ? 1 : -1));
       body.append(...sorted);
+      view();
     };
     th.addEventListener('click', sort);
     th.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), sort()));
   });
   const wrap = h('div', { class: 'table-wrap' }, grid);
-  if (!tools) return wrap;
+  // Search + pages for every list: the box appears from 6 rows, the pager from 11. Search looks at everything written in the row.
+  const SIZES = [10, 25, 50, 100];
+  let size = 25;
+  let pageNo = 0;
+  let needle = '';
+  const rowText = new WeakMap();
+  const info = h('span', { class: 'pager-info', 'aria-live': 'polite' });
+  const prev = h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous page', onClick: () => ((pageNo -= 1), view()) }, '\u2039 Prev');
+  const next = h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next page', onClick: () => ((pageNo += 1), view()) }, 'Next \u203A');
+  const sizeSel = h(
+    'select',
+    { class: 'tool-select', 'aria-label': 'Rows per page', onChange: (e) => ((size = Number(e.target.value)), (pageNo = 0), view()) },
+    SIZES.map((n) => h('option', { value: n, selected: n === size || null }, `${n} / page`)),
+  );
+  const pager = h('div', { class: 'pager', hidden: rows.length <= SIZES[0] || null }, info, h('span', { class: 'pager-gap' }), sizeSel, prev, next);
+  view = () => {
+    const all = [...grid.tBodies[0].rows];
+    const q = needle.trim().toLowerCase();
+    const match = q
+      ? all.filter((tr) => {
+          let t = rowText.get(tr);
+          if (t === undefined) rowText.set(tr, (t = tr.textContent.toLowerCase()));
+          return t.includes(q);
+        })
+      : all;
+    const pages = Math.max(1, Math.ceil(match.length / size));
+    pageNo = Math.max(0, Math.min(pageNo, pages - 1));
+    const first = pageNo * size;
+    const visible = new Set(match.slice(first, first + size));
+    for (const tr of all) tr.hidden = !visible.has(tr);
+    info.textContent = match.length ? `${first + 1}\u2013${first + visible.size} of ${match.length}` : 'No matching rows';
+    prev.disabled = pageNo === 0;
+    next.disabled = pageNo >= pages - 1;
+    pager.hidden = !q && rows.length <= SIZES[0];
+  };
+  const search =
+    rows.length >= 6
+      ? h('input', {
+          type: 'search',
+          class: 'table-search',
+          placeholder: 'Search in this list\u2026',
+          'aria-label': 'Search in this list',
+          autocomplete: 'off',
+          maxlength: 80,
+          onInput: (e) => ((needle = e.target.value), (pageNo = 0), view()),
+        })
+      : null;
+  const compose = (extra) => h('div', { class: 'table-block' }, search || extra.length ? h('div', { class: 'table-tools' }, search, extra) : null, wrap, pager);
+  view();
+  if (!tools) return compose([]);
 
   const apply = () => {
     for (const tr of grid.rows) [...tr.cells].forEach((c, i) => (c.hidden = hidden.has(i)));
@@ -208,7 +260,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       'div',
       { class: 'col-menu' },
       columns.map((c, i) =>
-        c.title
+        c.title || c.heading
           ? h(
               'label',
               { class: 'check' },
@@ -221,7 +273,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
                   apply();
                 },
               }),
-              h('span', {}, c.title),
+              h('span', {}, c.title || c.heading),
             )
           : null,
       ),
@@ -246,7 +298,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     },
     'Download CSV',
   );
-  return h('div', {}, h('div', { class: 'table-tools' }, picker, csv), wrap);
+  return compose([picker, csv]);
 }
 
 /**
@@ -317,6 +369,73 @@ export function liveSearch({ id, placeholder, value = '', onSearch }) {
   return input;
 }
 
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Dates that describe something that already happened may not be in the future. Planned / validity dates (expiry, due, promise, follow-up, effective, cheque...) may. */
+const FUTURE_OK = /(expir|valid|due|promise|follow|needed|expected|effective|ends?\b|starts?\b|cheque|sowing|next|renew|schedule|until)/i;
+const PAST_ONLY =
+  /(^|\b|_)(date|as ?on|as ?on ?date|from|to|up ?to|order ?date|receipt ?date|invoice ?date|return ?date|payment ?date|business ?date|recovery ?date|applied ?on|opening ?balance ?date|mfg ?date|period ?(to|from))(\b|$)/i;
+export const noFutureDate = (key) => {
+  const k = String(key ?? '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim();
+  return k !== '' && !FUTURE_OK.test(k) && PAST_ONLY.test(k);
+};
+/** Browser-side validation derived from the field's name, under anything the screen sets itself in `attrs`. The API still validates everything. */
+function ruleAttrs(f) {
+  const n = String(f.name ?? '');
+  const a = {};
+  if (f.type === 'date') {
+    if (noFutureDate(n)) a.max = localDay();
+    return a;
+  }
+  if (f.type === 'number') {
+    if (!/(adjust|delta|variance|diff|balance)/i.test(n)) a.min = '0';
+    if (/(pct|percent|percentage)$/i.test(n)) a.max = '100';
+    return a;
+  }
+  if (f.type && f.type !== 'text' && f.type !== 'tel' && f.type !== 'email' && f.type !== 'search') return a;
+  if (/(^|[a-z])mobile$/i.test(n))
+    return { ...a, maxlength: 10, minlength: 10, inputmode: 'numeric', pattern: '[6-9][0-9]{9}', title: 'A 10-digit mobile number starting with 6, 7, 8 or 9' };
+  if (/e-?mail/i.test(n))
+    return { ...a, maxlength: 120, inputmode: 'email', pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'An email address like name@example.com' };
+  if (/^pin(code)?$/i.test(n) || /(^|[a-z])pin(code)?$/.test(n))
+    return { ...a, maxlength: 6, minlength: 6, inputmode: 'numeric', pattern: '[1-9][0-9]{5}', title: 'A 6-digit PIN code' };
+  if (/gstin/i.test(n))
+    return {
+      ...a,
+      maxlength: 15,
+      pattern: '[0-9]{2}[A-Za-z]{5}[0-9]{4}[A-Za-z][1-9A-Za-z]Z[0-9A-Za-z]',
+      title: '15-character GSTIN, for example 27ABCDE1234F1Z5',
+    };
+  if (/(^|[a-z])pan$/i.test(n)) return { ...a, maxlength: 10, pattern: '[A-Za-z]{5}[0-9]{4}[A-Za-z]', title: '10-character PAN, for example ABCDE1234F' };
+  if (/ifsc/i.test(n)) return { ...a, maxlength: 11, pattern: '[A-Za-z]{4}0[A-Za-z0-9]{6}', title: '11-character IFSC, for example SBIN0001234' };
+  if (/aadhaar|aadhar/i.test(n)) return { ...a, maxlength: 12, inputmode: 'numeric', pattern: '[0-9]{12}', title: '12 digits' };
+  if (/(account ?no|accountno|accountNumber)/i.test(n)) return { ...a, maxlength: 18, inputmode: 'numeric', pattern: '[0-9]{6,18}', title: '6 to 18 digits' };
+  return { ...a, maxlength: 200 };
+}
+const UPPER = /(gstin|(^|[a-z])pan$|ifsc)/i;
+const SKIP_TYPES = new Set(['checkbox', 'radio', 'file', 'hidden', 'submit', 'button', 'password', 'search', 'color', 'range', 'reset', 'image']);
+
+/**
+ * Puts the name-based validation on every input under `root` that does not already have it - including the ones that dialogs and screens build by hand
+ * (a purchase order's lines, report filters). An attribute a screen set itself is never overwritten. Called once per new piece of the page.
+ */
+export function applyFieldRules(root = document) {
+  for (const el of root.querySelectorAll('input:not([data-ruled]), textarea:not([data-ruled])')) {
+    el.dataset.ruled = '1';
+    if (SKIP_TYPES.has(el.type)) continue;
+    const key = el.name || el.getAttribute('aria-label') || el.closest('label')?.firstElementChild?.textContent || el.previousElementSibling?.textContent || '';
+    if (!key) continue;
+    const rules = ruleAttrs({ name: key, type: el.type === 'textarea' ? 'textarea' : el.type });
+    if (el.tagName === 'TEXTAREA') delete rules.maxlength;
+    for (const [k, v] of Object.entries(rules)) if (!el.hasAttribute(k)) el.setAttribute(k, String(v));
+    if (UPPER.test(key) && el.tagName === 'INPUT' && !el.dataset.upper) {
+      el.dataset.upper = '1';
+      el.addEventListener('input', () => (el.value = el.value.toUpperCase()));
+    }
+  }
+}
+
 /**
  * `warn(values)` may return a sentence (or a promise of one) when the entry is allowed but unusual; the person must confirm it before `submit` runs.
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
@@ -340,7 +459,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           ),
         );
       } else if (f.type === 'textarea') {
-        input = h('textarea', { name: f.name, rows: 3, required: f.required, value: f.value ?? '', ...f.attrs });
+        input = h('textarea', { name: f.name, rows: 3, required: f.required, value: f.value ?? '', maxlength: 2000, ...f.attrs });
       } else if (f.type === 'file') {
         input = h('input', { type: 'file', name: f.name, required: f.required, accept: f.accept });
       } else if (f.type === 'checkbox') {
@@ -355,9 +474,11 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           value: f.value ?? '',
           autocomplete: 'off',
           step: f.type === 'number' ? (f.step ?? 'any') : undefined,
-          ...f.attrs, // minlength / maxlength / pattern / inputmode / min / max
+          ...ruleAttrs(f),
+          ...f.attrs, // minlength / maxlength / pattern / inputmode / min / max (the screen wins over the name-based rules)
         });
       }
+      if (UPPER.test(String(f.name)) && input.tagName === 'INPUT') input.addEventListener('input', () => (input.value = input.value.toUpperCase()));
       inputs[f.name] = input;
       return h(
         'label',

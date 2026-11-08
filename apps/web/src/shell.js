@@ -1,6 +1,7 @@
 // Shell pieces shared by every screen: grouped navigation, breadcrumbs, command palette (Ctrl/Cmd+K) and the Access Denied state.
 // Like the rest of the web app this only shapes the screen - the API authorises every call itself.
 import { h } from './ui.js';
+import { ico } from './icons.js';
 import { t } from './i18n.js';
 
 const COLLAPSE_KEY = 'agro360.sidebar';
@@ -33,46 +34,111 @@ export function groupRoutes(routes) {
 
 // One distinct icon per screen (the first letter alone made six screens "C" and three "P"/"S")
 const ICONS = {
-  home: '\u{1F3E0}',
-  account: '\u{1F464}',
-  users: '\u{1F465}',
-  roles: '\u{1F6E1}\uFE0F',
-  security: '\u{1F512}',
-  'audit-log': '\u{1F4DC}',
-  documents: '\u{1F4C4}',
-  products: '\u{1F4E6}',
-  inventory: '\u{1F3ED}',
-  purchase: '\u{1F6D2}',
-  sales: '\u{1F9FE}',
-  customers: '\u{1F9D1}\u200D\u{1F33E}',
-  collections: '\u{1F4B0}',
-  complaints: '\u{1F4E3}',
-  territories: '\u{1F5FA}\uFE0F',
-  'customer-tools': '\u{1F9F0}',
-  engagement: '\u{1F91D}',
-  'import-history': '\u{1F4E5}',
-  settings: '\u2699\uFE0F',
-  configuration: '\u{1F39B}\uFE0F',
-  franchises: '\u{1F3EA}',
-  plans: '\u{1F4CB}',
-  audit: '\u{1F4DC}',
+  home: 'home',
+  account: 'user',
+  users: 'users',
+  roles: 'shield',
+  security: 'lock',
+  'audit-log': 'file',
+  documents: 'file',
+  products: 'package',
+  inventory: 'building',
+  purchase: 'cart',
+  sales: 'receipt',
+  customers: 'sprout',
+  collections: 'wallet',
+  complaints: 'message',
+  territories: 'map',
+  'customer-tools': 'wrench',
+  engagement: 'heart',
+  'import-history': 'download',
+  settings: 'sliders',
+  configuration: 'sliders',
+  franchises: 'store',
+  plans: 'clipboard',
+  audit: 'file',
 };
 
-/** Sidebar links under group labels. `current` is the active route. */
+const GROUP_ICONS = { General: 'home', Administration: 'shield', Operations: 'package', Customers: 'sprout', Setup: 'sliders', Platform: 'store' };
+
+/**
+ * Top menu: a Home icon, then one button per group. Clicking a group opens a dropdown with its screens (a group with a single screen is a plain link).
+ * Only one dropdown is open at a time; a click elsewhere, Esc or choosing a screen closes it. `current` is the active route.
+ */
+let menuListeners = null;
 export function renderNav(nav, routes, current) {
-  nav.replaceChildren(
-    ...groupRoutes(routes).flatMap((g) => [
-      h('p', { class: 'nav-group' }, t(g.name)),
-      ...g.items.map((x) =>
-        h(
-          'a',
-          { href: `#/${x.path}`, title: t(x.label), 'aria-current': current && x.path === current.path ? 'page' : null },
-          h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, x.icon ?? ICONS[x.path] ?? t(x.label).charAt(0)),
-          h('span', { class: 'nav-label' }, t(x.label)),
-        ),
+  const closeAll = () => {
+    for (const d of nav.querySelectorAll('.dd.open')) {
+      d.classList.remove('open');
+      d.querySelector('button')?.setAttribute('aria-expanded', 'false');
+    }
+  };
+  if (menuListeners) {
+    document.removeEventListener('click', menuListeners.click);
+    document.removeEventListener('keydown', menuListeners.key);
+  }
+  menuListeners = {
+    click: (e) => !nav.contains(e.target) && closeAll(),
+    key: (e) => e.key === 'Escape' && closeAll(),
+  };
+  document.addEventListener('click', menuListeners.click);
+  document.addEventListener('keydown', menuListeners.key);
+
+  const link = (x, extra = {}) =>
+    h(
+      'a',
+      { href: `#/${x.path}`, title: t(x.label), 'aria-current': current && x.path === current.path ? 'page' : null, ...extra },
+      h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, ICONS[x.path] ? ico(ICONS[x.path]) : t(x.label).charAt(0)),
+      h('span', { class: 'nav-label' }, t(x.label)),
+    );
+  const home = routes.find((r) => r.path === 'home');
+  const rest = routes.filter((r) => r.path !== 'home');
+  const items = [];
+  if (home)
+    items.push(
+      h(
+        'a',
+        {
+          class: 'nav-home',
+          href: `#/${home.path}`,
+          title: t(home.label),
+          'aria-label': t(home.label),
+          'aria-current': current?.path === 'home' ? 'page' : null,
+        },
+        ico('home'),
       ),
-    ]),
-  );
+    );
+  for (const g of groupRoutes(rest)) {
+    if (g.items.length === 1) {
+      items.push(link(g.items[0], { class: 'nav-top' }));
+      continue;
+    }
+    const active = !!current && g.items.some((x) => x.path === current.path);
+    const btn = h(
+      'button',
+      { type: 'button', class: 'nav-top', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-current': active ? 'true' : null },
+      h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, ico(GROUP_ICONS[g.name] ?? 'circle')),
+      t(g.name),
+      h('span', { class: 'caret', 'aria-hidden': 'true' }, ico('chevron-down', 'ico caret-ico')),
+    );
+    const menu = h(
+      'div',
+      { class: 'dd-menu' },
+      g.items.map((x) => link(x, { onClick: closeAll })),
+    );
+    const dd = h('div', { class: 'dd' }, btn, menu);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const wasOpen = dd.classList.contains('open');
+      closeAll();
+      if (!wasOpen) {
+        dd.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+      }
+    });
+    items.push(dd);
+  }
+  nav.replaceChildren(...items);
 }
 
 /** Breadcrumbs: Home > group > page. */
@@ -204,7 +270,7 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme }) {
       'aria-label': 'Toggle full screen',
       onClick: () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.()),
     },
-    '\u26F6',
+    ico('maximize'),
   );
   const theme = h(
     'button',
@@ -214,7 +280,7 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme }) {
       'aria-label': 'Switch light and dark theme',
       onClick: () => onTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'),
     },
-    '\u25D1',
+    ico('contrast'),
   );
   return h('div', { class: 'tools' }, clock, sel, full, theme);
 }
