@@ -7,6 +7,7 @@ import { applyFieldRules, clear, h, setDatePrefs, toast } from './ui.js';
 import { ico } from './icons.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
 import { useLanguage } from './i18n-dom.js';
+import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
@@ -206,6 +207,29 @@ async function start() {
   clear(app);
   app.append(shell);
   // Validation by field name on every box the screens and dialogs draw (mobile, e-mail, PIN, GSTIN, amounts, percentages, no future dates for past events).
+  document.querySelectorAll('.ai-fab, .ai-panel').forEach((n) => n.remove()); // a repaint (language change) mounts a fresh assistant
+  if (!isPlatform)
+    mountAssistant({
+      routes,
+      perms,
+      who,
+      go,
+      applyTheme,
+      setLanguage: (l) => {
+        setLang(l);
+        api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
+        useLanguage(l)
+          .then(() => start())
+          .catch((e) => signInScreen(e.message));
+      },
+      toggleHeader: (hidden) => {
+        if (shell.classList.contains('header-hidden') !== hidden) hide.click();
+      },
+      openCustomer: (id) => {
+        location.hash = `#/customers/${id}`;
+      },
+      logout: () => logout(),
+    });
   applyFieldRules(document.body);
   new MutationObserver(() => applyFieldRules(document.body)).observe(document.body, { childList: true, subtree: true });
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session

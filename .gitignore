@@ -22,3 +22,4 @@ junit-*.xml
 apps/web/i18n/jobs/
 apps/web/i18n/jobs2/
 apps/web/i18n/hand/
+.env.assistant
