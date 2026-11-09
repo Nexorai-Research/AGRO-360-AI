@@ -1,4 +1,4 @@
-# ADR 0015 - M13 Reports & Analytics, slice 1
+# ADR 0016 - M13 Reports & Analytics, slice 1
 
 Status: proposed. Issue #51. Source: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240.
 
