@@ -564,3 +564,19 @@ export async function customerCohorts(tx: Tx, months = 6): Promise<{ cohort: str
   }
   return [...out.entries()].map(([cohort, counts]) => ({ cohort, counts: Array.from(counts, (v) => v ?? 0) }));
 }
+
+/** Product-id baskets of recent finalized invoices of one branch (one list per invoice), newest first. Feeds M15 POS suggestions through the API layer. */
+export async function invoiceBaskets(tx: Tx, branchId: string, days = 180, limit = 5000): Promise<string[][]> {
+  if (!UUID_RE.test(branchId)) throw new DomainError('VALIDATION_FAILED', 'branch must be an id', { errors: [{ field: 'branch', message: 'must be an id' }] });
+  const d = Math.min(Math.max(Math.trunc(days), 1), 730);
+  const n = Math.min(Math.max(Math.trunc(limit), 1), 20000);
+  const r = await tx.query<{ skus: string[] }>(
+    `SELECT array_agg(DISTINCT l.sku_id::text) AS skus
+       FROM (SELECT tenant_id, id FROM sales.invoice WHERE branch_id = $1 AND status = 'FINALIZED' AND invoice_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - $2::int
+              ORDER BY invoice_date DESC, id DESC LIMIT $3) i
+       JOIN sales.invoice_line l ON l.tenant_id = i.tenant_id AND l.invoice_id = i.id
+      GROUP BY i.id`,
+    [branchId, d, n],
+  );
+  return r.rows.map((x) => x.skus);
+}

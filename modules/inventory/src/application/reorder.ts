@@ -243,3 +243,29 @@ export async function suggestReorder(
     basis: `reorder level = daily demand x (lead time + safety days); minimum = daily demand x safety days; reorder quantity = one cycle of demand over lead time + safety days; maximum = level + reorder quantity. Demand is the average of SALE_ISSUE over ${windowDays} days. A suggestion only (M05-OD-04).`,
   };
 }
+
+/** Units sold per calendar month (SALE_ISSUE) for one product at one branch, oldest first, zero-filled. Feeds the M15 seasonal forecast through the API layer. */
+export interface MonthlyDemand {
+  month: string; // YYYY-MM
+  qty: number;
+}
+export async function monthlyDemand(tx: Tx, a: StockAccess, q: { skuId: string; branchId: string; months?: number | undefined }): Promise<MonthlyDemand[]> {
+  if (!UUID_RE.test(q.skuId) || !UUID_RE.test(q.branchId)) throw invalid([{ field: 'skuId', message: 'skuId and branchId must be ids' }]);
+  assertInScope(a.scope, q.branchId);
+  const months = q.months ?? 24;
+  if (!Number.isInteger(months) || months < 3 || months > 60) throw invalid([{ field: 'months', message: 'must be a whole number from 3 to 60' }]);
+  const today = await businessToday(tx);
+  const r = await tx.query<{ month: string; qty: string }>(
+    `WITH ms AS (
+       SELECT to_char(g, 'YYYY-MM') AS month, g::date AS first_day
+         FROM generate_series(date_trunc('month', $3::date) - make_interval(months => $4::int - 1), date_trunc('month', $3::date), interval '1 month') g
+     )
+     SELECT ms.month, coalesce(sum(-m.qty_base), 0)::text AS qty
+       FROM ms
+       LEFT JOIN (inventory.stock_movement m JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id AND w.branch_id = $2)
+         ON m.sku_id = $1 AND m.movement_type = 'SALE_ISSUE' AND date_trunc('month', m.business_date)::date = ms.first_day
+      GROUP BY ms.month ORDER BY ms.month`,
+    [q.skuId, q.branchId, today, months],
+  );
+  return r.rows.map((x) => ({ month: x.month, qty: Number(x.qty) }));
+}

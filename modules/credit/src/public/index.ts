@@ -24,6 +24,7 @@ export {
   listReceipts,
   customerLedger,
   receivablesAging,
+  customerPaymentFacts,
   outstandingSql,
   postOpeningDue,
   customersOutstandingAbove,

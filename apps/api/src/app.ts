@@ -30,6 +30,7 @@ import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
+import { AiController } from './ai.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
@@ -157,6 +158,7 @@ export function buildAppModule(deps: AppDeps) {
       OrgController,
       CatalogueController,
       InventoryController,
+      AiController,
       ProcurementController,
       AgriController,
       CrmController,

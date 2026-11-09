@@ -11,17 +11,18 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M01 Platform & Franchise Management | 24 | 8 | 6 | 6 | 4 | [M01-status.md](modules/M01-status.md) |
 | M02 Identity, Access & Security | 19 | 11 | 8 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
 | M03 Organisation & Configuration | 10 | 5 | 5 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
-| M04 Product Catalogue & Pricing | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
-| M05 Inventory, Batch & Warehouse | 39 | 6 | 11 | 21 | 1 | [M05-status.md](modules/M05-status.md) |
-| M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
+| M04 Product Catalogue & Pricing | 30 | 8 | 8 | 14 | 0 | [M04-status.md](modules/M04-status.md) |
+| M05 Inventory, Batch & Warehouse | 42 | 6 | 11 | 24 | 1 | [M05-status.md](modules/M05-status.md) |
+| M06 Procurement & Suppliers | 28 | 9 | 9 | 10 | 0 | [M06-status.md](modules/M06-status.md) |
 | M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
-| M08 Customer | 34 | 25 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
+| M08 Customer | 35 | 26 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
 | M09 Credit & Collections | 15 | 13 | 2 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
 | M10 Accounting & Finance | 44 | 31 | 12 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
-| **Tracked so far** | **282** | **123** | **83** | **69** | **7** | |
+| M15 AI & Intelligence | 9 | 2 | 3 | 3 | 1 | [M15-status.md](modules/M15-status.md) |
+| **Tracked so far** | **298** | **126** | **86** | **78** | **8** | |
 
-Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M12, M13, M14, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -77,7 +78,7 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 
 **Completed (8):** UC-046 Product category hierarchy; UC-047 Create product (SKU); UC-048 Edit product with change history; UC-049 Deactivate or archive product; UC-050 Brand and manufacturer master; UC-051 Units of measure and conversions; UC-052 Product variants and pack sizes; UC-054 Technical composition and grade
 
-**Pending / partial / blocked (21):**
+**Pending / partial / blocked (22):**
 
 - **UC-053 HSN and GST mapping** - PARTIAL: Effective-dated HSN/tax category per product, HSN-library check or explicit confirm, bulk update by category/HSN/products with dry run, missing-HSN report, taxFor(sku, date) port. Sales tax is still 0: needs the tax engine (M11)...
 - **UC-055 Batch and lot tracking settings** - PARTIAL: Flags with category defaults; stock receipts refuse a missing batch (BATCH_REQUIRED). The M06 receipt refuses a missing batch (GRN_BATCH_REQUIRED) and a clashing expiry for a batch number (BATCH_EXPIRY_CONFLICT); batch numbers ar...
@@ -100,12 +101,13 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - **UC-321 Safety Data Sheet records** - PENDING: Needs storage decision
 - **UC-322 Product label and instruction versioning** - PENDING: Not in this slice
 - **UC-334 Product substitution compatibility constraints** - PENDING: Not in this slice
+- **UC-G03 Competitor price capture and comparison** - PENDING: Draft use case, not approved
 
 ## M05 Inventory, Batch & Warehouse
 
 **Completed (6):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History; UC-090 Inventory to Accounts Reconciliation
 
-**Pending / partial / blocked (33):**
+**Pending / partial / blocked (36):**
 
 - **UC-068 Stock Inquiry by Branch, Warehouse, Batch** - PARTIAL: GET /inventory/stock: on hand, reserved, available, batch + expiry, value only with inventory.value.view, branch scope in SQL. In-transit is always 0 until inter-branch transfers (UC-072); the POS quick-stock popup belongs to M07
 - **UC-069 FEFO Batch Selection** - PARTIAL: One allocator (expiry first, expired/blocked skipped, split across batches) used by sales, transfers, write-offs; batch picker API GET /inventory/batches; manual later batch needs reason + permission when inventory.fefo_enforced...
@@ -140,12 +142,15 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - **UC-313 Stock Transfer Approval Matrix** - PENDING: Not started (D2902-OD-01 thresholds undecided)
 - **UC-314 Warehouse Capacity Management** - PENDING: Not started
 - **UC-315 Cycle-Count Scheduling** - PENDING: Not started
+- **UC-G06 Loading and Unloading Record** - PENDING: Draft use case, not approved
+- **UC-G17 RFID Tag Tracking for Warehouse Items** - PENDING: Draft use case, not approved
+- **UC-G19 IoT Temperature and Humidity Monitoring** - PENDING: Draft use case, not approved
 
 ## M06 Procurement & Suppliers
 
 **Completed (9):** UC-091 Supplier Master; UC-095 Create Purchase Order; UC-096 PO Approval by Value; UC-098 Goods Receipt Note (GRN); UC-099 Partial Receipt and Backorders; UC-101 Purchase Bill Entry with 3-Way Match; UC-102 Direct Purchase Without PO; UC-108 Purchase Price History; UC-297 PO-GRN-Invoice Three-Way Matching
 
-**Pending / partial / blocked (17):**
+**Pending / partial / blocked (19):**
 
 - **UC-092 Supplier Contacts and Bank Details** - PARTIAL: Contacts; bank accounts with IFSC check, masked number (purchase.supplier.bank.view unmasks), PENDING until a different user verifies (DB CHECK), only a VERIFIED account can be paid, add / verify / retire audited. The notificatio...
 - **UC-093 Purchase Requisition** - PENDING: Not in this slice (low-stock alert -> requisition needs M05 UC-076 hook)
@@ -164,6 +169,8 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - **UC-301 Supplier Lead-Time History** - PENDING: Lead time is stored per supplier (stated); observed lead time from order -> receipt is not computed
 - **UC-305 Landed-Cost Allocation** - PENDING: Same as UC-107
 - **UC-311 Shortage and Damage Claims** - PENDING: Rejected / damaged quantities are recorded on the receipt; claims, ageing and write-off are not
+- **UC-G04 Supplier Quotation Request (RFQ) and Quote** - PENDING: Draft use case, not approved
+- **UC-G05 Quotation Comparison and Award** - PENDING: Draft use case, not approved
 
 ## M07 Sales, POS & Billing
 
@@ -197,7 +204,7 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 
 ## M08 Customer
 
-**Completed (25):** UC-141 Farmer and Customer Registration; UC-142 Farm Profile; UC-143 Seasonal Crop Plan; UC-144 Customer Categories; UC-147 Consent Management; UC-148 Customer Purchase History; UC-149 Interaction and Field Visit Log; UC-150 Customer Complaints and Feedback; UC-151 Complaint Resolution Workflow; UC-152 Farmer Groups and FPOs; UC-153 Bulk Customer Import; UC-154 Duplicate Detection and Merge; UC-156 Rule-Based Customer Segmentation; UC-157 Village and Territory Master; UC-158 Field Officer Assignment; UC-160 Customer Data Deletion and Anonymization; UC-336 Households and Contacts; UC-337 Multiple Plots per Farm; UC-338 Multiple Farms per Farmer; UC-339 Crop Cycle History; UC-340 Crop Input Application History; UC-341 Seasonal Purchase Plan; UC-343 Expert Consultation Booking; UC-347 Communication Preferences; UC-350 Segments and Retention Cohorts
+**Completed (26):** UC-141 Farmer and Customer Registration; UC-142 Farm Profile; UC-143 Seasonal Crop Plan; UC-144 Customer Categories; UC-147 Consent Management; UC-148 Customer Purchase History; UC-149 Interaction and Field Visit Log; UC-150 Customer Complaints and Feedback; UC-151 Complaint Resolution Workflow; UC-152 Farmer Groups and FPOs; UC-153 Bulk Customer Import; UC-154 Duplicate Detection and Merge; UC-156 Rule-Based Customer Segmentation; UC-157 Village and Territory Master; UC-158 Field Officer Assignment; UC-160 Customer Data Deletion and Anonymization; UC-336 Households and Contacts; UC-337 Multiple Plots per Farm; UC-338 Multiple Farms per Farmer; UC-339 Crop Cycle History; UC-340 Crop Input Application History; UC-341 Seasonal Purchase Plan; UC-343 Expert Consultation Booking; UC-347 Communication Preferences; UC-350 Segments and Retention Cohorts; UC-G01 Local Agricultural Event Calendar
 
 **Pending / partial / blocked (9):**
 
@@ -259,6 +266,20 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - **UC-211 Banned and Restricted Ingredient Management** - PENDING: M04 keeps an interim franchise-owned list (CR-32)
 - **UC-212 Compliance Document Vault and Audit Export** - PENDING: Needs the storage decision
 
+## M15 AI & Intelligence
+
+**Completed (2):** UC-M15-01 AI assistant (typed and spoken commands); UC-M15-02 Seasonal demand forecast
+
+**Pending / partial / blocked (7):**
+
+- **UC-M15-03 Anomaly scoring engine** - PARTIAL: POST /ai/anomalies robust z-score (median / MAD). Feeds from M02 security events (UC-404) and M10 daily totals are not wired
+- **UC-M15-04 POS basket suggestions** - PARTIAL: POST /ai/basket-suggestions co-purchase lift; baskets from the body or, with branch, from M07 invoiceBaskets (last 180 days). No POS screen shows it; SQL not yet run against a database
+- **UC-M15-05 Credit risk and collection priority** - PARTIAL: GET /ai/credit-risk?customerId= (M09 customerPaymentFacts + explainable 0-100 score, band, reasons, call priority; territory scope applies). A ranked list for all customers and the collections screen are pending; SQL not yet run...
+- **UC-M15-06 Customer 360 AI insights** - PENDING: M08 Customer 360 has a placeholder section; needs M08 purchase facts and M15-04 / 05
+- **UC-M15-07 Product-location assistant** - PENDING: M03 UC-039 (SRC-258); needs warehouse bins and stock position
+- **UC-M15-08 Finance insights (cash-flow, expenses)** - PENDING: Needs M10 reports through a port; anomaly engine (UC-M15-03) is the base
+- **UC-M15-09 Model-based (LLM) insights** - BLOCKED: Needs the LLM provider, cost and data-privacy decision (M15-OD-02); the assistant already keeps its key on the server
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -274,6 +295,7 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - [ADR 0011 - M08 Customer, Farmer & Crop Planning](adr/0011-m08-customer-crm.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Source: the M08...
 - [ADR 0012 - M09 Credit & Collections](adr/0012-m09-credit-collections.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M09...
 - [ADR 0013 - M10 Accounting & Finance (slice A: UC-176..184, 186, 188..195, 197, 199; slice B: UC-185, 187, 196, 198, 200 and the V2 use cases UC-355..370)](adr/0013-m10-accounting-finance.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M10...
+- [ADR 0014 - M15 AI & Intelligence, slice 1](adr/0014-m15-ai-intelligence.md) - proposed. Issue #49
 
 ## Conformance register: 38 open or partly mitigated of 52
 
