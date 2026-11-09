@@ -14,15 +14,15 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 | UC-041 | Tax configuration (GST)          | R0   | PARTIAL       | Effective-dated append-only rates, HSN mapping (longest prefix), composition flag, rounding, `taxRateOn` / `resolveHsnTax`. **No GST slab is pre-filled** (M03-OD-12); the tax engine that consumes it is M11                                                                                                                     |
 | UC-042 | Document number series           | R0   | DONE (API+UI) | Gapless allocator (100-concurrent test, rollback leaves no gap), per branch/type/year, 16-char GST limit (DB + allocator), frozen after first issue. **A9 tax-advisor review pending**: do not use on real data until signed off                                                                                                  |
 | UC-043 | Print template settings          | R0   | PARTIAL       | Per-type paper (A4/A5/80 mm/58 mm) and field toggles, mandatory-field rule, escaped sample-data preview. **Real document PDF endpoint and QR generation need M07**; non-hideable list is PROPOSED (M03-OD-06)                                                                                                                     |
-| UC-044 | Payment modes                    | R0   | PARTIAL       | Seven modes, ledger required to enable (DB + `LedgerDirectory`), VPA check. "UPI posts to the mapped ledger" needs M07/M10 posting                                                                                                                                                                                                |
+| UC-044 | Payment modes                    | R0   | DONE (API+UI) | Seven modes, ledger required to enable (DB + `LedgerDirectory`), VPA check; the ledger is now chosen from the M10 chart (cash and bank ledgers first) instead of pasting an id; sales, receipts and supplier payments post to the mapped ledger                                                                                   |
 | UC-045 | General business policies        | R0   | PARTIAL       | Typed settings with defaults, validation, audit, costing method scheduled at FY start. **Business rules must read them** (`getSetting`): negative stock (M05), edit window (M07), etc. Several defaults are PROPOSED (M03-OD-07)                                                                                                  |
 
 ## Done for other modules because they depended on M03
 
-- **M01 UC-003**: `org.defaults` provisioner registered by default (profile, head office + warehouse, current financial year with periods, series, exempt/nil, payment modes); idempotent. M10's chart-of-accounts provisioner is still pending (D2708).
+- **M01 UC-003**: `org.defaults` provisioner registered by default (profile, head office + warehouse, current financial year with periods, series, exempt/nil, payment modes); idempotent. M10's chart-of-accounts provisioners (`finance.defaults`, `finance.structure`) are registered too.
 - **M02 UC-030**: branch scope is applied to every M03 endpoint (lists filtered, writes outside scope refused 403/404) and the `BranchDirectory` port now sees real branch data.
 - **M02 branch manager**: `org` permissions added to the system roles; migration back-fills existing franchises.
-- Cross-module ports added to M05 (`warehouseHasStock`), M10 (`allActiveAccounts`) and M02 (`isActiveUser`).
+- Cross-module ports added to M05 (`warehouseHasStock`), M10 (`allActiveAccounts`) and M02 (`isActiveUser`). **UC-040 / UC-195**: M10 now locks and, with a reason, reopens the latest locked month (`unlockPeriod`).
 
 ## Platform configuration, documents and import history (2026-11-04, ADR 0010)
 

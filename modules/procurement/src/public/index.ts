@@ -6,6 +6,7 @@ export * from '../application/bills.ts';
 export * from '../application/returns.ts';
 export * from '../application/payments.ts';
 export * from '../application/reports.ts';
+export * from '../application/reconciliation.ts';
 export { NO_ACCESS, NO_LIMITS } from '../application/common.ts';
 export type { Access, ProcurementDeps } from '../application/common.ts';
 export {

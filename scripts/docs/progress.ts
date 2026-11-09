@@ -52,6 +52,7 @@ const MODULE_NAMES: Record<string, string> = {
   M07: 'Sales, POS & Billing',
   M08: 'Customer',
   M09: 'Credit & Collections',
+  M10: 'Accounting & Finance',
   M11: 'Compliance & Tax',
 };
 

@@ -90,3 +90,5 @@ export type { Statement, StatementLine } from '../application/statement.ts';
 export { runCollectionsPass } from '../application/jobs.ts';
 export { agingBucket, dueDateFor, AGING_BUCKETS, TERM_KINDS } from '../domain/credit.ts';
 export { parseStatementShare, overdueBalanceDays, interestFromBalanceDays, promiseState, afterQuietHours, renderReminder } from '../domain/collections.ts';
+export { receivablesReconciliation, receivablesDue } from '../application/reconciliation.ts';
+export type { ControlReconciliation } from '../application/reconciliation.ts';

@@ -2945,3 +2945,29 @@ dialog.modal::backdrop {
 :root[dir='rtl'] .pd {
   direction: ltr;
 }
+
+/* ---- M10 accounting: figures, voucher grids, chart of accounts tree -------------------------------------------------------------------- */
+.num {
+  display: inline-block;
+  min-width: 6em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.vlines {
+  width: 100%;
+}
+.vlines input,
+.vlines select {
+  width: 100%;
+  min-width: 90px;
+}
+.coa-group {
+  margin: 0 0 12px;
+}
+.coa-group > summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.coa-group .coa-group {
+  margin-left: 18px;
+}

@@ -44,7 +44,7 @@
     "purchase": ["procurement"],
     "pos": ["sales"],
     "receipt": ["credit"],
-    "reports": ["procurement", "sales", "credit", "reporting"],
+    "reports": ["procurement", "sales", "credit", "finance", "reporting"],
     "crm": ["customer"],
     "agri": ["customer"],
     "privacy": ["customer"],

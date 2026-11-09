@@ -33,12 +33,12 @@ Legend: DONE (implemented + tested) | PARTIAL | BLOCKED.
 
 ## Finance (M10)
 
-| #   | Dependency                                              | Status  | Evidence                                                                                                             |
-| --- | ------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| 18  | One authority for periods and locks (CR-027)            | DONE    | `postJournal` -> `assertPostingDateOpen`; journals reference the M03 period; `finance.fiscal_period` only mirrors it |
-| 19  | Journal can post to a payment-mode ledger by account id | DONE    | `PostingLine.accountId`                                                                                              |
-| 20  | Payment-mode ledger must be an active account           | DONE    | `allActiveAccounts` port (live)                                                                                      |
-| 21  | Chart-of-accounts + fiscal defaults provisioner         | BLOCKED | D2708 CoA template decision                                                                                          |
+| #   | Dependency                                              | Status | Evidence                                                                                                             |
+| --- | ------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
+| 18  | One authority for periods and locks (CR-027)            | DONE   | `postJournal` -> `assertPostingDateOpen`; journals reference the M03 period; `finance.fiscal_period` only mirrors it |
+| 19  | Journal can post to a payment-mode ledger by account id | DONE   | `PostingLine.accountId`                                                                                              |
+| 20  | Payment-mode ledger must be an active account           | DONE   | `allActiveAccounts` port (live)                                                                                      |
+| 21  | Chart-of-accounts + fiscal defaults provisioner         | DONE   | `finance.defaults` + `finance.structure` provisioners registered (template PROPOSED, D2708-OD-01)                    |
 
 ## Platform / identity (M01, M02)
 

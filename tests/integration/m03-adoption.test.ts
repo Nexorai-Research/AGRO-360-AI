@@ -110,7 +110,7 @@ test('financial years and period locks (UC-040, CR-027): M03 is the authority - 
   const w = await seedWorld(db, { code: 'ad3' });
   const stock = await onHand(w);
   const next = await seriesNext(w);
-  await refused(finalizeInvoice(db.app, w.ctx, cmd(w, 'c-1', { invoiceDate: '2031-01-15' })), 'NO_FINANCIAL_YEAR');
+  await refused(finalizeInvoice(db.app, w.ctx, cmd(w, 'c-1', { invoiceDate: '2019-01-15' })), 'NO_FINANCIAL_YEAR');
   await db.admin.query(
     `UPDATE org.accounting_period SET status = 'LOCKED', locked_at = now(), lock_reason = 'month closed after GST return' WHERE tenant_id = $1 AND label = '2026-06'`,
     [w.tenantId],

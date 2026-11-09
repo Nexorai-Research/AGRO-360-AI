@@ -5,6 +5,7 @@ import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
 import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { showEntries } from './finance.js';
 
 const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -331,6 +332,9 @@ export async function salesPage(ctx) {
               'span',
               { class: 'actions' },
               can('sales.invoice.print') ? action('Print', () => openPrint(i.id)) : null,
+              can('finance.account.view') && i.status !== 'DRAFT'
+                ? action('Entries', () => showEntries({ sourceType: 'sales.invoice', sourceId: i.id }))
+                : null,
               can('sales.return') && i.status === 'FINALIZED'
                 ? action(
                     'Return',

@@ -2,6 +2,7 @@ import { DomainError, UUID_RE, add, dec, sub, toFixed, uuidv7, writeAudit, write
 import type { Tx } from '#kernel';
 import { assertBranchActive } from '#org';
 import { cashReceivedInShift } from '#credit';
+import { cashDepositsOn } from '#finance';
 import type { SalesAccess, SalesDeps } from '../domain/sales.ts';
 import { previewInTx } from './finalize-invoice.ts';
 import type { FinalizeInvoiceCommand } from './finalize-invoice.ts';
@@ -279,7 +280,19 @@ export async function dayEndSummary(tx: Tx, branchId: string, date: string) {
   const sh = await one(
     `SELECT count(*) FILTER (WHERE status = 'OPEN')::text AS open_shifts, count(*) FILTER (WHERE status = 'CLOSED')::text AS closed_shifts, coalesce(sum(difference) FILTER (WHERE status = 'CLOSED'),0)::text AS cash_difference FROM sales.pos_shift WHERE branch_id = $1 AND business_date = $2::date`,
   );
-  return { branchId, businessDate: date, ...inv, ...canc, ...ret, byTender: Object.fromEntries(tenders.map((t) => [t.m, t.v])), ...sh };
+  // UC-132 "cash deposited to the bank": contra vouchers (M10 UC-184) from the cash ledger to a bank ledger at this branch on this day
+  const dep = await cashDepositsOn(tx, { branchId, date });
+  return {
+    branchId,
+    businessDate: date,
+    ...inv,
+    ...canc,
+    ...ret,
+    byTender: Object.fromEntries(tenders.map((t) => [t.m, t.v])),
+    ...sh,
+    cashDeposited: dep.amount,
+    cashDeposits: String(dep.count),
+  };
 }
 export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[]) {
   const r = new Reader(body, ['branchId', 'businessDate', 'note']);
