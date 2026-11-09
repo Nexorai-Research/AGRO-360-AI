@@ -48,6 +48,6 @@ Legend: DONE = implemented and tested | PARTIAL = part implemented, remainder li
 
 ## Next buildable steps (no decision needed)
 
-1. Provisioners: M03 is DONE (marked PROPOSED, A9 review pending - ADR 0005). M10 (chart of accounts) still waits for D2708 (CoA template).
+1. Provisioners: M03 is DONE (marked PROPOSED, A9 review pending - ADR 0005). M10 (chart of accounts and its groups) is registered too; the template itself is PROPOSED until finance signs it (D2708-OD-01).
 2. Wire `recordUsage` / `assertWithinLimit` into the first business endpoints when they exist.
 3. Platform console UI.

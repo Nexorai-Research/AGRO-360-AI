@@ -125,6 +125,32 @@ export async function lockPeriod(tx: Tx, periodId: string, body: unknown): Promi
   return (await listPeriods(tx, r.rows[0]!.fy_id as string)).find((p) => p.id === periodId)!;
 }
 
+/**
+ * UC-195 / D2713 4.6: reopens the LATEST locked period of an OPEN year, with a reason, audited. A locked period is immutable on purpose (migration 0012); the database lets exactly this
+ * change through when the transaction names the period in `app.period_unlock` (migration 0026). Earlier periods stay locked until the later ones are reopened first, and a locked
+ * year cannot be reopened here at all.
+ */
+export async function unlockPeriod(tx: Tx, periodId: string, body: unknown): Promise<PeriodView> {
+  const reason = parseReason(body);
+  const cur = await tx.query<{ status: string; start_date: string; fy_id: string; fy_status: string }>(
+    `SELECT p.status, to_char(p.start_date, 'YYYY-MM-DD') AS start_date, p.fy_id, f.status AS fy_status
+       FROM org.accounting_period p JOIN org.financial_year f ON f.tenant_id = p.tenant_id AND f.id = p.fy_id WHERE p.id = $1 FOR UPDATE OF p`,
+    [periodId],
+  );
+  const row = cur.rows[0];
+  if (!row) throw notFound('accounting period');
+  if (row.status !== 'LOCKED') throw new DomainError('INVALID_TRANSITION', 'the period is not locked');
+  if (row.fy_status === 'LOCKED') throw new DomainError('INVALID_TRANSITION', 'the financial year is locked; its periods cannot be reopened');
+  const latest = await tx.query<{ d: string }>(`SELECT to_char(max(start_date), 'YYYY-MM-DD') AS d FROM org.accounting_period WHERE status = 'LOCKED'`);
+  if (latest.rows[0]!.d !== row.start_date)
+    throw new DomainError('UNLOCK_NOT_LATEST', `only the most recent locked period can be reopened (the latest starts on ${latest.rows[0]!.d})`);
+  await tx.query(`SELECT set_config('app.period_unlock', $1, true)`, [periodId]);
+  await tx.query(`UPDATE org.accounting_period SET status = 'OPEN', locked_at = NULL, locked_by = NULL, lock_reason = NULL WHERE id = $1`, [periodId]);
+  await audit(tx, 'org.period.unlock', 'org.accounting_period', periodId, { reason });
+  await emit(tx, 'org.accounting_period', periodId, 'PeriodUnlocked', { periodId, financialYearId: row.fy_id });
+  return (await listPeriods(tx, row.fy_id)).find((p) => p.id === periodId)!;
+}
+
 /** Locks the year and every period in it. Irreversible; a locked year is immutable (database trigger). */
 export async function lockFinancialYear(tx: Tx, fyId: string, body: unknown): Promise<FinancialYearView> {
   const reason = parseReason(body);

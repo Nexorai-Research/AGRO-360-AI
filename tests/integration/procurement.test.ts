@@ -27,6 +27,8 @@ import {
   listSuppliers,
   overrideVariance,
   payablesAging,
+  payablesReconciliation,
+  grniReport,
   pendingLines,
   postBill,
   priceHistory,
@@ -387,6 +389,9 @@ test('goods receipt: partial receipts with a QC split, batch and expiry rules, o
   assert.equal(await onHand(w, w.quarantineId), 1);
   assert.equal(await bal(w, '1200'), 5000);
   assert.equal(await bal(w, '2100'), -5000, 'GRNI accrual at the PO rate (UC-098)');
+  // M10 D2708 section 7: the list of unbilled receipts is exactly the GRNI account (UC-179 acceptance)
+  const grni1 = await run(w, (tx) => grniReport(tx, { asOf: '2026-06-30' }));
+  assert.deepEqual([grni1.rows.length, grni1.total, grni1.reconciled], [1, '5000.00', true]);
   assert.equal((await run(w, (tx) => getOrder(tx, po.id))).status, 'PART_RECEIVED');
   const pending = await run(w, (tx) => pendingLines(tx));
   assert.equal(num(pending[0]!.pending), 5, 'pending report is accurate (UC-099)');
@@ -529,6 +534,14 @@ test('bill: three-way match, duplicate invoice blocked, variance needs another u
   assert.equal(pv.number, 'PB1/26/000001');
   assert.deepEqual([pv.subtotal, pv.cgst, pv.sgst, pv.total, pv.varianceTotal].map(num), [5500, 137.5, 137.5, 5775, 500]);
   assert.equal(await bal(w, '2100'), 0, 'the GRNI accrual of the receipt is fully released');
+  const grni2 = await run(w, (tx) => grniReport(tx, { asOf: '2026-06-30' }));
+  assert.deepEqual([grni2.rows.length, grni2.total, grni2.reconciled], [0, '0.00', true], 'a billed receipt leaves the GRNI report');
+  const pay = await run(w, (tx) => payablesReconciliation(tx, { asOf: '2026-06-30' }));
+  assert.deepEqual(
+    [pay.subLedger, pay.glBalance, pay.variance, pay.reconciled],
+    ['5775.00', '5775.00', '0.00', true],
+    'supplier ledger = accounts payable control (EX-03)',
+  );
   assert.equal(await bal(w, '5040'), 500, 'the rate difference is purchase price variance');
   assert.equal(await bal(w, '1300'), 275, 'input GST');
   assert.equal(await bal(w, '2010'), -5775);

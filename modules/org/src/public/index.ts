@@ -27,6 +27,7 @@ export {
   listPeriods,
   createFinancialYear,
   lockPeriod,
+  unlockPeriod,
   lockFinancialYear,
   assertPostingDateOpen,
   financialYearLabelFor,

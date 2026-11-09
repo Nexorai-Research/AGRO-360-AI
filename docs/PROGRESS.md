@@ -10,17 +10,18 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
 | M01 Platform & Franchise Management | 24 | 8 | 6 | 6 | 4 | [M01-status.md](modules/M01-status.md) |
 | M02 Identity, Access & Security | 19 | 11 | 8 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
-| M03 Organisation & Configuration | 10 | 4 | 6 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
+| M03 Organisation & Configuration | 10 | 5 | 5 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
 | M04 Product Catalogue & Pricing | 29 | 8 | 8 | 13 | 0 | [M04-status.md](modules/M04-status.md) |
-| M05 Inventory, Batch & Warehouse | 39 | 5 | 11 | 22 | 1 | [M05-status.md](modules/M05-status.md) |
+| M05 Inventory, Batch & Warehouse | 39 | 6 | 11 | 21 | 1 | [M05-status.md](modules/M05-status.md) |
 | M06 Procurement & Suppliers | 26 | 9 | 9 | 8 | 0 | [M06-status.md](modules/M06-status.md) |
 | M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
 | M08 Customer | 34 | 25 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
 | M09 Credit & Collections | 15 | 13 | 2 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
+| M10 Accounting & Finance | 44 | 31 | 12 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
-| **Tracked so far** | **238** | **90** | **72** | **69** | **7** | |
+| **Tracked so far** | **282** | **123** | **83** | **69** | **7** | |
 
-Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -62,15 +63,14 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 
 ## M03 Organisation & Configuration
 
-**Completed (4):** UC-038 Branch management; UC-039 Warehouse management; UC-040 Financial year setup and locking; UC-042 Document number series
+**Completed (5):** UC-038 Branch management; UC-039 Warehouse management; UC-040 Financial year setup and locking; UC-042 Document number series; UC-044 Payment modes
 
-**Pending / partial / blocked (6):**
+**Pending / partial / blocked (5):**
 
 - **UC-036 Franchise company profile** - PARTIAL: GET/PUT /settings/company: PAN/GSTIN/IFSC validation, GSTIN must embed PAN and state, optimistic lock, history for "new documents only", audit names fields never values. Logo upload pending storage decision (M03-OD-03); "logo app...
 - **UC-037 Agro licence register** - PARTIAL: Register per branch, status chips derived in SQL, categories, checkLicenceForSale / assertLicenceAllowsSale ports with audited override. Scan upload pending storage; "expired licence blocks the invoice" and "licence numbers print...
 - **UC-041 Tax configuration (GST)** - PARTIAL: Effective-dated append-only rates, HSN mapping (longest prefix), composition flag, rounding, taxRateOn / resolveHsnTax. No GST slab is pre-filled (M03-OD-12); the tax engine that consumes it is M11
 - **UC-043 Print template settings** - PARTIAL: Per-type paper (A4/A5/80 mm/58 mm) and field toggles, mandatory-field rule, escaped sample-data preview. Real document PDF endpoint and QR generation need M07; non-hideable list is PROPOSED (M03-OD-06)
-- **UC-044 Payment modes** - PARTIAL: Seven modes, ledger required to enable (DB + LedgerDirectory), VPA check. "UPI posts to the mapped ledger" needs M07/M10 posting
 - **UC-045 General business policies** - PARTIAL: Typed settings with defaults, validation, audit, costing method scheduled at FY start. Business rules must read them (getSetting): negative stock (M05), edit window (M07), etc. Several defaults are PROPOSED (M03-OD-07)
 
 ## M04 Product Catalogue & Pricing
@@ -103,9 +103,9 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 
 ## M05 Inventory, Batch & Warehouse
 
-**Completed (5):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History
+**Completed (6):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History; UC-090 Inventory to Accounts Reconciliation
 
-**Pending / partial / blocked (34):**
+**Pending / partial / blocked (33):**
 
 - **UC-068 Stock Inquiry by Branch, Warehouse, Batch** - PARTIAL: GET /inventory/stock: on hand, reserved, available, batch + expiry, value only with inventory.value.view, branch scope in SQL. In-transit is always 0 until inter-branch transfers (UC-072); the POS quick-stock popup belongs to M07
 - **UC-069 FEFO Batch Selection** - PARTIAL: One allocator (expiry first, expired/blocked skipped, split across batches) used by sales, transfers, write-offs; batch picker API GET /inventory/batches; manual later batch needs reason + permission when inventory.fefo_enforced...
@@ -116,7 +116,7 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **UC-076 Low Stock Alerts** - PARTIAL: One open alert per product and branch (DB unique index), opens in the sale / receipt transaction, closes itself, GET /alerts?type=LOW_STOCK, event LowStockRaised. Delivery channels (M14), hourly scheduler (M16), one-click Create...
 - **UC-077 Near-Expiry Alerts** - PARTIAL: Window from inventory.near_expiry_days (default 60), zero-stock batches ignored, value at risk from batch cost, suggested actions, event BatchNearExpiry. Scheduler / delivery pending (CR-37)
 - **UC-078 Expired Stock Quarantine** - PARTIAL: Job marks expired batches; block, release (admin permission), extension request approved by a different user; expired stock moves to quarantine and is written off with a GL loss; expired batches are never sold. Document upload pe...
-- **UC-079 Stock Valuation** - PARTIAL: GET /inventory/valuation?asOn= at weighted average from the ledger (any past date), by product or warehouse, COGS stamped on invoice lines. FIFO layers, landed cost (UC-107), reconciliation to the GL (UC-090) pending; cost kept p...
+- **UC-079 Stock Valuation** - PARTIAL: GET /inventory/valuation?asOn= at weighted average from the ledger (any past date), by product or warehouse, COGS stamped on invoice lines. FIFO layers and landed cost (UC-107) pending; the reconciliation to the GL (UC-090) is bu...
 - **UC-080 Damaged and Return-to-Vendor Stock** - PARTIAL: Move to the damaged warehouse with a reason; write-off with Dr 5020 / Cr 1200; damaged stock is not sellable and not available. Over-limit write-off must go through an adjustment. Return to vendor now exists as the M06 purchase r...
 - **UC-081 Negative Stock Prevention** - PARTIAL: Strict mode is enforced by an atomic guard plus a database CHECK, with the available quantity in the error; parallel race test. The allow-negative mode with a daily report is not built (CR-36, M05-OD-06)
 - **UC-082 Stock Reservation** - PENDING: reserved already reduces availability, but no reservation documents or expiry exist
@@ -126,7 +126,6 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **UC-087 Goods in Transit Tracking** - PENDING: Needs UC-072
 - **UC-088 Stock Freeze During Audit** - PENDING: Not started
 - **UC-089 Barcode Scanning in Stock Operations** - PENDING: M04 holds barcodes and GET /products/by-barcode; stock screens do not scan yet
-- **UC-090 Inventory to Accounts Reconciliation** - PENDING: Valuation and journals exist and agree in tests; the reconciliation report is not built
 - **UC-299 Stock Reservation and Allocation** - PENDING: See UC-082
 - **UC-300 In-Transit Stock Management** - PENDING: See UC-072 / UC-087
 - **UC-302 Reorder Point Calculation** - PARTIAL: GET /inventory/reorder-suggestion: demand per day from SALE_ISSUE x (lead time + safety days), a suggestion only (M05-OD-04). Supplier lead times (M06) and seasonality (M15) pending
@@ -187,7 +186,7 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **UC-128 Invoice Cancellation** - PARTIAL: Mandatory reason; stock back at cost, all journals reversed by new journals (today, or the invoice date when cancel_on_original_date and the period is open), receivable closed, number kept as CANCELLED, no delete ever (database t...
 - **UC-129 Regulated Product Sale Validation** - PARTIAL: M11 assertSaleCompliance before stock moves: sellable / not banned (M04), valid branch licence per regulated category (M03; Franchise Admin override only when the policy allows, with a reason), farmer ID reference, crop / target...
 - **UC-130 Subsidized Fertilizer Sale Record** - PENDING: Needs the subsidized-product configuration (M04 UC-064). Only the farmer reference exists (UC-063)
-- **UC-132 Day-End Closing** - PARTIAL: Summary by tender, returns, cancellations, discounts, credit sales and shift differences; open shifts block it; one closed day per branch and date; an invoice dated on a closed day needs pos.dayend.override. Cash deposited to the...
+- **UC-132 Day-End Closing** - PARTIAL: Summary by tender, returns, cancellations, discounts, credit sales and shift differences; open shifts block it; one closed day per branch and date; an invoice dated on a closed day needs pos.dayend.override. The summary now shows...
 - **UC-133 Price Override With Approval** - PARTIAL: A typed price that differs from the resolved one needs sales.price.override, never above MRP (existing rule), a cut beyond price_override_pct needs .unlimited; the line records that it was overridden. Approval queue and "subsidiz...
 - **UC-134 Loyalty Points Earning** - PENDING: Not in this slice
 - **UC-135 Loyalty Points Redemption** - PENDING: Not in this slice
@@ -220,6 +219,26 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 
 - **UC-166 Customer Ledger and Statement** - PARTIAL: Ledger from the M10 party sub-ledger with opening and running balance (equals receivables less advances, tested). Statement as printable HTML in English, Hindi or Marathi with the document number of each line, secure share link (...
 - **UC-168 Automated Collection Reminders** - PARTIAL: Rules (days before / on / after the due date, SMS or WhatsApp, text in three languages with placeholders), the daily job queues one message per rule and open item through M14 (service consent, 9 PM to 8 AM moves the send time, a...
+
+## M10 Accounting & Finance
+
+**Completed (31):** UC-176 Chart of Accounts; UC-182 Manual Journal Voucher; UC-184 Contra Voucher; UC-185 Expense Management; UC-186 Bank Account Management; UC-187 Bank Reconciliation; UC-188 Cash Book and Bank Book; UC-189 Day Book; UC-191 Profit and Loss Statement; UC-192 Balance Sheet; UC-193 General Ledger Report; UC-194 Cost Centres (Branch Accounting); UC-195 Period Locking; UC-197 Reversal of Finalized Documents; UC-198 Petty Cash; UC-199 Branch-Wise Profit and Loss; UC-351 Double-Entry Journal Engine; UC-352 Chart of Accounts Management; UC-353 General Ledger Inquiry; UC-354 Journal Voucher Management; UC-355 Accounts Receivable and Payable Ageing; UC-358 Bank Statement Import; UC-359 Bank Reconciliation Suggestions; UC-362 Working Capital Analysis; UC-363 Branch Financial Consolidation; UC-364 Accounting Period Close and Lock; UC-365 Immutable Financial Audit Trail; UC-366 Budget Management; UC-367 Expense Approval Workflow; UC-369 Accounting Export Mapping; UC-370 Intercompany Transaction Management
+
+**Pending / partial / blocked (13):**
+
+- **UC-177 Ledger Account Management** - PARTIAL: Opening balances as ONE journal (cash, bank, assets, loans, capital), the difference to 3020 Opening balance equity, trial balance nets to zero, one live opening voucher, locked once a period is closed; control accounts are refus...
+- **UC-178 Auto Posting from Sales** - PARTIAL: Posting itself is built by M07 (receivable or cash / bank by tender, sales, output tax, round-off, COGS, discount; returns and cancellations reverse, now as LINKED reversals). M10 adds "Accounting entries" on every invoice, the b...
+- **UC-179 Auto Posting from Purchases** - PARTIAL: GRN, bill, direct purchase and return are posted by M06. M10 adds the GRNI report (only unbilled receipts) compared with account 2100, and "Accounting entries" on receipts and bills. Landed cost (UC-107) and ineligible input tax...
+- **UC-180 Auto Posting from Receipts and Payments** - PARTIAL: Customer receipts, supplier payments and the cheque bounce reversal are posted by M09 / M06 to the payment-mode ledger (now chosen from the chart). TDS payable (M11) and gateway fees (UC-271) are not built
+- **UC-181 Auto Posting from Inventory Events** - PARTIAL: Adjustments, damage, expiry write-off and opening stock are posted by M05. Inter-branch transfers (UC-072) do not exist yet. The inventory-to-GL reconciliation (UC-090) is built and agrees in tests
+- **UC-183 Payment and Receipt Vouchers (General)** - PARTIAL: Payment (expense accounts debited, cash / bank credited) and receipt vouchers with several items, cost centres, a bill / slip reference (required above a franchise amount), a warning for a cash payment above the franchise limit....
+- **UC-190 Trial Balance** - PARTIAL: As on a date or for a period, opening / debit / credit / closing per account grouped by the standard groups, branch and cost-centre filter, zero accounts optional, unbalanced books raise an audit entry and an event (critical aler...
+- **UC-196 Year-End Closing** - PARTIAL: Checks (last month open, no draft vouchers or expenses, books balance; warnings for open serious exceptions, open bank lines, earlier years), ONE closing journal on the last day moving profit or loss to 3900 Retained earnings by...
+- **UC-200 Accounting Export (Tally and Generic)** - PARTIAL: Account mapping to the accountant's ledger names; journals of any period as generic CSV or Tally import XML (debits as negative deemed-positive entries, text escaped); the same period and content exports once (checksum in the log...
+- **UC-356 Credit and Debit Adjustments** - PENDING: Not in this slice: an adjustment against one customer or supplier must also change their open items (M09 / M06); a manual journal never touches a party ledger
+- **UC-360 Tax Liability Reconciliation** - PARTIAL: Output tax and input tax in the sales and purchase registers against accounts 2200 and 1300 for a period, with the difference and the net payable by each source; data for a qualified person, not a return. The M11 return data sets...
+- **UC-361 Cash-Flow Actual and Forecast** - PARTIAL: Actual from the cash and bank books by what the money was for (a move between cash and bank nets to zero, closing equals the ledgers); 90-day forecast from receivables and supplier bills falling due and recurring expense template...
+- **UC-368 Financial Exception Queue** - PARTIAL: Items EX-02 / 03 / 04 / 12 raised by the control-account checks, the books-balance check and the bank reconciliation; one open item per cause, acknowledge, resolve with a written note, closes itself when the check agrees. The che...
 
 ## M11 Compliance & Tax
 
@@ -254,8 +273,9 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - [ADR 0010 - Platform configuration (field and menu), document library and bulk-import history](adr/0010-platform-configuration-documents-bulk-history.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Source: the "Mob...
 - [ADR 0011 - M08 Customer, Farmer & Crop Planning](adr/0011-m08-customer-crm.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Source: the M08...
 - [ADR 0012 - M09 Credit & Collections](adr/0012-m09-credit-collections.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M09...
+- [ADR 0013 - M10 Accounting & Finance (slice A: UC-176..184, 186, 188..195, 197, 199; slice B: UC-185, 187, 196, 198, 200 and the V2 use cases UC-355..370)](adr/0013-m10-accounting-finance.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M10...
 
-## Conformance register: 29 open or partly mitigated of 44
+## Conformance register: 38 open or partly mitigated of 52
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
@@ -273,6 +293,7 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **CR-028** (Medium) sales derives the FY label with fyLabel() (April-March) instead of financialYearLabelFor; tax is still a stub (0) and does not read org.tax_rate - Partly mitigated: sales uses the M03 financial year, the M03 tax policies and M04 taxFor; the engine itself still needs...
 - **CR-029** (High) Number-series design (ADR-A9) and the GST non-hideable print fields are PROPOSED; tax-advisor review pending - Open
 - **CR-31** (Low) Customer and customer-category links of price lists carry no foreign key (M08 absent) - Partly mitigated: customers exist (M08) but the price-list assignment still carries no foreign key to customer / catego...
+- **CR-39** (Low) Opening stock posts against account 3020 Opening balance equity, which is not in the D2708 template; the default chart provisioner adds it as PROPOSED - Partly mitigated: UC-177 names Opening Balance Equity as the account for the opening difference; finance still signs th...
 - **CR-42** (Low) M06 has no PDF output (purchase order, debit note, ledger) and no XLSX export of the ledger or register; the register exports CSV only (formula-injec... - Open
 - **CR-43** (Medium) Sending a purchase order only records the send and queues it (status QUEUED); no email / WhatsApp delivery exists, and bank-change, overdue-order and... - Open
 - **CR-44** (Medium) A bill rate that differs from the order is posted to purchase price variance (5040) as D2704 section 7 says, not into inventory cost / WAC as UC-101... - Open
@@ -286,6 +307,14 @@ Modules without a tracker yet (not started): M10, M12, M13, M14, M15, M16. The f
 - **CR-53** (Low) Sales reports and aging read other modules' tables in SQL joins (customer, catalogue, inventory batch) for names and filters instead of calling ports - Open
 - **CR-55** (Medium) The Collections screens and the new Credit tab of the customer page (apps/web/src/pages/collections.js, customers.js) were not exercised in a real br... - Open
 - **CR-56** (Low) The daily collections pass (promises, hold rules, follow-up list, interest draft, reminders) runs inside the API process under CRM_SCHEDULE_MINUTES,... - Open
+- **CR-57** (Low) M10 reports export CSV only; the specification asks for Excel and PDF (trial balance, statements) and for printable vouchers; vouchers carry an attac... - Open
+- **CR-58** (Medium) The Accounting screens (apps/web/src/pages/finance.js), the payment-mode ledger picker and the Entries buttons were exercised only through the API te... - Open
+- **CR-59** (Medium) Posting rules are code in each module (fixed account codes); D2708 section 4 asks for effective-dated, versioned rows in finance.posting_rule with ma... - Open
+- **CR-60** (Low) Reversals made before migration 0026 (sales cancellations, cheque bounces) have no reverses_id link: journals are immutable so they cannot be back-fi... - Open
+- **CR-61** (Medium) Control-account differences (receivables 1100, payables 2010, GRNI 2100, stock 1200) are shown by GET /finance/reconciliation but no exception item i... - Open
+- **CR-62** (Medium) The exception checks (control accounts, books balance) run when a person asks, not on a schedule; the bank reconciliation raises EX-12 only when some... - Open
+- **CR-63** (Medium) The Tally XML and the generic CSV export were verified by tests of their structure, not by importing into a real Tally - Open
+- **CR-64** (Low) A closed financial year cannot be reopened (M03 locks a year for good); the specification asks for reopening by reversing the closing entries - Open
 
 ## How to keep this current
 

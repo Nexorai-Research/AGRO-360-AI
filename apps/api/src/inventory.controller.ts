@@ -13,6 +13,7 @@ import {
   bulkReorderByCategory,
   cancelAdjustment,
   checkBalanceIntegrity,
+  inventoryReconciliation,
   createAdjustment,
   createTransfer,
   decideExtension,
@@ -447,6 +448,12 @@ export class InventoryController {
     const f = singleValued<{ asOn?: string; branch?: string; groupBy?: string; includeZero?: string }>(q, ['asOn', 'branch', 'groupBy', 'includeZero']);
     this.branchParam(req, f.branch);
     return this.read(req, (tx) => valuation(tx, this.access(req), { asOn: f.asOn, branchId: f.branch, groupBy: f.groupBy, includeZero: flag(f.includeZero) }));
+  }
+  @Get('inventory/reconciliation')
+  @RequirePermission('inventory.value.view')
+  reconciliation(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ asOn?: string }>(q, ['asOn']);
+    return this.read(req, (tx) => inventoryReconciliation(tx, this.access(req), { asOn: f.asOn }));
   }
   @Get('inventory/integrity')
   @RequirePermission('inventory.jobs.run')

@@ -12,7 +12,7 @@ import { identityProvisioner, isActiveUser, getEffectiveLimit } from '#identity'
 import { skuActivityProbe, warehouseHasStock } from '#inventory';
 import { catalogueProvisioner } from '#catalogue';
 import type { SkuActivityProbe, SkuLimitGate } from '#catalogue';
-import { allActiveAccounts, financeProvisioner } from '#finance';
+import { allActiveAccounts, financeProvisioner, financeStructureProvisioner } from '#finance';
 import type { ProcurementDeps } from '#procurement';
 import { aesGcmCipher, customerProvisioner } from '#customer';
 import type { MessageSender } from '#comms';
@@ -34,6 +34,8 @@ import { InventoryController } from './inventory.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
 import { CollectionsController } from './collections.controller.ts';
+import { FinanceController } from './finance.controller.ts';
+import { FinanceOpsController } from './finance-ops.controller.ts';
 import { AgriController } from './agri.controller.ts';
 import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
@@ -159,6 +161,8 @@ export function buildAppModule(deps: AppDeps) {
       CustomerController,
       SalesController,
       CollectionsController,
+      FinanceController,
+      FinanceOpsController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
@@ -172,6 +176,7 @@ export function buildAppModule(deps: AppDeps) {
             .register(orgProvisioner)
             .register(catalogueProvisioner)
             .register(financeProvisioner)
+            .register(financeStructureProvisioner)
             .register(customerProvisioner),
       },
       { provide: SKU_ACTIVITY_PROBE, useValue: deps.skuProbe ?? skuActivityProbe },

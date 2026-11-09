@@ -12,6 +12,9 @@ export interface PostingLine {
   /** Sub-ledger party (supplier now, customer with M08): the ledger and ageing of a party are queries over the lines that carry it. */
   partyType?: 'SUPPLIER' | 'CUSTOMER';
   partyId?: string;
+  /** Optional extra cost centre (UC-194: a vehicle, a field team). The branch is always the automatic cost centre. */
+  costCentreId?: string;
+  narration?: string;
 }
 export interface PostJournalRequest {
   journalDate: string; // business date (YYYY-MM-DD)
@@ -19,6 +22,10 @@ export interface PostJournalRequest {
   sourceId: string;
   purpose: string; // e.g. SALE, COGS — one journal per (source, purpose)
   lines: PostingLine[];
+  /** Free text shown in the ledgers and the day book (manual vouchers, reversals). */
+  narration?: string;
+  /** Set when this journal is the reversal of another journal (D2708 section 3: a correction is a linked reversal). One reversal per journal, enforced by the database. */
+  reversesId?: string;
 }
 
 /**
@@ -64,14 +71,14 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
 
   const journalId = uuidv7();
   await tx.query(
-    `INSERT INTO finance.journal (tenant_id, id, journal_date, period_id, source_type, source_id, purpose, created_by)
-     VALUES (shared.current_tenant(), $1, $2::date, $3, $4, $5, $6, $7)`,
-    [journalId, req.journalDate, periodId, req.sourceType, req.sourceId, req.purpose, tx.ctx.actorId],
+    `INSERT INTO finance.journal (tenant_id, id, journal_date, period_id, source_type, source_id, purpose, created_by, narration, reverses_id)
+     VALUES (shared.current_tenant(), $1, $2::date, $3, $4, $5, $6, $7, $8, $9)`,
+    [journalId, req.journalDate, periodId, req.sourceType, req.sourceId, req.purpose, tx.ctx.actorId, req.narration ?? null, req.reversesId ?? null],
   );
   for (const l of req.lines) {
     await tx.query(
-      `INSERT INTO finance.journal_line (tenant_id, id, journal_id, account_id, debit, credit, branch_id, party_type, party_id)
-       VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6, $7, $8)`,
+      `INSERT INTO finance.journal_line (tenant_id, id, journal_id, account_id, debit, credit, branch_id, party_type, party_id, cost_centre_id, narration)
+       VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6, $7, $8, $9, $10)`,
       [
         uuidv7(),
         journalId,
@@ -81,6 +88,8 @@ export async function postJournal(tx: Tx, req: PostJournalRequest): Promise<{ jo
         l.branchId ?? null,
         l.partyType ?? null,
         l.partyId ?? null,
+        l.costCentreId ?? null,
+        l.narration ?? null,
       ],
     );
   }
@@ -96,6 +105,7 @@ export async function reverseJournal(
   p: { sourceType: string; sourceId: string; purpose: string; reversePurpose: string; journalDate: string },
 ): Promise<{ journalId: string } | null> {
   const r = await tx.query<{
+    journal_id: string;
     account_id: string;
     debit: string;
     credit: string;
@@ -103,7 +113,7 @@ export async function reverseJournal(
     party_type: 'SUPPLIER' | 'CUSTOMER' | null;
     party_id: string | null;
   }>(
-    `SELECT jl.account_id::text, jl.debit::text, jl.credit::text, jl.branch_id::text, jl.party_type, jl.party_id::text
+    `SELECT j.id::text AS journal_id, jl.account_id::text, jl.debit::text, jl.credit::text, jl.branch_id::text, jl.party_type, jl.party_id::text
        FROM finance.journal j JOIN finance.journal_line jl ON jl.tenant_id = j.tenant_id AND jl.journal_id = j.id
       WHERE j.source_type = $1 AND j.source_id = $2 AND j.purpose = $3 ORDER BY jl.id`,
     [p.sourceType, p.sourceId, p.purpose],
@@ -114,6 +124,7 @@ export async function reverseJournal(
     sourceType: p.sourceType,
     sourceId: p.sourceId,
     purpose: p.reversePurpose,
+    reversesId: r.rows[0]!.journal_id,
     lines: r.rows.map((x) => ({
       accountId: x.account_id,
       debit: x.credit,

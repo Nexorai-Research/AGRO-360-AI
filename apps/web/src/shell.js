@@ -47,6 +47,7 @@ const ICONS = {
   sales: 'receipt',
   customers: 'sprout',
   collections: 'wallet',
+  finance: 'clipboard',
   complaints: 'message',
   territories: 'map',
   'customer-tools': 'wrench',
@@ -59,7 +60,15 @@ const ICONS = {
   audit: 'file',
 };
 
-const GROUP_ICONS = { General: 'home', Administration: 'shield', Operations: 'package', Customers: 'sprout', Setup: 'sliders', Platform: 'store' };
+const GROUP_ICONS = {
+  General: 'home',
+  Administration: 'shield',
+  Operations: 'package',
+  Customers: 'sprout',
+  Accounts: 'wallet',
+  Setup: 'sliders',
+  Platform: 'store',
+};
 
 /**
  * Top menu: a Home icon, then one button per group. Clicking a group opens a dropdown with its screens (a group with a single screen is a plain link).

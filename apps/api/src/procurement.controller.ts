@@ -40,6 +40,7 @@ import {
   listSuppliers,
   overrideVariance,
   payablesAging,
+  grniReport,
   pendingLines,
   postBill,
   priceHistory,
@@ -506,6 +507,11 @@ export class ProcurementController {
   @Get('reports/payables-aging') @RequirePermission('purchase.supplier.ledger.view') aging(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ asOf?: string; supplierId?: string }>(q, ['asOf', 'supplierId']);
     return this.read(req, (tx) => payablesAging(tx, { ...f, scope: this.scope(req) }));
+  }
+  /** UC-179 acceptance: the receipts no posted bill has released yet, compared with the GRNI accrual account. */
+  @Get('reports/grni') @RequirePermission('reports.purchase') grni(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ asOf?: string; supplierId?: string }>(q, ['asOf', 'supplierId']);
+    return this.read(req, (tx) => grniReport(tx, { ...f, scope: this.scope(req) }));
   }
   @Get('reports/pending-orders') @RequirePermission('purchase.view') pending(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ supplierId?: string }>(q, ['supplierId']);

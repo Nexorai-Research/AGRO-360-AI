@@ -44,6 +44,7 @@ import {
   receivablesAging,
   recordTaskOutcome,
   reassignTask,
+  receivablesReconciliation,
   recoverWriteOff,
   reminderLog,
   removeGuarantor,
@@ -159,6 +160,9 @@ test('unallocate and re-allocate (UC-165): nothing is edited, the books agree at
   assert.equal(await outstanding(w, c.id), 2360);
   assert.equal(await owed(w, c.id), 1720, 'ledger = receivables - advance on account (4720 - 3000)');
   assert.equal(await bal(w, '1100'), 1720);
+  // M10 D2708 section 7: the receivable sub-ledger (open items less money on account) is exactly the control account
+  const rr = await run(w, (tx) => receivablesReconciliation(tx, { asOn: '2026-06-30' }));
+  assert.deepEqual([rr.subLedger, rr.glBalance, rr.variance, rr.reconciled], ['1720.00', '1720.00', '0.00', true]);
 
   // a new allocation puts it back
   const again = await run(w, (tx) => allocateReceipt(tx, rc.id, { allocations: [{ receivableId: second, amount: '640' }] }));

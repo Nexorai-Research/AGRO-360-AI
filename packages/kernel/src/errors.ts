@@ -25,6 +25,8 @@ const DB_MESSAGE_CODES = [
   'CATEGORY_TREE_INVALID',
   'ALLOCATION_EXCEEDS_BALANCE',
   'UNALLOCATE_EXCEEDS_ALLOCATION',
+  'SYSTEM_ACCOUNT_PROTECTED',
+  'ACCOUNT_IN_USE',
 ] as const;
 
 export function mapDbError(e: unknown): unknown {

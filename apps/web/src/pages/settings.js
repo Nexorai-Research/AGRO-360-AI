@@ -417,7 +417,7 @@ export async function settingsPage(ctx) {
         h(
           'p',
           { class: 'muted' },
-          'A mode can only be enabled once it is linked to a ledger account (chart of accounts arrives with the Accounting module; paste the ledger account id for now).',
+          'A mode can only be enabled once it is linked to a ledger account from the chart of accounts. Cash and bank ledgers are listed first.',
         ),
         table(
           [
@@ -851,12 +851,29 @@ export async function settingsPage(ctx) {
     htmlPreview(host, p.html);
   }
 
-  const editMode = (m) =>
-    formDialog({
+  const editMode = async (m) => {
+    // the ledger comes from the chart of accounts (M10): cash and bank ledgers first, then the rest; if the user may not see the chart, the id can still be typed
+    let ledgers;
+    try {
+      const all = (await api('GET', '/finance/accounts?active=true')).items.filter((a) => a.type === 'ASSET' || a.type === 'LIABILITY');
+      ledgers = [...all.filter((a) => a.cashBank), ...all.filter((a) => !a.cashBank)].map((a) => ({ value: a.id, label: `${a.code} - ${a.name}` }));
+    } catch {
+      ledgers = null;
+    }
+    return formDialog({
       title: `${m.code.replace(/_/g, ' ').toLowerCase()} payment mode`,
       fields: [
         { name: 'enabled', label: 'Enabled', type: 'checkbox', value: m.enabled },
-        { name: 'ledgerAccountId', label: 'Ledger account id', value: m.ledgerAccountId ?? '', hint: 'Required before the mode can be enabled' },
+        ledgers
+          ? {
+              name: 'ledgerAccountId',
+              label: 'Ledger account',
+              type: 'select',
+              value: m.ledgerAccountId ?? '',
+              options: [{ value: '', label: '(none)' }, ...ledgers],
+              hint: 'Required before the mode can be enabled',
+            }
+          : { name: 'ledgerAccountId', label: 'Ledger account id', value: m.ledgerAccountId ?? '', hint: 'Required before the mode can be enabled' },
         ...(m.code === 'UPI' ? [{ name: 'upiVpa', label: 'UPI address (for the QR code)', value: m.upiVpa ?? '' }] : []),
       ],
       submit: (v) =>
@@ -865,6 +882,7 @@ export async function settingsPage(ctx) {
           body: { code: m.code, enabled: v.enabled, ledgerAccountId: nz(v.ledgerAccountId), ...(m.code === 'UPI' ? { upiVpa: nz(v.upiVpa) } : {}) },
         }).then(() => toast('Payment mode saved')),
     }).then((r) => r && render());
+  };
 
   // ---- shell ------------------------------------------------------------------------------------------------------------------------------
   async function render() {

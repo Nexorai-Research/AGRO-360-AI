@@ -2,6 +2,7 @@
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { showEntries } from './finance.js';
 
 const KIND = {
   ACTIVE: 'ok',
@@ -544,6 +545,9 @@ export async function purchasePage(ctx) {
             h(
               'div',
               { class: 'row-actions' },
+              g.status === 'RECEIVED' && can('finance.account.view')
+                ? action('Entries', () => showEntries({ sourceType: 'procurement.grn', sourceId: g.id }))
+                : null,
               g.status === 'DRAFT' && can('purchase.grn.create')
                 ? [
                     act('Post', () => api('POST', `/procurement/goods-receipts/${g.id}/receive`)),
@@ -745,6 +749,9 @@ export async function purchasePage(ctx) {
               h(
                 'div',
                 { class: 'row-actions' },
+                b.status === 'POSTED' && can('finance.account.view')
+                  ? action('Entries', () => showEntries({ sourceType: 'procurement.bill', sourceId: b.id }))
+                  : null,
                 b.status === 'DRAFT' && can('purchase.bill.create')
                   ? [
                       act('Post', () => api('POST', `/procurement/purchase-bills/${b.id}/post`)),

@@ -29,4 +29,6 @@ export { refreshLowStock, refreshNearExpiry, markExpiredBatches, runStockJobs, l
 export type { AlertRow } from '../application/alerts.ts';
 export { valuation, checkBalanceIntegrity } from '../application/valuation.ts';
 export type { ValuationReport, ValuationRow, IntegrityIssue } from '../application/valuation.ts';
+export { inventoryReconciliation } from '../application/reconciliation.ts';
+export type { InventoryReconciliation, ReconciliationRow } from '../application/reconciliation.ts';
 export type { StockAccess } from '../application/common.ts';
