@@ -27,7 +27,8 @@
     "#credit": "./modules/credit/src/public/index.ts",
     "#compliance": "./modules/compliance/src/public/index.ts",
     "#hr": "./modules/hr/src/public/index.ts",
-    "#comms": "./modules/comms/src/public/index.ts"
+    "#comms": "./modules/comms/src/public/index.ts",
+    "#reporting": "./modules/reporting/src/public/index.ts"
   },
   "scripts": {
     "env:setup": "node scripts/env/setup.ts",
