@@ -49,6 +49,8 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 - **M14 Communications (slice)**: `modules/comms` outbox with consent, preferences, quiet hours, weekly cap, opt-out and a provider port. No provider adapter yet.
 - **M04**: product basics lookup for complaints and demand estimates.
 
+- **M12** field visits and beat plans (UC-220) are kept in `hr`; a visit can reference an M08 interaction (UC-149) instead of duplicating it.
+
 ## Needs another module or a decision
 
 M14 provider (SMS / WhatsApp gateway) for UC-155 and the portal code; storage decision (KYC files, M02-OD-14); knowledge base for advice (UC-342, UC-159); scheduler for the SLA sweep and the greeting job; M04 price-list assignment screens for categories; counter discount for loyalty (UC-134/135). Open decisions are listed in `docs/adr/0011-m08-customer-crm.md`.

@@ -87,6 +87,9 @@ test('provisioner: system roles with default permissions are created per franchi
     'customer.farm',
     'customer.interaction',
     'customer.view',
+    'hr.attendance.self',
+    'hr.leave.self',
+    'hr.payslip.self',
     'identity.session.view',
     'inventory.view',
     'org.config.view',
@@ -180,6 +183,9 @@ test('users: branch scope is validated (foreign branch, default outside the list
     'customer.crop',
     'customer.farm',
     'customer.interaction',
+    'hr.attendance.self',
+    'hr.leave.self',
+    'hr.payslip.self',
     'identity.session.view',
     'identity.user.manage',
     'inventory.view',
@@ -289,8 +295,10 @@ test('update: optimistic lock, role/branch replacement, deactivated users are no
 });
 
 test('roles: clone, rename, delete rules, system roles immutable, delegation, catalogue and licence checks, optimistic lock', async () => {
-  const t = await franchise(10, { 'module.hr': false });
-  await db.admin.query(`INSERT INTO identity.permission (code, module, description) VALUES ('hr.attendance.view', 'hr', 't') ON CONFLICT DO NOTHING`);
+  const t = await franchise(10, { 'module.integration': false });
+  await db.admin.query(
+    `INSERT INTO identity.permission (code, module, description) VALUES ('integration.test.view', 'integration', 't') ON CONFLICT DO NOTHING`,
+  );
   const cashier = await roleByKey(t, 'cashier');
   const clone = await tx(t, (x) => createRole(x, ALL, { name: 'Senior Cashier', cloneFromRoleId: cashier.id }));
   assert.equal(clone.isSystem, false);
@@ -323,7 +331,7 @@ test('roles: clone, rename, delete rules, system roles immutable, delegation, ca
     'VALIDATION_FAILED',
   );
   await codeOf(
-    tx(t, (x) => setRolePermissions(x, new Set([...ALL, 'hr.attendance.view']), clone.id, ['hr.attendance.view'], more.version)),
+    tx(t, (x) => setRolePermissions(x, new Set([...ALL, 'integration.test.view']), clone.id, ['integration.test.view'], more.version)),
     'MODULE_NOT_ENABLED',
   );
   await codeOf(
@@ -331,7 +339,7 @@ test('roles: clone, rename, delete rules, system roles immutable, delegation, ca
     'FORBIDDEN',
   );
   const cat = await tx(t, (x) => listPermissions(x));
-  assert.equal(cat.find((p) => p.code === 'hr.attendance.view')?.enabled, false);
+  assert.equal(cat.find((p) => p.code === 'integration.test.view')?.enabled, false);
   assert.equal(cat.find((p) => p.code === 'identity.user.manage')?.enabled, true);
 
   await tx(t, (x) => createUser(x, deps, ALL, body(t, [clone.id])));
@@ -365,6 +373,9 @@ test('access resolution: permissions come from the directory, role changes apply
     'compliance.sample.manage',
     'compliance.seed.manage',
     'compliance.trace.view',
+    'hr.attendance.self',
+    'hr.leave.self',
+    'hr.payslip.self',
     'identity.session.view',
     'inventory.adjust.create',
     'inventory.batch.manage',

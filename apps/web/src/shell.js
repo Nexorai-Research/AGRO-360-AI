@@ -49,6 +49,7 @@ const ICONS = {
   collections: 'wallet',
   finance: 'clipboard',
   compliance: 'shield',
+  hr: 'users',
   complaints: 'message',
   territories: 'map',
   'customer-tools': 'wrench',

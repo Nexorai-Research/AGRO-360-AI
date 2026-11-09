@@ -1,0 +1,368 @@
+// M12 payroll side: payroll runs (prepare, calculate, review, approve by someone else, pay, reverse), payslips, salary payments, incentives. Salary figures only reach people holding the salary permissions;
+// the API decides what each user may see, this file only draws what it is given.
+import { api, qs } from '../api.js';
+import { action, formDialog, h, table } from '../ui.js';
+import { amt, ask, facts, listTab, modal, periodView, plain, post, printButton, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { hrst } from './hr-ui.js';
+
+const PAY_MODES = ['BANK_TRANSFER', 'CASH', 'UPI', 'CHEQUE'].map((v) => ({ value: v, label: plain(v) }));
+const due = (s) => (Number(s.net) - Number(s.paidAmount ?? 0)).toFixed(2);
+
+const lineTable = (title, lines) =>
+  h(
+    'div',
+    {},
+    h('h4', {}, title),
+    table(
+      [
+        { title: 'Component', render: (l) => l.name ?? l.code },
+        { title: 'Amount', render: (l) => amt(l.amount) },
+      ],
+      lines ?? [],
+      'None.',
+      { tools: false },
+    ),
+  );
+
+async function showPayslip(id) {
+  const p = await api('GET', `/hr/payslips/${id}`);
+  const sheet = h(
+    'div',
+    { class: 'payslip' },
+    h('h3', {}, `Payslip ${p.slipNo ?? ''} - ${p.period ?? ''}`),
+    facts([
+      ['Employee', `${p.employeeCode ?? ''} ${p.employeeName ?? ''}`.trim()],
+      ['Designation', p.designation],
+      ['Working days', p.workingDays],
+      ['Paid days', p.paidDays],
+      ['Unpaid days', p.unpaidDays],
+      ['Status', plain(p.status)],
+    ]),
+    lineTable('Earnings', p.earnings),
+    p.incentive && Number(p.incentive) > 0 ? lineTable('Incentive', [{ name: 'Incentive', amount: p.incentive }]) : null,
+    lineTable('Deductions', p.deductions),
+    Number(p.advanceRecovery) > 0 ? lineTable('Advance recovery', [{ name: 'Advance recovery', amount: p.advanceRecovery }]) : null,
+    Number(p.adjustment) !== 0 ? lineTable('Adjustment', [{ name: 'Adjustment', amount: p.adjustment }]) : null,
+    h('p', {}, h('strong', {}, 'Net pay: '), amt(p.net)),
+  );
+  modal('Payslip', sheet, printButton());
+}
+
+export function payrollTabs(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+
+  const payOne = (slip) =>
+    formDialog({
+      title: `Pay ${slip.employeeName ?? 'salary'}`,
+      intro: 'Records a payment against this payslip. A part payment is fine; the rest stays due.',
+      fields: [
+        { name: 'amount', label: 'Amount', type: 'number', required: true, value: due(slip) },
+        { name: 'mode', label: 'Payment mode', type: 'select', value: 'BANK_TRANSFER', options: PAY_MODES },
+        { name: 'paidOn', label: 'Date', type: 'date', required: true, value: new Date().toISOString().slice(0, 10) },
+        { name: 'reference', label: 'Reference (UTR, cheque no)' },
+      ],
+      submit: (v) =>
+        post(
+          `/hr/payslips/${slip.id}/payments`,
+          { amount: String(v.amount), mode: v.mode, paidOn: v.paidOn, reference: textOrNull(v.reference) },
+          'Payment recorded',
+        ),
+    });
+
+  // ---- UC-217 payroll runs ---------------------------------------------------------------------------------------------------------------------------------
+  async function openRun(id, after) {
+    const r = await api('GET', `/hr/payroll-runs/${id}`);
+    const editable = ['DRAFT', 'CALCULATED'].includes(r.status) && can('hr.payroll.prepare');
+    const payable = can('hr.payroll.pay') && ['APPROVED', 'PAID'].includes(r.status);
+    modal(
+      `Payroll ${r.period} - ${r.runNo ?? ''} (${plain(r.status)})`,
+      r.exceptions?.length
+        ? h(
+            'div',
+            { class: 'warning' },
+            h('strong', {}, 'To review: '),
+            h('ul', {}, ...r.exceptions.map((e) => h('li', {}, `${e.employeeCode ? `${e.employeeCode}: ` : ''}${e.message ?? plain(e.code)}`))),
+          )
+        : h('p', { class: 'muted' }, 'No exceptions.'),
+      table(
+        [
+          { title: 'Employee', render: (p) => `${p.employeeCode ?? ''} ${p.employeeName ?? ''}`.trim() },
+          { title: 'Paid days', render: (p) => p.paidDays },
+          { title: 'Earnings', render: (p) => amt(p.gross) },
+          { title: 'Deductions', render: (p) => amt(Number(p.totalDeductions) + Number(p.advanceRecovery)) },
+          { title: 'Net', render: (p) => amt(p.net) },
+          { title: 'Paid', render: (p) => amt(p.paidAmount) },
+          {
+            title: '',
+            render: (p) =>
+              h(
+                'span',
+                {},
+                action('Payslip', () => showPayslip(p.id)),
+                editable
+                  ? action('Adjust', async () => {
+                      const ok = await formDialog({
+                        title: `Adjust ${p.employeeName ?? 'payslip'}`,
+                        intro: 'A manual change to this month only. A negative amount reduces the pay. The reason is kept with the run.',
+                        fields: [
+                          { name: 'adjustment', label: 'Amount (+ or -)', type: 'number', required: true, value: p.adjustment },
+                          { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                        ],
+                        submit: (v) =>
+                          post(`/hr/payroll-runs/${r.id}/payslips/${p.id}/adjust`, { adjustment: String(v.adjustment), reason: v.reason }, 'Adjusted'),
+                      });
+                      if (ok) after?.();
+                    })
+                  : null,
+                payable && Number(due(p)) > 0
+                  ? action('Pay', async () => {
+                      if (await payOne(p)) after?.();
+                    })
+                  : null,
+              ),
+          },
+        ],
+        r.slips ?? [],
+        'Calculate the run to see the payslips.',
+        { tools: false },
+      ),
+      payable
+        ? action('Download bank file (CSV)', async () =>
+            saveText(`salary-${r.period}.csv`, 'text/csv', (await api('GET', `/hr/payroll-runs/${id}/bank-file`)).csv),
+          )
+        : null,
+    );
+  }
+
+  const runsTab = async (show) =>
+    listTab(
+      {
+        path: '/hr/payroll-runs',
+        intro: 'Prepare, calculate and review a month. A different person approves it; the approval posts one journal and the run can no longer change.',
+        cols: [
+          { title: 'Run', render: (r) => r.runNo },
+          { title: 'Month', render: (r) => r.period },
+          { title: 'Employees', render: (r) => r.employeeCount },
+          { title: 'Gross', render: (r) => amt(r.grossTotal) },
+          { title: 'Net', render: (r) => amt(r.netTotal) },
+          { title: 'Status', render: (r) => hrst(r.status) },
+          { title: 'To review', render: (r) => r.exceptions?.length ?? 0 },
+        ],
+        create: can('hr.payroll.prepare')
+          ? {
+              label: 'New payroll run',
+              form: {
+                title: 'New payroll run',
+                fields: [{ name: 'period', label: 'Month', type: 'month', required: true, value: thisMonth() }],
+                submit: (v) => post('/hr/payroll-runs', { period: v.period }, 'Run created'),
+              },
+            }
+          : undefined,
+        rowActions: [
+          { label: 'Open', run: (r, s) => openRun(r.id, s) },
+          {
+            label: 'Calculate',
+            show: (r) => can('hr.payroll.prepare') && ['DRAFT', 'CALCULATED'].includes(r.status),
+            run: (r, s) => post(`/hr/payroll-runs/${r.id}/calculate`, {}, 'Calculated').then(s),
+          },
+          {
+            label: 'Approve',
+            show: (r) => can('hr.payroll.approve') && r.status === 'CALCULATED',
+            run: (r, s) => post(`/hr/payroll-runs/${r.id}/approve`, {}, 'Approved and posted').then(s),
+          },
+          {
+            label: 'Reopen',
+            show: (r) => can('hr.payroll.prepare') && r.status === 'CALCULATED',
+            run: (r, s) => ask('Reopen run', 'Reason', (v) => post(`/hr/payroll-runs/${r.id}/reopen`, { reason: v.reason }, 'Reopened')).then((x) => x && s()),
+          },
+          {
+            label: 'Publish payslips',
+            show: (r) => can('hr.payroll.pay') && ['APPROVED', 'PAID'].includes(r.status),
+            run: (r, s) => post(`/hr/payroll-runs/${r.id}/publish`, {}, 'Payslips published').then(s),
+          },
+          {
+            label: 'Reverse',
+            show: (r) => can('hr.payroll.approve') && ['APPROVED', 'PAID'].includes(r.status),
+            run: (r, s) =>
+              ask('Reverse payroll run', 'Reason', (v) => post(`/hr/payroll-runs/${r.id}/reverse`, { reason: v.reason }, 'Reversed')).then((x) => x && s()),
+          },
+        ],
+      },
+      show,
+    );
+
+  // ---- UC-218 payslips -------------------------------------------------------------------------------------------------------------------------------------
+  const payslipsTab = async (show) =>
+    listTab(
+      {
+        path: '/hr/payslips',
+        intro: 'Your own payslips. Payroll staff see everyone through the payroll run.',
+        cols: [
+          { title: 'Payslip', render: (p) => p.slipNo },
+          { title: 'Month', render: (p) => p.period },
+          { title: 'Employee', render: (p) => `${p.employeeCode ?? ''} ${p.employeeName ?? ''}`.trim() },
+          { title: 'Net', render: (p) => amt(p.net) },
+          { title: 'Paid', render: (p) => amt(p.paidAmount) },
+          { title: 'Status', render: (p) => hrst(p.status) },
+        ],
+        rowActions: [{ label: 'View / print', run: (p) => showPayslip(p.id) }],
+      },
+      show,
+    );
+
+  // ---- UC-218 payments -------------------------------------------------------------------------------------------------------------------------------------
+  const paymentsTab = async (show) =>
+    listTab(
+      {
+        path: '/hr/payments',
+        cols: [
+          { title: 'Date', render: (p) => p.paidOn },
+          { title: 'Payslip', render: (p) => p.payslipId?.slice(0, 8) },
+          { title: 'Mode', render: (p) => plain(p.mode) },
+          { title: 'Reference', render: (p) => p.reference ?? '' },
+          { title: 'Amount', render: (p) => amt(p.amount) },
+        ],
+        empty: 'No salary payments recorded yet.',
+      },
+      show,
+    );
+
+  // ---- UC-219 incentives -----------------------------------------------------------------------------------------------------------------------------------
+  const incentivesTab = async (show) => {
+    const rules = await listTab(
+      {
+        path: '/hr/incentive-rules',
+        intro: 'Rules say what earns an incentive. They are applied to real invoices and receipts; returns reduce the amount.',
+        cols: [
+          { title: 'Code', render: (r) => r.code },
+          { title: 'Rule', render: (r) => r.name },
+          { title: 'Basis', render: (r) => plain(r.basis) },
+          { title: 'Rate / slabs', render: (r) => (r.ratePct ? `${r.ratePct} %` : `${(r.slabs ?? []).length} slabs`) },
+          { title: 'From', render: (r) => r.effectiveFrom },
+          { title: 'Status', render: (r) => hrst(r.status) },
+        ],
+        create: can('hr.incentive.manage')
+          ? {
+              label: 'New rule',
+              form: {
+                title: 'New incentive rule',
+                fields: [
+                  { name: 'code', label: 'Code', required: true },
+                  { name: 'name', label: 'Name', required: true },
+                  {
+                    name: 'basis',
+                    label: 'Based on',
+                    type: 'select',
+                    value: 'SALES',
+                    options: [
+                      { value: 'SALES', label: 'Sales' },
+                      { value: 'COLLECTION', label: 'Collection' },
+                    ],
+                  },
+                  { name: 'ratePct', label: 'Percent', type: 'number', required: true },
+                  { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: new Date().toISOString().slice(0, 10) },
+                ],
+                submit: (v) =>
+                  post(
+                    '/hr/incentive-rules',
+                    { code: v.code, name: v.name, basis: v.basis, ratePct: String(v.ratePct), effectiveFrom: v.effectiveFrom },
+                    'Rule saved',
+                  ),
+              },
+            }
+          : undefined,
+        rowActions: can('hr.incentive.manage')
+          ? [{ label: 'Retire', show: (r) => r.status === 'ACTIVE', run: (r, s) => post(`/hr/incentive-rules/${r.id}/retire`, {}, 'Retired').then(s) }]
+          : [],
+      },
+      show,
+    );
+    const calc = periodView(
+      async (period) => {
+        const r = await api('GET', `/hr/incentives${qs({ period })}`);
+        const rows = r.items ?? [];
+        return h(
+          'div',
+          {},
+          can('hr.incentive.manage') && rows.some((c) => c.status === 'DRAFT')
+            ? h(
+                'div',
+                { class: 'toolbar' },
+                action('Approve all drafts', () => post('/hr/incentives/approve', { period }, 'Approved').then(() => calc.reload())),
+              )
+            : null,
+          table(
+            [
+              { title: 'Employee', render: (c) => `${c.employeeCode ?? ''} ${c.employeeName ?? ''}`.trim() },
+              { title: 'Rule', render: (c) => c.ruleCode },
+              { title: 'Sales / receipts', render: (c) => amt(c.result?.netBase) },
+              { title: 'Rate %', render: (c) => c.result?.ratePct },
+              { title: 'Incentive', render: (c) => amt(c.result?.amount) },
+              { title: 'Status', render: (c) => hrst(c.status) },
+              {
+                title: '',
+                render: (c) =>
+                  action('Documents', () =>
+                    modal(
+                      'Invoices and receipts behind this figure',
+                      table(
+                        [
+                          { title: 'Document', render: (d) => d.docNo },
+                          { title: 'Kind', render: (d) => plain(d.kind) },
+                          { title: 'Date', render: (d) => d.date },
+                          { title: 'Amount', render: (d) => amt(d.amount) },
+                        ],
+                        c.result?.detail ?? [],
+                        'None.',
+                        { tools: false },
+                      ),
+                    ),
+                  ),
+              },
+            ],
+            rows,
+            'No incentives calculated for this month.',
+            { tools: false },
+          ),
+        );
+      },
+      {
+        label: 'Month',
+        extra: can('hr.incentive.manage')
+          ? [
+              action('Preview', async () => {
+                const r = await post('/hr/incentives/calculate', { period: calc.value(), save: false }, 'Preview ready');
+                modal(
+                  `Preview ${calc.value()} (nothing saved)`,
+                  table(
+                    [
+                      { title: 'Employee', render: (c) => c.employeeName },
+                      { title: 'Rule', render: (c) => c.ruleCode },
+                      { title: 'Incentive', render: (c) => amt(c.result?.amount) },
+                    ],
+                    r.rows ?? [],
+                    'Nothing to calculate.',
+                    { tools: false },
+                  ),
+                );
+              }),
+              action('Calculate and save', async () => {
+                await post('/hr/incentives/calculate', { period: calc.value(), save: true }, 'Calculated');
+                calc.reload();
+              }),
+            ]
+          : [],
+      },
+    );
+    const wrap = h('div', {});
+    put(wrap, rules, h('h3', {}, 'Calculated incentives'), calc.el);
+    return wrap;
+  };
+
+  return [
+    ['payroll', 'Payroll', can('hr.payroll.prepare') || can('hr.payroll.approve') || can('hr.payroll.pay'), runsTab],
+    ['payslips', 'Payslips', can('hr.payslip.self') || can('hr.payroll.pay') || can('hr.payroll.prepare'), payslipsTab],
+    ['payments', 'Salary payments', can('hr.payroll.pay') || can('hr.payroll.approve'), paymentsTab],
+    ['incentives', 'Incentives', can('hr.incentive.manage'), incentivesTab],
+  ];
+}
