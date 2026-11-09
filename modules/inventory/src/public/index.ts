@@ -23,7 +23,15 @@ export { createTransfer, getTransfer, listTransfers, moveToDamaged, writeOffStoc
 export type { TransferView, WriteOffView } from '../application/transfers.ts';
 export { blockBatch, unblockBatch, requestExtension, decideExtension, getExtension, listExtensions, batchHistory } from '../application/batches.ts';
 export type { ExtensionView } from '../application/batches.ts';
-export { listReorderRules, saveReorderRules, bulkReorderByCategory, deleteReorderRule, effectiveRule, suggestReorder, monthlyDemand } from '../application/reorder.ts';
+export {
+  listReorderRules,
+  saveReorderRules,
+  bulkReorderByCategory,
+  deleteReorderRule,
+  effectiveRule,
+  suggestReorder,
+  monthlyDemand,
+} from '../application/reorder.ts';
 export type { MonthlyDemand } from '../application/reorder.ts';
 export type { ReorderRuleView, ReorderSuggestion } from '../application/reorder.ts';
 export { refreshLowStock, refreshNearExpiry, markExpiredBatches, runStockJobs, listAlerts } from '../application/alerts.ts';
