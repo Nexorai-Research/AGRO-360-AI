@@ -1,0 +1,27 @@
+AGRO 360 AI — MASTER FEATURE-TO-USE-CASE TRACEABILITY MATRIX V1.1
+Medhavya Systems | 01 November 2026
+
+FILES
+- AGRO_360_AI_Master_Feature_to_Use_Case_Traceability_Matrix_V1.1.xlsx
+
+WHAT IS INCLUDED
+- 425 feature anchors: SRC-001…SRC-280 and AG-281…AG-425.
+- 425 use-case register rows: UC-001…UC-425.
+- Feature-to-use-case declared anchors and three lexical candidate suggestions.
+- A 425-row review queue with decision fields.
+- Executive summary, review rules and validation checks.
+
+IMPORTANT LIMITATIONS
+- Original UC-n ↔ SRC-n links are retained as numeric identifier anchors, not approved semantic coverage.
+- AG-n ↔ UC-n links are the proposed one-to-one mapping in V2 Draft 1 and still require feature-specific validation.
+- Candidate similarity scores are deterministic title-text comparisons only; they are not semantic confidence scores.
+- M03–M16 source-preserving refinement drafts are not bespoke detailed refinements for every use case.
+- UC-281–UC-425 are proposed and need feature-specific validation.
+- No source repository was inspected; implementation is not verified.
+
+REVIEW PROCESS
+1. Review each feature against the complete use-case description.
+2. Confirm, split, merge, reject or defer the declared/candidate mapping.
+3. Record all approved feature IDs against each use case.
+4. Assess workflow, rules, actors/permissions, data/API, and acceptance-test coverage.
+5. Keep implementation status separate and require repository/test evidence.
