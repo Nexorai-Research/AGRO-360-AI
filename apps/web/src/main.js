@@ -29,6 +29,7 @@ import { customersPage } from './pages/customers.js';
 import { complaintsPage, customerToolsPage, engagementPage, territoriesPage } from './pages/crm-admin.js';
 import { collectionsPage } from './pages/collections.js';
 import { financePage } from './pages/finance.js';
+import { compliancePage } from './pages/compliance.js';
 
 const app = document.getElementById('app');
 
@@ -45,6 +46,7 @@ const TENANT_ROUTES = [
   { group: 'Operations', path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },
   { group: 'Operations', path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
   { group: 'Accounts', path: 'finance', label: 'Accounting', page: financePage, need: 'finance.account.view' },
+  { group: 'Accounts', path: 'compliance', label: 'Compliance & tax', page: compliancePage, need: 'compliance.registers.view' },
   { group: 'Customers', path: 'customers', label: 'Customers', page: customersPage, need: 'customer.view' },
   { group: 'Customers', path: 'collections', label: 'Collections', page: collectionsPage, need: null },
   { group: 'Customers', path: 'complaints', label: 'Complaints', page: complaintsPage, need: 'customer.view' },

@@ -4,6 +4,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Qu
 import { withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
+import { assertNoRestrictedIngredient, authorisationWarnings } from '#compliance';
 import type { Pool } from '#db';
 import {
   addBank,
@@ -75,6 +76,17 @@ interface Res {
 const pathOf = (req: AuthedRequest): string => req.url.split('?')[0] ?? req.url;
 const obj = (b: unknown): Record<string, unknown> => (typeof b === 'object' && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : {});
 type TxOf = Parameters<Parameters<typeof withTenant>[2]>[0];
+
+/** The products and the date a purchase document names, read defensively: validation of the body itself is the module's job. */
+function purchaseFacts(body: unknown): { skuIds: string[]; onDate: string } {
+  const b = typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+  const lines = Array.isArray(b.lines) ? (b.lines as unknown[]) : [];
+  const skuIds = lines
+    .map((l) => (typeof l === 'object' && l !== null ? (l as Record<string, unknown>).skuId : undefined))
+    .filter((v): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v));
+  const d = [b.orderDate, b.receiptDate, b.grnDate, b.date].find((v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) as string | undefined;
+  return { skuIds, onDate: d ?? new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10) };
+}
 
 @Controller('procurement')
 export class ProcurementController {
@@ -263,7 +275,14 @@ export class ProcurementController {
     @Res({ passthrough: true }) res: Res,
   ) {
     res.status(201);
-    return this.write(req, res, 'procurement.order.create', (tx) => createOrder(tx, body, this.scope(req)));
+    return this.write(req, res, 'procurement.order.create', async (tx) => {
+      // UC-211 / UC-317: a restricted ingredient blocks the purchase; a missing dealer authorisation is a warning on the order
+      const { skuIds, onDate } = purchaseFacts(body);
+      await assertNoRestrictedIngredient(tx, skuIds, onDate);
+      const warnings = await authorisationWarnings(tx, skuIds, onDate);
+      const order = await createOrder(tx, body, this.scope(req));
+      return warnings.length ? { ...order, complianceWarnings: warnings } : order;
+    });
   }
   @Get('purchase-orders/:id') @RequirePermission('purchase.view') order(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getOrder(tx, id, this.scope(req)));
@@ -363,7 +382,11 @@ export class ProcurementController {
     @Res({ passthrough: true }) res: Res,
   ) {
     res.status(201);
-    return this.write(req, res, 'procurement.grn.create', (tx) => createGrn(tx, body, this.scope(req)));
+    return this.write(req, res, 'procurement.grn.create', async (tx) => {
+      const { skuIds, onDate } = purchaseFacts(body);
+      await assertNoRestrictedIngredient(tx, skuIds, onDate);
+      return createGrn(tx, body, this.scope(req));
+    });
   }
   @Get('goods-receipts/:id') @RequirePermission('purchase.view') grn(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getGrn(tx, id, this.scope(req)));

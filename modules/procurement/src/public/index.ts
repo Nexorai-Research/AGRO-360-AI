@@ -23,3 +23,4 @@ export {
   RETURN_REASONS,
   REJECT_REASONS,
 } from '../domain/procurement.ts';
+export * from '../application/gst-data.ts';
