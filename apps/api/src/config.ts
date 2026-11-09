@@ -11,6 +11,8 @@ export interface ApiConfig {
   kycKey: string | null;
   crmScheduleMinutes: number;
   commsSecret: string | null;
+  /** Anthropic API key and model for the AI assistant; null = the assistant endpoint answers 503 and the web app uses its built-in rules. */
+  assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string } | null;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   corsOrigins: string[];
@@ -48,6 +50,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     // minutes between scheduled CRM passes (SLA sweep, greetings, queued messages); 0 = off
     crmScheduleMinutes: Math.max(0, Math.min(1440, Number(env.CRM_SCHEDULE_MINUTES ?? 0) || 0)),
     commsSecret: env.COMMS_SECRET ?? null,
+    // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
+    assistant:
+      env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'
+        ? { provider: 'claude-cli', apiKey: '', model: env.ASSISTANT_MODEL ?? '', baseUrl: '', cliPath: env.CLAUDE_CLI_PATH ?? 'claude' }
+        : env.ANTHROPIC_API_KEY
+          ? {
+              provider: 'api',
+              apiKey: env.ANTHROPIC_API_KEY,
+              model: env.ASSISTANT_MODEL ?? 'claude-sonnet-5-5',
+              baseUrl: env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
+              cliPath: '',
+            }
+          : null,
     // development convenience only (returns the portal sign-in code in the response); ignored in production
     portalDevOtp: env.PORTAL_DEV_OTP === 'true' && env.NODE_ENV !== 'production',
     tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',

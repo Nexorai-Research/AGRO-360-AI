@@ -40,6 +40,7 @@ import { AgriController } from './agri.controller.ts';
 import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
 import { CrmAdminController } from './crm-admin.controller.ts';
+import { AssistantController } from './assistant.controller.ts';
 import { PortalController } from './portal.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
@@ -58,6 +59,7 @@ import {
   SALES_DEPS,
   KYC_CIPHER,
   COMMS_SECRET,
+  ASSISTANT_CONFIG,
   MESSAGE_SENDER,
   PORTAL_DEV_OTP,
   PROVISIONERS,
@@ -136,6 +138,8 @@ export interface AppDeps {
   kycKey?: string;
   /** Secret that signs opt-out links and hashes portal codes and sessions (M08 UC-147 / UC-159). Absent => those endpoints answer 503. */
   commsSecret?: string;
+  /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
+  assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string };
   /** The gateway that really sends SMS / WhatsApp (M14 port). Absent => messages stay QUEUED. */
   messageSender?: MessageSender;
   /** Development only: the portal returns the sign-in code in its answer. Never set in production. */
@@ -157,6 +161,7 @@ export function buildAppModule(deps: AppDeps) {
       AgriController,
       CrmController,
       CrmAdminController,
+      AssistantController,
       PortalController,
       CustomerController,
       SalesController,
@@ -198,6 +203,7 @@ export function buildAppModule(deps: AppDeps) {
       { provide: IDP, useValue: deps.idp ?? null },
       { provide: KYC_CIPHER, useValue: deps.kycKey ? aesGcmCipher(deps.kycKey) : null },
       { provide: COMMS_SECRET, useValue: deps.commsSecret ?? null },
+      { provide: ASSISTANT_CONFIG, useValue: deps.assistant ?? null },
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
