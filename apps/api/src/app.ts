@@ -31,6 +31,7 @@ import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
+import { ReportingController } from './reporting.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
 import { CollectionsController } from './collections.controller.ts';
@@ -160,6 +161,7 @@ export function buildAppModule(deps: AppDeps) {
       OrgController,
       CatalogueController,
       InventoryController,
+      ReportingController,
       ProcurementController,
       AgriController,
       CrmController,
