@@ -6,6 +6,7 @@ import { log } from '#observability';
 import { dispatchQueued, processCrmEvents, runGreetingJob } from '#comms';
 import type { MessageSender } from '#comms';
 import { escalateBreachedComplaints } from '#customer';
+import { runExpiryAlerts } from '#compliance';
 import { collectionsPass } from './collections-jobs.ts';
 
 export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null): Promise<number> {
@@ -18,6 +19,12 @@ export async function runCrmPass(pool: Pool, platformPool: Pool, sender: Message
         await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => collectionsPass(tx));
       } catch (e) {
         log('error', 'collections scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      // M11: licence, registration, authorisation and document expiry alerts (one alert per source and lead time, so repeating is harmless)
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runExpiryAlerts(tx));
+      } catch (e) {
+        log('error', 'compliance expiry alerts failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
       }
       await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
         await escalateBreachedComplaints(tx);

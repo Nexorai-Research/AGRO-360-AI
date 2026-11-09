@@ -38,3 +38,5 @@ export {
 export type { InvoiceView, InvoiceFilter, RegisterRow } from '../application/documents.ts';
 export { NO_SALES_ACCESS, FULL_SALES_ACCESS, NO_LIMITS, allocateBillDiscount, slice, withinPct, REFUND_MODES, TENDER_MODES } from '../domain/sales.ts';
 export type { SalesAccess, SalesDeps, LimitKey } from '../domain/sales.ts';
+export { gstOutwardData } from '../application/gst-data.ts';
+export type { OutwardData, OutwardInvoice, OutwardNote, OutwardHsnRow, TaxByRate } from '../application/gst-data.ts';

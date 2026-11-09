@@ -4,6 +4,9 @@ import { assertSkusSellable, taxFor } from '#catalogue';
 import type { ProductTax, SellRules } from '#catalogue';
 import { assertLicenceAllowsSale } from '#org';
 import type { TaxKind } from '../domain/tax.ts';
+import { assertNoRestrictedIngredient } from './restricted.ts';
+import { assertRegistrationsValid } from './registrations.ts';
+import { enforce } from './evaluate.ts';
 
 // M11 ComplianceService, the part a sale needs now: the tax of each product on the document date (UC-118) and the regulatory checks before anything is consumed (UC-129 / UC-207).
 // The rules are DATA owned elsewhere (product flags in M04 / UC-063, licences in M03 / UC-037); this module applies them and never invents one.
@@ -116,6 +119,26 @@ export async function assertSaleCompliance(tx: Tx, c: SaleCheck): Promise<Map<st
         `${rules.get(skuId)!.code}: the daily limit per customer is ${cap}; ${fromMicro(sold)} already sold today, ${fromMicro(qty)} requested`,
         { skuId, cap, soldToday: fromMicro(sold), requested: fromMicro(qty) },
       );
+  }
+  // M11 data-driven checks (UC-211 restricted ingredients, UC-316 product registration, UC-329/330 approved rules): a banned or restricted ingredient and a lapsed registration refuse the sale;
+  // every regulated line is evaluated against the rules in force and the decision is stored (an override reuses the licence-override permission and reason).
+  const skuIds = [...rules.keys()];
+  await assertNoRestrictedIngredient(tx, skuIds, c.onDate);
+  await assertRegistrationsValid(tx, skuIds, c.onDate);
+  for (const l of c.lines) {
+    const r = rules.get(l.skuId)!;
+    if (r.regulatedType === 'NONE') continue;
+    await enforce(tx, {
+      subject: 'SALE',
+      onDate: c.onDate,
+      branchId: c.branchId,
+      skuId: l.skuId,
+      customerId: c.customerId ?? null,
+      qty: l.qty,
+      regulatedType: r.regulatedType,
+      farmerRef: c.farmerRef ?? null,
+      override: c.licenceOverride,
+    });
   }
   return rules;
 }

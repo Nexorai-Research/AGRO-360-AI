@@ -358,6 +358,13 @@ test('access resolution: permissions come from the directory, role changes apply
   assert.equal((await tx(t, (x) => linkIdentity(x, u.id, sub))).status, 'ACTIVE');
   let acc = (await tx(t, (x) => resolveSubjectAccess(x, sub)))!;
   assert.deepEqual([...acc.permissions].sort(), [
+    'compliance.authenticity.manage',
+    'compliance.quarantine.manage',
+    'compliance.registers.view',
+    'compliance.registration.manage',
+    'compliance.sample.manage',
+    'compliance.seed.manage',
+    'compliance.trace.view',
     'identity.session.view',
     'inventory.adjust.create',
     'inventory.batch.manage',

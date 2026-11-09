@@ -60,6 +60,8 @@ export const LAZY_ACCOUNTS: Readonly<Record<string, { name: string; type: Accoun
   '6910': { name: 'Cash short / over', type: 'EXPENSE' },
   '1610': { name: 'Inter-branch receivable', type: 'ASSET' },
   '2610': { name: 'Inter-branch payable', type: 'LIABILITY' },
+  '2250': { name: 'Reverse charge tax payable', type: 'LIABILITY' },
+  '2270': { name: 'TDS / TCS payable', type: 'LIABILITY' },
 };
 /** Returns the id of the account with this code, creating one of the LAZY_ACCOUNTS (with its group) when the franchise has none yet. */
 export async function ensureAccount(tx: Tx, code: string): Promise<string> {

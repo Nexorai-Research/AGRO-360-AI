@@ -19,7 +19,7 @@ import type { PostingLine } from '#finance';
 import { getCustomer } from '#customer';
 import type { CustomerView } from '#customer';
 import { checkCredit, dueDateOn, registerReceivable } from '#credit';
-import { assertSaleCompliance, computeTaxDocument, isValidGstin, placeOfSupply, taxForSkus } from '#compliance';
+import { assertSaleCompliance, assertSeedLotValid, computeTaxDocument, isValidGstin, placeOfSupply, taxForSkus } from '#compliance';
 import type { TaxLineInput } from '#compliance';
 import { NO_LIMITS, NO_SALES_ACCESS, allocateBillDiscount, slice, withinPct } from '../domain/sales.ts';
 import type { SalesAccess, SalesDeps } from '../domain/sales.ts';
@@ -466,6 +466,12 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
     sourceId: invoiceId,
     asOf: cmd.invoiceDate,
   });
+  // UC-210: a seed lot past its validity is blocked like an expired batch
+  await assertSeedLotValid(
+    tx,
+    allocations.map((a) => a.batchId),
+    cmd.invoiceDate,
+  );
 
   // one invoice line per batch allocation; each requested line's money is shared over its allocations exactly (cumulative rounding)
   let cost = 0n;

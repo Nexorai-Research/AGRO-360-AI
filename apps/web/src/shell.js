@@ -48,6 +48,7 @@ const ICONS = {
   customers: 'sprout',
   collections: 'wallet',
   finance: 'clipboard',
+  compliance: 'shield',
   complaints: 'message',
   territories: 'map',
   'customer-tools': 'wrench',
