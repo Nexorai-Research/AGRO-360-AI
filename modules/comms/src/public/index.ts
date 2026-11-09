@@ -16,3 +16,54 @@ export {
   messagesByIds,
 } from '../application/outbox.ts';
 export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';
+
+// UC-241..248 (M14 slice 2): templates, channel settings, in-app notification centre and alert rules, delivery logs, opt-out list, provider callbacks, provider adapters and bulk campaigns.
+export {
+  listTemplates,
+  getTemplate,
+  createTemplate,
+  updateDraft,
+  approveTemplate,
+  retireTemplate,
+  setProviderStatus,
+  previewTemplate,
+  composeFromTemplate,
+} from '../application/templates.ts';
+export type { TemplateView } from '../application/templates.ts';
+export { listChannels, enabledChannels, saveChannel, channelSecrets } from '../application/channels.ts';
+export {
+  listNotifications,
+  unreadCount,
+  markRead,
+  markAllRead,
+  notify,
+  archiveOld,
+  ensureDefaultRules,
+  listRules,
+  saveRules,
+  raiseAlert,
+  dailyDigest,
+  ARCHIVE_AFTER_DAYS,
+} from '../application/notifications.ts';
+export type { NotificationView, NotifyInput, RuleView } from '../application/notifications.ts';
+export { listLogs, resendFailed, listOptOuts, addOptOut, removeOptOut, applyDeliveryReports, handleInbound } from '../application/logs.ts';
+export type { LogRow, OptOutView, DeliveryReport } from '../application/logs.ts';
+export {
+  createCampaign,
+  getCampaign,
+  listCampaigns,
+  approveCampaign,
+  cancelCampaign,
+  sendCampaignBatch,
+  campaignReport,
+  APPROVAL_THRESHOLD,
+} from '../application/campaigns.ts';
+export type { CampaignView, Member } from '../application/campaigns.ts';
+export { channelSender, parseWhatsAppWebhook, parseSmsWebhook } from '../application/providers.ts';
+export type { Fetch, ParsedWebhook } from '../application/providers.ts';
+export type { SecretCipher } from '../application/common.ts';
+export { verifySignature, signBody, webhookChallenge, validateChannel } from '../domain/channels.ts';
+export type { ChannelView, ProviderChannel } from '../domain/channels.ts';
+export { EVENT_SCHEMAS, renderTemplate, validateTemplate, sendBlock } from '../domain/templates.ts';
+export { ALERT_EVENTS, DEFAULT_RULES } from '../domain/alerts.ts';
+export { advance, maskRecipient, statusFromProvider, retryDelayMinutes } from '../domain/delivery.ts';

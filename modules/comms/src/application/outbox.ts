@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DomainError, uuidv7, writeAudit } from '#kernel';
 import type { Tx } from '#kernel';
 import { consentState, dueGreetings, getPreference, inQuietHours, setConsents } from '#customer';
+import { MAX_ATTEMPTS, isHardBounce, isTransientError, retryDelayMinutes } from '../domain/delivery.ts';
 
 // M14 Communications, the slice M08 needs: a message outbox that applies consent and communication preferences BEFORE anything is sent and again AT send time, opt-out by reply keyword or
 // link, the delivery log, and the consumers that turn M08 events (complaint resolved, booking confirmed) and the greeting job into messages. The actual provider (SMS / WhatsApp / e-mail
@@ -173,6 +174,18 @@ export async function dispatchQueued(
     const purpose = (
       await tx.query<{ required_for_service: boolean }>(`SELECT required_for_service FROM customer.consent_purpose WHERE code = $1`, [m.purpose])
     ).rows[0];
+    // UC-248: an address on the channel's opt-out list is never contacted, whatever the consent says
+    if (m.recipient && m.channel !== 'CALL') {
+      const out1 = await tx.query(`SELECT 1 FROM comms.opt_out WHERE channel = $1 AND lower(address) = lower($2) AND removed_at IS NULL`, [
+        m.channel,
+        m.recipient,
+      ]);
+      if (out1.rows.length) {
+        await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = 'OPTED_OUT' WHERE id = $1`, [m.id]);
+        out.suppressed++;
+        continue;
+      }
+    }
     const state = await consentState(tx, m.customer_id, m.purpose, m.channel);
     if (state === 'WITHDRAWN' || (state === 'NONE' && !purpose?.required_for_service) || !m.recipient) {
       await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = $2 WHERE id = $1`, [
@@ -190,12 +203,20 @@ export async function dispatchQueued(
       ]);
       out.sent++;
     } catch (e) {
-      const last = m.attempts + 1 >= 3;
-      await tx.query(`UPDATE comms.message SET status = $2, attempts = attempts + 1, error = $3, not_before = now() + interval '10 minutes' WHERE id = $1`, [
-        m.id,
-        last ? 'FAILED' : 'QUEUED',
-        String((e as Error).message ?? e).slice(0, 300),
-      ]);
+      // D3403 section 6: retry only a transient failure, with backoff; a rejected number or template fails at once; a hard bounce also suppresses the address for good (UC-248)
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      const delay = isTransientError(msg) ? retryDelayMinutes(m.attempts + 1) : null;
+      const last = delay === null || m.attempts + 1 >= MAX_ATTEMPTS;
+      await tx.query(
+        `UPDATE comms.message SET status = $2, attempts = attempts + 1, error = $3, failed_at = CASE WHEN $2 = 'FAILED' THEN now() ELSE failed_at END,
+                not_before = now() + make_interval(mins => $4::int) WHERE id = $1`,
+        [m.id, last ? 'FAILED' : 'QUEUED', msg, delay ?? 0],
+      );
+      if (last && m.recipient && m.channel !== 'CALL' && isHardBounce(msg))
+        await tx.query(
+          `INSERT INTO comms.opt_out (tenant_id, id, channel, address, reason) VALUES (shared.current_tenant(), $1, $2, $3, 'HARD_BOUNCE') ON CONFLICT DO NOTHING`,
+          [uuidv7(), m.channel, m.recipient],
+        );
       out.failed++;
     }
   }

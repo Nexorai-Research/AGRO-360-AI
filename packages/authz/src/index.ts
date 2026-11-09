@@ -42,6 +42,13 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   ],
   platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
   franchise_admin: [
+    'comms.template.manage',
+    'comms.channel.manage',
+    'comms.rules.manage',
+    'comms.campaign.manage',
+    'comms.campaign.approve',
+    'comms.log.view',
+    'comms.notification.self',
     'identity.session.view',
     'identity.user.manage',
     'identity.role.manage',
@@ -256,6 +263,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   branch_manager: [
+    'comms.log.view',
+    'comms.notification.self',
     'identity.session.view',
     'identity.approval.review',
     'org.config.view',
@@ -341,6 +350,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   cashier: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -368,6 +378,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   inventory_keeper: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -400,6 +411,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   purchase_officer: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -422,6 +434,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   accountant: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'org.document.view',
@@ -493,6 +506,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   hr_manager: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -512,6 +526,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   field_officer: [
+    'comms.notification.self',
     'identity.session.view',
     'org.config.view',
     'product.view',
