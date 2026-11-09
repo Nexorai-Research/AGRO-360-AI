@@ -19,8 +19,8 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M09 Credit & Collections | 15 | 13 | 2 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
 | M10 Accounting & Finance | 44 | 31 | 12 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 12 | 0 | 2 | 10 | 0 | [M11-status.md](modules/M11-status.md) |
-| M15 AI & Intelligence | 9 | 1 | 3 | 4 | 1 | [M15-status.md](modules/M15-status.md) |
-| **Tracked so far** | **298** | **125** | **86** | **79** | **8** | |
+| M15 AI & Intelligence | 9 | 2 | 3 | 3 | 1 | [M15-status.md](modules/M15-status.md) |
+| **Tracked so far** | **298** | **126** | **86** | **78** | **8** | |
 
 Modules without a tracker yet (not started): M12, M13, M14, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -268,14 +268,13 @@ Modules without a tracker yet (not started): M12, M13, M14, M16. The full scope 
 
 ## M15 AI & Intelligence
 
-**Completed (1):** UC-M15-01 AI assistant (typed and spoken commands)
+**Completed (2):** UC-M15-01 AI assistant (typed and spoken commands); UC-M15-02 Seasonal demand forecast
 
-**Pending / partial / blocked (8):**
+**Pending / partial / blocked (7):**
 
-- **UC-M15-02 Seasonal demand forecast** - PARTIAL: GET /ai/demand-forecast (M05 monthlyDemand port + forecastDemand): seasonal with 24+ months, flat below that, 80% band. Feeding the forecast into suggestReorder (M05 UC-302) and supplier lead times (M06) are pending; integration...
 - **UC-M15-03 Anomaly scoring engine** - PARTIAL: POST /ai/anomalies robust z-score (median / MAD). Feeds from M02 security events (UC-404) and M10 daily totals are not wired
-- **UC-M15-04 POS basket suggestions** - PARTIAL: POST /ai/basket-suggestions co-purchase lift. No M07 port yet supplies past baskets, and no POS screen shows it
-- **UC-M15-05 Credit risk and collection priority** - PENDING: Needs the M09 receivable ageing and payment history through a public port
+- **UC-M15-04 POS basket suggestions** - PARTIAL: POST /ai/basket-suggestions co-purchase lift; baskets from the body or, with branch, from M07 invoiceBaskets (last 180 days). No POS screen shows it; SQL not yet run against a database
+- **UC-M15-05 Credit risk and collection priority** - PARTIAL: GET /ai/credit-risk?customerId= (M09 customerPaymentFacts + explainable 0-100 score, band, reasons, call priority; territory scope applies). A ranked list for all customers and the collections screen are pending; SQL not yet run...
 - **UC-M15-06 Customer 360 AI insights** - PENDING: M08 Customer 360 has a placeholder section; needs M08 purchase facts and M15-04 / 05
 - **UC-M15-07 Product-location assistant** - PENDING: M03 UC-039 (SRC-258); needs warehouse bins and stock position
 - **UC-M15-08 Finance insights (cash-flow, expenses)** - PENDING: Needs M10 reports through a port; anomaly engine (UC-M15-03) is the base

@@ -77,3 +77,14 @@ test('basket: suggests what is bought together, never what is in the cart', () =
   assert.deepEqual(suggestWith(baskets, []), []);
   assert.deepEqual(suggestWith(baskets, ['zzz']), []);
 });
+
+import { scoreCredit } from '#ai';
+test('credit: no history, clean payer and a late payer', () => {
+  assert.equal(scoreCredit({ items: 0, billed: 0, paidOnTime: 0, paidLate: 0, overdueNow: 0, maxDaysOverdue: 0 }).band, 'NO_HISTORY');
+  const good = scoreCredit({ items: 4, billed: 1000, paidOnTime: 1000, paidLate: 0, overdueNow: 0, maxDaysOverdue: 0 });
+  assert.equal(good.band, 'LOW');
+  assert.equal(good.score, 0);
+  const bad = scoreCredit({ items: 4, billed: 1000, paidOnTime: 100, paidLate: 300, overdueNow: 600, maxDaysOverdue: 120 });
+  assert.equal(bad.band, 'HIGH');
+  assert.ok(bad.priority > 0 && bad.reasons.length >= 3);
+});

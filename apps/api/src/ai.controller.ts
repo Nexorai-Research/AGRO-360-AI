@@ -5,8 +5,10 @@ import { DomainError, UUID_RE, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
-import { forecastDemand, scoreAnomalies, suggestWith } from '#ai';
-import { monthlyDemand } from '#inventory';
+import { forecastDemand, scoreAnomalies, scoreCredit, suggestWith } from '#ai';
+import { customerPaymentFacts } from '#credit';
+import { monthlyDemand, suggestReorder } from '#inventory';
+import { invoiceBaskets } from '#sales';
 import { RequirePermission, assertBranchAllowed, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { PG_POOL } from './tokens.ts';
@@ -58,17 +60,72 @@ export class AiController {
     return scoreAnomalies(b.values as number[], b.threshold as number | undefined);
   }
 
-  /** Products usually bought with what is in the cart, from past invoice baskets. */
+  /** Seasonal reorder suggestion: M05's flat suggestion plus the forecast demand for the lead time + safety days that follow (UC-302 seasonality). A suggestion only. */
+  @Get('ai/reorder-suggestion')
+  @RequirePermission('inventory.view')
+  async reorder(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ product?: string; branch?: string; leadTimeDays?: string; safetyDays?: string }>(q, [
+      'product',
+      'branch',
+      'leadTimeDays',
+      'safetyDays',
+    ]);
+    if (!f.product || !UUID_RE.test(f.product)) throw bad('product', 'a product id is required');
+    if (!f.branch || !UUID_RE.test(f.branch)) throw bad('branch', 'a branch id is required');
+    assertBranchAllowed(req.subject!, f.branch);
+    const leadTimeDays = whole('leadTimeDays', f.leadTimeDays, 7);
+    const safetyDays = whole('safetyDays', f.safetyDays, 3);
+    const access = { canSeeValue: false, scope: req.subject!.branchScope };
+    const { flat, history } = await withTenant(this.pool, this.ctx(req), async (tx) => ({
+      flat: await suggestReorder(tx, access, { skuId: f.product!, branchId: f.branch!, leadTimeDays, safetyDays }),
+      history: await monthlyDemand(tx, access, { skuId: f.product!, branchId: f.branch!, months: 24 }),
+    }));
+    const fc = forecastDemand(history, 3);
+    // cover = lead time + safety days of forecast demand, taking each day at the daily rate of the month it falls in (30-day months)
+    const cover = leadTimeDays + safetyDays;
+    let need = 0;
+    for (let d = 0, i = 0; d < cover; d += 30, i++) need += ((fc.forecast[Math.min(i, fc.forecast.length - 1)]?.qty ?? 0) / 30) * Math.min(30, cover - d);
+    const seasonalLevel = Math.round(need * 1000) / 1000;
+    return {
+      flat,
+      forecast: { method: fc.method, basis: fc.basis, nextMonths: fc.forecast },
+      seasonalReorderLevel: fc.method === 'SEASONAL' ? seasonalLevel : null,
+      note:
+        fc.method === 'SEASONAL'
+          ? 'Seasonal level = forecast demand over lead time + safety days. A suggestion only (M05-OD-04).'
+          : 'Not enough history (24 months) for a seasonal level; use the flat suggestion.',
+    };
+  }
+
+  /** Credit-risk score and call priority of one customer from the M09 payment behaviour. The customer is named as customerId so the territory scope rule (UC-158) applies. */
+  @Get('ai/credit-risk')
+  @RequirePermission('customer.ledger.view')
+  async creditRisk(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ customerId?: string }>(q, ['customerId']);
+    if (!f.customerId || !UUID_RE.test(f.customerId)) throw bad('customerId', 'a customer id is required');
+    const facts = await withTenant(this.pool, this.ctx(req), (tx) => customerPaymentFacts(tx, f.customerId!));
+    return { customerId: f.customerId, facts, ...scoreCredit(facts) };
+  }
+
+  /** Products usually bought with what is in the cart. Baskets come from the body, or - when `branch` is given and baskets are not - from the branch's recent invoices (M07). */
   @Post('ai/basket-suggestions')
   @HttpCode(200)
   @RequirePermission('inventory.view')
-  basket(@Body() body: unknown) {
-    const b = (body ?? {}) as { baskets?: unknown; cart?: unknown; limit?: unknown };
+  async basket(@Req() req: AuthedRequest, @Body() body: unknown) {
+    const b = (body ?? {}) as { baskets?: unknown; cart?: unknown; limit?: unknown; branch?: unknown };
     const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && UUID_RE.test(x));
-    if (!Array.isArray(b.baskets) || b.baskets.length > 20000 || !b.baskets.every(ids)) throw bad('baskets', 'a list of product-id lists is required');
     if (!ids(b.cart) || b.cart.length === 0) throw bad('cart', 'a list of product ids is required');
     const limit = b.limit === undefined ? 5 : b.limit;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20) throw bad('limit', 'must be a whole number from 1 to 20');
-    return { suggestions: suggestWith(b.baskets as string[][], b.cart, limit) };
+    let baskets: string[][];
+    if (b.baskets !== undefined) {
+      if (!Array.isArray(b.baskets) || b.baskets.length > 20000 || !b.baskets.every(ids)) throw bad('baskets', 'a list of product-id lists is required');
+      baskets = b.baskets as string[][];
+    } else {
+      if (typeof b.branch !== 'string' || !UUID_RE.test(b.branch)) throw bad('branch', 'a branch id (or baskets) is required');
+      assertBranchAllowed(req.subject!, b.branch);
+      baskets = await withTenant(this.pool, this.ctx(req), (tx) => invoiceBaskets(tx, b.branch as string));
+    }
+    return { basketsUsed: baskets.length, suggestions: suggestWith(baskets, b.cart, limit) };
   }
 }

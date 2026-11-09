@@ -843,3 +843,46 @@ export async function assignDefaultTerm(tx: Tx, customerId: string, termId: stri
   if (r.rowCount) await audit(tx, 'credit.account.default_term', 'credit.account', customerId, { termId });
   return (r.rowCount ?? 0) > 0;
 }
+
+/**
+ * Payment behaviour of one customer for M15 credit-risk scoring: how much was settled on time or late, what is overdue now, and the oldest overdue item.
+ * Amounts are numbers (a score, not accounting). Settlement = RECEIPT / CREDIT_NOTE / CANCEL entries; a RECEIPT dated after the due date counts as late.
+ */
+export interface PaymentFacts {
+  customerId: string;
+  items: number;
+  billed: number;
+  paidOnTime: number;
+  paidLate: number;
+  overdueNow: number;
+  maxDaysOverdue: number;
+}
+export async function customerPaymentFacts(tx: Tx, customerId: string, asOn?: string): Promise<PaymentFacts> {
+  assertId(customerId, 'customer');
+  await getCustomer(tx, customerId);
+  const r = await tx.query<{ items: string; billed: string; on_time: string; late: string; overdue: string; max_days: string }>(
+    `WITH day AS (SELECT coalesce($2::date, (now() AT TIME ZONE 'Asia/Kolkata')::date) AS d),
+          it AS (
+            SELECT r.id, r.amount, r.due_date,
+                   coalesce(sum(e.amount) FILTER (WHERE e.entry_date <= day.d), 0) AS settled,
+                   coalesce(sum(e.amount) FILTER (WHERE e.kind = 'RECEIPT' AND e.entry_date <= r.due_date), 0) AS on_time,
+                   coalesce(sum(e.amount) FILTER (WHERE e.kind = 'RECEIPT' AND e.entry_date > r.due_date AND e.entry_date <= day.d), 0) AS late
+              FROM credit.receivable r CROSS JOIN day LEFT JOIN credit.receivable_entry e ON e.tenant_id = r.tenant_id AND e.receivable_id = r.id
+             WHERE r.customer_id = $1 AND r.doc_date <= day.d GROUP BY r.id, r.amount, r.due_date, day.d)
+     SELECT count(*)::text AS items, coalesce(sum(amount), 0)::text AS billed, coalesce(sum(on_time), 0)::text AS on_time, coalesce(sum(late), 0)::text AS late,
+            coalesce(sum(amount - settled) FILTER (WHERE due_date < (SELECT d FROM day) AND amount > settled), 0)::text AS overdue,
+            coalesce(max((SELECT d FROM day) - due_date) FILTER (WHERE due_date < (SELECT d FROM day) AND amount > settled), 0)::text AS max_days
+       FROM it`,
+    [customerId, asOn ?? null],
+  );
+  const x = r.rows[0]!;
+  return {
+    customerId,
+    items: Number(x.items),
+    billed: Number(x.billed),
+    paidOnTime: Number(x.on_time),
+    paidLate: Number(x.late),
+    overdueNow: Number(x.overdue),
+    maxDaysOverdue: Number(x.max_days),
+  };
+}

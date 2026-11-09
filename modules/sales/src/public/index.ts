@@ -26,6 +26,7 @@ export {
   customerPurchases,
   customerPurchaseFacts,
   customerPurchaseStats,
+  invoiceBaskets,
   customersWhoBought,
   customerCohorts,
   renderInvoiceHtml,
