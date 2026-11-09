@@ -273,8 +273,8 @@ Modules without a tracker yet (not started): M12, M13, M14, M16. The full scope 
 **Pending / partial / blocked (7):**
 
 - **UC-M15-03 Anomaly scoring engine** - PARTIAL: POST /ai/anomalies robust z-score (median / MAD). Feeds from M02 security events (UC-404) and M10 daily totals are not wired
-- **UC-M15-04 POS basket suggestions** - PARTIAL: POST /ai/basket-suggestions co-purchase lift; baskets from the body or, with branch, from M07 invoiceBaskets (last 180 days). No POS screen shows it; SQL not yet run against a database
-- **UC-M15-05 Credit risk and collection priority** - PARTIAL: GET /ai/credit-risk?customerId= (M09 customerPaymentFacts + explainable 0-100 score, band, reasons, call priority; territory scope applies). A ranked list for all customers and the collections screen are pending; SQL not yet run...
+- **UC-M15-04 POS basket suggestions** - PARTIAL: POST /ai/basket-suggestions co-purchase lift; baskets from the body or, with branch, from M07 invoiceBaskets (last 180 days). No POS screen shows it
+- **UC-M15-05 Credit risk and collection priority** - PARTIAL: GET /ai/credit-risk?customerId= (M09 customerPaymentFacts + explainable 0-100 score, band, reasons, call priority; territory scope applies). A ranked list for all customers and the collections screen are pending
 - **UC-M15-06 Customer 360 AI insights** - PENDING: M08 Customer 360 has a placeholder section; needs M08 purchase facts and M15-04 / 05
 - **UC-M15-07 Product-location assistant** - PENDING: M03 UC-039 (SRC-258); needs warehouse bins and stock position
 - **UC-M15-08 Finance insights (cash-flow, expenses)** - PENDING: Needs M10 reports through a port; anomaly engine (UC-M15-03) is the base
