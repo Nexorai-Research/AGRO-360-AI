@@ -1,0 +1,654 @@
+// M12 Workforce & Payroll: employees, attendance (check-in), leave, salary structures, advances, field visits and the staff performance report. The payroll screens are in hr-payroll.js.
+// Salary and bank details are restricted personal data: the API only sends them to people who hold the salary permission, and the bank number always arrives masked.
+import { api, qs } from '../api.js';
+import { action, formDialog, h, table, toast } from '../ui.js';
+import { tabbed } from './crm-admin.js';
+import { amt, ask, listTab, localDay, modal, periodView, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { payrollTabs } from './hr-payroll.js';
+import { branchOptions, employeeOptions, emptyToNull, hrst, monthRange } from './hr-ui.js';
+
+const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
+const TIME = (v) => (v ? String(v).slice(11, 16) : '');
+
+export async function hrPage(ctx) {
+  const can = (p) => ctx.perms.includes(p);
+
+  // ---- UC-213 employees ------------------------------------------------------------------------------------------------------------------------------------
+  const employeeFields = async (e = {}) => [
+    { name: 'name', label: 'Name', required: true, value: e.name },
+    { name: 'branchId', label: 'Branch', type: 'select', required: true, value: e.branchId, options: await branchOptions() },
+    { name: 'designation', label: 'Designation', value: e.designation },
+    { name: 'department', label: 'Department', value: e.department },
+    { name: 'joinDate', label: 'Joining date', type: 'date', required: true, value: e.joinDate },
+    { name: 'employmentType', label: 'Employment type', type: 'select', value: e.employmentType ?? 'PERMANENT', options: EMPLOYMENT },
+    { name: 'mobile', label: 'Mobile', value: e.mobile },
+    { name: 'emergencyName', label: 'Emergency contact name', value: e.emergencyName },
+    { name: 'emergencyMobile', label: 'Emergency contact mobile', value: e.emergencyMobile },
+    { name: 'bankName', label: 'Bank name', value: e.bank?.name },
+    { name: 'bankIfsc', label: 'IFSC', value: e.bank?.ifsc },
+    { name: 'bankHolder', label: 'Account holder', value: e.bank?.holder },
+    {
+      name: 'bankAccountNumber',
+      label: e.bank?.accountMasked ? `Bank account (now ${e.bank.accountMasked}; leave empty to keep)` : 'Bank account number',
+      value: '',
+    },
+  ];
+  const employeeBody = (v) => ({
+    name: v.name,
+    branchId: v.branchId,
+    designation: textOrNull(v.designation),
+    department: textOrNull(v.department),
+    joinDate: v.joinDate,
+    employmentType: v.employmentType,
+    mobile: textOrNull(v.mobile),
+    emergencyName: textOrNull(v.emergencyName),
+    emergencyMobile: textOrNull(v.emergencyMobile),
+    ...(textOrNull(v.bankName) ? { bankName: v.bankName } : {}),
+    ...(textOrNull(v.bankIfsc) ? { bankIfsc: v.bankIfsc } : {}),
+    ...(textOrNull(v.bankHolder) ? { bankHolder: v.bankHolder } : {}),
+    ...(textOrNull(v.bankAccountNumber) ? { bankAccountNumber: v.bankAccountNumber } : {}),
+  });
+  const employeesTab = async () => {
+    const branch = h('select', { 'aria-label': 'Branch' }, ...(await branchOptions(true)).map((o) => h('option', { value: o.value }, o.label)));
+    const body = h('div');
+    const load = async () => {
+      const r = await api('GET', `/hr/employees${qs({ branchId: branch.value })}`);
+      put(
+        body,
+        table(
+          [
+            { title: 'Code', render: (e) => e.code },
+            { title: 'Name', render: (e) => e.name },
+            { title: 'Designation', render: (e) => e.designation ?? '' },
+            { title: 'Branch', render: (e) => e.branchName ?? '' },
+            { title: 'Joined', render: (e) => e.joinDate },
+            { title: 'Status', render: (e) => hrst(e.status) },
+            ...(can('hr.salary.view') ? [{ title: 'Bank', render: (e) => e.bank?.accountMasked ?? '' }] : []),
+            {
+              title: '',
+              render: (e) =>
+                can('hr.employee.manage')
+                  ? h(
+                      'span',
+                      {},
+                      action('Edit', async () => {
+                        const full = await api('GET', `/hr/employees/${e.id}`);
+                        const ok = await formDialog({
+                          title: `Edit ${e.name}`,
+                          fields: await employeeFields(full),
+                          submit: (v) => api('PATCH', `/hr/employees/${e.id}`, { version: full.version, body: employeeBody(v) }).then(() => toast('Saved')),
+                        });
+                        if (ok) load();
+                      }),
+                      e.status !== 'EXITED'
+                        ? action('Exit', async () => {
+                            const ok = await formDialog({
+                              title: `Exit ${e.name}`,
+                              intro: 'Sets the last working day and switches off the linked login.',
+                              fields: [
+                                { name: 'lastWorkingDay', label: 'Last working day', type: 'date', required: true, value: localDay() },
+                                { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                              ],
+                              submit: (v) => post(`/hr/employees/${e.id}/exit`, { lastWorkingDay: v.lastWorkingDay, reason: v.reason }, 'Exit recorded'),
+                            });
+                            if (ok) load();
+                          })
+                        : null,
+                    )
+                  : '',
+            },
+          ],
+          r.items ?? [],
+          'No employees yet.',
+          { tools: false },
+        ),
+      );
+    };
+    branch.addEventListener('change', load);
+    await load();
+    return h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'toolbar' },
+        h('label', {}, 'Branch ', branch),
+        can('hr.employee.manage')
+          ? action('New employee', async () => {
+              const ok = await formDialog({
+                title: 'New employee',
+                fields: await employeeFields(),
+                submit: (v) => post('/hr/employees', employeeBody(v), 'Employee added'),
+              });
+              if (ok) load();
+            })
+          : null,
+      ),
+      body,
+    );
+  };
+
+  // ---- UC-214 attendance -----------------------------------------------------------------------------------------------------------------------------------
+  const attendanceTab = async () => {
+    const reg = periodView(
+      async (period) => {
+        const { from, to } = monthRange(period);
+        const r = await api('GET', `/hr/attendance${qs({ from, to })}`);
+        return table(
+          [
+            { title: 'Date', render: (a) => a.date },
+            { title: 'Employee', render: (a) => a.employeeName ?? '' },
+            { title: 'In', render: (a) => TIME(a.checkIn) },
+            { title: 'Out', render: (a) => TIME(a.checkOut) },
+            { title: 'Status', render: (a) => hrst(a.status) },
+            { title: 'Method', render: (a) => plain(a.method) },
+            {
+              title: '',
+              render: (a) =>
+                can('hr.attendance.manage')
+                  ? action('Correct', async () => {
+                      const ok = await formDialog({
+                        title: `Correct ${a.employeeName ?? ''} ${a.date}`,
+                        intro: 'A correction after payroll was calculated needs the run reopened first.',
+                        fields: [
+                          {
+                            name: 'status',
+                            label: 'Status',
+                            type: 'select',
+                            value: a.status,
+                            options: ['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE'].map((v) => ({ value: v, label: plain(v) })),
+                          },
+                          { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                        ],
+                        submit: (v) =>
+                          api('POST', '/hr/attendance/mark', { body: { employeeId: a.employeeId, date: a.date, status: v.status, reason: v.reason } }).then(
+                            () => toast('Corrected'),
+                          ),
+                      });
+                      if (ok) reg.reload();
+                    })
+                  : '',
+            },
+          ],
+          r.items ?? [],
+          'No attendance recorded this month.',
+          { tools: false },
+        );
+      },
+      {
+        label: 'Month',
+        extra: [
+          can('hr.attendance.self')
+            ? action('Check in', async () => {
+                await api('POST', '/hr/attendance/check-in', { body: {} });
+                toast('Checked in');
+                reg.reload();
+              })
+            : null,
+          can('hr.attendance.self')
+            ? action('Check out', async () => {
+                await api('POST', '/hr/attendance/check-out', { body: {} });
+                toast('Checked out');
+                reg.reload();
+              })
+            : null,
+          can('hr.attendance.manage') || can('hr.attendance.view')
+            ? action('Download CSV', async () => {
+                const f = await api('GET', `/hr/attendance/register${qs({ period: reg.value(), format: 'csv' })}`);
+                saveText(f.fileName, 'text/csv', f.content);
+              })
+            : null,
+        ],
+      },
+    );
+    return h('div', {}, h('p', { class: 'muted' }, 'Location is not captured unless you agree to it when you check in.'), reg.el);
+  };
+
+  // ---- UC-215 leave ----------------------------------------------------------------------------------------------------------------------------------------
+  const leaveTab = async (show) => {
+    const types = await api('GET', '/hr/leave-types');
+    const opts = (types.items ?? []).map((t) => ({ value: t.id, label: t.name }));
+    const requests = await listTab(
+      {
+        path: '/hr/leaves',
+        cols: [
+          { title: 'Employee', render: (l) => l.employeeName ?? '' },
+          { title: 'Type', render: (l) => l.typeName ?? '' },
+          { title: 'From', render: (l) => l.fromDate },
+          { title: 'To', render: (l) => l.toDate },
+          { title: 'Days', render: (l) => l.days },
+          { title: 'Status', render: (l) => hrst(l.status) },
+        ],
+        create:
+          can('hr.leave.self') || can('hr.leave.approve')
+            ? {
+                label: 'Apply for leave',
+                form: {
+                  title: 'Apply for leave',
+                  fields: [
+                    ...(can('hr.leave.approve')
+                      ? [
+                          {
+                            name: 'employeeId',
+                            label: 'Employee (empty = me)',
+                            type: 'select',
+                            options: [{ value: '', label: 'Me' }, ...(await employeeOptions())],
+                          },
+                        ]
+                      : []),
+                    { name: 'leaveTypeId', label: 'Leave type', type: 'select', required: true, options: opts },
+                    { name: 'fromDate', label: 'From', type: 'date', required: true },
+                    { name: 'toDate', label: 'To', type: 'date', required: true },
+                    { name: 'reason', label: 'Reason', type: 'textarea' },
+                  ],
+                  submit: (v) =>
+                    post(
+                      '/hr/leaves',
+                      {
+                        employeeId: emptyToNull(v.employeeId),
+                        leaveTypeId: v.leaveTypeId,
+                        fromDate: v.fromDate,
+                        toDate: v.toDate,
+                        reason: textOrNull(v.reason),
+                      },
+                      'Request sent',
+                    ),
+                },
+              }
+            : undefined,
+        rowActions: [
+          {
+            label: 'Approve',
+            show: (l) => can('hr.leave.approve') && l.status === 'SUBMITTED',
+            run: (l, s) => post(`/hr/leaves/${l.id}/approve`, {}, 'Approved').then(s),
+          },
+          {
+            label: 'Reject',
+            show: (l) => can('hr.leave.approve') && l.status === 'SUBMITTED',
+            run: (l, s) => ask('Reject leave', 'Reason', (v) => post(`/hr/leaves/${l.id}/reject`, { reason: v.reason }, 'Rejected')).then((x) => x && s()),
+          },
+          {
+            label: 'Cancel',
+            show: (l) => ['SUBMITTED', 'APPROVED'].includes(l.status),
+            run: (l, s) => post(`/hr/leaves/${l.id}/cancel`, {}, 'Cancelled').then(s),
+          },
+        ],
+      },
+      show,
+    );
+    const typeTable = table(
+      [
+        { title: 'Leave type', render: (t) => t.name },
+        { title: 'Yearly quota', render: (t) => t.yearlyQuota },
+        { title: 'Paid', render: (t) => (t.paid ? 'yes' : 'no') },
+      ],
+      types.items ?? [],
+      'No leave types yet.',
+      { tools: false },
+    );
+    return h(
+      'div',
+      {},
+      requests,
+      h('h3', {}, 'Leave types'),
+      can('hr.leave.approve')
+        ? h(
+            'div',
+            { class: 'toolbar' },
+            action('New leave type', () =>
+              formDialog({
+                title: 'New leave type',
+                fields: [
+                  { name: 'code', label: 'Code', required: true },
+                  { name: 'name', label: 'Name', required: true },
+                  { name: 'yearlyQuota', label: 'Days per year', type: 'number', required: true },
+                  { name: 'paid', label: 'Paid leave', type: 'checkbox', value: true },
+                  { name: 'carryForward', label: 'Carry forward unused days', type: 'checkbox' },
+                ],
+                submit: (v) =>
+                  post(
+                    '/hr/leave-types',
+                    { code: v.code, name: v.name, yearlyQuota: String(v.yearlyQuota), paid: v.paid, carryForward: v.carryForward },
+                    'Saved',
+                  ),
+              }).then((x) => x && show()),
+            ),
+          )
+        : null,
+      typeTable,
+    );
+  };
+
+  // ---- UC-216 salary ---------------------------------------------------------------------------------------------------------------------------------------
+  const salaryTab = async (show) => {
+    const comps = await listTab(
+      {
+        path: '/hr/salary-components',
+        intro: 'Pay heads you define. A deduction such as PF or professional tax is an ordinary component you set up yourself; nothing statutory is built in.',
+        cols: [
+          { title: 'Code', render: (c) => c.code },
+          { title: 'Name', render: (c) => c.name },
+          { title: 'Kind', render: (c) => plain(c.kind) },
+        ],
+        create: can('hr.salary.manage')
+          ? {
+              label: 'New component',
+              form: {
+                title: 'New salary component',
+                fields: [
+                  { name: 'code', label: 'Code', required: true },
+                  { name: 'name', label: 'Name', required: true },
+                  {
+                    name: 'kind',
+                    label: 'Kind',
+                    type: 'select',
+                    value: 'EARNING',
+                    options: [
+                      { value: 'EARNING', label: 'Earning' },
+                      { value: 'DEDUCTION', label: 'Deduction' },
+                    ],
+                  },
+                ],
+                submit: (v) => post('/hr/salary-components', { code: v.code, name: v.name, kind: v.kind }, 'Saved'),
+              },
+            }
+          : undefined,
+      },
+      show,
+    );
+    const structures = await listTab(
+      {
+        path: '/hr/salary-structures',
+        intro: 'Amounts are fixed or a formula such as basic * 0.4. Formulas are read by a safe parser; they cannot run code.',
+        cols: [
+          { title: 'Structure', render: (s) => s.name },
+          { title: 'Lines', render: (s) => (s.lines ?? []).map((l) => `${l.code}: ${l.value}`).join(', ') },
+        ],
+        create: can('hr.salary.manage')
+          ? {
+              label: 'New structure',
+              form: {
+                title: 'New salary structure',
+                intro: 'One line per row: CODE=amount or CODE=formula, for example BASIC=15000 and HRA=BASIC*0.4.',
+                fields: [
+                  { name: 'name', label: 'Name', required: true },
+                  { name: 'lines', label: 'Lines', type: 'textarea', required: true },
+                ],
+                submit: (v) =>
+                  post(
+                    '/hr/salary-structures',
+                    {
+                      name: v.name,
+                      lines: String(v.lines)
+                        .split('\n')
+                        .map((x) => x.trim())
+                        .filter(Boolean)
+                        .map((x) => {
+                          const [code, ...rest] = x.split('=');
+                          const expr = rest.join('=').trim();
+                          return { code: code.trim(), calcType: /^\d+(\.\d+)?$/.test(expr) ? 'FIXED' : 'FORMULA', value: expr };
+                        }),
+                    },
+                    'Saved',
+                  ),
+              },
+            }
+          : undefined,
+        rowActions: can('hr.salary.manage')
+          ? [
+              {
+                label: 'Assign',
+                run: async (s, sh) => {
+                  const ok = await formDialog({
+                    title: `Assign ${s.name}`,
+                    intro: 'From the effective date the employee is paid on this structure. Earlier months do not change.',
+                    fields: [
+                      { name: 'employeeId', label: 'Employee', type: 'select', required: true, options: await employeeOptions() },
+                      { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: localDay() },
+                    ],
+                    submit: (v) => post(`/hr/employees/${v.employeeId}/salary`, { structureId: s.id, effectiveFrom: v.effectiveFrom }, 'Assigned'),
+                  });
+                  if (ok) sh();
+                },
+              },
+            ]
+          : [],
+      },
+      show,
+    );
+    return h('div', {}, comps, h('h3', {}, 'Structures'), structures);
+  };
+
+  // ---- UC-221 advances -------------------------------------------------------------------------------------------------------------------------------------
+  const advancesTab = async (show) =>
+    listTab(
+      {
+        path: '/hr/advances',
+        intro: 'Advances are recovered by payroll in instalments. Recovery never takes pay below the configured floor unless someone approves it.',
+        cols: [
+          { title: 'Employee', render: (a) => a.employeeName ?? '' },
+          { title: 'Given on', render: (a) => a.issuedOn },
+          { title: 'Amount', render: (a) => amt(a.amount) },
+          { title: 'Instalment', render: (a) => `${a.installments} x ${a.installmentAmount}` },
+          { title: 'Recovered', render: (a) => amt(a.recovered) },
+          { title: 'Balance', render: (a) => amt(a.balance) },
+          { title: 'Status', render: (a) => hrst(a.status) },
+        ],
+        create: can('hr.advance.manage')
+          ? {
+              label: 'New advance',
+              form: {
+                title: 'New advance',
+                fields: [
+                  { name: 'employeeId', label: 'Employee', type: 'select', required: true, options: await employeeOptions() },
+                  { name: 'amount', label: 'Amount', type: 'number', required: true },
+                  { name: 'installments', label: 'Number of monthly instalments', type: 'number', required: true, value: '3' },
+                  { name: 'startPeriod', label: 'Recovery starts in month', type: 'month', required: true, value: thisMonth() },
+                  { name: 'issuedOn', label: 'Date', type: 'date', required: true, value: localDay() },
+                  { name: 'reason', label: 'Reason', type: 'textarea' },
+                ],
+                submit: (v) =>
+                  post(
+                    '/hr/advances',
+                    {
+                      employeeId: v.employeeId,
+                      amount: String(v.amount),
+                      installments: Number(v.installments),
+                      startPeriod: v.startPeriod,
+                      issuedOn: v.issuedOn,
+                      reason: textOrNull(v.reason),
+                    },
+                    'Advance requested',
+                  ),
+              },
+            }
+          : undefined,
+        rowActions: can('hr.advance.manage')
+          ? [
+              {
+                label: 'Ledger',
+                run: async (a) =>
+                  modal(
+                    `Advance of ${a.employeeName ?? ''}`,
+                    table(
+                      [
+                        { title: 'Date', render: (e) => e.recoveredOn },
+                        { title: 'Kind', render: (e) => plain(e.kind) },
+                        { title: 'Amount', render: (e) => amt(e.amount) },
+                        { title: 'Note', render: (e) => e.note ?? '' },
+                      ],
+                      (await api('GET', `/hr/advances/${a.id}`)).recoveries ?? [],
+                      'Nothing recovered yet.',
+                      { tools: false },
+                    ),
+                  ),
+              },
+              {
+                label: 'Approve',
+                show: (a) => a.status === 'REQUESTED',
+                run: (a, s) => post(`/hr/advances/${a.id}/approve`, {}, 'Approved and paid out').then(s),
+              },
+              {
+                label: 'Cancel',
+                show: (a) => a.status === 'REQUESTED',
+                run: (a, s) => post(`/hr/advances/${a.id}/cancel`, {}, 'Cancelled').then(s),
+              },
+              {
+                label: 'Repay early',
+                show: (a) => a.status !== 'CLOSED',
+                run: async (a, s) => {
+                  const ok = await formDialog({
+                    title: 'Early repayment',
+                    fields: [
+                      { name: 'amount', label: 'Amount received', type: 'number', required: true },
+                      { name: 'date', label: 'Date', type: 'date', required: true, value: localDay() },
+                    ],
+                    submit: (v) => post(`/hr/advances/${a.id}/repay`, { amount: String(v.amount), date: v.date }, 'Recorded'),
+                  });
+                  if (ok) s();
+                },
+              },
+            ]
+          : [],
+      },
+      show,
+    );
+
+  // ---- UC-220 field visits ---------------------------------------------------------------------------------------------------------------------------------
+  const fieldTab = async (show) => {
+    const plans = await listTab(
+      {
+        path: '/hr/beat-plans',
+        intro: 'The beat a field officer plans for a day, set against the visits actually recorded.',
+        cols: [
+          { title: 'Date', render: (b) => b.planDate },
+          { title: 'Officer', render: (b) => b.employeeName ?? '' },
+          { title: 'Village', render: (b) => b.village ?? '' },
+          { title: 'Purpose', render: (b) => b.purpose ?? '' },
+          { title: 'Status', render: (b) => hrst(b.status) },
+        ],
+        create:
+          can('hr.field.manage') || can('hr.field.self')
+            ? {
+                label: 'Plan a beat',
+                form: {
+                  title: 'Plan a beat',
+                  fields: [
+                    ...(can('hr.field.manage')
+                      ? [
+                          {
+                            name: 'employeeId',
+                            label: 'Officer (empty = me)',
+                            type: 'select',
+                            options: [{ value: '', label: 'Me' }, ...(await employeeOptions())],
+                          },
+                        ]
+                      : []),
+                    { name: 'planDate', label: 'Date', type: 'date', required: true, value: localDay() },
+                    { name: 'village', label: 'Village', required: true },
+                    { name: 'purpose', label: 'Purpose', type: 'textarea' },
+                  ],
+                  submit: (v) =>
+                    post(
+                      '/hr/beat-plans',
+                      {
+                        employeeId: emptyToNull(v.employeeId),
+                        planDate: v.planDate,
+                        village: v.village,
+                        purpose: textOrNull(v.purpose),
+                      },
+                      'Beat planned',
+                    ),
+                },
+              }
+            : undefined,
+      },
+      show,
+    );
+    const visits = await listTab(
+      {
+        path: '/hr/field-visits',
+        cols: [
+          { title: 'Date', render: (f) => f.visitedAt?.slice(0, 10) },
+          { title: 'Officer', render: (f) => f.employeeName ?? '' },
+          { title: 'Customer / village', render: (f) => f.customerName ?? f.village ?? '' },
+          { title: 'Outcome', render: (f) => f.outcome ?? '' },
+          { title: 'Place', render: (f) => (f.lat ? `${Number(f.lat).toFixed(4)}, ${Number(f.lng).toFixed(4)}` : 'not shared') },
+        ],
+        create:
+          can('hr.field.manage') || can('hr.field.self')
+            ? {
+                label: 'Record a visit',
+                form: {
+                  title: 'Record a visit',
+                  intro: 'Location is optional and is only saved if you agree.',
+                  fields: [
+                    { name: 'village', label: 'Village', required: true },
+                    {
+                      name: 'outcome',
+                      label: 'Outcome',
+                      type: 'select',
+                      value: 'COMPLETED',
+                      options: ['COMPLETED', 'NOT_AVAILABLE', 'FOLLOW_UP', 'ORDER', 'COMPLAINT'].map((v) => ({ value: v, label: plain(v) })),
+                    },
+                    { name: 'notes', label: 'Notes', type: 'textarea' },
+                    { name: 'shareLocation', label: 'Save my location with this visit', type: 'checkbox' },
+                  ],
+                  submit: async (v) => {
+                    let geo = {};
+                    if (v.shareLocation && navigator.geolocation) {
+                      const p = await new Promise((res) => navigator.geolocation.getCurrentPosition(res, () => res(null), { timeout: 8000 }));
+                      if (p) geo = { lat: String(p.coords.latitude), lng: String(p.coords.longitude), locationConsent: true };
+                    }
+                    return post('/hr/field-visits', { village: v.village, outcome: v.outcome, notes: textOrNull(v.notes), ...geo }, 'Visit recorded');
+                  },
+                },
+              }
+            : undefined,
+      },
+      show,
+    );
+    return h('div', {}, plans, h('h3', {}, 'Visits'), visits);
+  };
+
+  // ---- UC-222 performance ----------------------------------------------------------------------------------------------------------------------------------
+  const performanceTab = async () =>
+    periodView(
+      async (period) => {
+        const { from, to } = monthRange(period);
+        const r = await api('GET', `/hr/performance${qs({ from, to })}`);
+        return table(
+          [
+            { title: 'Employee', render: (p) => `${p.code ?? ''} ${p.name ?? ''}`.trim() },
+            { title: 'Invoices', render: (p) => p.salesCount ?? 0 },
+            { title: 'Net sales', render: (p) => amt(p.netSales) },
+            { title: 'Collections', render: (p) => amt(p.collections) },
+            { title: 'Days present', render: (p) => p.presentDays ?? 0 },
+            { title: 'Incentive', render: (p) => amt(p.incentive) },
+            { title: 'Visits (done / planned)', render: (p) => `${p.visitsDone ?? 0} / ${p.visitsPlanned ?? 0}` },
+          ],
+          r.rows ?? r.items ?? [],
+          'No figures for this month.',
+          { tools: false },
+        );
+      },
+      { label: 'Month', initial: thisMonth() },
+    ).el;
+
+  return tabbed(
+    ctx,
+    'hr',
+    'Staff & payroll',
+    'Employees, attendance, leave, pay and field work. Pay figures are visible only to people with the salary permission.',
+    [
+      ['employees', 'Employees', can('hr.employee.manage') || can('hr.attendance.view') || can('hr.salary.view'), employeesTab],
+      ['attendance', 'Attendance', can('hr.attendance.self') || can('hr.attendance.view') || can('hr.attendance.manage'), attendanceTab],
+      ['leave', 'Leave', can('hr.leave.self') || can('hr.leave.approve'), leaveTab],
+      ['salary', 'Salary', can('hr.salary.manage') || can('hr.salary.view'), salaryTab],
+      ...payrollTabs(ctx),
+      ['advances', 'Advances', can('hr.advance.manage'), advancesTab],
+      ['field', 'Field visits', can('hr.field.manage') || can('hr.field.self'), fieldTab],
+      ['performance', 'Performance', can('hr.performance.view'), performanceTab],
+    ],
+  );
+}

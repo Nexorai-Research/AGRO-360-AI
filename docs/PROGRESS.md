@@ -19,9 +19,10 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M09 Credit & Collections | 15 | 13 | 2 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
 | M10 Accounting & Finance | 44 | 31 | 12 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 26 | 4 | 22 | 0 | 0 | [M11-status.md](modules/M11-status.md) |
-| **Tracked so far** | **296** | **127** | **103** | **59** | **7** | |
+| M12 Workforce & Payroll | 10 | 0 | 10 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
+| **Tracked so far** | **306** | **127** | **113** | **59** | **7** | |
 
-Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M13, M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -269,6 +270,23 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - **UC-333 Agricultural Safety Incident Reporting** - PARTIAL: Incident with counts only (no names or health details), follow-ups, external report reference, recall-considered flag, reads audited. No scheduled reminders
 - **UC-335 Regulatory Compliance Evidence Pack** - PARTIAL: Pack of register files for a scope, frozen with a checksum manifest, ZIP download. Same file-storage limit as UC-212
 
+## M12 Workforce & Payroll
+
+**Completed (0):** none yet
+
+**Pending / partial / blocked (10):**
+
+- **UC-213 Employee Master** - PARTIAL: Employee with branch, designation, department, employment type, joining date, emergency contact, optional linked login; bank and ID proof encrypted and masked, salary permission needed to see them; exit with last working day swit...
+- **UC-214 Attendance with Mobile Check-In** - PARTIAL: Check in and out on web or mobile, location only with the franchise setting AND the employee consent, branch geo-fence flags (never blocks), missed check-out closed and flagged, manual marking and corrections with a reason, month...
+- **UC-215 Leave Management** - PARTIAL: Leave types and yearly quotas, balances, request, approve or reject by someone else, cancel, no overlapping leave, unpaid leave when the balance is short (setting), approved leave marks attendance. API and screen exist; integrati...
+- **UC-216 Salary Structure** - PARTIAL: Components (earning or deduction, no statutory component pre-filled), structures with fixed, percent or formula lines read by a safe parser, effective-dated assignment per employee that keeps history and never changes past months...
+- **UC-217 Monthly Payroll Processing** - PARTIAL: Run per month and branch: calculate from attendance, approved leave, structure, advance recovery and approved incentives, exceptions listed for review, adjustment with a reason, approval by a DIFFERENT person posts one journal, a...
+- **UC-218 Salary Payment and Payslips** - PARTIAL: Payslip per employee visible to its owner and to payroll staff (reads logged), print view, payments recorded per payslip with partial payment, CSV bank file. No PDF and no WhatsApp delivery (no library, M14). Code and screen exis...
+- **UC-219 Sales Commission and Incentives** - PARTIAL: Rules on sales or collections with an optional target, calculated from posted, non-cancelled invoices and receipts supplied by the API layer, returns reduce the figure, document list kept per figure, approval then flows into payr...
+- **UC-220 Field Staff Visit Tracking** - PARTIAL: Beat plan per day, visits recorded with outcome, location only with consent, offline reference makes a re-sent visit idempotent, a visit marks the matching beat visited, planned against actual. No map view. API and screen exist;...
+- **UC-221 Employee Advances and Recovery** - PARTIAL: Advance with a recovery plan, approved by a different person (posts the payout), recovered by payroll in instalments, floor on net pay, early repayment, ledger per advance. API and screen exist; integration tests are pending
+- **UC-222 Staff Performance Report** - PARTIAL: Per employee for a period: invoices and sales, collections (supplied by the API layer from M07 / M09), days present, visits done against planned. Code and screen exist; end-to-end tests are pending
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -285,8 +303,9 @@ Modules without a tracker yet (not started): M12, M13, M14, M15, M16. The full s
 - [ADR 0012 - M09 Credit & Collections](adr/0012-m09-credit-collections.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M09...
 - [ADR 0013 - M10 Accounting & Finance (slice A: UC-176..184, 186, 188..195, 197, 199; slice B: UC-185, 187, 196, 198, 200 and the V2 use cases UC-355..370)](adr/0013-m10-accounting-finance.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M10...
 - [ADR 0014 - M11 Compliance & Tax (slice A: UC-201..206 return data, reverse charge, TDS / TCS; slice B: UC-207..212 and the V2 use cases UC-316, 317, 323..333, 335)](adr/0014-m11-compliance-tax.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M11...
+- [ADR 0015 - M12 Workforce & Payroll (UC-213..222: employees, attendance, leave, salary structures, payroll, payslips, payments, incentives, field visits, advances, performance)](adr/0015-m12-workforce-payroll.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M12...
 
-## Conformance register: 38 open or partly mitigated of 58
+## Conformance register: 38 open or partly mitigated of 62
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open

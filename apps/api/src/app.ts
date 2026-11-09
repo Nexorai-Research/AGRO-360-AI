@@ -37,6 +37,7 @@ import { CollectionsController } from './collections.controller.ts';
 import { FinanceController } from './finance.controller.ts';
 import { FinanceOpsController } from './finance-ops.controller.ts';
 import { ComplianceController } from './compliance.controller.ts';
+import { HrController } from './hr.controller.ts';
 import { ComplianceAgriController } from './compliance-agri.controller.ts';
 import { AgriController } from './agri.controller.ts';
 import { TerritoryScopeInterceptor } from './territory-scope.ts';
@@ -172,6 +173,7 @@ export function buildAppModule(deps: AppDeps) {
       FinanceOpsController,
       ComplianceController,
       ComplianceAgriController,
+      HrController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },

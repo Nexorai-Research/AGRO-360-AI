@@ -30,6 +30,7 @@ import { complaintsPage, customerToolsPage, engagementPage, territoriesPage } fr
 import { collectionsPage } from './pages/collections.js';
 import { financePage } from './pages/finance.js';
 import { compliancePage } from './pages/compliance.js';
+import { hrPage } from './pages/hr.js';
 
 const app = document.getElementById('app');
 
@@ -47,6 +48,23 @@ const TENANT_ROUTES = [
   { group: 'Operations', path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
   { group: 'Accounts', path: 'finance', label: 'Accounting', page: financePage, need: 'finance.account.view' },
   { group: 'Accounts', path: 'compliance', label: 'Compliance & tax', page: compliancePage, need: 'compliance.registers.view' },
+  {
+    group: 'Staff',
+    path: 'hr',
+    label: 'Staff & payroll',
+    page: hrPage,
+    need: undefined,
+    any: [
+      'hr.employee.manage',
+      'hr.attendance.self',
+      'hr.attendance.view',
+      'hr.leave.self',
+      'hr.payslip.self',
+      'hr.salary.view',
+      'hr.payroll.prepare',
+      'hr.field.self',
+    ],
+  },
   { group: 'Customers', path: 'customers', label: 'Customers', page: customersPage, need: 'customer.view' },
   { group: 'Customers', path: 'collections', label: 'Collections', page: collectionsPage, need: null },
   { group: 'Customers', path: 'complaints', label: 'Complaints', page: complaintsPage, need: 'customer.view' },
@@ -124,7 +142,7 @@ async function start() {
       const me = await api('GET', '/me');
       perms = me.permissions ?? [];
       api('POST', '/me/sign-in-seen', { body: {} }).catch(() => {}); // lets the security centre and audit trail show this sign-in
-      routes = TENANT_ROUTES.filter((r) => r.need === null || perms.includes(r.need));
+      routes = TENANT_ROUTES.filter((r) => (r.any ? r.any.some((p) => perms.includes(p)) : r.need === null || perms.includes(r.need)));
       menuConfig = await api('GET', '/config/menu').catch(() => null); // names and order only; a failure just keeps the defaults
       const prefs = await api('GET', '/me/preferences').catch(() => null);
       if (prefs) {
