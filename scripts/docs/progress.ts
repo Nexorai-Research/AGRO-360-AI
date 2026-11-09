@@ -31,7 +31,7 @@ const short = (s: string, n = 230): string => (s.length > n ? `${s.slice(0, n - 
 export function parseTracker(md: string): Row[] {
   const rows: Row[] = [];
   for (const line of md.split('\n')) {
-    if (!/^\|\s*UC-\d+/.test(line)) continue;
+    if (!/^\|\s*UC-[A-Z0-9-]+/.test(line)) continue;
     const c = line
       .split('|')
       .slice(1, -1)
@@ -54,6 +54,7 @@ const MODULE_NAMES: Record<string, string> = {
   M09: 'Credit & Collections',
   M10: 'Accounting & Finance',
   M11: 'Compliance & Tax',
+  M15: 'AI & Intelligence',
 };
 
 export function build(): string {
