@@ -1,0 +1,117 @@
+// The hands of the AI assistant. The model (on the server) only decides WHICH tool to call and with what; the call itself is made here, in the browser, with the signed-in
+// person's own token - so the API's permission checks, row-level security and audit trail apply as on any screen. Whatever changes data is first shown to the person
+// (with the real customer name read back from the API, not the model's claim) and runs only after a Yes. Names and arguments from the model are validated before use.
+import { api } from './api.js';
+import { toast } from './ui.js';
+
+const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const MAX_RESULT = 7000;
+const MAX_ROWS = 25;
+
+/** Reads the model may do: these areas only, never documents, printouts, photos, shares or file contents. */
+const READ_OK =
+  /^\/(reports|sales|inventory|alerts|customers|products|complaints|crm|receipts|procurement|branches|warehouses|users|credit|collections|catalogue|settings|agri|me)(\/|\?|$)/;
+const READ_NO = /(\/print|\/content|\/photos|\/documents|\/access-log|\/share|\.\.|\/\/|:|\\|#)/;
+const MODES = new Set(['CASH', 'UPI', 'CARD', 'CHEQUE', 'BANK_TRANSFER']);
+
+/** Keeps a tool answer small enough for the model: long lists are cut and the cut is said. */
+export function shrink(data) {
+  const cut = (v) => {
+    if (Array.isArray(v) && v.length > MAX_ROWS) return [...v.slice(0, MAX_ROWS), { note: `${v.length - MAX_ROWS} more rows not shown` }];
+    return v;
+  };
+  const d = data && typeof data === 'object' ? Object.fromEntries(Object.entries(data).map(([k, v]) => [k, cut(v)])) : data;
+  const s = JSON.stringify(d ?? null);
+  return s.length > MAX_RESULT ? `${s.slice(0, MAX_RESULT)} ...(cut: ask a narrower question)` : s;
+}
+
+/**
+ * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows)` shows a Yes/No card and resolves true or false.
+ * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
+ */
+export function makeTools(ctx, confirm) {
+  const customer = async (id) => {
+    if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
+    return api('GET', `/customers/${id}`);
+  };
+  return {
+    async get({ path }) {
+      const p = String(path ?? '');
+      if (!p.startsWith('/') || !READ_OK.test(p) || READ_NO.test(p)) throw new Error('that path cannot be read by the assistant');
+      return shrink(await api('GET', p));
+    },
+    async navigate({ screen }) {
+      const r = ctx.routes.find((x) => x.path === screen);
+      if (!r) return `The person does not have a "${screen}" screen.`;
+      ctx.go(r);
+      return `Opened ${r.label}.`;
+    },
+    async open_customer({ customerId }) {
+      const c = await customer(customerId);
+      ctx.openCustomer(c.id);
+      return `Opened ${c.name}.`;
+    },
+    async add_customer({ name, mobile, village, gstin }) {
+      if (!ctx.perms.includes('customer.create')) return 'Refused: this role cannot add customers.';
+      if (!name || !/^[6-9]\d{9}$/.test(String(mobile ?? ''))) return 'Not done: a name and a 10-digit mobile starting 6-9 are needed.';
+      const rows = [
+        ['Name', name],
+        ['Mobile', mobile],
+      ];
+      if (village) rows.push(['Village', village]);
+      if (gstin) rows.push(['GSTIN', gstin]);
+      if (!(await confirm(`Add customer ${name}?`, rows))) return 'The person said no. Nothing was changed.';
+      const body = { name: String(name), mobile: String(mobile), ...(village ? { village: String(village) } : {}), ...(gstin ? { gstin: String(gstin) } : {}) };
+      const made = await api('POST', '/customers', { body });
+      toast(`Customer ${name} added.`);
+      return `Customer created${made?.id ? ` (id ${made.id})` : ''}.`;
+    },
+    async record_payment({ customerId, amount, mode, reference }) {
+      if (!ctx.perms.includes('receipt.create')) return 'Refused: this role cannot record payments.';
+      const amt = Number(amount);
+      if (!(amt > 0) || amt > 1e8) return 'Not done: the amount must be more than 0.';
+      if (!MODES.has(mode)) return `Not done: the payment mode must be one of ${[...MODES].join(', ')}.`;
+      const c = await customer(customerId);
+      const rows = [
+        ['Customer', `${c.name}${c.mobile ? ` (${c.mobile})` : ''}`],
+        ['Amount', inr(amt)],
+        ['Mode', mode],
+      ];
+      if (reference) rows.push(['Reference', reference]);
+      if (!(await confirm(`Record ${inr(amt)} ${mode} from ${c.name}?`, rows))) return 'The person said no. Nothing was changed.';
+      const branches = ((await api('GET', '/branches')).items ?? []).filter((b) => b.status === 'ACTIVE');
+      if (!branches.length) throw new Error('there is no active branch to record the payment against');
+      const body = {
+        customerId: c.id,
+        branchId: branches[0].id,
+        modeCode: mode,
+        amount: amt,
+        receiptDate: day(),
+        ...(reference ? { reference: String(reference) } : {}),
+      };
+      await api('POST', '/receipts', { body });
+      toast('Receipt recorded.');
+      return `Receipt of ${inr(amt)} recorded for ${c.name}; it was applied to the oldest dues first.`;
+    },
+    async set_theme({ mode }) {
+      if (mode !== 'dark' && mode !== 'light') return 'Mode must be light or dark.';
+      ctx.applyTheme(mode);
+      return `${mode} mode is on.`;
+    },
+    async set_language({ code }) {
+      if (!/^[a-z]{2,3}$/.test(String(code))) return 'Unknown language code.';
+      setTimeout(() => ctx.setLanguage(code), 600); // after the reply is shown: switching repaints the whole shell
+      return `Switching the screens to "${code}".`;
+    },
+    async toggle_header({ hidden }) {
+      ctx.toggleHeader(!!hidden);
+      return hidden ? 'Header hidden.' : 'Header shown.';
+    },
+    async sign_out() {
+      if (!(await confirm('Sign out now?', []))) return 'The person said no. Staying signed in.';
+      setTimeout(() => ctx.logout(), 700);
+      return 'Signing out.';
+    },
+  };
+}

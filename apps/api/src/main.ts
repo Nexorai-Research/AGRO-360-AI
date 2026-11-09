@@ -5,6 +5,12 @@ import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { startCrmScheduler } from './scheduler.ts';
 
+// Optional file holding only the AI assistant key (ANTHROPIC_API_KEY=...), git-ignored; real environment variables win over it.
+try {
+  process.loadEnvFile('.env.assistant');
+} catch {
+  /* no file: the assistant keeps its built-in basic mode */
+}
 const cfg = loadConfig();
 const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
@@ -16,6 +22,7 @@ const app = await createApp({
   corsOrigins: cfg.corsOrigins,
   ...(cfg.kycKey ? { kycKey: cfg.kycKey } : {}),
   ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),
+  ...(cfg.assistant ? { assistant: cfg.assistant } : {}),
   portalDevOtp: cfg.portalDevOtp,
   ...(cfg.keycloak ? { idp: new KeycloakAdmin(cfg.keycloak) } : {}),
   auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri },

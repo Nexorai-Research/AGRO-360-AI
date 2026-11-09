@@ -38,6 +38,12 @@ const SHAPES = {
   refresh: [P('M21 12a9 9 0 1 1-3-6.7'), P('M21 3v6h-6')],
   rupee: [P('M6 3h12'), P('M6 8h12'), P('M6 13l8.5 8'), P('M6 13h3a4 4 0 0 0 0-8')],
   circle: [C(12, 12, 8)],
+  mic: [R(9, 2, 6, 12, 3), P('M5 11a7 7 0 0 0 14 0'), P('M12 18v4'), P('M8 22h8')],
+  send: [P('M22 2 11 13'), P('M22 2l-7 20-4-9-9-4z')],
+  sparkle: [P('M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'), P('M19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z')],
+  volume: [P('M11 5 6 9H3v6h3l5 4z'), P('M15.5 8.5a5 5 0 0 1 0 7'), P('M18.5 5.5a9 9 0 0 1 0 13')],
+  'volume-off': [P('M11 5 6 9H3v6h3l5 4z'), P('M22 9l-6 6'), P('M16 9l6 6')],
+  x: [P('M18 6 6 18'), P('M6 6l12 12')],
 };
 
 /** An inline SVG icon by name; an unknown name gives an empty icon, never an error. */
