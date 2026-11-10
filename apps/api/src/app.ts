@@ -30,6 +30,7 @@ import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
+import { CommsController } from './comms.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ReportingController } from './reporting.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
@@ -161,6 +162,7 @@ export function buildAppModule(deps: AppDeps) {
       OrgController,
       CatalogueController,
       InventoryController,
+      CommsController,
       ReportingController,
       ProcurementController,
       AgriController,
@@ -237,7 +239,13 @@ export function buildAppModule(deps: AppDeps) {
 export async function createApp(deps: AppDeps) {
   const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'] });
   // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
-  app.useBodyParser('json', { limit: '6mb' });
+  // Provider webhooks (M14) are signed over the exact bytes they send, so those routes keep the raw body next to the parsed one.
+  app.useBodyParser('json', {
+    limit: '6mb',
+    verify: (req: { url?: string; rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      if (req.url?.includes('/webhooks/')) req.rawBody = buf;
+    },
+  });
   app.setGlobalPrefix('api/v1'); // ADR-C1
   app.enableShutdownHooks();
   if (deps.corsOrigins?.length) {

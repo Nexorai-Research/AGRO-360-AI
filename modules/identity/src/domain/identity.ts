@@ -24,6 +24,13 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'franchise_admin',
     name: 'Franchise Admin',
     permissions: [
+      'comms.template.manage',
+      'comms.channel.manage',
+      'comms.rules.manage',
+      'comms.campaign.manage',
+      'comms.campaign.approve',
+      'comms.log.view',
+      'comms.notification.self',
       'identity.session.view',
       'identity.user.manage',
       'identity.role.manage',
@@ -239,6 +246,8 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'branch_manager',
     name: 'Branch Manager',
     permissions: [
+      'comms.log.view',
+      'comms.notification.self',
       'identity.session.view',
       'identity.approval.review',
       'org.config.view',
@@ -328,6 +337,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'cashier',
     name: 'Cashier',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -359,6 +369,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'inventory_keeper',
     name: 'Inventory Keeper',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -395,6 +406,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'purchase_officer',
     name: 'Purchase Officer',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -421,6 +433,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'accountant',
     name: 'Accountant',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'org.document.view',
@@ -496,6 +509,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'hr_manager',
     name: 'HR Manager',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -519,6 +533,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'field_officer',
     name: 'Field Officer',
     permissions: [
+      'comms.notification.self',
       'identity.session.view',
       'org.config.view',
       'product.view',
