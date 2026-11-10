@@ -19,6 +19,8 @@ const app = await createApp({
   pool,
   platformPool,
   tokenRoleFallback: cfg.tokenRoleFallback,
+  enforceMfa: cfg.enforceMfa,
+  docs: cfg.docs,
   corsOrigins: cfg.corsOrigins,
   ...(cfg.kycKey ? { kycKey: cfg.kycKey } : {}),
   ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),

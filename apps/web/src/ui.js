@@ -48,12 +48,21 @@ export function htmlPreview(host, html) {
 export function toast(message, kind = 'ok') {
   const box = document.getElementById('toasts') ?? document.body.appendChild(h('div', { id: 'toasts', 'aria-live': 'polite' }));
   const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status' }, message);
+  // an error stays long enough to be read and until the person closes it; nothing important vanishes after a few seconds
+  if (kind === 'err') t.append(h('button', { type: 'button', class: 'toast-close', 'aria-label': 'Dismiss', onClick: () => t.remove() }, '×'));
   // a success replaces an earlier error (and a repeat replaces its twin) so "Preferences saved" never sits next to the old failure
   for (const old of box.querySelectorAll(kind === 'err' ? '.toast.err, .toast.ok' : '.toast.err'))
     if (kind === 'ok' || old.textContent === message) old.remove();
   box.append(t);
-  setTimeout(() => t.remove(), kind === 'err' ? 8000 : 3500);
+  setTimeout(() => t.remove(), kind === 'err' ? 60000 : 3500);
 }
+
+/** The one way money is shown: Indian digit grouping, two decimals, and a dash when there is no figure (null, empty or not a number). */
+export const money = (v) => {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
+};
 
 export const badge = (text, kind) => h('span', { class: `badge ${kind ?? String(text).toLowerCase()}` }, text);
 
@@ -197,6 +206,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
   let pageNo = 0;
   let needle = '';
   const rowText = new WeakMap();
+  let matched = new Set(); // the rows the current search matches, on every page
   const info = h('span', { class: 'pager-info', 'aria-live': 'polite' });
   const prev = h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous page', onClick: () => ((pageNo -= 1), view()) }, '\u2039 Prev');
   const next = h('button', { type: 'button', class: 'btn small', 'aria-label': 'Next page', onClick: () => ((pageNo += 1), view()) }, 'Next \u203A');
@@ -216,6 +226,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
           return t.includes(q);
         })
       : all;
+    matched = new Set(match);
     const pages = Math.max(1, Math.ceil(match.length / size));
     pageNo = Math.max(0, Math.min(pageNo, pages - 1));
     const first = pageNo * size;
@@ -286,7 +297,8 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       class: 'btn small',
       onClick: () => {
         const idx = shownIdx().filter((i) => columns[i].title);
-        const matrix = [...grid.tBodies[0].rows].map((tr) => idx.map((i) => tr.cells[i].innerText));
+        // every row the search matches (all pages), not rows the search filtered out
+        const matrix = [...grid.tBodies[0].rows].filter((tr) => matched.has(tr)).map((tr) => idx.map((i) => tr.cells[i].innerText));
         download(
           `${opts.name ?? 'export'}.csv`,
           toCsv(
@@ -483,7 +495,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       return h(
         'label',
         { class: f.type === 'checkbox' ? 'check' : 'field' },
-        h('span', {}, f.label, f.required ? ' *' : ''),
+        h('span', {}, f.label, f.required ? h('span', { class: 'req-mark', 'aria-hidden': 'true' }, ' *') : null),
         input,
         f.hint ? h('small', {}, f.hint) : null,
       );

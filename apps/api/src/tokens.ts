@@ -19,3 +19,4 @@ export const COMMS_SECRET = 'COMMS_SECRET';
 export const ASSISTANT_CONFIG = 'ASSISTANT_CONFIG';
 export const MESSAGE_SENDER = 'MESSAGE_SENDER';
 export const PORTAL_DEV_OTP = 'PORTAL_DEV_OTP';
+export const ENFORCE_MFA = 'ENFORCE_MFA'; // refuse single-factor sign-ins for the roles the franchise's security policy lists

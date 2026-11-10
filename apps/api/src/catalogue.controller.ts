@@ -1,7 +1,7 @@
 // Franchise-scope Product Catalogue & Pricing API (M04). Thin adapters over #catalogue: the tenant comes ONLY from the verified token, every route declares a permission,
 // every mutation requires an Idempotency-Key and runs in one tenant transaction. Cost fields and regulated flags are gated by extra permissions (Access).
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
-import { DomainError, withTenant } from '#kernel';
+import { DomainError, UUID_RE, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
@@ -621,9 +621,15 @@ export class CatalogueController {
       'customerId',
       'customerCategoryId',
     ]);
+    // the product is required and must be an id; the date, when given, must be a real date (a missing or malformed value is a 400, not a crash)
+    const bad = (field: string, message: string) => new DomainError('VALIDATION_FAILED', `${field}: ${message}`, { errors: [{ field, message }] });
+    if (!f.skuId) throw bad('skuId', 'is required');
+    if (!UUID_RE.test(f.skuId)) throw bad('skuId', 'must be a product id');
+    if (f.date && !/^\d{4}-\d{2}-\d{2}$/.test(f.date)) throw bad('date', 'must be a date (YYYY-MM-DD)');
+    for (const k of ['customerId', 'customerCategoryId'] as const) if (f[k] && !UUID_RE.test(f[k]!)) throw bad(k, 'must be an id');
     return this.read(req, (tx) =>
       priceFor(tx, {
-        skuId: f.skuId ?? '',
+        skuId: f.skuId!,
         ...(f.date ? { onDate: f.date } : {}),
         ...(f.customerId ? { customerId: f.customerId } : {}),
         ...(f.customerCategoryId ? { customerCategoryId: f.customerCategoryId } : {}),

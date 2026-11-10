@@ -1127,7 +1127,7 @@ test('expert bookings: slots never overlap, one live booking per slot, late canc
   assert.equal((await call('POST', `/crm/bookings/${bk.body.id}:confirm`, A.manager, undefined, key())).status, 409);
   const rem = await call('GET', '/crm/bookings/reminders?hours=72', A.manager);
   assert.equal(rem.body.items.length, 1);
-  assert.equal((await call('POST', '/crm/bookings/reminders:sent', A.manager, { ids: [bk.body.id] }, key())).status, 200);
+  assert.equal((await call('POST', '/crm/bookings/reminders/sent', A.manager, { ids: [bk.body.id] }, key())).status, 200);
   assert.equal((await call('GET', '/crm/bookings/reminders?hours=72', A.manager)).body.items.length, 0, 'a booking is reminded once');
 
   // rescheduling moves it; cancelling an imminent one is flagged

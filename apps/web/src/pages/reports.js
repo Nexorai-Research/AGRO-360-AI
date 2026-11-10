@@ -61,7 +61,7 @@ function reportTab(cfg) {
     const query = () => ({
       ...(cfg.range === false ? {} : { from: from.value, to: to.value }),
       branchId: branch?.value,
-      groupBy: group?.value,
+      [cfg.groupParam ?? 'groupBy']: group?.value,
       ...(cfg.extra?.() ?? {}),
     });
     const load = async () => {
@@ -674,6 +674,7 @@ const seasonalTab = async (ctx) => {
   const settings = await api('GET', '/reports/seasons');
   const tab = reportTab({
     path: '/reports/seasonal',
+    groupParam: 'by', // this report names its grouping `by`
     csv: 'seasonal-comparison',
     range: false,
     groups: groupOpts(['category', 'Category'], ['product', 'Product'], ['brand', 'Brand'], ['crop', 'Crop']),
@@ -1011,23 +1012,29 @@ export async function reportsPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   const sales = can('reports.sales');
   const fin = can('reports.financial');
-  return tabbed(ctx, 'reports', 'Reports & analytics', 'Dashboards and reports from the same governed figures. Every report can be downloaded as CSV.', [
-    ['owner', 'Owner dashboard', sales, (s) => ownerTab(ctx, s)()],
-    ['branchdash', 'Branch dashboard', sales, () => branchDashTab()()],
-    ['sales', 'Sales', sales, () => salesTab()],
-    ['purchases', 'Purchases', can('reports.purchase'), () => purchaseTab()],
-    ['inventory', 'Inventory', can('inventory.view'), () => inventoryTab()],
-    ['profit', 'Profitability', fin, () => profitTab()],
-    ['collections', 'Collections', can('reports.receivables'), () => collectionTab()],
-    ['tax', 'Tax summary', fin, () => taxTab()],
-    ['losses', 'Expiry & damage', fin, () => lossTab()],
-    ['customers', 'Customers', sales, () => customerTab()],
-    ['staff', 'Staff', sales, () => staffTab()],
-    ['branches', 'Branches', fin, () => branchTab()],
-    ['seasonal', 'Seasons', sales, (s) => seasonalTab({ ...ctx, refresh: s })],
-    ['custom', 'Custom reports', sales, (s) => customTab(ctx, s)],
-    ['audit', 'Audit trail', can('identity.security.manage'), () => auditTab()],
-  ]);
+  return tabbed(
+    ctx,
+    'reports',
+    'Reports & analytics',
+    'Dashboards and reports from the same governed figures. Every report can be downloaded as CSV or Excel.',
+    [
+      ['owner', 'Owner dashboard', sales, (s) => ownerTab(ctx, s)()],
+      ['branchdash', 'Branch dashboard', sales, () => branchDashTab()()],
+      ['sales', 'Sales', sales, () => salesTab()],
+      ['purchases', 'Purchases', can('reports.purchase'), () => purchaseTab()],
+      ['inventory', 'Inventory', can('inventory.view'), () => inventoryTab()],
+      ['profit', 'Profitability', fin, () => profitTab()],
+      ['collections', 'Collections', can('reports.receivables'), () => collectionTab()],
+      ['tax', 'Tax summary', fin, () => taxTab()],
+      ['losses', 'Expiry & damage', fin, () => lossTab()],
+      ['customers', 'Customers', sales, () => customerTab()],
+      ['staff', 'Staff', sales, () => staffTab()],
+      ['branches', 'Branches', fin, () => branchTab()],
+      ['seasonal', 'Seasons', sales, (s) => seasonalTab({ ...ctx, refresh: s })],
+      ['custom', 'Custom reports', sales, (s) => customTab(ctx, s)],
+      ['audit', 'Audit trail', can('identity.security.manage'), () => auditTab()],
+    ],
+  );
 }
 
 // ---- platform dashboard (UC-225) -----------------------------------------------------------------------------------------------------------------------------

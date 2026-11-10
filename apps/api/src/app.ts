@@ -20,7 +20,7 @@ import type { SalesDeps } from '#sales';
 import type { BranchDirectory, IdentityProvider } from '#identity';
 import { allBranchesExist, orgProvisioner } from '#org';
 import type { LedgerDirectory, StockProbe, UserDirectory } from '#org';
-import { RATE_LIMIT, RateLimitGuard } from './rate-limit.ts';
+import { RATE_LIMIT, RateLimitGuard, RateLimiter } from './rate-limit.ts';
 import type { RateLimitConfig } from './rate-limit.ts';
 import { AuthGuard, ProblemFilter, Public, RequirePermission, VERIFIER, correlationMiddleware } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -56,6 +56,7 @@ import {
   SKU_LIMIT,
   STOCK_PROBE,
   TOKEN_ROLE_FALLBACK,
+  ENFORCE_MFA,
   USER_DIRECTORY,
   PG_POOL,
   PLATFORM_POOL,
@@ -136,6 +137,10 @@ export interface AppDeps {
    * entrypoint (main.ts) turns it OFF unless IDENTITY_TOKEN_ROLE_FALLBACK=true.
    */
   tokenRoleFallback?: boolean;
+  /** Refuse a single-factor sign-in (token acr below 2) for the roles in the franchise's mfaRequiredRoles policy. main.ts turns it on with ENFORCE_MFA=true; off by default so local sign-ins keep working. */
+  enforceMfa?: boolean;
+  /** Serve the OpenAPI document and Swagger UI. Off unless asked for (API_DOCS=true): they map every endpoint, platform routes included. */
+  docs?: boolean;
   /** Browser origins allowed to call the API (CORS). Default none: the API is same-origin only unless configured. */
   corsOrigins?: string[];
   /** 32-byte base64 key that encrypts KYC documents (M08 UC-146). Absent => the KYC endpoints answer 503. */
@@ -215,10 +220,12 @@ export function buildAppModule(deps: AppDeps) {
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
+      { provide: ENFORCE_MFA, useValue: deps.enforceMfa ?? false },
       { provide: GATE_TTL_MS, useValue: deps.tenantGateTtlMs ?? 15_000 },
       { provide: TENANT_GATE, useClass: TenantGate },
       { provide: VERIFIER, useValue: new JwtVerifier(deps.auth) },
       { provide: RATE_LIMIT, useValue: deps.rateLimit ?? { windowMs: 60_000, max: 300 } },
+      RateLimiter,
       { provide: APP_GUARD, useClass: RateLimitGuard },
       { provide: APP_GUARD, useClass: AuthGuard },
       { provide: APP_INTERCEPTOR, useClass: TerritoryScopeInterceptor },
@@ -248,7 +255,18 @@ export async function createApp(deps: AppDeps) {
       maxAge: 600,
     });
   }
-  const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('AGRO 360 AI API').setVersion('0.1.0').addBearerAuth().build());
-  SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/v1/openapi.json' });
+  app.disable('x-powered-by'); // do not announce the framework on every response
+  app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => {
+    // sent over plain HTTP too (browsers ignore HSTS there); the public entry point (Caddy) sets the same headers
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self), payment=(), usb=()');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+  if (deps.docs) {
+    const doc = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('AGRO 360 AI API').setVersion('0.1.0').addBearerAuth().build());
+    SwaggerModule.setup('api/docs', app, doc, { jsonDocumentUrl: 'api/v1/openapi.json' });
+  }
   return app;
 }

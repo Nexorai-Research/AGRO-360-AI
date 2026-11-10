@@ -212,6 +212,10 @@ async function ensureUsers(t: string): Promise<void> {
   console.log(`users: ${DEV_USERS.length} ensured (password: ${DEV_PASSWORD})`);
 }
 
+// A production realm is not a development one: no password grant, no localhost redirects, and no ready-made users with a published password (APP_ENV=production).
+const PRODUCTION = process.env.APP_ENV === 'production';
+if (PRODUCTION && !process.env.PUBLIC_URL) throw new Error('PUBLIC_URL is required to bootstrap a production realm (it is the only allowed redirect origin)');
+
 await waitForKeycloak();
 const t = await adminToken();
 await ensureRealm(t);
@@ -221,16 +225,23 @@ await ensureRoles(t);
 const scopeId = await ensureClaimsScope(t);
 await ensureClient(t, scopeId, {
   clientId: KC.webClient,
-  name: 'AGRO 360 Web (dev)',
+  name: PRODUCTION ? 'AGRO 360 Web' : 'AGRO 360 Web (dev)',
   enabled: true,
   publicClient: true,
   standardFlowEnabled: true,
-  directAccessGrantsEnabled: true, // DEV ONLY: lets scripts/tests obtain tokens; disable in every non-dev environment
-  redirectUris: ['http://localhost:5173/*', 'http://localhost:4000/*', ...(process.env.PUBLIC_URL ? [`${process.env.PUBLIC_URL}/*`] : [])],
+  directAccessGrantsEnabled: !PRODUCTION, // DEV ONLY: lets scripts/tests obtain tokens with a password; in production the login page and its second factor cannot be bypassed
+  redirectUris: [
+    ...(PRODUCTION ? [] : ['http://localhost:5173/*', 'http://localhost:4000/*']),
+    ...(process.env.PUBLIC_URL ? [`${process.env.PUBLIC_URL}/*`] : []),
+  ],
   webOrigins: ['+'],
   protocol: 'openid-connect',
   attributes: { 'pkce.code.challenge.method': 'S256' },
 });
 await ensureClient(t, scopeId, { clientId: KC.apiClient, name: 'AGRO 360 API', enabled: true, bearerOnly: true, protocol: 'openid-connect' });
-await ensureUsers(t);
+if (PRODUCTION)
+  console.log(
+    'production realm: the development users (and their published password) are NOT created; create the first owner through the franchise invitation',
+  );
+else await ensureUsers(t);
 console.log('keycloak bootstrap complete');

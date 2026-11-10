@@ -3,10 +3,10 @@
 import { api, qs } from '../api.js';
 import { config } from '../config.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { money } from '../ui.js';
 import { complaintTable } from './customers.js';
 
 const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
-const money = (v) => Number(v ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
 
 /** Tabs helper: tabs = [[key, label, allowed, render]]; remembers the last tab per screen for the session. */
@@ -245,10 +245,18 @@ export async function territoriesPage(ctx) {
           // only users who hold the Field Officer role can be assigned (the server refuses anyone else), so offer only them
           const roleList = can('territory.assign') ? await api('GET', '/roles').catch(() => null) : null;
           const officerRole = roleList?.items?.find((x) => x.systemKey === 'field_officer');
+          // fail closed: when the role cannot be found, offer nobody (and say why) rather than every active user
+          let officerProblem = null;
           if (officerRole) users.items = users.items.filter((u) => u.status !== 'DEACTIVATED' && (u.roleIds ?? []).includes(officerRole.id));
+          else if (can('territory.assign')) {
+            users.items = [];
+            officerProblem =
+              'Field officers could not be loaded, so nobody can be assigned right now. Reload the page or check that the Field Officer role exists.';
+          }
           return h(
             'div',
             {},
+            officerProblem ? h('p', { class: 'form-error', role: 'alert' }, officerProblem) : null,
             can('territory.manage')
               ? action('New territory', () =>
                   formDialog({
@@ -719,9 +727,9 @@ export async function engagementPage(ctx) {
                     fields: [
                       { name: 'name', label: 'Name', required: true },
                       { name: 'rank', label: 'Rank (1 = lowest)', type: 'number', required: true },
-                      { name: 'minSpend', label: 'Spend needed', required: true },
+                      { name: 'minSpend', label: 'Spend needed', type: 'number', required: true },
                       { name: 'minInvoices', label: 'Bills needed', type: 'number' },
-                      { name: 'discountPct', label: 'Discount %' },
+                      { name: 'discountPct', label: 'Discount %', type: 'number' },
                       { name: 'benefits', label: 'Benefits' },
                     ],
                     submit: async (x) =>
@@ -729,9 +737,9 @@ export async function engagementPage(ctx) {
                         body: {
                           name: x.name,
                           rank: Number(x.rank),
-                          minSpend: x.minSpend,
+                          minSpend: Number(x.minSpend),
                           ...(x.minInvoices ? { minInvoices: Number(x.minInvoices) } : {}),
-                          ...(x.discountPct ? { discountPct: x.discountPct } : {}),
+                          ...(x.discountPct ? { discountPct: Number(x.discountPct) } : {}),
                           ...(x.benefits ? { benefits: x.benefits } : {}),
                         },
                       }),
@@ -917,8 +925,8 @@ export async function engagementPage(ctx) {
                       { value: 'BIRTHDAY', label: "On the customer's birthday" },
                     ],
                   },
-                  { name: 'month', label: 'Month (for a date)', type: 'number' },
-                  { name: 'day', label: 'Day (for a date)', type: 'number' },
+                  { name: 'month', label: 'Month (for a date)', type: 'number', step: '1', attrs: { min: '1', max: '12' } },
+                  { name: 'day', label: 'Day (for a date)', type: 'number', step: '1', attrs: { min: '1', max: '31' } },
                   { name: 'channel', label: 'Channel', type: 'select', options: ['SMS', 'WHATSAPP'].map((x) => ({ value: x, label: x })) },
                   { name: 'templateEn', label: 'Message', type: 'textarea', required: true },
                 ],

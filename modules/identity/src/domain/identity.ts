@@ -344,7 +344,6 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
       'sales.payment',
       'sales.credit',
       'sales.discount',
-      'sales.price.override',
       'sales.invoice.print',
       'sales.return',
       'pos.shift',

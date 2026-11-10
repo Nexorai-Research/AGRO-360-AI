@@ -166,6 +166,13 @@ function parse(body: unknown, create: boolean) {
   return p;
 }
 
+/** Bank and ID-proof fields are salary data: setting them needs hr.salary.view, the same permission that lets a person see them. */
+const SALARY_FIELDS = ['idProofType', 'idProofNumber', 'bankName', 'bankIfsc', 'bankHolder', 'bankAccountNumber'] as const;
+function assertMaySetSalaryData(a: HrAccess, p: Record<string, unknown>): void {
+  if (!can(a, 'hr.salary.view') && SALARY_FIELDS.some((k) => p[k] !== undefined))
+    throw new DomainError('FORBIDDEN', 'bank and ID details can be changed only with the hr.salary.view permission');
+}
+
 async function checkUserLink(tx: Tx, userId: string, selfId: string | null): Promise<void> {
   const u = await tx.query(`SELECT 1 FROM identity.user_account WHERE id = $1`, [userId]);
   if (!u.rows[0]) throw fieldError('userId', 'user not found');
@@ -175,6 +182,7 @@ async function checkUserLink(tx: Tx, userId: string, selfId: string | null): Pro
 
 export async function createEmployee(tx: Tx, a: HrAccess, cipher: HrCipher | null, body: unknown): Promise<EmployeeView> {
   const p = parse(body, true);
+  assertMaySetSalaryData(a, p);
   assertBranchInScope(a, p.branchId);
   await assertBranchActive(tx, p.branchId!);
   if ((p.idProofNumber || p.bankAccountNumber) && !cipher) throw cipherNotConfigured();
@@ -225,6 +233,7 @@ export async function updateEmployee(tx: Tx, a: HrAccess, cipher: HrCipher | nul
   if (cur.version !== expectedVersion) throw staleVersion(cur.version);
   if (cur.status === 'EXITED') throw new DomainError('EMPLOYEE_EXITED', 'an exited employee cannot be changed');
   const p = parse(body, false);
+  assertMaySetSalaryData(a, p);
   if (p.branchId) {
     assertBranchInScope(a, p.branchId);
     await assertBranchActive(tx, p.branchId);

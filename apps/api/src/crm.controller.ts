@@ -700,7 +700,7 @@ export class CrmController extends CrmBase {
     if (!Number.isInteger(hours) || hours < 1 || hours > 168) throw bad('hours', 'must be 1-168');
     return this.read(req, async (tx) => ({ items: await bookingsNeedingReminder(tx, hours) }));
   }
-  @Post('crm/bookings/reminders:sent') @HttpCode(200) @RequirePermission('crm.booking.manage') remindersSent(
+  @Post('crm/bookings/reminders/sent') @HttpCode(200) @RequirePermission('crm.booking.manage') remindersSent(
     @Req() req: AuthedRequest,
     @Body() body: unknown,
     @Res({ passthrough: true }) res: Res,

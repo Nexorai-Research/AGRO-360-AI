@@ -24,14 +24,19 @@ export async function hrPage(ctx) {
     { name: 'mobile', label: 'Mobile', value: e.mobile },
     { name: 'emergencyName', label: 'Emergency contact name', value: e.emergencyName },
     { name: 'emergencyMobile', label: 'Emergency contact mobile', value: e.emergencyMobile },
-    { name: 'bankName', label: 'Bank name', value: e.bank?.name },
-    { name: 'bankIfsc', label: 'IFSC', value: e.bank?.ifsc },
-    { name: 'bankHolder', label: 'Account holder', value: e.bank?.holder },
-    {
-      name: 'bankAccountNumber',
-      label: e.bank?.accountMasked ? `Bank account (now ${e.bank.accountMasked}; leave empty to keep)` : 'Bank account number',
-      value: '',
-    },
+    // bank details are salary data: the edit form shows them only to people who hold hr.salary.view, like the list column
+    ...(can('hr.salary.view')
+      ? [
+          { name: 'bankName', label: 'Bank name', value: e.bank?.name },
+          { name: 'bankIfsc', label: 'IFSC', value: e.bank?.ifsc },
+          { name: 'bankHolder', label: 'Account holder', value: e.bank?.holder },
+          {
+            name: 'bankAccountNumber',
+            label: e.bank?.accountMasked ? `Bank account (now ${e.bank.accountMasked}; leave empty to keep)` : 'Bank account number',
+            value: '',
+          },
+        ]
+      : []),
   ];
   const employeeBody = (v) => ({
     name: v.name,
@@ -429,7 +434,7 @@ export async function hrPage(ctx) {
           { title: 'Employee', render: (a) => a.employeeName ?? '' },
           { title: 'Given on', render: (a) => a.issuedOn },
           { title: 'Amount', render: (a) => amt(a.amount) },
-          { title: 'Instalment', render: (a) => `${a.installments} x ${a.installmentAmount}` },
+          { title: 'Instalment', render: (a) => h('span', {}, `${a.installments} x `, amt(a.installmentAmount)) },
           { title: 'Recovered', render: (a) => amt(a.recovered) },
           { title: 'Balance', render: (a) => amt(a.balance) },
           { title: 'Status', render: (a) => hrst(a.status) },
@@ -495,7 +500,7 @@ export async function hrPage(ctx) {
               },
               {
                 label: 'Repay early',
-                show: (a) => a.status !== 'CLOSED',
+                show: (a) => ['OPEN', 'RECOVERING'].includes(a.status), // only an advance that was paid out can be repaid
                 run: async (a, s) => {
                   const ok = await formDialog({
                     title: 'Early repayment',
@@ -573,7 +578,7 @@ export async function hrPage(ctx) {
           { title: 'Officer', render: (f) => f.employeeName ?? '' },
           { title: 'Customer / village', render: (f) => f.customerName ?? f.village ?? '' },
           { title: 'Outcome', render: (f) => f.outcome ?? '' },
-          { title: 'Place', render: (f) => (f.lat ? `${Number(f.lat).toFixed(4)}, ${Number(f.lng).toFixed(4)}` : 'not shared') },
+          { title: 'Place', render: (f) => (f.lat != null && f.lng != null ? `${Number(f.lat).toFixed(4)}, ${Number(f.lng).toFixed(4)}` : 'not shared') },
         ],
         create:
           can('hr.field.manage') || can('hr.field.self')

@@ -101,7 +101,6 @@ test('provisioner: system roles with default permissions are created per franchi
     'sales.invoice.print',
     'sales.payment',
     'sales.pos.use',
-    'sales.price.override',
     'sales.return',
     'sales.view',
   ]);
@@ -200,7 +199,6 @@ test('users: branch scope is validated (foreign branch, default outside the list
     'sales.invoice.print',
     'sales.payment',
     'sales.pos.use',
-    'sales.price.override',
     'sales.return',
     'sales.view',
   ]);

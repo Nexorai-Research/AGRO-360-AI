@@ -1,7 +1,7 @@
 // M01 platform console: franchises (UC-001..008), plans and subscriptions (UC-010/011), entitlements (UC-422), audit viewer (UC-018).
 // Visible only to platform operators; the API refuses everyone else regardless of what this file shows.
 import { api, qs } from '../api.js';
-import { action, badge, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' };
 
@@ -18,11 +18,11 @@ export async function franchisesPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'franchise-q',
             placeholder: 'Search name, code, id, GSTIN',
             value: filter.q,
-            onChange: (e) => ((filter.q = e.target.value.trim()), load()),
+            onSearch: async (v) => ((filter.q = v), await load()),
           }),
           h(
             'select',
@@ -282,17 +282,17 @@ export async function auditPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'platform-audit-action',
             placeholder: 'Action, e.g. platform.franchise.suspend',
             value: filter.action,
-            onChange: (e) => ((filter.action = e.target.value.trim()), load()),
+            onSearch: async (v) => ((filter.action = v), await load()),
           }),
-          h('input', {
-            type: 'search',
+          liveSearch({
+            id: 'platform-audit-franchise',
             placeholder: 'Franchise uuid',
             value: filter.franchiseId,
-            onChange: (e) => ((filter.franchiseId = e.target.value.trim()), load()),
+            onSearch: async (v) => ((filter.franchiseId = v), await load()),
           }),
         ),
         table(

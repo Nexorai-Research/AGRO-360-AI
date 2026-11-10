@@ -3,7 +3,7 @@
 // Every widget loads on its own from the same API the screens use, shows only what the user's role may see, and disappears quietly (or shows a dash) when its
 // call fails - one slow report never blocks the page. The page refreshes itself every two minutes while it is open.
 import { api } from '../api.js';
-import { h } from '../ui.js';
+import { h, toast } from '../ui.js';
 import { ico } from '../icons.js';
 import { getLang } from '../i18n.js';
 
@@ -727,6 +727,7 @@ export async function homePage(ctx, who = 'there') {
       const save = () => {
         const v = Math.round(num(input.value));
         if (v >= 1000 && v <= 100000000) saveGoal(v);
+        else if (input.value.trim() !== '') toast('The goal must be between ₹1,000 and ₹10,00,00,000. The earlier goal is kept.', 'err');
         render();
       };
       input.addEventListener('keydown', (e) => (e.key === 'Enter' ? save() : e.key === 'Escape' && render()));
@@ -756,6 +757,27 @@ export async function homePage(ctx, who = 'there') {
     return box;
   };
 
+  // A new franchise cannot bill or buy until its GST state is set; say so here, plainly, instead of letting the first bill fail.
+  const setupHost = h('div');
+  const checkSetup = async () => {
+    if (!can('org.config.view')) return;
+    const company = await api('GET', '/settings/company').catch(() => null);
+    const branches = await api('GET', '/branches').catch(() => null);
+    const todo = [];
+    if (!company?.stateCode && !(branches?.items ?? []).some((b) => b.stateCode))
+      todo.push('Set the GST state of your company (Settings > Company), or of each branch (Settings > Branches).');
+    if (!todo.length) return setupHost.replaceChildren();
+    setupHost.replaceChildren(
+      h(
+        'div',
+        { class: 'card setup-banner', role: 'status' },
+        h('strong', {}, 'Finish setting up before you start billing'),
+        h('ul', {}, ...todo.map((t) => h('li', {}, t))),
+        h('a', { class: 'btn small', href: '#/settings' }, 'Open Settings'),
+      ),
+    );
+  };
+
   const draw = () => {
     const now = new Date();
     const { kpis, wide, actions, weekly } = paint(now);
@@ -780,6 +802,7 @@ export async function homePage(ctx, who = 'there') {
     );
     root.replaceChildren(
       banner,
+      setupHost,
       kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
       wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
       h('h2', { class: 'pd-h' }, 'Quick actions'),
@@ -788,6 +811,7 @@ export async function homePage(ctx, who = 'there') {
   };
 
   draw();
+  checkSetup().catch(() => {});
   ctx.mount(root);
   // keep the numbers fresh while the dashboard is open; the timer stops by itself once another screen replaces this one
   timer = setInterval(() => (root.isConnected ? draw() : clearInterval(timer)), 120_000);

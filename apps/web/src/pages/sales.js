@@ -5,9 +5,9 @@ import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
 import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 
-const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const today = () => new Date().toISOString().slice(0, 10);
 const KIND = { FINALIZED: 'ok', CANCELLED: 'off', OPEN: 'warn', CLOSED: 'off', POSTED: 'ok', ACTIVE: 'ok', INACTIVE: 'off' };
 const st = (s) => badge(String(s).replaceAll('_', ' '), KIND[s]);
@@ -73,7 +73,9 @@ export async function salesPage(ctx) {
     const whOf = (b) => lookups.warehouses.find((w) => w.branchId === b)?.id;
     const totals = h('div', { class: 'card' });
     const linesHost = h('div');
+    let previewSeq = 0; // only the newest answer may draw the total: a slow older reply must not overwrite it
     const preview = async () => {
+      const mine = ++previewSeq;
       if (!cart.lines.length) return totals.replaceChildren(h('p', { class: 'muted' }, 'Add products to see the bill.'));
       // say so at once if a quantity is not usable, instead of leaving the previous totals on screen until the server answers
       const badLine = cart.lines.findIndex((l) => !(Number(l.qty) > 0));
@@ -82,6 +84,7 @@ export async function salesPage(ctx) {
       totals.setAttribute('aria-busy', 'true');
       try {
         const p = await api('POST', '/sales/invoices/preview', { body: command(false) });
+        if (mine !== previewSeq) return;
         totals.replaceChildren(
           h('div', {}, `${p.docType.replace('_', ' ')} - place of supply ${p.placeOfSupply}`),
           ...['gross', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'roundOff']
@@ -91,10 +94,12 @@ export async function salesPage(ctx) {
         );
         cart.total = p.totals.total;
       } catch (e) {
-        totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
+        if (mine === previewSeq) totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
       } finally {
-        totals.classList.remove('stale');
-        totals.removeAttribute('aria-busy');
+        if (mine === previewSeq) {
+          totals.classList.remove('stale');
+          totals.removeAttribute('aria-busy');
+        }
       }
     };
     const command = (withKey) => {
@@ -126,6 +131,7 @@ export async function salesPage(ctx) {
                 h('input', {
                   type: 'number',
                   step: 'any',
+                  min: '0',
                   value: l.qty,
                   style: 'width:6rem',
                   onChange: (e) => ((l.qty = e.target.value), (cart.key = null), preview()),
@@ -137,6 +143,7 @@ export async function salesPage(ctx) {
                 h('input', {
                   type: 'number',
                   step: 'any',
+                  min: '0',
                   value: l.unitPrice ?? '',
                   style: 'width:6rem',
                   onChange: (e) => ((l.unitPrice = e.target.value), preview()),
@@ -148,6 +155,8 @@ export async function salesPage(ctx) {
                 h('input', {
                   type: 'number',
                   step: 'any',
+                  min: '0',
+                  max: '100',
                   value: l.discountPct ?? '',
                   style: 'width:5rem',
                   onChange: (e) => ((l.discountPct = e.target.value), preview()),
@@ -251,7 +260,7 @@ export async function salesPage(ctx) {
         submit: async (x) => api('POST', '/sales/held', { body: { branchId: cart.branchId, label: x.label, cart: command(false) } }),
       });
       if (v !== null) {
-        Object.assign(cart, { customer: null, lines: [], key: null });
+        Object.assign(cart, { customer: null, lines: [], key: null, billDiscountPct: '' }); // the next sale must not inherit this bill's discount
         await show();
       }
     };
@@ -278,7 +287,14 @@ export async function salesPage(ctx) {
         'label',
         { class: 'field' },
         h('span', {}, 'Bill discount %'),
-        h('input', { type: 'number', step: 'any', value: cart.billDiscountPct, onChange: (e) => ((cart.billDiscountPct = e.target.value), preview()) }),
+        h('input', {
+          type: 'number',
+          step: 'any',
+          min: '0',
+          max: '100',
+          value: cart.billDiscountPct,
+          onChange: (e) => ((cart.billDiscountPct = e.target.value), preview()),
+        }),
       ),
       totals,
       h('div', { class: 'actions' }, action('Pay & finalize (F10)', pay, { cls: 'btn primary' }), action('Hold', hold)),
@@ -299,7 +315,13 @@ export async function salesPage(ctx) {
                       async () => {
                         const r = await api('GET', `/sales/held/${x.id}`);
                         cart.lines = (r.cart.lines ?? []).map((l) => ({ ...l, name: lookups.products.find((p) => p.id === l.skuId)?.name ?? l.skuId }));
+                        // the customer and the bill discount belong to the held bill: a credit sale must not turn into a walk-in sale
+                        cart.billDiscountPct = r.cart.billDiscountPct ?? '';
                         cart.customer = null;
+                        if (r.cart.customerId) {
+                          const c = await api('GET', `/customers/${r.cart.customerId}`).catch(() => null);
+                          cart.customer = { id: r.cart.customerId, name: c?.name ?? 'Customer', mobile: c?.mobile ?? '' };
+                        }
                         await api('DELETE', `/sales/held/${x.id}`);
                         if (r.problem) toast(r.problem, 'err');
                       },
