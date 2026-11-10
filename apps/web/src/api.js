@@ -62,6 +62,23 @@ export async function apiText(path) {
   return text;
 }
 
+/** A GET whose answer is a file (an Excel export), with the same sign-in as every other call. */
+export async function apiBlob(path) {
+  const token = await accessToken();
+  if (!token) throw new ApiError(401, { title: 'You are signed out' });
+  const r = await fetch(config.apiBase + path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) {
+    let data;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    throw new ApiError(r.status, data);
+  }
+  return r.blob();
+}
+
 export const qs = (o) => {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, v);

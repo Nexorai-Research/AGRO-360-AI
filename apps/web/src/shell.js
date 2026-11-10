@@ -50,6 +50,8 @@ const ICONS = {
   finance: 'clipboard',
   compliance: 'shield',
   hr: 'users',
+  reports: 'clipboard',
+  dashboard: 'home',
   complaints: 'message',
   territories: 'map',
   'customer-tools': 'wrench',
@@ -68,6 +70,7 @@ const GROUP_ICONS = {
   Operations: 'package',
   Customers: 'sprout',
   Accounts: 'wallet',
+  Reports: 'clipboard',
   Setup: 'sliders',
   Platform: 'store',
 };

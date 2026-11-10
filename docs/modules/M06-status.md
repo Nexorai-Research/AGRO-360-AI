@@ -47,4 +47,6 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 
 ## Needs another module or a decision
 
-M11 (reverse charge UC-205, TDS UC-206, input-credit eligibility, GST return matching), M14 (PO delivery, bank-change and overdue notifications), M13 (purchase analytics beyond the register), M07 (sale price / margin from landed cost), M09 (supplier credit is not customer credit - none), PDF and XLSX libraries (M06-OD-11), approval thresholds (M06-OD-01), M06-OD-01..11 in ADR 0008.
+M11 (reverse charge UC-205, TDS UC-206, input-credit eligibility, GST return matching), M14 (PO delivery, bank-change and overdue notifications), M07 (sale price / margin from landed cost), M09 (supplier credit is not customer credit - none), PDF and XLSX libraries (M06-OD-11), approval thresholds (M06-OD-01), M06-OD-01..11 in ADR 0008.
+
+Purchase analytics beyond the register (by supplier, brand, product, price movement) are built in M13 UC-227.
