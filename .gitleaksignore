@@ -3,3 +3,6 @@
 
 # apps/api/test/hardening.test.ts: 'abcdef0123456789-ok' is a sample Idempotency-Key header value used to test header validation; it is not a credential.
 11f14cab488281ff85b2ee0cb419a2186ef74905:apps/api/test/hardening.test.ts:generic-api-key:33
+
+# tests/unit/comms-domain.test.ts: 'abcdefgh1234' is a dummy channel secret in a unit-test fixture for validateChannel; it is not a credential.
+6e15a91758bb780246f90ffb82d575638e17152d:tests/unit/comms-domain.test.ts:generic-api-key:110
