@@ -11,6 +11,7 @@ import {
   metricById,
   seasonOf,
   toCsv,
+  toXlsx,
   validateSeasons,
   validateView,
   visibleMetrics,
@@ -142,4 +143,30 @@ test('tiles: real zero, missing data and permission filtering', () => {
   assert.equal(missing.value, null);
   assert.equal(makeTile({ ...base, value: 'NaN' }).state, 'INSUFFICIENT_DATA');
   assert.deepEqual(allowedTiles([{ permission: 'a' }, { permission: 'b' }], ['b']), [{ permission: 'b' }]);
+});
+
+test('XLSX export: a valid zip with the sheet, numbers as numbers, text that looks like a formula kept as text, headings in bold', () => {
+  const buf = toXlsx(
+    [
+      { key: 'name', label: 'Product' },
+      { key: 'value', label: 'Net sales' },
+      { key: 'code', label: 'Code' },
+    ],
+    [
+      { name: '=HYPERLINK("x")', value: '1250.50', code: '0012' },
+      { name: 'Urea & <more>', value: 3, code: null },
+    ],
+  );
+  assert.equal(buf.readUInt32LE(0), 0x04034b50, 'zip local header');
+  assert.equal(buf.readUInt32LE(buf.length - 22), 0x06054b50, 'zip end record');
+  const entries = buf.readUInt16LE(buf.length - 22 + 10);
+  assert.equal(entries, 6);
+  const text = buf.toString('utf8');
+  for (const part of ['[Content_Types].xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml', 'xl/styles.xml']) assert.ok(text.includes(part), part);
+  assert.ok(text.includes('<c r="B2"><v>1250.50</v></c>'), 'a decimal string becomes a number');
+  assert.ok(text.includes('<c r="C2" t="inlineStr"><is><t xml:space="preserve">0012</t></is></c>'), 'a code with a leading zero stays text');
+  assert.ok(text.includes('=HYPERLINK(&quot;x&quot;)') && !text.includes('<f>'), 'never a formula');
+  assert.ok(text.includes('Urea &amp; &lt;more&gt;'), 'markup is escaped');
+  assert.ok(text.includes('<c r="A1" s="1" t="inlineStr">'), 'bold heading');
+  assert.throws(() => toXlsx([], []), RangeError);
 });

@@ -12,7 +12,7 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M02 Identity, Access & Security | 19 | 11 | 8 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
 | M03 Organisation & Configuration | 10 | 5 | 5 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
 | M04 Product Catalogue & Pricing | 30 | 8 | 8 | 14 | 0 | [M04-status.md](modules/M04-status.md) |
-| M05 Inventory, Batch & Warehouse | 42 | 6 | 11 | 24 | 1 | [M05-status.md](modules/M05-status.md) |
+| M05 Inventory, Batch & Warehouse | 42 | 9 | 11 | 21 | 1 | [M05-status.md](modules/M05-status.md) |
 | M06 Procurement & Suppliers | 28 | 9 | 9 | 10 | 0 | [M06-status.md](modules/M06-status.md) |
 | M07 Sales, POS & Billing | 30 | 7 | 11 | 10 | 2 | [M07-status.md](modules/M07-status.md) |
 | M08 Customer | 35 | 26 | 9 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
@@ -20,8 +20,8 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M10 Accounting & Finance | 44 | 31 | 12 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 26 | 4 | 22 | 0 | 0 | [M11-status.md](modules/M11-status.md) |
 | M12 Workforce & Payroll | 10 | 0 | 10 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
-| M13 Reports & Analytics | 20 | 0 | 13 | 4 | 3 | [M13-status.md](modules/M13-status.md) |
-| **Tracked so far** | **333** | **128** | **126** | **69** | **10** | |
+| M13 Reports & Analytics | 20 | 12 | 5 | 0 | 3 | [M13-status.md](modules/M13-status.md) |
+| **Tracked so far** | **333** | **143** | **118** | **62** | **10** | |
 
 Modules without a tracker yet (not started): M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -106,9 +106,9 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 
 ## M05 Inventory, Batch & Warehouse
 
-**Completed (6):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History; UC-090 Inventory to Accounts Reconciliation
+**Completed (9):** UC-066 Opening Stock Entry; UC-067 Stock Ledger (Movement Journal); UC-071 Intra-Branch Warehouse Transfer; UC-075 Reorder Levels; UC-084 Item Movement History; UC-085 Slow-Moving and Dead Stock Analysis; UC-086 Stock Aging Report; UC-090 Inventory to Accounts Reconciliation; UC-309 Inventory Ageing Buckets
 
-**Pending / partial / blocked (36):**
+**Pending / partial / blocked (33):**
 
 - **UC-068 Stock Inquiry by Branch, Warehouse, Batch** - PARTIAL: GET /inventory/stock: on hand, reserved, available, batch + expiry, value only with inventory.value.view, branch scope in SQL. In-transit is always 0 until inter-branch transfers (UC-072); the POS quick-stock popup belongs to M07
 - **UC-069 FEFO Batch Selection** - PARTIAL: One allocator (expiry first, expired/blocked skipped, split across batches) used by sales, transfers, write-offs; batch picker API GET /inventory/batches; manual later batch needs reason + permission when inventory.fefo_enforced...
@@ -124,8 +124,6 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - **UC-081 Negative Stock Prevention** - PARTIAL: Strict mode is enforced by an atomic guard plus a database CHECK, with the available quantity in the error; parallel race test. The allow-negative mode with a daily report is not built (CR-36, M05-OD-06)
 - **UC-082 Stock Reservation** - PENDING: reserved already reduces availability, but no reservation documents or expiry exist
 - **UC-083 Serial Number Tracking** - PENDING: Not started
-- **UC-085 Slow-Moving and Dead Stock Analysis** - PENDING: Not started
-- **UC-086 Stock Aging Report** - PENDING: Not started (batches already carry a received date)
 - **UC-087 Goods in Transit Tracking** - PENDING: Needs UC-072
 - **UC-088 Stock Freeze During Audit** - PENDING: Not started
 - **UC-089 Barcode Scanning in Stock Operations** - PENDING: M04 holds barcodes and GET /products/by-barcode; stock screens do not scan yet
@@ -137,7 +135,6 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - **UC-306 Inventory Valuation Method Configuration** - PARTIAL: M03 stores the method with an effective date (UC-045); valuation reads it and states plainly when FIFO is selected but not built (CR-35)
 - **UC-307 Negative-Stock Policy Management** - BLOCKED: Needs the owner's decision on classes and period (D2705-OD-04 / M05-OD-06); stock stays blocked until then (CR-36)
 - **UC-308 Stock Movement Genealogy** - PENDING: Not started (movements already carry source document and reversal link)
-- **UC-309 Inventory Ageing Buckets** - PENDING: Not started
 - **UC-310 Stock Discrepancy Investigation** - PENDING: Integrity check exists (GET /inventory/integrity); the investigation workflow does not
 - **UC-312 Reservation Expiry Management** - PENDING: See UC-082
 - **UC-313 Stock Transfer Approval Matrix** - PENDING: Not started (D2902-OD-01 thresholds undecided)
@@ -296,28 +293,16 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 
 ## M13 Reports & Analytics
 
-**Completed (0):** none yet
+**Completed (12):** UC-223 Franchise Owner Dashboard; UC-226 Sales Analysis Reports; UC-227 Purchase Analysis Reports; UC-228 Inventory Reports; UC-229 Product Profitability; UC-230 Collection Efficiency; UC-231 Seasonal Comparison Report; UC-232 Tax Summary Reports; UC-233 Custom Report Builder (Saved Views); UC-237 Expiry and Damage Loss Report; UC-239 Customer Analytics Report; UC-240 Cross-Branch Comparison
 
-**Pending / partial / blocked (20):**
+**Pending / partial / blocked (8):**
 
-- **UC-223 Franchise Owner Dashboard** - PARTIAL: Metric registry (GET /reports/metrics) and the tile rules (value, period, as-of, link, "insufficient data" vs real zero) are built. GET /api/dashboard/owner itself, season-to-date, top products / customers, and the 3-second-on-1M...
-- **UC-224 Branch Manager Dashboard** - PENDING: Tile engine ready; needs GET /api/dashboard/branch (sales by hour, open shifts, pending approvals, promises due; deliveries pending needs M07 UC-126)
-- **UC-225 Platform Super Admin Dashboard** - PENDING: Needs M01 usage / subscription figures and M15 AI usage and cost; platform scope only
-- **UC-226 Sales Analysis Reports** - PARTIAL: Sales register (M07 UC-139) and customer-by-category exist. Group-by product / brand / village / cashier with margin, pivot and charts pending
-- **UC-227 Purchase Analysis Reports** - PARTIAL: Purchase register, pending orders and GRNI exist (M06 / M10). Supplier / brand analysis and price-variance report pending. Source flags: no driving feature, needs requirement owner
-- **UC-228 Inventory Reports** - PARTIAL: Stock inquiry, batch expiry, valuation, movement history, reorder and negative-stock integrity exist (M05). One /reports/inventory/{type} entry and opening / in / out / closing summary pending
-- **UC-229 Product Profitability** - PENDING: Metric defined (gross_margin, product_profitability, permission reports.financial); needs invoice-line cost query. Batch-level margin needs the batch on the line
-- **UC-230 Collection Efficiency** - PARTIAL: M09 collection efficiency (task outcomes) exists. The spec's money measure (collected over due, by branch / officer / village) and promise fulfilment rate pending
-- **UC-231 Seasonal Comparison Report** - PARTIAL: Season engine built: configurable seasons, validation, year-wrap, same-season-across-years comparison. Per-franchise season storage and the sales query behind GET /api/reports/seasonal pending; defaults are an assumption (M13-OD-...
-- **UC-232 Tax Summary Reports** - PARTIAL: HSN summary, tax reconciliation and TDS reports exist (M07 / M10); GST returns / ITC from M11. Rate-wise period summary with net payable view pending
-- **UC-233 Custom Report Builder (Saved Views)** - PARTIAL: Dataset whitelist and definition validation (GET /reports/custom/datasets, POST /reports/custom/validate): no raw SQL, margin / cost fields permission-gated. Persistence, role sharing, the parameterized compiler and run pending....
-- **UC-234 Scheduled Report Delivery** - BLOCKED: Needs M16 scheduled jobs and M14 e-mail / WhatsApp channels (no provider wired); recipients rule (franchise users or verified e-mails) to be built with it
-- **UC-235 Report Export** - PARTIAL: CSV engine (BOM for Hindi / Marathi, quoting, formula-injection guard, row and column limits) and many report .csv routes. XLSX and PDF blocked on library decision (M07-OD-09); async large exports and the export permission pending
-- **UC-236 Audit Trail Report** - PARTIAL: GET /audit franchise audit viewer exists (append-only). Before / after values, login / export / permission-change coverage and the auditor role depend on M02
-- **UC-237 Expiry and Damage Loss Report** - PARTIAL: M05 write-offs, damage moves and expiry alerts exist; metric expiry_exposure defined. One loss report by product / brand / branch / period with returns recovered pending
-- **UC-238 Staff Productivity Report** - PENDING: Needs draft-start time on the invoice (M07 does not store it) for average billing time; bills per hour, voids and discount per cashier can come from the register
-- **UC-239 Customer Analytics Report** - PARTIAL: M08 purchase stats, segments, retention cohorts exist. New vs returning, frequency, average spend, by crop / village report pending (PII: masked per role)
-- **UC-240 Cross-Branch Comparison** - PARTIAL: Branch-wise P&L (M10) exists. Sales, stock value, stock turns, receivables, expenses per branch in one view pending
+- **UC-224 Branch Manager Dashboard** - PARTIAL: GET /reports/dashboard/branch: today's sales and bills against yesterday, sales by hour, open POS shifts, approvals waiting, payment promises due, low-stock and near-expiry alerts, overdue receivables, stock value, top products....
+- **UC-225 Platform Super Admin Dashboard** - PARTIAL: GET /platform/dashboard (platform token only): franchises by status, growth, plans in use, usage this month, franchises with set-up problems, newest franchises; reads platform tables only. Screen and tests done. Remaining: AI usa...
+- **UC-234 Scheduled Report Delivery** - BLOCKED: A schedule that never delivers would mislead, so none is stored. Needs M16 scheduled jobs and an M14 e-mail / WhatsApp channel to staff (the M14 outbox only addresses customers and no provider is wired); the recipients rule (fran...
+- **UC-235 Report Export** - PARTIAL: Every report answers ?format=csv (byte-order mark for Hindi and Marathi, formula-injection guard) and ?format=xlsx (a real Excel file built without a library; numbers stay numbers, formula-looking text stays text), 50,000-row lim...
+- **UC-236 Audit Trail Report** - PARTIAL: GET /reports/audit (needs identity.security.manage): filter by user, action, record type, outcome and dates, summary by area with failures, CSV; report exports are themselves audited. Remaining: before / after values appear only...
+- **UC-238 Staff Productivity Report** - PARTIAL: GET /reports/staff/productivity: bills, sales, average bill, discount %, returns, voided bills, shift hours and bills per hour per cashier. Remaining: average billing time needs the time a bill was started, which the invoice does...
 - **UC-420 Multi-Entity Analytics (V2 proposed)** - BLOCKED: Proposed feature; needs the multi-entity model decision
 - **UC-G08 Transportation Cost Analysis (draft)** - BLOCKED: Draft, unapproved gap-closure use case; needs the transport cost data model and an owner decision
 
@@ -339,8 +324,9 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - [ADR 0014 - M11 Compliance & Tax (slice A: UC-201..206 return data, reverse charge, TDS / TCS; slice B: UC-207..212 and the V2 use cases UC-316, 317, 323..333, 335)](adr/0014-m11-compliance-tax.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M11...
 - [ADR 0015 - M12 Workforce & Payroll (UC-213..222: employees, attendance, leave, salary structures, payroll, payslips, payments, incentives, field visits, advances, performance)](adr/0015-m12-workforce-payroll.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M12...
 - [ADR 0016 - M13 Reports & Analytics, slice 1](adr/0016-m13-reports-analytics.md) - proposed. Issue #51. Source: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240
+- [ADR 0017 - M13 Reports & Analytics, slice 2 (dashboards, the reports of UC-226..240, saved views, seasons)](adr/0017-m13-reports-slice-2.md) - proposed. Issue #59. Sources: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240, ADR 0016 (slice 1)
 
-## Conformance register: 38 open or partly mitigated of 62
+## Conformance register: 38 open or partly mitigated of 66
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open

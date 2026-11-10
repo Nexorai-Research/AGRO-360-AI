@@ -16,7 +16,7 @@ export const DATASETS: Record<string, DatasetDef> = {
       product: { label: 'Product', type: 'text' },
       category: { label: 'Category', type: 'text' },
       brand: { label: 'Brand', type: 'text' },
-      customer: { label: 'Customer', type: 'text' },
+      customer: { label: 'Customer', type: 'text', permission: 'customer.view' },
       village: { label: 'Village', type: 'text' },
       cashier: { label: 'Cashier', type: 'text' },
       quantity: { label: 'Quantity', type: 'number' },
@@ -57,7 +57,7 @@ export const DATASETS: Record<string, DatasetDef> = {
     label: 'Receivables',
     fields: {
       branch: { label: 'Branch', type: 'text' },
-      customer: { label: 'Customer', type: 'text' },
+      customer: { label: 'Customer', type: 'text', permission: 'customer.view' },
       village: { label: 'Village', type: 'text' },
       due_date: { label: 'Due date', type: 'date' },
       outstanding: { label: 'Outstanding', type: 'number' },

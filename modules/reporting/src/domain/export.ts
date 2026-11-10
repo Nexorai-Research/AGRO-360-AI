@@ -1,10 +1,10 @@
-// M13 report export (UC-235). CSV is built here; XLSX and PDF need libraries that are still an open decision (M07-OD-09), so they are refused, not faked.
+// M13 report export (UC-235). CSV is built here and XLSX in xlsx.ts (no library needed); PDF needs a library that is still an open decision (M07-OD-09), so it is refused, not faked.
 export interface ExportColumn {
   key: string;
   label: string;
 }
 export type Cell = string | number | boolean | null | undefined;
-export type ExportFormat = 'csv';
+export type ExportFormat = 'csv' | 'xlsx';
 
 const BOM = String.fromCharCode(0xfeff); // written as a code so no invisible character sits in the source
 export const MAX_EXPORT_ROWS = 50_000;

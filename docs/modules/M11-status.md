@@ -43,6 +43,6 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 
 ## Needs another module or a decision
 
-Tax-advisor review of the engine and of the place-of-supply reading (CR-029, M07-OD-03), GSP provider for UC-137 / UC-138, M13 for returns reporting.
+Tax-advisor review of the engine and of the place-of-supply reading (CR-029, M07-OD-03), GSP provider for UC-137 / UC-138. Tax summary reporting (output / input tax by rate, month by month) is built in M13 UC-232.
 
 Owner and advisers: tax-adviser sign-off on the return layouts and set-off, blocked-credit rules (D2708-OD-03), reverse-charge applicability, TDS / TCS sections and rates (nothing is pre-filled), the regulated-class rules and non-overridable outcomes (D3103-OD-01..04), register formats per state, file storage for documents (M03-OD-03), a GSP provider for e-invoice and e-way bill (UC-137 / 138 stay BLOCKED in M07; M11 builds no adapter).
