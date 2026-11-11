@@ -179,6 +179,8 @@ export interface AccountView {
   isControl: boolean;
   isSystem: boolean;
   cashBank: 'CASH' | 'BANK' | null;
+  /** The account that takes the difference when opening balances are entered (3020). The screen must not offer it for manual entry. */
+  isOpeningPlug: boolean;
   active: boolean;
   description: string | null;
   version: number;
@@ -197,6 +199,7 @@ const aview = (r: Record<string, unknown>): AccountView => ({
   isControl: r.is_control as boolean,
   isSystem: r.is_system as boolean,
   cashBank: (r.cash_bank as 'CASH' | 'BANK' | null) ?? null,
+  isOpeningPlug: r.code === '3020',
   active: r.active as boolean,
   description: (r.description as string | null) ?? null,
   version: r.version as number,

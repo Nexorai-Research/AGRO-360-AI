@@ -1,6 +1,6 @@
 // Franchise audit trail: who did what and when in this franchise. Read-only; the API only ever returns this franchise's events.
 import { api, qs } from '../api.js';
-import { badge, fmtDate, h, page, table } from '../ui.js';
+import { badge, fmtDate, h, liveSearch, page, table, toast } from '../ui.js';
 
 /** Start of a local day as an ISO instant; for an end date, the start of the next day (the API's `to` is exclusive). */
 const day = (v, end) => new Date(new Date(`${v}T00:00:00`).getTime() + (end ? 86_400_000 : 0)).toISOString();
@@ -29,14 +29,15 @@ export async function franchiseAuditPage(ctx) {
     draw();
   }
 
+  // filters as you type, like every other list; a failed search leaves the filters and the table as they were and says why in a toast
   const text = (name, placeholder) =>
-    h('input', {
-      type: 'search',
+    liveSearch({
+      id: `audit-${name}`,
       placeholder,
       value: filter[name],
-      onChange: (e) => {
-        filter[name] = e.target.value.trim();
-        load().catch(show);
+      onSearch: async (v) => {
+        filter[name] = v;
+        await load().catch(show);
       },
     });
   const date = (name, label) =>
@@ -53,7 +54,7 @@ export async function franchiseAuditPage(ctx) {
         },
       }),
     );
-  const show = (e) => root.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, e.message));
+  const show = (e) => toast(e.message, 'err');
 
   function draw() {
     root.replaceChildren(
@@ -88,5 +89,6 @@ export async function franchiseAuditPage(ctx) {
   }
 
   ctx.mount(root);
-  await load();
+  draw();
+  await load().catch(show);
 }

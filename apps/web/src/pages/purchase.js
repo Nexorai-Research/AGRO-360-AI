@@ -2,6 +2,7 @@
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 
 const KIND = {
@@ -28,7 +29,6 @@ const KIND = {
   CLOSED: 'off',
   SUPERSEDED: 'off',
 };
-const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const qty = (v) => (v === null || v === undefined ? '-' : String(Number(v)));
 const today = () => new Date().toISOString().slice(0, 10);
 const st = (s) => badge(s.replaceAll('_', ' '), KIND[s]);
@@ -187,7 +187,7 @@ export async function purchasePage(ctx) {
   });
   const body = (v) => {
     const o = clean(v);
-    for (const k of ['creditDays']) if (o[k] !== undefined) o[k] = Number(o[k]);
+    for (const k of ['creditDays', 'creditLimit']) if (o[k] !== undefined) o[k] = Number(o[k]);
     if (!o.gstin && v.gstin === '') delete o.gstin;
     return o;
   };
@@ -578,8 +578,10 @@ export async function purchasePage(ctx) {
   async function billDialog() {
     const grns = (await api('GET', '/procurement/goods-receipts?status=RECEIVED&limit=200')).items;
     const options = [];
-    for (const g of grns.slice(0, 40)) {
-      const full = await api('GET', `/procurement/goods-receipts/${g.id}`);
+    // the receipts are fetched together, not one after the other
+    const fulls = await Promise.all(grns.slice(0, 40).map((g) => api('GET', `/procurement/goods-receipts/${g.id}`)));
+    for (const [gi, g] of grns.slice(0, 40).entries()) {
+      const full = fulls[gi];
       for (const l of full.lines) {
         const open = Number(l.acceptedQty) - Number(l.billedQty);
         if (open > 0)

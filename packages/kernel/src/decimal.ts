@@ -1,3 +1,5 @@
+import { DomainError } from './errors.ts';
+
 // Exact decimal arithmetic on BigInt (never floating point: INV-10). Internal scale = 9 decimal places.
 const SCALE = 9;
 const ONE = 10n ** BigInt(SCALE);
@@ -6,9 +8,10 @@ export type Dec = bigint;
 
 export function dec(s: string): Dec {
   const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(s.trim());
-  if (!m) throw new Error(`invalid decimal: "${s}"`);
+  // a number typed by a person that is not a number is their mistake (400), never a crash (500)
+  if (!m) throw new DomainError('VALIDATION_FAILED', `invalid decimal: "${String(s).slice(0, 40)}"`);
   const frac = m[3] ?? '';
-  if (frac.length > SCALE) throw new Error(`too many decimals (max ${SCALE}): "${s}"`);
+  if (frac.length > SCALE) throw new DomainError('VALIDATION_FAILED', `too many decimals (max ${SCALE}): "${String(s).slice(0, 40)}"`);
   const v = BigInt(m[2] + frac.padEnd(SCALE, '0'));
   return m[1] === '-' ? -v : v;
 }

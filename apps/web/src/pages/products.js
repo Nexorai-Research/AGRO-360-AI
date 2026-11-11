@@ -1,7 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, fmtDate, formDialog, h, page, section, table, toast, money } from '../ui.js';
 
 const TABS = [
   ['products', 'Products'],
@@ -106,7 +106,7 @@ export async function productsPage(ctx) {
       { name: 'categoryId', label: 'Category', type: 'select', required: true, value: p?.categoryId ?? '', options: opts(r.categories, catLabel) },
       { name: 'brandId', label: 'Brand', type: 'select', value: p?.brandId ?? '', options: opts(r.brands, (b) => b.name) },
       { name: 'baseUomId', label: 'Base unit', type: 'select', required: true, value: p?.baseUomId ?? '', options: opts(r.uoms, (u) => u.code) },
-      f('packSize', 'Pack size', { hint: 'with pack unit' }),
+      f('packSize', 'Pack size', { type: 'number', hint: 'with pack unit' }),
       { name: 'packUomId', label: 'Pack unit', type: 'select', value: p?.packUomId ?? '', options: opts(r.uoms, (u) => u.code) },
       ...(p
         ? []
@@ -116,11 +116,15 @@ export async function productsPage(ctx) {
             f('taxCode', 'Tax category (e.g. EXEMPT)'),
             { name: 'hsnConfirmed', label: 'HSN not in library - confirm', type: 'checkbox' },
           ]),
-      f('mrp', 'MRP', p ? { value: p.mrp ?? '', hint: 'change on the Prices tab' } : {}),
-      f('sellingPrice', 'Selling price', p ? { value: p.sellingPrice ?? '', hint: 'change on the Prices tab' } : { required: true }),
-      ...(cost && !p ? [f('purchasePrice', 'Purchase price (cost)')] : []),
-      f('reorderLevel', 'Reorder level'),
-      f('shelfLifeMonths', 'Shelf life (months)'),
+      f('mrp', 'MRP', p ? { type: 'number', value: p.mrp ?? '', hint: 'change on the Prices tab' } : { type: 'number', hint: 'Needed for an MRP item' }),
+      f(
+        'sellingPrice',
+        'Selling price',
+        p ? { type: 'number', value: p.sellingPrice ?? '', hint: 'change on the Prices tab' } : { type: 'number', required: true },
+      ),
+      ...(cost && !p ? [f('purchasePrice', 'Purchase price (cost)', { type: 'number' })] : []),
+      f('reorderLevel', 'Reorder level', { type: 'number' }),
+      f('shelfLifeMonths', 'Shelf life (months)', { type: 'number' }),
       { name: 'mrpControlled', label: 'MRP item (selling price cannot exceed MRP)', type: 'checkbox', value: p?.mrpControlled ?? true },
       { name: 'batchTracked', label: 'Batch required', type: 'checkbox', value: p?.batchTracked ?? false },
       { name: 'expiryTracked', label: 'Expiry required', type: 'checkbox', value: p?.expiryTracked ?? false },
@@ -146,6 +150,8 @@ export async function productsPage(ctx) {
       title: p ? `Edit ${p.code}` : 'New product',
       fields,
       submit: async (v) => {
+        // an MRP item needs its MRP, otherwise the rule "selling price cannot exceed MRP" has nothing to compare with
+        if (!p && v.mrpControlled && v.mrp === '') throw new Error('MRP is required for an MRP item (or untick "MRP item")');
         if (p) {
           const patch = build(v, {});
           await withConfirm((x) => api('PATCH', `/products/${p.id}`, { version: p.version, body: { ...patch, ...x } }), 'confirmDuplicate');
@@ -385,9 +391,9 @@ export async function productsPage(ctx) {
           table(
             [
               { title: 'From', render: (x) => x.effectiveFrom },
-              { title: 'MRP', render: (x) => x.mrp ?? '-' },
-              { title: 'Selling', render: (x) => x.sellingPrice },
-              ...(cost ? [{ title: 'Cost', render: (x) => x.purchasePrice ?? '-' }] : []),
+              { title: 'MRP', render: (x) => money(x.mrp) },
+              { title: 'Selling', render: (x) => money(x.sellingPrice) },
+              ...(cost ? [{ title: 'Cost', render: (x) => money(x.purchasePrice) }] : []),
               { title: 'Reason', render: (x) => x.reason ?? '' },
             ],
             rows,
@@ -401,9 +407,9 @@ export async function productsPage(ctx) {
                     intro: 'Effective immediately or from a chosen date; earlier prices stay in history. Blank fields keep the current value.',
                     fields: [
                       { name: 'effectiveFrom', label: 'Effective from', type: 'date', value: today() },
-                      { name: 'mrp', label: 'MRP' },
-                      { name: 'sellingPrice', label: 'Selling price' },
-                      ...(cost ? [{ name: 'purchasePrice', label: 'Purchase price (cost)' }] : []),
+                      { name: 'mrp', label: 'MRP', type: 'number' },
+                      { name: 'sellingPrice', label: 'Selling price', type: 'number' },
+                      ...(cost ? [{ name: 'purchasePrice', label: 'Purchase price (cost)', type: 'number' }] : []),
                       { name: 'reason', label: 'Reason' },
                     ],
                     warn: (v) =>
@@ -611,8 +617,8 @@ export async function productsPage(ctx) {
               { title: 'Category', render: (x) => x.categoryName ?? '-' },
               { title: 'Brand', render: (x) => x.brandName ?? '-' },
               { title: 'Pack', render: (x) => (x.packSize ? `${x.packSize} ${x.packUomCode}` : '-') },
-              { title: 'MRP', render: (x) => x.mrp ?? '-' },
-              { title: 'Price', render: (x) => x.sellingPrice ?? '-' },
+              { title: 'MRP', render: (x) => money(x.mrp) },
+              { title: 'Price', render: (x) => money(x.sellingPrice) },
               { title: 'HSN', render: (x) => x.hsnCode ?? x.taxCode ?? badge('missing', 'warn') },
               { title: 'Status', render: (x) => badge(x.status, KIND[x.status]) },
             ],
@@ -1042,7 +1048,7 @@ export async function productsPage(ctx) {
               { title: 'Product', render: (i) => `${i.code} ${i.name}` },
               { title: 'Price / %', render: (i) => i.price ?? `${i.adjustPct}%` },
               { title: 'Comes to', render: (i) => i.effectivePrice ?? '-' },
-              { title: 'MRP', render: (i) => i.mrp ?? '-' },
+              { title: 'MRP', render: (i) => money(i.mrp) },
             ],
             x.items,
             'No lines yet.',

@@ -15,6 +15,8 @@ export interface ApiConfig {
   assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string } | null;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
+  enforceMfa: boolean;
+  docs: boolean;
   corsOrigins: string[];
 }
 
@@ -66,6 +68,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     // development convenience only (returns the portal sign-in code in the response); ignored in production
     portalDevOtp: env.PORTAL_DEV_OTP === 'true' && env.NODE_ENV !== 'production',
     tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',
+    // refuse single-factor sign-ins for the roles the franchise policy lists (needs Keycloak to issue acr >= 2 after the authenticator step)
+    enforceMfa: env.ENFORCE_MFA === 'true',
+    // the OpenAPI document and Swagger UI list every endpoint; they are served only when asked for
+    docs: env.API_DOCS === 'true',
     // Local development serves the web app on 5173; production must list its own origins explicitly (CORS_ORIGINS, comma separated).
     corsOrigins: (env.CORS_ORIGINS ?? (env.NODE_ENV === 'production' ? '' : 'http://localhost:5173'))
       .split(',')

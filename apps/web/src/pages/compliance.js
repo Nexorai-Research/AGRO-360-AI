@@ -687,25 +687,37 @@ export async function compliancePage(ctx) {
             formDialog({
               title: 'Compliance settings',
               fields: [
-                { name: 'hsnDigits', label: 'HSN digits (4, 6 or 8)', type: 'number', value: String(s.hsnDigits) },
+                {
+                  name: 'hsnDigits',
+                  label: 'HSN digits',
+                  type: 'select',
+                  required: true,
+                  value: String(s.hsnDigits),
+                  options: ['4', '6', '8'].map((d) => ({ value: d, label: `${d} digits` })),
+                },
                 { name: 'itcTolerance', label: 'Match tolerance (amount)', type: 'number', value: s.itcTolerance },
                 { name: 'b2cLargeLimit', label: 'Large B2C limit', type: 'number', value: s.b2cLargeLimit },
                 { name: 'docAlertDays', label: 'Alert lead times in days (comma separated)', value: s.docAlertDays.join(',') },
                 { name: 'rcmEnabled', label: 'Reverse charge on', type: 'checkbox', value: s.rcmEnabled },
               ],
-              submit: (v) =>
-                api('PUT', '/compliance/settings', {
+              submit: (v) => {
+                const days = String(textOrNull(v.docAlertDays) ?? '60,30,7')
+                  .split(',')
+                  .map((x) => x.trim());
+                // every lead time must be a whole number of days: a stray letter or a trailing comma is an error, not a hidden NaN
+                if (days.some((x) => !/^[1-9][0-9]{0,3}$/.test(x)))
+                  throw new Error('Alert lead times must be whole numbers of days separated by commas, for example 60,30,7');
+                return api('PUT', '/compliance/settings', {
                   version: s.version,
                   body: {
                     hsnDigits: Number(v.hsnDigits),
                     itcTolerance: v.itcTolerance,
                     b2cLargeLimit: v.b2cLargeLimit,
-                    docAlertDays: String(textOrNull(v.docAlertDays) ?? '60,30,7')
-                      .split(',')
-                      .map((x) => Number(x.trim())),
+                    docAlertDays: days.map(Number),
                     rcmEnabled: v.rcmEnabled,
                   },
-                }).then(() => toast('Settings saved')),
+                }).then(() => toast('Settings saved'));
+              },
             }).then((x) => x && show()),
           )
         : null,

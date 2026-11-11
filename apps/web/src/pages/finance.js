@@ -452,6 +452,8 @@ export async function financePage(ctx) {
         children(g.id).map(groupBlock),
       );
     };
+    // accounts with no group must not vanish from the chart: they get a section of their own
+    const ungrouped = byGroup.get('-') ?? [];
     const addAccount = () =>
       formDialog({
         title: 'Add account',
@@ -507,6 +509,7 @@ export async function financePage(ctx) {
           )
         : null,
       children(null).map(groupBlock),
+      ungrouped.length ? groupBlock({ id: '-', name: 'Ungrouped accounts', type: 'NO GROUP' }) : null,
     );
   };
 
@@ -515,7 +518,13 @@ export async function financePage(ctx) {
     const f = { kind: '', status: '', q: '' };
     const host = h('div');
     const list = async () => {
-      const r = await api('GET', `/finance/vouchers${qs({ kind: f.kind, status: f.status, q: f.q })}`);
+      let r;
+      try {
+        r = await api('GET', `/finance/vouchers${qs({ kind: f.kind, status: f.status, q: f.q })}`);
+      } catch (e) {
+        host.replaceChildren(h('p', { class: 'form-error' }, e.message)); // keep the filters; say why the table did not change
+        return;
+      }
       host.replaceChildren(
         table(
           [
@@ -593,7 +602,7 @@ export async function financePage(ctx) {
           : null,
       );
     }
-    const usable = base.accounts.filter((a) => !a.isControl && a.code !== '3020');
+    const usable = base.accounts.filter((a) => !a.isControl && !a.isOpeningPlug);
     const asOn = h('input', { type: 'date', value: '', max: localDay(), required: true });
     const rows = usable.map((a) => ({
       a,

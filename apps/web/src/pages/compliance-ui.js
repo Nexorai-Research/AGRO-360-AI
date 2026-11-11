@@ -1,9 +1,8 @@
 // Small helpers shared by the M11 screens (compliance.js and compliance-agri.js): figures, status badges, a period picker, file download and a generic list tab.
 import { api, qs } from '../api.js';
-import { action, badge, downloadBlob, formDialog, h, table, toast } from '../ui.js';
+import { action, badge, downloadBlob, formDialog, h, table, toast, money as baseMoney } from '../ui.js';
 
-export const money = (v) =>
-  v === null || v === undefined || v === '' ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const money = baseMoney; // the one shared formatter (ui.js), re-exported for the screens that already import it from here
 export const amt = (v) => h('span', { class: 'num' }, money(v));
 export const localDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export const thisMonth = () => localDay().slice(0, 7);

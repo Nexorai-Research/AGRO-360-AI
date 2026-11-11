@@ -2531,9 +2531,17 @@ textarea:focus {
   border-color: var(--brand);
   box-shadow: 0 0 0 3px var(--brand-soft);
 }
-input:invalid:not(:placeholder-shown):not(:focus),
-input[aria-invalid='true'] {
+/* a field turns red only after a failed Save marks it aria-invalid; never just because it is empty when the dialog opens */
+input[aria-invalid='true'],
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
   border-color: var(--danger);
+}
+.req-mark,
+label .req-mark,
+label > span .req-mark {
+  color: var(--danger) !important; /* the required-field star is red whatever colour the label text has */
+  font-weight: 700;
 }
 dialog.modal {
   border-radius: 20px;
@@ -3288,4 +3296,14 @@ div.tile {
   .bar-val {
     text-align: left;
   }
+}
+
+.toast .toast-close {
+  margin-left: 0.75rem;
+  padding: 0 0.35rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
 }

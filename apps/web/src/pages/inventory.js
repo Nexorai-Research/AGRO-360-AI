@@ -214,8 +214,8 @@ export async function inventoryPage(ctx) {
         { name: 'skuId', label: 'Product', type: 'select', required: true, options: skuOptions() },
         { name: 'batchNo', label: 'Batch number', hint: 'Needed for batch-tracked products' },
         { name: 'expiryDate', label: 'Expiry date', type: 'date', hint: 'Needed for products that expire' },
-        { name: 'qty', label: 'Quantity (base unit)', required: true },
-        { name: 'unitCost', label: 'Unit cost', required: true },
+        { name: 'qty', type: 'number', label: 'Quantity (base unit)', required: true },
+        { name: 'unitCost', type: 'number', label: 'Unit cost', required: true },
         { name: 'reason', label: 'Reason', hint: 'Required when other stock transactions already exist in the warehouse (Franchise Admin only)' },
       ],
       submit: async (v) => {
@@ -329,8 +329,8 @@ export async function inventoryPage(ctx) {
           options: ['DAMAGE', 'LEAKAGE', 'THEFT', 'SAMPLE', 'FOUND', 'OTHER'].map((x) => ({ value: x, label: x })),
         },
         { name: 'batch', label: 'Product / batch', type: 'select', required: true, options },
-        { name: 'qtyDelta', label: 'Quantity (use - for a decrease)', required: true },
-        { name: 'unitCost', label: 'Unit cost (stock found only)' },
+        { name: 'qtyDelta', type: 'number', label: 'Quantity (use - for a decrease)', required: true },
+        { name: 'unitCost', type: 'number', label: 'Unit cost (stock found only)' },
         { name: 'remarks', label: 'Remarks' },
       ],
       submit: async (v) => {
@@ -383,7 +383,7 @@ export async function inventoryPage(ctx) {
         { name: 'fromWarehouseId', label: 'From', type: 'select', required: true, options: whOptions((w) => w.status === 'ACTIVE') },
         { name: 'toWarehouseId', label: 'To', type: 'select', required: true, options: whOptions((w) => w.status === 'ACTIVE') },
         { name: 'skuId', label: 'Product', type: 'select', required: true, options: skuOptions() },
-        { name: 'qty', label: 'Quantity (base unit)', required: true },
+        { name: 'qty', type: 'number', label: 'Quantity (base unit)', required: true },
         { name: 'remarks', label: 'Remarks' },
       ],
       submit: async (v) => {
@@ -399,7 +399,7 @@ export async function inventoryPage(ctx) {
       fields: [
         { name: 'fromWarehouseId', label: 'From', type: 'select', required: true, options: whOptions((w) => w.sellable) },
         { name: 'skuId', label: 'Product', type: 'select', required: true, options: skuOptions() },
-        { name: 'qty', label: 'Quantity', required: true },
+        { name: 'qty', type: 'number', label: 'Quantity', required: true },
         {
           name: 'reasonCode',
           label: 'Reason',
@@ -419,7 +419,7 @@ export async function inventoryPage(ctx) {
       fields: [
         { name: 'warehouseId', label: 'Warehouse (damaged / quarantine)', type: 'select', required: true, options: whOptions((w) => !w.sellable) },
         { name: 'skuId', label: 'Product', type: 'select', required: true, options: skuOptions() },
-        { name: 'qty', label: 'Quantity', required: true },
+        { name: 'qty', type: 'number', label: 'Quantity', required: true },
         {
           name: 'reasonCode',
           label: 'Reason',
@@ -618,12 +618,15 @@ export async function inventoryPage(ctx) {
           options: [{ value: '', label: 'All branches (default)' }, ...branchOptions()],
           value: preset.branchId ?? '',
         },
-        { name: 'minQty', label: 'Minimum', required: true, value: preset.minQty },
-        { name: 'reorderLevel', label: 'Reorder level', required: true, value: preset.reorderLevel },
-        { name: 'maxQty', label: 'Maximum', required: true, value: preset.maxQty },
-        { name: 'reorderQty', label: 'Reorder quantity', required: true, value: preset.reorderQty },
+        { name: 'minQty', type: 'number', label: 'Minimum', required: true, value: preset.minQty },
+        { name: 'reorderLevel', type: 'number', label: 'Reorder level', required: true, value: preset.reorderLevel },
+        { name: 'maxQty', type: 'number', label: 'Maximum', required: true, value: preset.maxQty },
+        { name: 'reorderQty', type: 'number', label: 'Reorder quantity', required: true, value: preset.reorderQty },
       ],
       submit: (v) => {
+        const [mn, rl, mx] = [Number(v.minQty), Number(v.reorderLevel), Number(v.maxQty)];
+        if (!(mn <= rl && rl <= mx))
+          throw new Error('Minimum must not be more than the reorder level, and the reorder level must not be more than the maximum');
         const rule = { skuId: v.skuId, minQty: v.minQty, reorderLevel: v.reorderLevel, maxQty: v.maxQty, reorderQty: v.reorderQty };
         if (v.branchId) rule.branchId = v.branchId;
         return api('PUT', '/inventory/reorder-rules', { body: { rules: [rule] } });
@@ -637,8 +640,8 @@ export async function inventoryPage(ctx) {
       fields: [
         { name: 'skuId', label: 'Product', type: 'select', required: true, options: skuOptions() },
         { name: 'branchId', label: 'Branch', type: 'select', required: true, options: branchOptions() },
-        { name: 'leadTimeDays', label: 'Supplier lead time (days)', required: true, value: '7' },
-        { name: 'safetyDays', label: 'Safety days', required: true, value: '3' },
+        { name: 'leadTimeDays', type: 'number', label: 'Supplier lead time (days)', required: true, value: '7' },
+        { name: 'safetyDays', type: 'number', label: 'Safety days', required: true, value: '3' },
       ],
       submitLabel: 'Calculate',
     });

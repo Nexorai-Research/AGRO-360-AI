@@ -26,7 +26,13 @@ before(async () => {
   await db.admin.query(`INSERT INTO platform.tenant (id, code, name, status) VALUES ($1, 'apitest', 'API test franchise', 'ACTIVE')`, [TID]);
   const pair = await generateKeyPair('RS256');
   priv = pair.privateKey;
-  app = await createApp({ pool: db.app, platformPool: db.platform, tenantGateTtlMs: 0, auth: { issuer: ISS, audience: AUD, keyResolver: pair.publicKey } });
+  app = await createApp({
+    pool: db.app,
+    platformPool: db.platform,
+    tenantGateTtlMs: 0,
+    docs: true,
+    auth: { issuer: ISS, audience: AUD, keyResolver: pair.publicKey },
+  });
   await app.listen(0);
   base = (await app.getUrl()).replace('[::1]', 'localhost');
 });
@@ -97,7 +103,7 @@ test('an unsafe caller-supplied correlation id is replaced; a safe one is kept',
   assert.equal(safe.headers.get('x-correlation-id'), 'req-abc12345');
 });
 
-test('OpenAPI document is generated and served at /api/v1/openapi.json', async () => {
+test('OpenAPI document is generated (when docs are switched on) and served at /api/v1/openapi.json', async () => {
   const r = await get('/openapi.json');
   assert.equal(r.status, 200);
   const doc = (await r.json()) as { openapi: string; paths: Record<string, unknown> };

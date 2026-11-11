@@ -2,8 +2,8 @@
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
 import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
+import { money } from '../ui.js';
 
-const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const opt = (list, v, l) => list.map((x) => ({ value: typeof v === 'function' ? v(x) : x[v], label: typeof l === 'function' ? l(x) : x[l] }));
 const KIND = {
   ACTIVE: 'ok',
@@ -249,7 +249,7 @@ async function customerPage(ctx, id) {
             submit: async (x) => {
               const b = Object.fromEntries(
                 Object.entries(x)
-                  .filter(([k, y]) => y !== '' || ['altMobile', 'gstin'].includes(k))
+                  .filter(([k, y]) => y !== '' || ['altMobile', 'gstin', 'mobile', 'village'].includes(k))
                   .map(([k, y]) => [k, y === '' ? null : y]),
               );
               await api('PATCH', `/customers/${id}`, { body: b, version: p.version });
@@ -720,9 +720,11 @@ async function customerPage(ctx, id) {
       reorder.disabled = !r.items.length;
       reorder.onclick = () => {
         // Reorder from history: the bill lines go to the counter as a new cart for this customer (quantities net of returns)
+        // the signed net over all bills is added up first and floored once at the end, so a fully returned bill cannot hide an earlier purchase or invent a quantity
         const lines = new Map();
         for (const x of r.items.filter((y) => y.status !== 'CANCELLED'))
-          lines.set(x.sku_code, { code: x.sku_code, qty: Math.max((lines.get(x.sku_code)?.qty ?? 0) + Number(x.qty) - Number(x.returned), 0) });
+          lines.set(x.sku_code, { code: x.sku_code, qty: (lines.get(x.sku_code)?.qty ?? 0) + Number(x.qty) - Number(x.returned) });
+        for (const l of lines.values()) l.qty = Math.max(l.qty, 0);
         sessionStorage.setItem(
           'agro360.reorder',
           JSON.stringify({ customer: { id, name: v.profile.name, mobile: v.profile.mobile }, lines: [...lines.values()].filter((l) => l.qty > 0) }),
@@ -1534,7 +1536,14 @@ async function customerPage(ctx, id) {
             formDialog({
               title: 'Adjust points',
               fields: [
-                { name: 'points', label: 'Points (negative to take away)', type: 'number', required: true },
+                {
+                  name: 'points',
+                  label: 'Points (negative to take away)',
+                  type: 'number',
+                  required: true,
+                  step: '1',
+                  attrs: { min: '-1000000', max: '1000000' },
+                },
                 { name: 'reason', label: 'Reason', required: true },
               ],
               submit: async (x) => api('POST', `/customers/${id}/loyalty/points`, { body: { points: Number(x.points), reason: x.reason } }),

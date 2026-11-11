@@ -19,6 +19,8 @@ export interface SubjectAccess {
   branchScope: string[];
   allBranches: boolean;
   defaultBranchId: string | null;
+  /** True when the franchise's security policy (mfaRequiredRoles) names one of this user's roles: the sign-in must then have used a second factor. */
+  mfaRequired: boolean;
 }
 
 /** Looks the token subject up in the directory of the CURRENT tenant (RLS). Null = no directory entry (transitional path, CR-025). */
@@ -30,13 +32,20 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
   const row = u.rows[0];
   if (!row) return null;
   if (row.status !== 'ACTIVE')
-    return { userId: row.id, status: row.status, permissions: [], branchScope: [ZERO_UUID], allBranches: false, defaultBranchId: null };
+    return { userId: row.id, status: row.status, permissions: [], branchScope: [ZERO_UUID], allBranches: false, defaultBranchId: null, mfaRequired: false };
   const perms = await tx.query<{ permission_code: string }>(
     `SELECT DISTINCT rp.permission_code FROM identity.user_role ur
        JOIN identity.role_permission rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id WHERE ur.user_id = $1 ORDER BY 1`,
     [row.id],
   );
   const branches = await tx.query<{ branch_id: string }>(`SELECT branch_id FROM identity.user_branch WHERE user_id = $1`, [row.id]);
+  // the policy row may not exist yet: the source default (franchise_admin, accountant) applies then, as the Settings screen shows
+  const mfa = await tx.query<{ required: boolean }>(
+    `SELECT EXISTS (
+        SELECT 1 FROM identity.user_role ur JOIN identity.role r ON r.tenant_id = ur.tenant_id AND r.id = ur.role_id
+         WHERE ur.user_id = $1 AND r.system_key = ANY(coalesce((SELECT mfa_required_roles FROM identity.security_policy), ARRAY['franchise_admin','accountant']::text[]))) AS required`,
+    [row.id],
+  );
   const scope = row.all_branches ? [] : branches.rows.length ? branches.rows.map((b) => b.branch_id) : [ZERO_UUID];
   return {
     userId: row.id,
@@ -45,6 +54,7 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
     branchScope: scope,
     allBranches: row.all_branches,
     defaultBranchId: row.default_branch_id,
+    mfaRequired: mfa.rows[0]?.required ?? false,
   };
 }
 

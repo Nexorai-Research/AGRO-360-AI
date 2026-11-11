@@ -2,12 +2,13 @@
 import type { ArgumentsHost, CanActivate, ExecutionContext, ExceptionFilter } from '@nestjs/common';
 import { Catch, HttpException, Inject, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { DomainError } from '#kernel';
+import { DomainError, mapDbError } from '#kernel';
 import { decide } from '#authz';
 import type { Subject } from '#authz';
 import type { JwtVerifier } from '#auth';
 import { acceptCorrelationId, log } from '#observability';
-import { ACCESS_RESOLVER, TENANT_GATE, TOKEN_ROLE_FALLBACK } from './tokens.ts';
+import { ACCESS_RESOLVER, ENFORCE_MFA, TENANT_GATE, TOKEN_ROLE_FALLBACK } from './tokens.ts';
+import { RateLimiter } from './rate-limit.ts';
 import type { AccessResolver } from './access-resolver.ts';
 import type { TenantGate } from './tenant-gate.ts';
 
@@ -46,13 +47,19 @@ export class AuthGuard implements CanActivate {
   private readonly gate: TenantGate;
   private readonly access: AccessResolver;
   private readonly fallback: boolean;
+  private readonly limiter: RateLimiter;
+  private readonly enforceMfa: boolean;
   constructor(
     @Inject(Reflector) reflector: Reflector,
     @Inject(VERIFIER) verifier: JwtVerifier,
     @Inject(TENANT_GATE) gate: TenantGate,
     @Inject(ACCESS_RESOLVER) access: AccessResolver,
     @Inject(TOKEN_ROLE_FALLBACK) fallback: boolean,
+    @Inject(RateLimiter) limiter: RateLimiter,
+    @Inject(ENFORCE_MFA) enforceMfa: boolean,
   ) {
+    this.enforceMfa = enforceMfa;
+    this.limiter = limiter;
     this.fallback = fallback;
     this.reflector = reflector;
     this.verifier = verifier;
@@ -66,6 +73,8 @@ export class AuthGuard implements CanActivate {
     const header = req.headers.authorization;
     const principal = await this.verifier.verify(Array.isArray(header) ? header[0] : header);
     const verified = principal.subject;
+    // each signed-in person has their own allowance, so a noisy device on a shared address cannot lock out the rest of the franchise
+    this.limiter.hit(`user:${verified.tenantId ?? 'platform'}:${verified.userId}`, this.limiter.max, context.switchToHttp().getResponse());
     if (typeof principal.claims.auth_time === 'number') req.authTime = principal.claims.auth_time;
     let subject: Subject = verified;
     req.subject = subject;
@@ -79,6 +88,9 @@ export class AuthGuard implements CanActivate {
       if (acc) {
         if (acc.status === 'DEACTIVATED') throw new DomainError('USER_DEACTIVATED', 'this user account is deactivated');
         if (acc.status !== 'ACTIVE') throw new DomainError('USER_NOT_ACTIVE', 'this user account is not active');
+        // The franchise's own policy (Settings > Security: mfaRequiredRoles) is enforced here, not only displayed: a sign-in with a single factor (acr 1) is refused for those roles.
+        if (this.enforceMfa && acc.mfaRequired && !secondFactorUsed(principal.claims))
+          throw new DomainError('MFA_REQUIRED', 'your role needs two-step sign-in; sign in again with your authenticator code');
         let permissions = acc.permissions;
         // Device-bound requests (UC-398/399): the header pair must match a REGISTERED device of THIS user; a device allow-list can only narrow the user's permissions.
         const devId = headerValue(req.headers['x-device-id']);
@@ -100,6 +112,14 @@ export class AuthGuard implements CanActivate {
   }
 }
 
+/** Keycloak reports the strength of the sign-in as `acr` ("1" = password only, "2" or more = a second factor) and the methods used as `amr`. */
+export function secondFactorUsed(claims: Record<string, unknown>): boolean {
+  const acr = Number(claims.acr);
+  if (Number.isFinite(acr) && acr >= 2) return true;
+  const amr = claims.amr;
+  return Array.isArray(amr) && amr.some((m) => m === 'otp' || m === 'mfa' || m === 'hwk' || m === 'swk');
+}
+
 /** First value of a possibly repeated header. */
 function headerValue(h: string | string[] | undefined): string | undefined {
   return Array.isArray(h) ? h[0] : h;
@@ -116,6 +136,7 @@ const STATUS: Record<string, number> = {
   IDEMPOTENCY_KEY_REUSED: 422,
   IDEMPOTENCY_IN_PROGRESS: 409,
   FORBIDDEN: 403,
+  MFA_REQUIRED: 403,
   FRESH_AUTH_REQUIRED: 403,
   NOT_FOUND: 404,
   VALIDATION: 422,
@@ -376,7 +397,9 @@ function publicDetails(err: DomainError): Record<string, unknown> {
 /** One error shape for every failure (RFC 7807 style). Internal errors never leak their message or stack to the client. */
 @Catch()
 export class ProblemFilter implements ExceptionFilter {
-  catch(err: unknown, host: ArgumentsHost): void {
+  catch(raw: unknown, host: ArgumentsHost): void {
+    // a database complaint about a malformed value (an id that is not a UUID, a bad date) becomes a clean 404 / 400 here too, whichever code path let it through
+    const err = raw instanceof HttpException ? raw : mapDbError(raw);
     const http = host.switchToHttp();
     const req = http.getRequest<AuthedRequest>();
     const res = http.getResponse<{ status(n: number): { json(b: unknown): void } }>();
@@ -412,6 +435,11 @@ export function singleValued<T>(q: unknown, allowed: readonly string[]): T {
       throw new DomainError('VALIDATION_FAILED', `${k}: must be a single value`, { errors: [{ field: k, message: 'must be a single value' }] });
     out[k] = v;
   }
+  // `limit` is a page size: a whole number from 1 to 5000. Negative, zero, fractional or absurd values are refused instead of being passed on to a heavy query.
+  if (out.limit !== undefined && !(/^[0-9]{1,4}$/.test(out.limit) && Number(out.limit) >= 1 && Number(out.limit) <= 5000))
+    throw new DomainError('VALIDATION_FAILED', 'limit: must be a whole number from 1 to 5000', {
+      errors: [{ field: 'limit', message: 'must be a whole number from 1 to 5000' }],
+    });
   return out as T;
 }
 

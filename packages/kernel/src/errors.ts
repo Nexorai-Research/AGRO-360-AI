@@ -37,6 +37,13 @@ export function mapDbError(e: unknown): unknown {
     if (err.message.startsWith(c)) return new DomainError(c, err.message);
   }
   if (err.code === '23514' && err.constraint === 'stock_non_negative') return new DomainError('STOCK_INSUFFICIENT', 'stock would become negative');
+  // A malformed value reached the database: an id that is not a UUID is simply "no such record"; other bad text, numbers or dates are the caller's mistake (400), never a crash (500).
+  if (err.code === '22P02') {
+    if (/type uuid/.test(err.message)) return new DomainError('NOT_FOUND', 'not found');
+    return new DomainError('VALIDATION_FAILED', 'a value has the wrong format');
+  }
+  if (err.code === '22003' || err.code === '22007' || err.code === '22008')
+    return new DomainError('VALIDATION_FAILED', 'a number or date is out of range or has the wrong format');
   if (err.code === '23505')
     return new DomainError('DUPLICATE', `unique violation${err.constraint ? ` on ${err.constraint}` : ''}`, { constraint: err.constraint });
   if (err.code === '23503')

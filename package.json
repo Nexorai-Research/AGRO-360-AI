@@ -37,6 +37,7 @@
     "env:reset": "docker compose -f infra/docker/compose.yml down -v",
     "env:logs": "docker compose -f infra/docker/compose.yml logs -f --tail=100",
     "env:keycloak": "node scripts/env/keycloak-bootstrap.ts",
+    "env:prod-check": "node scripts/env/prod-check.ts",
     "env:seed": "node scripts/env/seed-dev.ts",
     "env:doctor": "node scripts/env/doctor.ts",
     "db:up": "docker compose -f infra/docker/compose.yml up -d db",

@@ -81,7 +81,12 @@ export async function rolesPage(ctx) {
           {},
           h('legend', {}, g),
           items.map((p) => {
-            const box = h('input', { type: 'checkbox', checked: have.has(p.code) ? true : null, disabled: role.isSystem || !p.enabled || null });
+            const box = h('input', {
+              type: 'checkbox',
+              checked: have.has(p.code) ? true : null, // a permission you do not hold yourself cannot be granted (the server refuses it); unless the role already has it, the box is locked and says why
+              disabled: role.isSystem || !p.enabled || (!have.has(p.code) && !ctx.perms.includes(p.code)) || null,
+              title: !have.has(p.code) && !ctx.perms.includes(p.code) ? 'You do not hold this permission yourself, so you cannot grant it' : undefined,
+            });
             checks.set(p.code, box);
             return h(
               'label',

@@ -2,9 +2,9 @@
 // the franchise's credit settings. Each tab shows only when the signed-in role holds its permission (the API checks again); every number comes from the API.
 import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, section, table, toast } from '../ui.js';
+import { money } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 
-const money = (v) => (v === null || v === undefined ? '-' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const today = () => new Date().toISOString().slice(0, 10);
 const KIND = {
   OPEN: 'warn',
@@ -383,7 +383,15 @@ export async function collectionsPage(ctx) {
       formDialog({
         title: `Recovery against ${w.number}`,
         fields: [
-          { name: 'amount', label: 'Amount recovered', type: 'number', required: true },
+          {
+            name: 'amount',
+            label: 'Amount recovered',
+            type: 'number',
+            required: true,
+            // never more than what is still unrecovered on this write-off
+            attrs: { min: '0.01', max: String(Math.max(0, Number(w.amount) - Number(w.recovered ?? 0))) },
+            hint: `Up to ${money(Math.max(0, Number(w.amount) - Number(w.recovered ?? 0)))} is still unrecovered`,
+          },
           {
             name: 'modeCode',
             label: 'Mode',
