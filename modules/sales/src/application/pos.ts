@@ -1,6 +1,6 @@
 import { DomainError, UUID_RE, add, dec, sub, toFixed, uuidv7, writeAudit, writeOutbox, Reader } from '#kernel';
 import type { Tx } from '#kernel';
-import { assertBranchActive } from '#org';
+import { assertBranchActive, getBranch } from '#org';
 import { cashReceivedInShift } from '#credit';
 import { cashDepositsOn } from '#finance';
 import type { SalesAccess, SalesDeps } from '../domain/sales.ts';
@@ -260,16 +260,18 @@ export async function closeShift(tx: Tx, shiftId: string, body: unknown, who: { 
 }
 
 // ---- day-end (UC-132) --------------------------------------------------------------------------------------------------------------------
-export async function dayEndSummary(tx: Tx, branchId: string, date: string) {
+export async function dayEndSummary(tx: Tx, branchId: string, date: string, scope?: readonly string[]) {
+  inScope(scope, branchId, 'branch');
+  await getBranch(tx, branchId); // another franchise's (or an unknown) branch is NOT_FOUND, not an empty day
   const one = async (sql: string): Promise<Record<string, string>> => (await tx.query(sql, [branchId, date])).rows[0] ?? {};
   const inv = await one(
-    `SELECT count(*)::text AS invoices, coalesce(sum(total),0)::text AS sales, coalesce(sum(discount_total),0)::text AS discounts, coalesce(sum(credit_amount),0)::text AS credit_sales FROM sales.invoice WHERE branch_id = $1 AND invoice_date = $2::date AND status = 'FINALIZED'`,
+    `SELECT count(*)::text AS invoices, coalesce(sum(total),0)::text AS sales, coalesce(sum(discount_total),0)::text AS discounts, coalesce(sum(credit_amount),0)::text AS "creditSales" FROM sales.invoice WHERE branch_id = $1 AND invoice_date = $2::date AND status = 'FINALIZED'`,
   );
   const canc = await one(
-    `SELECT count(*)::text AS cancelled, coalesce(sum(total),0)::text AS cancelled_value FROM sales.invoice WHERE branch_id = $1 AND invoice_date = $2::date AND status = 'CANCELLED'`,
+    `SELECT count(*)::text AS cancelled, coalesce(sum(total),0)::text AS "cancelledValue" FROM sales.invoice WHERE branch_id = $1 AND invoice_date = $2::date AND status = 'CANCELLED'`,
   );
   const ret = await one(
-    `SELECT count(*)::text AS returns, coalesce(sum(total),0)::text AS returns_value FROM sales.sales_return WHERE branch_id = $1 AND return_date = $2::date`,
+    `SELECT count(*)::text AS returns, coalesce(sum(total),0)::text AS "returnsValue" FROM sales.sales_return WHERE branch_id = $1 AND return_date = $2::date`,
   );
   const tenders = (
     await tx.query(
@@ -278,7 +280,7 @@ export async function dayEndSummary(tx: Tx, branchId: string, date: string) {
     )
   ).rows;
   const sh = await one(
-    `SELECT count(*) FILTER (WHERE status = 'OPEN')::text AS open_shifts, count(*) FILTER (WHERE status = 'CLOSED')::text AS closed_shifts, coalesce(sum(difference) FILTER (WHERE status = 'CLOSED'),0)::text AS cash_difference FROM sales.pos_shift WHERE branch_id = $1 AND business_date = $2::date`,
+    `SELECT count(*) FILTER (WHERE status = 'OPEN')::text AS "openShifts", count(*) FILTER (WHERE status = 'CLOSED')::text AS "closedShifts", coalesce(sum(difference) FILTER (WHERE status = 'CLOSED'),0)::text AS "cashDifference" FROM sales.pos_shift WHERE branch_id = $1 AND business_date = $2::date`,
   );
   // UC-132 "cash deposited to the bank": contra vouchers (M10 UC-184) from the cash ledger to a bank ledger at this branch on this day
   const dep = await cashDepositsOn(tx, { branchId, date });
@@ -316,6 +318,9 @@ export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[])
   await writeOutbox(tx, { aggregateType: 'DayEnd', aggregateId: id, eventType: 'DayClosed', payload: { branchId, businessDate } });
   return { id, ...summary };
 }
+/** Day-end summaries stored before the keys were unified carry snake_case names; every reader gets the camelCase ones. */
+const camelKeys = (o: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), v]));
 export async function listDayEnds(tx: Tx, branchId?: string, scope?: readonly string[]) {
   const p: unknown[] = [];
   let where = 'WHERE true';
@@ -329,10 +334,10 @@ export async function listDayEnds(tx: Tx, branchId?: string, scope?: readonly st
   }
   return (
     await tx.query(
-      `SELECT id::text, branch_id::text, to_char(business_date,'YYYY-MM-DD') AS business_date, summary, note, closed_by::text, closed_at FROM sales.day_end ${where} ORDER BY business_date DESC LIMIT 100`,
+      `SELECT id::text, branch_id::text AS "branchId", to_char(business_date,'YYYY-MM-DD') AS "businessDate", summary, note, closed_by::text AS "closedBy", closed_at AS "closedAt" FROM sales.day_end ${where} ORDER BY business_date DESC LIMIT 100`,
       p,
     )
-  ).rows;
+  ).rows.map((r) => ({ ...r, summary: camelKeys(r.summary as Record<string, unknown>) }));
 }
 
 // ---- held carts (UC-121) ----------------------------------------------------------------------------------------------------------------

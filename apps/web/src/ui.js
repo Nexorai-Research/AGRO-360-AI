@@ -548,7 +548,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         },
       },
       h('h2', {}, title),
-      intro ? h('p', { class: 'muted' }, intro) : null,
+      intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null,
       rows,
       err,
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),

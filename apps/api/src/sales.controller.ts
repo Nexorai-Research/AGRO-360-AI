@@ -827,7 +827,9 @@ export class SalesController extends Base {
   ) {
     const f = singleValued<{ paper?: string }>(q, ['paper']);
     // a print writes a log row (so a reprint is marked Duplicate), hence a transaction with a write; GET is still safe to repeat
-    const html = await this.read(req, (tx) => renderInvoiceHtml(tx, id, { paper: f.paper === '80mm' ? '80mm' : 'A4', scope: this.scope(req) }));
+    const html = await this.read(req, (tx) =>
+      renderInvoiceHtml(tx, id, { paper: f.paper === '80mm' ? '80mm' : f.paper === 'A4' ? 'A4' : undefined, scope: this.scope(req) }),
+    );
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
     return html;
@@ -979,7 +981,7 @@ export class SalesController extends Base {
     const f = singleValued<{ branchId?: string; businessDate?: string }>(q, ['branchId', 'businessDate']);
     return this.read(req, async (tx) =>
       f.branchId && f.businessDate
-        ? { preview: await dayEndSummary(tx, f.branchId, f.businessDate) }
+        ? { preview: await dayEndSummary(tx, f.branchId, f.businessDate, this.scope(req)) }
         : { items: await listDayEnds(tx, f.branchId, this.scope(req)) },
     );
   }

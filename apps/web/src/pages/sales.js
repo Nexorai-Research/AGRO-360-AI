@@ -590,19 +590,52 @@ export async function salesPage(ctx) {
       });
       if (v !== null) toast('Shift opened.');
     };
+    /** The day's figures as lines, so the person sees what they are about to close. */
+    const summaryView = (p) =>
+      h(
+        'div',
+        {},
+        ...[
+          `Invoices: ${p.invoices} for ${money(p.sales)} (discounts ${money(p.discounts)}, credit sales ${money(p.creditSales)})`,
+          `Cancelled: ${p.cancelled} for ${money(p.cancelledValue)}; returns: ${p.returns} for ${money(p.returnsValue)}`,
+          `By payment mode: ${
+            Object.entries(p.byTender ?? {})
+              .map(([m, v]) => `${m} ${money(v)}`)
+              .join(', ') || '-'
+          }`,
+          `Shifts: ${p.closedShifts} closed, ${p.openShifts} open; cash difference ${money(p.cashDifference)}`,
+          `Cash deposited to the bank: ${money(p.cashDeposited)} (${p.cashDeposits} voucher(s))`,
+        ].map((line) => h('p', { class: 'muted' }, line)),
+        h('p', { class: 'muted' }, 'All shifts of the branch must be closed. After this, invoices dated that day need the day-end override right.'),
+      );
     const dayEnd = async () => {
-      const v = await formDialog({
+      // Step 1: which branch and day. Step 2: the figures of that day, then the close.
+      let preview = null;
+      let chosen = null;
+      const pick = await formDialog({
         title: 'Day-end',
-        intro: 'All shifts of the branch must be closed. After this, invoices dated that day need the day-end override right.',
+        intro: 'Choose the branch and the day to see its figures before closing it.',
         fields: [
           { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
           { name: 'businessDate', label: 'Business date', type: 'date', value: today(), required: true },
         ],
+        submitLabel: 'Show the day',
+        submit: async (x) => {
+          preview = (await api('GET', `/pos/day-end${qs({ branchId: x.branchId, businessDate: x.businessDate })}`)).preview;
+          chosen = x;
+        },
+      });
+      if (pick === null || !preview) return;
+      const v = await formDialog({
+        title: `Close ${chosen.businessDate}`,
+        intro: summaryView(preview),
+        fields: [{ name: 'note', label: 'Note' }],
         submitLabel: 'Close the day',
-        submit: async (x) => api('POST', '/pos/day-end', { body: x }),
+        submit: async (x) => api('POST', '/pos/day-end', { body: { ...chosen, ...(x.note ? { note: x.note } : {}) } }),
       });
       if (v !== null) toast('Day closed.');
     };
+    const closedDays = can('pos.dayend') ? (await api('GET', '/pos/day-end')).items : [];
     return h(
       'div',
       {},
@@ -648,6 +681,24 @@ export async function salesPage(ctx) {
         r.items,
         'No shifts yet.',
       ),
+      can('pos.dayend')
+        ? h(
+            'div',
+            {},
+            h('h3', {}, 'Closed days'),
+            table(
+              [
+                { title: 'Date', render: (d) => d.businessDate },
+                { title: 'Branch', render: (d) => lookups.branches.find((b) => b.id === d.branchId)?.name ?? '' },
+                { title: 'Invoices', render: (d) => d.summary?.invoices ?? '' },
+                { title: 'Sales', render: (d) => money(d.summary?.sales) },
+                { title: 'Note', render: (d) => d.note ?? '' },
+              ],
+              closedDays,
+              'No day has been closed yet.',
+            ),
+          )
+        : null,
     );
   };
 

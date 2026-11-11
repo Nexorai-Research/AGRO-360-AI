@@ -229,3 +229,36 @@ test('sales over HTTP: unknown fields and a missing branch are 400, the share li
   assert.equal((await call('GET', '/sales/invoices', B.cashier)).body.items.length, 0, 'franchise B sees none of A');
   assert.equal((await call('GET', `/sales/invoices/${uuidv7()}`, A.manager)).status, 404);
 });
+
+test('day-end over HTTP (UC-132): the day can be previewed before it is closed, closing it lists it with its figures, a second close is refused, a cashier cannot preview', async () => {
+  const day = '2026-01-05';
+  const q = `?branchId=${A.branchId}&businessDate=${day}`;
+  assert.equal((await call('GET', `/pos/day-end${q}`, A.cashier)).status, 403);
+  const pv = await call('GET', `/pos/day-end${q}`, A.admin);
+  assert.equal(pv.status, 200, JSON.stringify(pv.body));
+  assert.equal(pv.body.preview.businessDate, day);
+  assert.equal(pv.body.preview.invoices, '0');
+  for (const k of [
+    'byTender',
+    'cashDeposited',
+    'cashDeposits',
+    'cancelledValue',
+    'returnsValue',
+    'creditSales',
+    'openShifts',
+    'closedShifts',
+    'cashDifference',
+  ])
+    assert.ok(k in pv.body.preview, `the summary has ${k}`);
+  assert.ok(!Object.keys(pv.body.preview).some((k) => k.includes('_')), 'one naming style');
+  assert.equal((await call('GET', `/pos/day-end?branchId=${A.branchId}&businessDate=not-a-date`, A.admin)).status, 400);
+  const closed = await call('POST', '/pos/day-end', A.admin, { branchId: A.branchId, businessDate: day, note: 'quiet day' }, key());
+  assert.equal(closed.status, 201, JSON.stringify(closed.body));
+  const list = await call('GET', `/pos/day-end?branchId=${A.branchId}`, A.admin);
+  const row = list.body.items.find((d: any) => d.businessDate === day);
+  assert.ok(row, JSON.stringify(list.body));
+  assert.equal(row.note, 'quiet day');
+  assert.equal(row.summary.invoices, '0');
+  assert.equal((await call('POST', '/pos/day-end', A.admin, { branchId: A.branchId, businessDate: day }, key())).status, 409);
+  assert.equal((await call('GET', `/pos/day-end${q}`, B.admin)).status, 404, 'another franchise cannot see this branch');
+});

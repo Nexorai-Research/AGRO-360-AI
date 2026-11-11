@@ -333,6 +333,22 @@ test('transfer, alerts and reorder rules over HTTP', async () => {
   assert.equal(alerts.total, 1);
   assert.equal(alerts.items[0].skuId, A.skuId);
   assert.equal((await call('GET', '/alerts?type=BOGUS', A.bmTok)).status, 400);
+  // UC-076 one-click "Create PO": a draft requisition sized by the reorder rule, one open per product and branch, not for a cashier, 404 for an unknown alert
+  const alertId = alerts.items[0].id;
+  assert.ok(alertId, JSON.stringify(alerts.items[0]));
+  const cash = await call('POST', `/procurement/requisitions/from-alert/${alertId}`, A.cashierTok, undefined, key());
+  assert.equal(cash.status, 403, JSON.stringify(cash.body));
+  assert.equal((await call('POST', `/procurement/requisitions/from-alert/${uuidv7()}`, A.adminTok, undefined, key())).status, 404);
+  const req = await call('POST', `/procurement/requisitions/from-alert/${alertId}`, A.adminTok, undefined, key());
+  assert.equal(req.status, 201, JSON.stringify(req.body));
+  assert.equal(req.body.source, 'LOW_STOCK');
+  assert.equal(req.body.lines[0].skuId, A.skuId);
+  assert.ok(Number(req.body.lines[0].qty) > 0, 'sized by the reorder rule');
+  assert.equal(
+    (await call('POST', `/procurement/requisitions/from-alert/${alertId}`, A.adminTok, undefined, key())).status,
+    409,
+    'one open requisition per product and branch',
+  );
   const eff = (await call('GET', `/inventory/reorder-rules/effective?product=${A.skuId}&branch=${A.branchId}`, A.cashierTok)).body;
   assert.equal(eff.source, 'BRANCH');
   const sug = await call('GET', `/inventory/reorder-suggestion?product=${A.skuId}&branch=${A.branchId}`, A.keeperTok);

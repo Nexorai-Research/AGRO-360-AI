@@ -48,6 +48,7 @@ import {
 } from '#catalogue';
 import type { Access, CatalogueDeps } from '#catalogue';
 import { IMPORT_COLUMNS, addDays, toCsv } from '../../modules/catalogue/src/domain/catalogue.ts';
+import { toXlsx } from '../../modules/reporting/src/domain/xlsx.ts';
 import { createTestDb } from '../helpers/db.ts';
 import type { TestDb } from '../helpers/db.ts';
 import { franchiseBody, fullEntitlements, idem, operator, pools, publishedPlan } from '../helpers/platform.ts';
@@ -515,6 +516,41 @@ test('import: 3 bad rows -> exactly 3 errors; row-wise imports the rest; all-or-
   assert.equal(done.result?.updated, 1);
   await code(
     run(f, (tx) => validateImport(tx, { csv: 'bogus,header\n1,2' }, FULL)),
+    'VALIDATION_FAILED',
+  );
+});
+
+test('import from .xlsx (UC-061): the same rows as the CSV give the same findings; the file is validated like the text; a bad file, both inputs or none are refused', async () => {
+  const f = await franchise();
+  const header = [...IMPORT_COLUMNS];
+  const mk = (o: Record<string, string>): Record<string, string> => Object.fromEntries(header.map((h) => [h, o[h] ?? '']));
+  const rows = [
+    mk({ code: 'XL-1', name: 'Sheet 1', category: 'Fertilizers > Straight', baseUnit: 'KG', mrp: '120', sellingPrice: '100' }),
+    mk({ code: 'XL-B1', name: 'Bad cat', category: 'No > Such', baseUnit: 'KG', mrp: '10', sellingPrice: '9' }),
+    mk({ code: 'XL-2', name: 'Sheet 2', category: 'Fertilizers > Straight', baseUnit: 'KG', mrp: '120', sellingPrice: '100' }),
+  ];
+  const xlsx = toXlsx(
+    header.map((h) => ({ key: h, label: h })),
+    rows,
+  ).toString('base64');
+  const v = await run(f, (tx) => validateImport(tx, { xlsx, filename: 'products.xlsx' }, FULL));
+  assert.deepEqual([v.totalRows, v.errorRows, v.createRows], [3, 1, 2]);
+  assert.deepEqual([...new Set(v.errors.map((e) => e.row))], [3], 'the bad row is reported by its spreadsheet row number');
+  const done = await run(f, (tx) => commitImport(tx, deps, v.jobId, { mode: 'ROW_WISE' }, FULL));
+  assert.equal(done.result?.created, 2);
+  const csv = toCsv([header, ...rows.map((r) => header.map((h) => r[h]!))]);
+  const same = await run(f, (tx) => validateImport(tx, { csv }, FULL));
+  assert.deepEqual([same.totalRows, same.errorRows], [3, 1], 'the CSV of the same rows reports the same findings');
+  await code(
+    run(f, (tx) => validateImport(tx, { xlsx, csv }, FULL)),
+    'VALIDATION_FAILED',
+  );
+  await code(
+    run(f, (tx) => validateImport(tx, {}, FULL)),
+    'VALIDATION_FAILED',
+  );
+  await code(
+    run(f, (tx) => validateImport(tx, { xlsx: Buffer.from('not a workbook').toString('base64') }, FULL)),
     'VALIDATION_FAILED',
   );
 });

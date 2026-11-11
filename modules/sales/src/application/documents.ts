@@ -264,12 +264,14 @@ export async function renderInvoiceHtml(tx: Tx, id: string, o: { paper?: 'A4' | 
     ? (await listLicences(tx, { branchId: inv.branchId })).filter((l) => l.recordStatus === 'ACTIVE' && (l.state === 'VALID' || l.state === 'EXPIRING'))
     : [];
   const title = inv.docType === 'BILL_OF_SUPPLY' ? 'BILL OF SUPPLY' : 'TAX INVOICE';
-  const w = o.paper === '80mm' ? '78mm' : '190mm';
+  // UC-043: the franchise's print template decides the paper unless the caller names one, and which optional columns and texts show.
+  const paper = o.paper === '80mm' ? 'THERMAL_3IN' : o.paper === 'A4' ? 'A4' : tpl.paper;
+  const w = { A4: '190mm', A5: '135mm', THERMAL_3IN: '78mm', THERMAL_2IN: '54mm' }[paper];
   const gst = inv.docType === 'TAX_INVOICE';
   const rows = inv.lines
     .map(
       (l) =>
-        `<tr><td>${l.lineNo}</td><td>${esc(l.skuName)}<br><small>${esc(l.skuCode)}${l.batchNo ? ` / Batch ${esc(l.batchNo)}` : ''}${l.expiryDate ? ` / Exp ${esc(l.expiryDate)}` : ''}</small></td><td>${esc(l.hsnCode ?? '')}</td><td class="r">${Number(l.qty)}</td><td class="r">${num(l.unitPrice)}</td><td class="r">${num(l.discountAmount)}</td><td class="r">${num(l.taxable)}</td>${gst ? `<td class="r">${Number(l.ratePct)}%</td>` : ''}<td class="r">${num(l.total)}</td></tr>`,
+        `<tr><td>${l.lineNo}</td><td>${esc(l.skuName)}<br><small>${esc(l.skuCode)}${tpl.showBatch && l.batchNo ? ` / Batch ${esc(l.batchNo)}` : ''}${tpl.showExpiry && l.expiryDate ? ` / Exp ${esc(l.expiryDate)}` : ''}</small></td>${tpl.showHsn ? `<td>${esc(l.hsnCode ?? '')}</td>` : ''}<td class="r">${Number(l.qty)}</td><td class="r">${num(l.unitPrice)}</td><td class="r">${num(l.discountAmount)}</td><td class="r">${num(l.taxable)}</td>${gst ? `<td class="r">${Number(l.ratePct)}%</td>` : ''}<td class="r">${num(l.total)}</td></tr>`,
     )
     .join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(inv.number)}</title><style>
@@ -280,14 +282,15 @@ ${prior > 0 ? '<div class="dup">DUPLICATE COPY</div>' : ''}${inv.status === 'CAN
 <div><b>${esc(co?.tradeName ?? co?.legalName ?? '')}</b><br>${esc(br.address ?? co?.address ?? '')}${(br.gstin ?? co?.gstin) ? `<br>GSTIN: ${esc(br.gstin ?? co?.gstin)}` : ''}${licences.length ? `<br>Licence: ${licences.map((l) => `${esc(l.licenceType)} ${esc(l.number)} (valid to ${esc(l.validTo)})`).join(' &nbsp; ')}` : ''}</div>
 <p>No: <b>${esc(inv.number)}</b> &nbsp; Date: ${esc(inv.invoiceDate)}${inv.placeOfSupply ? ` &nbsp; Place of supply: ${esc(inv.placeOfSupply)}` : ''}<br>
 Customer: ${esc(inv.customerName ?? 'Walk-in customer')}${inv.customerGstin ? ` &nbsp; GSTIN: ${esc(inv.customerGstin)}` : ''}</p>
-<table><thead><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Disc</th><th class="r">Taxable</th>${gst ? '<th class="r">GST</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
+<table><thead><tr><th>#</th><th>Item</th>${tpl.showHsn ? '<th>HSN</th>' : ''}<th class="r">Qty</th><th class="r">Rate</th><th class="r">Disc</th><th class="r">Taxable</th>${gst ? '<th class="r">GST</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>
 <table><tr><td>Taxable value</td><td class="r">${num(inv.subtotal)}</td></tr>
 ${gst ? `${dec(inv.cgstTotal) > 0n ? `<tr><td>CGST</td><td class="r">${num(inv.cgstTotal)}</td></tr><tr><td>SGST</td><td class="r">${num(inv.sgstTotal)}</td></tr>` : ''}${dec(inv.igstTotal) > 0n ? `<tr><td>IGST</td><td class="r">${num(inv.igstTotal)}</td></tr>` : ''}` : ''}
 ${dec(inv.roundOff) !== 0n ? `<tr><td>Round off</td><td class="r">${num(inv.roundOff)}</td></tr>` : ''}
 <tr class="tot"><td>Total</td><td class="r">${num(inv.total)}</td></tr></table>
 <p>${esc(amountInWords(inv.total))}</p>
 <p>Paid: ${inv.payments.map((p) => `${esc(p.mode)} ${num(p.amount)}`).join(', ') || '-'}${dec(inv.creditAmount) > 0n ? ` &nbsp; On credit: ${num(inv.creditAmount)}${inv.dueDate ? ` (due ${esc(inv.dueDate)})` : ''}` : ''}</p>
-<p><small>Goods once sold are returnable only as per the return policy. This is a computer generated document.</small></p>
+${tpl.showTerms && tpl.terms ? `<p><small><b>Terms</b><br>${esc(tpl.terms)}</small></p>` : ''}
+<p><small>Goods once sold are returnable only as per the return policy. This is a computer generated document.${tpl.footer ? `<br>${esc(tpl.footer)}` : ''}</small></p>
 </body></html>`;
 }
 

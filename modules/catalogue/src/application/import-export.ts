@@ -13,6 +13,7 @@ import {
   toCsv,
 } from '../domain/catalogue.ts';
 import type { ImportColumn } from '../domain/catalogue.ts';
+import { XlsxError, xlsxToGrid } from '../domain/xlsx-read.ts';
 import { businessToday, fieldError, notFound } from './common.ts';
 import type { Access, CatalogueDeps } from './common.ts';
 import { setTaxMapping, writeBarcode } from './parts.ts';
@@ -21,7 +22,7 @@ import type { ProductFilter, ProductView } from './products.ts';
 import { loadSku } from './sku-core.ts';
 
 // UC-061 bulk import (validate -> preview with row/column errors -> commit all-or-nothing or row-wise) and UC-062 export in the SAME column layout.
-// CSV only: XLSX needs a spreadsheet library, which is a dependency decision (M04-OD-09). Blank cells mean "leave unchanged" for existing products.
+// CSV or XLSX (read by a small built-in reader, no library). Blank cells mean "leave unchanged" for existing products.
 
 type Cells = Partial<Record<ImportColumn, string>>;
 export interface RowError {
@@ -299,12 +300,22 @@ function resolveRow(cells: Cells, L: Lookups, access: Access, confirmUnknownHsn:
 }
 
 export async function validateImport(tx: Tx, body: unknown, access: Access): Promise<ImportSummary> {
-  const r = new Reader(body, ['filename', 'csv', 'confirmUnknownHsn']);
+  const r = new Reader(body, ['filename', 'csv', 'xlsx', 'confirmUnknownHsn']);
   const filename = r.str('filename', { max: 200, nullable: true });
-  const csv = r.str('csv', { min: 1, max: 12_000_000, required: true });
+  const csvText = r.str('csv', { min: 1, max: 12_000_000 });
+  const xlsx = r.str('xlsx', { min: 1, max: 5_500_000 }); // the .xlsx file, base64 (UC-061: the same columns as the CSV)
   const confirmUnknownHsn = r.bool('confirmUnknownHsn') === true;
   r.done();
-  const grid = parseCsv(csv as string);
+  if ((csvText == null) === (xlsx == null)) throw fieldError('csv', 'send either csv (text) or xlsx (the file, base64), not both and not neither');
+  let grid: string[][];
+  if (xlsx != null) {
+    try {
+      grid = xlsxToGrid(Buffer.from(xlsx, 'base64'));
+    } catch (e) {
+      if (e instanceof XlsxError) throw fieldError('xlsx', e.message);
+      throw e;
+    }
+  } else grid = parseCsv(csvText as string);
   if (grid.length < 2) throw fieldError('csv', 'the file needs a header row and at least one product row');
   const header = grid[0]!.map((h) => h.trim());
   const unknown = header.filter((h) => !(IMPORT_COLUMNS as readonly string[]).includes(h));

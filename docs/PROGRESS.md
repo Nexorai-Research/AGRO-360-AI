@@ -11,17 +11,17 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M01 Platform & Franchise Management | 24 | 13 | 6 | 1 | 4 | [M01-status.md](modules/M01-status.md) |
 | M02 Identity, Access & Security | 19 | 13 | 6 | 0 | 0 | [M02-status.md](modules/M02-status.md) |
 | M03 Organisation & Configuration | 10 | 6 | 4 | 0 | 0 | [M03-status.md](modules/M03-status.md) |
-| M04 Product Catalogue & Pricing | 30 | 18 | 8 | 4 | 0 | [M04-status.md](modules/M04-status.md) |
+| M04 Product Catalogue & Pricing | 30 | 20 | 6 | 4 | 0 | [M04-status.md](modules/M04-status.md) |
 | M05 Inventory, Batch & Warehouse | 42 | 32 | 7 | 2 | 1 | [M05-status.md](modules/M05-status.md) |
 | M06 Procurement & Suppliers | 28 | 28 | 0 | 0 | 0 | [M06-status.md](modules/M06-status.md) |
-| M07 Sales, POS & Billing | 30 | 15 | 12 | 0 | 3 | [M07-status.md](modules/M07-status.md) |
+| M07 Sales, POS & Billing | 30 | 16 | 11 | 0 | 3 | [M07-status.md](modules/M07-status.md) |
 | M08 Customer | 35 | 30 | 5 | 0 | 0 | [M08-status.md](modules/M08-status.md) |
 | M09 Credit & Collections | 15 | 15 | 0 | 0 | 0 | [M09-status.md](modules/M09-status.md) |
 | M10 Accounting & Finance | 44 | 39 | 4 | 1 | 0 | [M10-status.md](modules/M10-status.md) |
 | M11 Compliance & Tax | 26 | 16 | 10 | 0 | 0 | [M11-status.md](modules/M11-status.md) |
 | M12 Workforce & Payroll | 10 | 10 | 0 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
 | M13 Reports & Analytics | 20 | 12 | 5 | 0 | 3 | [M13-status.md](modules/M13-status.md) |
-| **Tracked so far** | **333** | **247** | **67** | **8** | **11** | |
+| **Tracked so far** | **333** | **250** | **64** | **8** | **11** | |
 
 Modules without a tracker yet (not started): M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -69,17 +69,15 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 
 ## M04 Product Catalogue & Pricing
 
-**Completed (18):** UC-046 Product category hierarchy; UC-047 Create product (SKU); UC-048 Edit product with change history; UC-049 Deactivate or archive product; UC-050 Brand and manufacturer master; UC-051 Units of measure and conversions; UC-052 Product variants and pack sizes; UC-054 Technical composition and grade; UC-058 Branch-specific pricing; UC-064 Subsidized fertilizer configuration; UC-065 Crop-product mapping; UC-289 Wholesale and retail price tiers; UC-290 Product bundles and kits; UC-318 Fertilizer grade and nutrient attributes; UC-319 Seed variety and crop attributes; UC-320 Pesticide active ingredient and classification; UC-322 Product label and instruction versioning; UC-334 Product substitution compatibility constraints
+**Completed (20):** UC-046 Product category hierarchy; UC-047 Create product (SKU); UC-048 Edit product with change history; UC-049 Deactivate or archive product; UC-050 Brand and manufacturer master; UC-051 Units of measure and conversions; UC-052 Product variants and pack sizes; UC-053 HSN and GST mapping; UC-054 Technical composition and grade; UC-058 Branch-specific pricing; UC-061 Bulk product import; UC-064 Subsidized fertilizer configuration; UC-065 Crop-product mapping; UC-289 Wholesale and retail price tiers; UC-290 Product bundles and kits; UC-318 Fertilizer grade and nutrient attributes; UC-319 Seed variety and crop attributes; UC-320 Pesticide active ingredient and classification; UC-322 Product label and instruction versioning; UC-334 Product substitution compatibility constraints
 
-**Pending / partial / blocked (12):**
+**Pending / partial / blocked (10):**
 
-- **UC-053 HSN and GST mapping** - PARTIAL: Effective-dated HSN/tax category per product, HSN-library check or explicit confirm, bulk update by category/HSN/products with dry run, missing-HSN report, taxFor(sku, date) port. Sales tax is still 0: needs the tax engine (M11)...
 - **UC-055 Batch and lot tracking settings** - PARTIAL: Flags with category defaults; stock receipts refuse a missing batch (BATCH_REQUIRED). The M06 receipt refuses a missing batch (GRN_BATCH_REQUIRED) and a clashing expiry for a batch number (BATCH_EXPIRY_CONFLICT); batch numbers ar...
 - **UC-056 Expiry and shelf-life rules** - PARTIAL: Expiry flag, shelf life, computeExpiry, receipts refuse a batch without expiry (EXPIRY_REQUIRED), expired batches not issued (M05). The M06 receipt computes the expiry from the manufacturing date and shelf life and refuses a past...
 - **UC-057 Pricing and price lists** - PARTIAL: Draft/publish/revise/end lists, fixed or percent lines, MRP check, deterministic priceFor (customer > category > default) returning list and revision. Sale now resolves the price when a line has no typed price (customer > categor...
 - **UC-059 Barcode generation and label printing** - PARTIAL: Internal EAN-13 (2-prefix range), manufacturer barcodes validated, unique per franchise, lookup by barcode, label data + SVG symbol and browser print sheet. Server PDF and batch/expiry labels pending (library decision M04-OD-09)
 - **UC-060 Product images and documents** - PENDING: Needs the storage decision (M02-OD-14)
-- **UC-061 Bulk product import** - PARTIAL: CSV template, validate with row/column errors, commit all-or-nothing or row-wise, report, create/update by code. CSV only (no XLSX); DB-state errors (HSN library, duplicates, SKU limit) appear at commit
 - **UC-062 Bulk product export** - PARTIAL: Same columns as import, filter-aware, cost only with permission, formula-injection guard, export then re-import = unchanged. Synchronous up to 10,000 rows; background job pending
 - **UC-063 Regulated and restricted product flags** - PARTIAL: Regulated type (FERTILIZER/PESTICIDE/SEED/NONE), flags, banned/sale-blocked. Sales refuses non-sellable products and checks the M03 licence for the regulated type. Sale requires farmerRef (stored on the invoice) when a product ne...
 - **UC-288 Customer-specific price lists** - PENDING: Needs M08; assignments already support customer ids
@@ -94,7 +92,7 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 
 - **UC-069 FEFO Batch Selection** - PARTIAL: One allocator (expiry first, expired/blocked skipped, split across batches) used by sales, transfers, write-offs; batch picker GET /inventory/batches. A sale line can now name its batch (batchId): taken from that batch only; with...
 - **UC-070 Stock Adjustment with Approval** - PARTIAL: Create / submit / approve / reject / cancel; reason mandatory; approver differs from creator and must be within their own limit; movements + journal on approval; decrease beyond available refused. Photo pending storage (CR-40); a...
-- **UC-076 Low Stock Alerts** - PARTIAL: One open alert per product and branch (DB unique index), opens in the sale / receipt transaction, closes itself, GET /alerts?type=LOW_STOCK, event LowStockRaised. One-click Create PO: POST /requisitions/from-alert/:alertId raises...
+- **UC-076 Low Stock Alerts** - PARTIAL: One open alert per product and branch (DB unique index), opens in the sale / receipt transaction, closes itself, GET /alerts?type=LOW_STOCK, event LowStockRaised. One-click Create PO: POST /procurement/requisitions/from-alert/:al...
 - **UC-077 Near-Expiry Alerts** - PARTIAL: Window from inventory.near_expiry_days (default 60), zero-stock batches ignored, value at risk from batch cost, suggested actions, event BatchNearExpiry. The scheduler now runs the stock job on its timer (CRM_SCHEDULE_MINUTES, ap...
 - **UC-078 Expired Stock Quarantine** - PARTIAL: Job marks expired batches; block, release (admin permission), extension request approved by a different user; expired stock moves to quarantine and is written off with a GL loss; expired batches are never sold. Document upload pe...
 - **UC-081 Negative Stock Prevention** - PARTIAL: Strict mode is enforced by an atomic guard plus a database CHECK, with the available quantity in the error; parallel race test. The allow-negative mode with a daily report is not built (CR-36, M05-OD-06)
@@ -109,9 +107,9 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 
 ## M07 Sales, POS & Billing
 
-**Completed (15):** UC-111 POS Billing Screen; UC-112 Customer Selection and Quick Add at POS; UC-116 Split and Multi-Mode Payment; UC-118 GST Tax Invoice Generation; UC-121 Hold and Resume Bill; UC-122 Quotation (Estimate); UC-123 Sales Order and Seasonal Booking; UC-124 Advance Receipt Against Booking; UC-125 Convert Quotation or Order to Invoice; UC-126 Delivery Challan and Delivery Tracking; UC-130 Subsidized Fertilizer Sale Record; UC-131 Shift and Cash Drawer Open and Close; UC-134 Loyalty Points Earning; UC-139 Sales Register and Day Book; UC-140 Rule-Based Cross-Sell Suggestions at POS
+**Completed (16):** UC-111 POS Billing Screen; UC-112 Customer Selection and Quick Add at POS; UC-116 Split and Multi-Mode Payment; UC-118 GST Tax Invoice Generation; UC-121 Hold and Resume Bill; UC-122 Quotation (Estimate); UC-123 Sales Order and Seasonal Booking; UC-124 Advance Receipt Against Booking; UC-125 Convert Quotation or Order to Invoice; UC-126 Delivery Challan and Delivery Tracking; UC-130 Subsidized Fertilizer Sale Record; UC-131 Shift and Cash Drawer Open and Close; UC-132 Day-End Closing; UC-134 Loyalty Points Earning; UC-139 Sales Register and Day Book; UC-140 Rule-Based Cross-Sell Suggestions at POS
 
-**Pending / partial / blocked (15):**
+**Pending / partial / blocked (14):**
 
 - **UC-113 Batch Auto-Selection at POS** - PARTIAL: FEFO allocation (M05) is automatic, expired / quarantined batches are never sold, a line splits over batches and shows batch + expiry on the invoice. A line may now choose a batch (batchId): with FEFO enforced, a later batch need...
 - **UC-114 Discounts Within Limits** - PARTIAL: Line discount (percent or amount) and bill discount (shared over the lines by value, exact to the paisa) checked against the role limits line_discount_pct / bill_discount_pct (M02); no limit configured = no discount (fail closed,...
@@ -122,7 +120,6 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - **UC-127 Sales Return and Credit Note** - PARTIAL: Against a finalized invoice: quantity <= sold - returned; revenue and tax reversed at the original line values (exact slices; returns add up to the invoice to the paisa); stock back to the sold batch at original cost, expired bat...
 - **UC-128 Invoice Cancellation** - PARTIAL: Mandatory reason; stock back at cost, all journals reversed by new journals (today, or the invoice date when cancel_on_original_date and the period is open), receivable closed, number kept as CANCELLED, no delete ever (database t...
 - **UC-129 Regulated Product Sale Validation** - PARTIAL: M11 assertSaleCompliance before stock moves: sellable / not banned (M04), valid branch licence per regulated category (M03; Franchise Admin override only when the policy allows, with a reason), farmer ID reference, crop / target...
-- **UC-132 Day-End Closing** - PARTIAL: Summary by tender, returns, cancellations, discounts, credit sales and shift differences; open shifts block it; one closed day per branch and date; an invoice dated on a closed day needs pos.dayend.override. The summary now shows...
 - **UC-133 Price Override With Approval** - PARTIAL: A typed price that differs from the resolved one needs sales.price.override, never above MRP (existing rule), a cut beyond price_override_pct needs .unlimited; the line records that it was overridden. Subsidized items are never o...
 - **UC-135 Loyalty Points Redemption** - BLOCKED: Needs two owner decisions that are not recorded: the rupee value of a point and the accounting of redeemed points (expense, or a reduction of revenue, with the points liability). Until then redemption is NOT built and no default...
 - **UC-136 Wholesale and Dealer (B2B) Sale** - PARTIAL: wholesale: true needs sales.wholesale and a customer with a valid GSTIN (B2B_GSTIN_REQUIRED, checksum verified); buyer GSTIN and place of supply on the invoice, IGST for another state; dealer price list through the customer categ...

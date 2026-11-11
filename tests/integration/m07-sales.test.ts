@@ -596,6 +596,39 @@ test('UC-036 / UC-037 the printed invoice carries the branch licence numbers (an
   );
 });
 
+test('UC-120 / UC-043 the printed invoice follows the franchise print template: paper, batch and expiry switches, terms and footer', async () => {
+  const w = await world('s-tpl');
+  const a = await fin(db.app, w.ctx, sale(w));
+  const before = await run(w, (tx) => renderInvoiceHtml(tx, a.invoiceId, { logPrint: false }));
+  assert.match(before, /Batch /, 'the default template shows the batch');
+  assert.match(before, /max-width:190mm/, 'the default paper is A4');
+  assert.doesNotMatch(before, /Terms/);
+  await run(w, (tx) =>
+    savePrintTemplate(
+      tx,
+      {
+        docType: 'TAX_INVOICE',
+        paper: 'THERMAL_3IN',
+        showBatch: false,
+        showExpiry: false,
+        showTerms: true,
+        terms: 'Pay within 7 days <b>',
+        footer: 'Thank you',
+      },
+      0,
+    ),
+  );
+  const after = await run(w, (tx) => renderInvoiceHtml(tx, a.invoiceId, { logPrint: false }));
+  assert.doesNotMatch(after, /Batch /);
+  assert.doesNotMatch(after, / Exp /);
+  assert.match(after, /max-width:78mm/, 'the template paper is used when the caller names none');
+  assert.match(after, /Pay within 7 days &lt;b&gt;/, 'terms are printed and escaped');
+  assert.match(after, /Thank you/);
+  assert.match(after, /<th>HSN<\/th>/, 'the HSN column of a tax invoice cannot be hidden');
+  const asked = await run(w, (tx) => renderInvoiceHtml(tx, a.invoiceId, { paper: 'A4', logPrint: false }));
+  assert.match(asked, /max-width:190mm/, 'a paper named by the caller wins');
+});
+
 test('UC-043 the invoice is also available as a real PDF with the same figures and the licence numbers', async () => {
   const w = await world('s-pdf');
   const a = await fin(db.app, w.ctx, sale(w));
