@@ -1,7 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, h, page, section, table, toast, money } from '../ui.js';
+import { action, badge, confirmDialog, fileToBase64, fmtDate, formDialog, h, page, section, table, toast, money } from '../ui.js';
 
 const TABS = [
   ['products', 'Products'],
@@ -1192,10 +1192,18 @@ export async function productsPage(ctx) {
 
     io: async () => {
       const result = h('div');
-      const ta = h('textarea', { rows: 8, placeholder: 'Paste CSV here or choose a file' });
-      const file = h('input', { type: 'file', accept: '.csv,text/csv' });
+      const ta = h('textarea', { rows: 8, placeholder: 'Paste CSV here or choose a .csv or .xlsx file' });
+      const file = h('input', { type: 'file', accept: '.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      let xlsx = null; // an Excel file is sent as it is (base64); a CSV file is shown in the box and can be edited
       file.addEventListener('change', async () => {
-        if (file.files[0]) ta.value = await file.files[0].text();
+        const f = file.files[0];
+        xlsx = null;
+        if (!f) return;
+        if (/\.xlsx$/i.test(f.name)) {
+          xlsx = await fileToBase64(f);
+          ta.value = '';
+          ta.placeholder = `Excel file chosen: ${f.name} (the first sheet is read; the first row must be the column names)`;
+        } else ta.value = await f.text();
       });
       const hsn = h('input', { type: 'checkbox' });
       const show = (s) => {
@@ -1252,7 +1260,7 @@ export async function productsPage(ctx) {
               h(
                 'p',
                 { class: 'muted' },
-                'Up to 10,000 rows. Blank cells leave existing products unchanged. Errors are listed per row and column; nothing imports silently.',
+                'Up to 10,000 rows, from a CSV or an Excel (.xlsx) file in the template layout. Blank cells leave existing products unchanged. Errors are listed per row and column; nothing imports silently.',
               ),
               file,
               ta,
@@ -1262,7 +1270,7 @@ export async function productsPage(ctx) {
                 async () =>
                   show(
                     await api('POST', '/products/import', {
-                      body: { csv: ta.value, filename: file.files[0]?.name, ...(hsn.checked ? { confirmUnknownHsn: true } : {}) },
+                      body: { ...(xlsx ? { xlsx } : { csv: ta.value }), filename: file.files[0]?.name, ...(hsn.checked ? { confirmUnknownHsn: true } : {}) },
                     }),
                   ),
                 { cls: 'btn primary' },

@@ -2,7 +2,18 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { uuidv7, withTenant } from '#kernel';
 import type { RequestContext, Tx } from '#kernel';
-import { authorisationWarnings, createAuthorisation, createRcmEntry, createRcmRule, disposeQuarantine, openQuarantine, takeSample } from '#compliance';
+import {
+  authorisationWarnings,
+  createAuthorisation,
+  createRcmEntry,
+  createRcmRule,
+  disposeQuarantine,
+  openQuarantine,
+  postRcmEntry,
+  reverseRcmEntry,
+  takeSample,
+} from '#compliance';
+import { ensureAccount, postJournal, reverseJournal } from '#finance';
 import { approveAdjustment, createAdjustment, submitAdjustment } from '#inventory';
 import { createTestDb, seedWorld } from '../helpers/db.ts';
 import type { TestDb, World } from '../helpers/db.ts';
@@ -146,4 +157,85 @@ test('UC-205 reverse charge: a rule decides, the entry gets a self-invoice numbe
   );
   const inter = (await cr((tx) => createRcmEntry(tx, bill({ intraState: false }), rate))) as { igst: string };
   assert.equal(Number(inter.igst), 500);
+});
+
+test('UC-205 reverse charge posts its journal the way the API does (Dr input tax 1300 / Cr reverse-charge payable 2250, balanced) and the reversal undoes it', async () => {
+  const w = await seedWorld(db, { code: 'w5' });
+  const cr = <T>(fn: (tx: Tx) => Promise<T>) => run(w.ctx, fn);
+  await cr((tx) => createRcmRule(tx, { name: 'Unregistered suppliers', appliesTo: 'UNREGISTERED_SUPPLIER' }));
+  const bill = {
+    id: uuidv7(),
+    number: 'PB-9',
+    supplierInvoiceNo: 'X-9',
+    date: '2026-06-15',
+    branchId: w.branchId,
+    supplierId: uuidv7(),
+    supplierName: 'Village trader',
+    supplierGstin: null,
+    supplierPan: null,
+    intraState: true,
+    taxable: '10000.00',
+    cgst: '0',
+    sgst: '0',
+    igst: '0',
+    total: '10000.00',
+    lines: [{ skuId: w.skuId, categoryId: null, taxable: '10000.00', taxPct: '5', tax: '0' }],
+  } as never;
+  const entry = await cr((tx) => createRcmEntry(tx, bill, new Map([[w.skuId, '5']])));
+  const posted = await cr((tx) =>
+    postRcmEntry(tx, entry, async (a) => {
+      const input = await ensureAccount(tx, '1300');
+      const payable = await ensureAccount(tx, '2250');
+      return (
+        await postJournal(tx, {
+          journalDate: a.entryDate,
+          sourceType: 'compliance.rcm',
+          sourceId: a.entryId,
+          purpose: 'RCM',
+          narration: `Reverse charge ${a.selfInvoiceNo}`,
+          lines: [
+            { accountId: input, debit: a.amount, branchId: w.branchId },
+            { accountId: payable, credit: a.amount, branchId: w.branchId },
+          ],
+        })
+      ).journalId;
+    }),
+  );
+  assert.equal(posted.status, 'POSTED');
+  assert.ok(posted.journalId, 'the entry points at its journal');
+  const lines = async () =>
+    (
+      await db.admin.query(
+        `SELECT a.code, sum(l.debit)::numeric AS dr, sum(l.credit)::numeric AS cr FROM finance.journal j JOIN finance.journal_line l ON l.journal_id = j.id JOIN finance.account a ON a.id = l.account_id WHERE j.source_type = 'compliance.rcm' AND j.source_id = $1 GROUP BY a.code ORDER BY a.code`,
+        [entry.id],
+      )
+    ).rows;
+  const posting = await lines();
+  assert.deepEqual(
+    posting.map((r) => [r.code, Number(r.dr), Number(r.cr)]),
+    [
+      ['1300', 500, 0],
+      ['2250', 0, 500],
+    ],
+    '5 % of 10000 = 500, debit input tax, credit the payable',
+  );
+  const reversed = await cr((tx) =>
+    reverseRcmEntry(tx, entry.id, async (e) => {
+      await reverseJournal(tx, { sourceType: 'compliance.rcm', sourceId: e.id, purpose: 'RCM', reversePurpose: 'RCM_REVERSE', journalDate: e.entryDate });
+    }),
+  );
+  assert.equal(reversed.status, 'REVERSED');
+  const net = await lines();
+  assert.deepEqual(
+    net.map((r) => [r.code, Number(r.dr) - Number(r.cr)]),
+    [
+      ['1300', 0],
+      ['2250', 0],
+    ],
+    'each account nets to zero once the reversal journal is added',
+  );
+  assert.ok(
+    net.every((r) => Number(r.dr) === 500 && Number(r.cr) === 500),
+    'the original posting is kept and the reversal is a new journal with the opposite sides',
+  );
 });
