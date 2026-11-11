@@ -12,7 +12,7 @@ import { serializeEntitlements } from './subscription.ts';
 // (never 0, never invented): branch/user counts and last activity belong to other modules and arrive through usage metering (UC-423).
 
 export const UNAVAILABLE_METRICS = ['branchCount', 'userCount', 'lastActivityAt', 'storageBytes'] as const;
-const UNAVAILABLE_REASON = 'not measured yet: usage metering (UC-423) and the owning modules are not implemented';
+const UNAVAILABLE_REASON = 'the franchise-side snapshot job has not recorded it yet, or no service owns the figure (storage)';
 
 export interface ContactView {
   fullName: string | null;
@@ -222,7 +222,15 @@ export interface FranchiseDetail {
   entitlements: ResolvedEntitlement[];
   provisioning: ProvisioningStatus;
   adminInvite: { status: 'NOT_AVAILABLE'; reason: string };
-  usage: { available: false; reason: string; unavailableMetrics: readonly string[] };
+  usage: {
+    /** True once the franchise-side job has recorded the branch and user counts. Storage stays unavailable until a storage service exists. */
+    available: boolean;
+    reason: string;
+    unavailableMetrics: readonly string[];
+    metered: { metric: string; period: string; used: number }[];
+    /** The franchise's own health snapshot (UC-006); a null figure was not measured. */
+    gauges: { branchCount: number | null; userCount: number | null; lastActivityAt: string | null; storageBytes: number | null; measuredAt: string | null };
+  };
   recentAudit: { id: string; action: string; outcome: string; actorId: string | null; at: string }[];
 }
 
@@ -268,6 +276,33 @@ export async function getFranchise(
       `SELECT id, action, outcome, actor_id, at FROM platform.audit_event WHERE tenant_id = $1 ORDER BY at DESC, id DESC LIMIT 10`,
       [id],
     );
+    const metered = await tx.query<{ metric: string; period: string; quantity: string }>(
+      `SELECT metric, period::text, quantity::text FROM platform.usage_counter WHERE tenant_id = $1 AND period = (date_trunc('month', now() AT TIME ZONE 'UTC'))::date ORDER BY metric`,
+      [id],
+    );
+    const gq = await tx.query<{ metric: string; value_num: string | null; value_ts: Date | null; measured_at: Date }>(
+      `SELECT metric, value_num::text, value_ts, measured_at FROM platform.usage_gauge WHERE tenant_id = $1`,
+      [id],
+    );
+    const gv = new Map(gq.rows.map((x) => [x.metric, x]));
+    const num = (m: string): number | null => (gv.get(m)?.value_num != null ? Number(gv.get(m)!.value_num) : null);
+    const gauges = {
+      branchCount: num('branch_count'),
+      userCount: num('user_count'),
+      lastActivityAt: gv.get('last_activity_at')?.value_ts?.toISOString() ?? null,
+      storageBytes: num('storage_bytes'),
+      measuredAt: gq.rows.length ? new Date(Math.max(...gq.rows.map((x) => x.measured_at.getTime()))).toISOString() : null,
+    };
+    const unavailable = UNAVAILABLE_METRICS.filter(
+      (m) =>
+        (m === 'branchCount'
+          ? gauges.branchCount
+          : m === 'userCount'
+            ? gauges.userCount
+            : m === 'lastActivityAt'
+              ? gauges.lastActivityAt
+              : gauges.storageBytes) === null,
+    );
     return {
       id: r.id,
       franchiseId: r.franchise_id,
@@ -291,7 +326,13 @@ export async function getFranchise(
       entitlements: serializeEntitlements(eff.entitlements),
       provisioning: await loadProvisioning(tx, id, registry),
       adminInvite: { status: 'NOT_AVAILABLE', reason: 'identity module (M02) is not implemented; FranchiseCreated carries the admin contact id for it' },
-      usage: { available: false, reason: UNAVAILABLE_REASON, unavailableMetrics: UNAVAILABLE_METRICS },
+      usage: {
+        available: gauges.branchCount !== null && gauges.userCount !== null,
+        reason: unavailable.length ? `not measured: ${unavailable.join(', ')} (${UNAVAILABLE_REASON})` : 'all figures measured',
+        unavailableMetrics: unavailable,
+        gauges,
+        metered: metered.rows.map((m) => ({ metric: m.metric, period: m.period, used: Number(m.quantity) })),
+      },
       recentAudit: audit.rows.map((a) => ({ id: a.id, action: a.action, outcome: a.outcome, actorId: a.actor_id, at: a.at.toISOString() })),
     };
   });

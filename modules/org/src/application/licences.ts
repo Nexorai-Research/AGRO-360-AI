@@ -185,3 +185,32 @@ export async function assertLicenceAllowsSale(
   await audit(tx, 'org.licence.override', 'org.branch', p.branchId, { categoryCode: p.categoryCode, state: res.state, reason: override!.reason.trim() });
   return res;
 }
+
+/**
+ * UC-037 renewal reminders: every ACTIVE licence that is Expiring or Expired and has not been reminded for this validity end date raises one outbox event
+ * (`LicenceExpiring` / `LicenceExpired`, ids and dates only). Safe to run daily or repeatedly. Delivery to the admin is M14.
+ */
+export async function licenceRenewalSweep(tx: Tx, scope?: readonly string[]): Promise<{ raised: number; expiring: number; expired: number }> {
+  const all = await listLicences(tx, scope ? { scope } : {});
+  let expiring = 0;
+  let expired = 0;
+  for (const l of all) {
+    if (l.recordStatus !== 'ACTIVE' || (l.state !== 'EXPIRING' && l.state !== 'EXPIRED')) continue;
+    const r = await tx.query(
+      `INSERT INTO org.licence_reminder (tenant_id, licence_id, valid_to, kind) VALUES (shared.current_tenant(), $1, $2::date, $3) ON CONFLICT DO NOTHING`,
+      [l.id, l.validTo, l.state],
+    );
+    if (!r.rowCount) continue;
+    await emit(tx, 'org.licence', l.id, l.state === 'EXPIRED' ? 'LicenceExpired' : 'LicenceExpiring', {
+      licenceId: l.id,
+      branchId: l.branchId,
+      licenceType: l.licenceType,
+      validTo: l.validTo,
+      daysToExpiry: l.daysToExpiry,
+    });
+    if (l.state === 'EXPIRED') expired++;
+    else expiring++;
+  }
+  if (expiring + expired > 0) await audit(tx, 'org.licence.reminders', 'org.licence', undefined, { expiring, expired });
+  return { raised: expiring + expired, expiring, expired };
+}

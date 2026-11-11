@@ -1,8 +1,9 @@
 // Franchise-scope Sales (M07), Customer (M08) and Credit (M09) API. Thin adapters over #sales, #customer and #credit: the tenant comes ONLY from the verified token, every route declares a
 // permission, every mutation requires an Idempotency-Key and runs in one tenant transaction, and a branch-restricted user only sees and changes their branches (cross-branch answers 404).
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import { DomainError, dec, toFixed, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
+import { enqueueMessage } from '#comms';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import {
@@ -11,6 +12,7 @@ import {
   currentCrops,
   customerComplaintSummary,
   getLoyalty,
+  customerOpenDocuments,
   householdOf,
   listApplications,
   listBookings,
@@ -50,6 +52,22 @@ import {
 } from '#credit';
 import { getEffectiveLimit } from '#identity';
 import {
+  acceptQuotation,
+  cancelChallan,
+  cancelDocument,
+  convertToInvoice,
+  createChallan,
+  createQuotation,
+  createSalesOrder,
+  getChallan,
+  getDocument,
+  listChallans,
+  listDocuments,
+  markDelivered,
+  markReturned,
+  quotationToOrder,
+  rejectQuotation,
+  sendQuotation,
   addCashMovement,
   cancelInvoice,
   closeDay,
@@ -76,12 +94,25 @@ import {
   previewInvoice,
   registerCsv,
   renderInvoiceHtml,
+  renderInvoicePdf,
+  renderCreditNotePdf,
   resumeHeldCart,
   salesRegister,
   sharedInvoiceHtml,
   updateSalesSettings,
+  activatePromotion,
+  advancesOf,
+  createPromotion,
+  crossSell,
+  endPromotion,
+  evaluatePromotions,
+  getPromotion,
+  listPromotions,
+  subsidizedSales,
+  takeAdvance,
 } from '#sales';
 import type { FinalizeInvoiceCommand, SalesAccess, SalesDeps } from '#sales';
+import { quickStock } from '#inventory';
 import { parseExpectedVersion } from '#platform';
 import { Public, RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -125,6 +156,7 @@ abstract class Base {
       backdateClosedDay: h('pos.dayend.override'),
       refundUnlimited: h('sales.return.refund.unlimited'),
       licenceOverride: h('org.licence.override'),
+      fefoOverride: h('inventory.fefo.override'),
     };
   }
   protected scope(req: AuthedRequest): readonly string[] {
@@ -312,7 +344,7 @@ export class CustomerController extends Base {
         // M09 UC-170: the promise history belongs on the 360 view
         promises: finance ? await listPromises(tx, { customerId: id, limit: 10 }) : null,
         consents: (await getConsents(tx, id)).current.filter((c) => c.granted),
-        // the CRM sections (UC-145): each is the customer's own records; none exists for "open orders" (no order module yet) or "AI insights" (M15)
+        // the CRM sections (UC-145): each is the customer's own records; open orders and quotations come from M07 through a port; "AI insights" (M15) is not built
         complaints: await customerComplaintSummary(tx, id),
         interactions: await listInteractions(tx, id, { limit: 5, showGeo: false }),
         serviceCases: await listCases(tx, id, 3),
@@ -323,6 +355,20 @@ export class CustomerController extends Base {
         ),
         household: await householdOf(tx, id),
         loyalty: await getLoyalty(tx, id),
+        // open orders and quotations: M08 cannot import M07, so the sales documents come in through this port
+        openDocuments: await customerOpenDocuments(tx, id, {
+          list: async (t, kind, customerId) =>
+            (await listDocuments(t, kind, { customerId, scope })).map((d) => ({
+              id: d.id,
+              kind: d.kind,
+              number: d.number,
+              status: d.status,
+              total: d.total,
+              validUntil: d.validUntil,
+              expectedDate: d.expectedDate,
+              expired: d.expired,
+            })),
+        }),
       };
     });
   }
@@ -505,6 +551,212 @@ export class SalesController extends Base {
     return cmd;
   }
 
+  // ---- UC-122 quotation, UC-123 sales order, UC-125 convert to invoice, UC-126 delivery challan ----------------------------------------------
+  /** A line discount needs the same permission as at the POS. */
+  private docGuard(req: AuthedRequest, body: unknown): unknown {
+    const lines = Array.isArray(obj(body).lines) ? (obj(body).lines as unknown[]) : [];
+    if (lines.some((l) => obj(l).discountPct !== undefined) && !this.has(req, 'sales.discount'))
+      throw new DomainError('FORBIDDEN', 'discounts need the sales.discount permission');
+    return body;
+  }
+  private convertExtras(req: AuthedRequest, body: unknown): Record<string, unknown> {
+    const b = obj(body);
+    if (b.tenders !== undefined && !this.has(req, 'sales.payment')) throw new DomainError('FORBIDDEN', 'accepting payment needs the sales.payment permission');
+    return b;
+  }
+  /** UC-068 POS quick stock: what is on hand and available for a product at the cashier's branch, by batch with expiry. Cost and value are never returned here. */
+  @Get('sales/quick-stock') @RequirePermission('sales.view') quickStock(@Req() req: AuthedRequest, @Query() q: { product?: string; branch?: string }) {
+    if (!q.product) throw new DomainError('VALIDATION_FAILED', 'product: is required', { errors: [{ field: 'product', message: 'is required' }] });
+    const scope = this.scope(req);
+    const branch = q.branch ?? (scope.length === 1 ? scope[0] : undefined);
+    if (!branch) throw new DomainError('VALIDATION_FAILED', 'branch: is required', { errors: [{ field: 'branch', message: 'is required' }] });
+    if (scope.length > 0 && !scope.includes(branch)) throw new DomainError('NOT_FOUND', 'branch not found');
+    return this.read(req, (tx) => quickStock(tx, scope, q.product!, branch));
+  }
+  @Get('sales/quotations') @RequirePermission('sales.view') quotations(@Req() req: AuthedRequest, @Query() q: { status?: string; customerId?: string }) {
+    return this.read(req, async (tx) => ({
+      items: await listDocuments(tx, 'QUOTATION', { status: q.status, customerId: q.customerId, scope: this.scope(req) }),
+    }));
+  }
+  @Get('sales/quotations/:id') @RequirePermission('sales.view') quotation(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getDocument(tx, id, 'QUOTATION', this.scope(req)));
+  }
+  @Post('sales/quotations') @RequirePermission('sales.pos.use') quotationCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.create', (tx) => createQuotation(tx, this.docGuard(req, body), this.access(req), this.deps, this.scope(req)));
+  }
+  @Post('sales/quotations/:id/send') @HttpCode(200) @RequirePermission('sales.pos.use') quotationSend(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.send', (tx) => sendQuotation(tx, id, this.scope(req)));
+  }
+  @Post('sales/quotations/:id/accept') @HttpCode(200) @RequirePermission('sales.pos.use') quotationAccept(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.accept', (tx) => acceptQuotation(tx, id, this.scope(req)));
+  }
+  @Post('sales/quotations/:id/reject') @HttpCode(200) @RequirePermission('sales.pos.use') quotationReject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.reject', (tx) => rejectQuotation(tx, id, obj(body).reason, this.scope(req)));
+  }
+  @Post('sales/quotations/:id/cancel') @HttpCode(200) @RequirePermission('sales.pos.use') quotationCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.cancel', (tx) => cancelDocument(tx, id, 'QUOTATION', this.scope(req)));
+  }
+  @Post('sales/quotations/:id/to-order') @RequirePermission('sales.pos.use') quotationToOrder(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.quotation.to_order', (tx) => quotationToOrder(tx, id, this.access(req), this.deps, this.scope(req)));
+  }
+  @Post('sales/quotations/:id/to-invoice') @RequirePermission('sales.pos.use') quotationToInvoice(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const key = readIdempotencyKey(req.headers);
+    return this.write(req, res, 'sales.quotation.to_invoice', (tx) =>
+      convertToInvoice(tx, id, 'QUOTATION', key, this.convertExtras(req, body), this.access(req), this.deps, this.scope(req)),
+    );
+  }
+  @Get('sales/orders') @RequirePermission('sales.view') orders(@Req() req: AuthedRequest, @Query() q: { status?: string; customerId?: string }) {
+    return this.read(req, async (tx) => ({ items: await listDocuments(tx, 'ORDER', { status: q.status, customerId: q.customerId, scope: this.scope(req) }) }));
+  }
+  @Get('sales/orders/:id') @RequirePermission('sales.view') order(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getDocument(tx, id, 'ORDER', this.scope(req)));
+  }
+  @Post('sales/orders') @RequirePermission('sales.pos.use') orderCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.order.create', (tx) => createSalesOrder(tx, this.docGuard(req, body), this.access(req), this.deps, this.scope(req)));
+  }
+  @Post('sales/orders/:id/cancel') @HttpCode(200) @RequirePermission('sales.pos.use') orderCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.order.cancel', (tx) => cancelDocument(tx, id, 'ORDER', this.scope(req)));
+  }
+  @Post('sales/orders/:id/to-invoice') @RequirePermission('sales.pos.use') orderToInvoice(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const key = readIdempotencyKey(req.headers);
+    return this.write(req, res, 'sales.order.to_invoice', (tx) =>
+      convertToInvoice(tx, id, 'ORDER', key, this.convertExtras(req, body), this.access(req), this.deps, this.scope(req)),
+    );
+  }
+  @Get('sales/challans') @RequirePermission('sales.view') challans(@Req() req: AuthedRequest, @Query() q: { status?: string; sourceId?: string }) {
+    return this.read(req, async (tx) => ({ items: await listChallans(tx, { status: q.status, sourceId: q.sourceId, scope: this.scope(req) }) }));
+  }
+  @Get('sales/challans/:id') @RequirePermission('sales.view') challan(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getChallan(tx, id, this.scope(req)));
+  }
+  // ---- UC-124 advance, UC-115 schemes, UC-130 subsidized record, UC-140 cross-sell ----------------------------------------------------
+  @Get('sales/orders/:id/advances') @RequirePermission('sales.view') orderAdvances(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => advancesOf(tx, id, this.scope(req)));
+  }
+  @Post('sales/orders/:id/advances') @RequirePermission('sales.pos.use') orderAdvance(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.order.advance', (tx) => takeAdvance(tx, id, body, this.scope(req)));
+  }
+  @Get('sales/promotions') @RequirePermission('sales.view') promotions(@Req() req: AuthedRequest, @Query('status') status?: string) {
+    return this.read(req, async (tx) => ({ items: await listPromotions(tx, status) }));
+  }
+  @Get('sales/promotions/:id') @RequirePermission('sales.view') promotion(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getPromotion(tx, id));
+  }
+  @Post('sales/promotions') @RequirePermission('sales.pos.use') promotionCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.promotion.create', (tx) => createPromotion(tx, body));
+  }
+  @Post('sales/promotions/:id/activate') @HttpCode(200) @RequirePermission('sales.discount.unlimited') promotionActivate(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.promotion.activate', (tx) => activatePromotion(tx, id));
+  }
+  @Post('sales/promotions/:id/end') @HttpCode(200) @RequirePermission('sales.discount.unlimited') promotionEnd(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.promotion.end', (tx) => endPromotion(tx, id));
+  }
+  @Post('sales/promotions/evaluate') @HttpCode(200) @RequirePermission('sales.pos.use') promotionEvaluate(@Req() req: AuthedRequest, @Body() body: unknown) {
+    return this.read(req, (tx) => evaluatePromotions(tx, body));
+  }
+  @Get('sales/subsidized') @RequirePermission('sales.view') subsidized(
+    @Req() req: AuthedRequest,
+    @Query() q: { from?: string; to?: string; branchId?: string },
+  ) {
+    return this.read(req, (tx) => subsidizedSales(tx, { from: q.from ?? '', to: q.to ?? '', branchId: q.branchId, scope: this.scope(req) }));
+  }
+  @Post('sales/cross-sell') @HttpCode(200) @RequirePermission('sales.pos.use') crossSellSuggest(
+    @Req() req: AuthedRequest,
+    @Body() body: { skuIds?: string[]; branchId?: string; limit?: number },
+  ) {
+    return this.read(req, async (tx) => ({ items: await crossSell(tx, { skuIds: body?.skuIds ?? [], branchId: body?.branchId, limit: body?.limit }) }));
+  }
+  @Post('sales/challans') @RequirePermission('sales.pos.use') challanCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.challan.create', (tx) => createChallan(tx, body, this.scope(req)));
+  }
+  @Post('sales/challans/:id/deliver') @HttpCode(200) @RequirePermission('sales.pos.use') challanDeliver(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.challan.deliver', (tx) => markDelivered(tx, id, body, this.scope(req)));
+  }
+  @Post('sales/challans/:id/return') @HttpCode(200) @RequirePermission('sales.pos.use') challanReturn(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.challan.return', (tx) => markReturned(tx, id, obj(body).reason, this.scope(req)));
+  }
+  @Post('sales/challans/:id/cancel') @HttpCode(200) @RequirePermission('sales.pos.use') challanCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'sales.challan.cancel', (tx) => cancelChallan(tx, id, this.scope(req)));
+  }
+
   @Get('sales/settings') @RequirePermission('sales.view') settings(@Req() req: AuthedRequest) {
     return this.read(req, (tx) => getSalesSettings(tx));
   }
@@ -580,13 +832,49 @@ export class SalesController extends Base {
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
     return html;
   }
-  @Post('sales/invoices/:id/share') @RequirePermission('sales.invoice.print') share(
+  @Get('sales/invoices/:id/pdf') @RequirePermission('sales.invoice.print') async printPdf(
     @Req() req: AuthedRequest,
     @Param('id') id: string,
     @Res({ passthrough: true }) res: Res,
   ) {
+    const pdf = await this.read(req, (tx) => renderInvoicePdf(tx, id, this.scope(req)));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="invoice.pdf"');
+    return new StreamableFile(pdf);
+  }
+  /** A secure link to the invoice; with `{ "send": true }` it also goes to the customer on WhatsApp through M14 (consent and quiet hours apply there; the provider is a mock until a real one is set up). */
+  @Post('sales/invoices/:id/share') @RequirePermission('sales.invoice.print') share(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
     res.status(201);
-    return this.write(req, res, 'sales.invoice.share', (tx) => createShareLink(tx, id, 30, this.scope(req)));
+    const send = (body as { send?: unknown } | null | undefined)?.send === true;
+    return this.write(req, res, 'sales.invoice.share', async (tx) => {
+      const link = await createShareLink(tx, id, 30, this.scope(req));
+      if (!send) return link;
+      const path = `/api/v1/public/invoices/${link.token}`;
+      const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '');
+      const proto = String(req.headers['x-forwarded-proto'] ?? 'http');
+      const url = host ? `${proto}://${host}${path}` : path;
+      const inv = (await tx.query<{ customer_id: string | null; number: string }>(`SELECT customer_id, number FROM sales.invoice WHERE id = $1`, [id])).rows[0];
+      if (!inv?.customer_id) throw new DomainError('VALIDATION_FAILED', 'send: a walk-in invoice has no customer to send it to');
+      const message = await enqueueMessage(tx, {
+        customerId: inv.customer_id,
+        purpose: 'TRANSACTIONAL',
+        channel: 'WHATSAPP',
+        templateKey: 'sales.invoice',
+        bodies: {
+          en: `Your invoice ${inv.number} is ready: ${url}`,
+          hi: `आपका इनवॉइस ${inv.number} तैयार है: ${url}`,
+          mr: `तुमचे इनव्हॉइस ${inv.number} तयार आहे: ${url}`,
+        },
+        sourceType: 'sales.invoice',
+        sourceId: id,
+      });
+      return { ...link, path, url, message };
+    });
   }
   /** Public link: opens exactly one invoice for the holder of an unexpired token (UC-120). Rate limited like every route. */
   @Public() @Get('public/invoices/:token') async publicInvoice(@Param('token') token: string, @Res({ passthrough: true }) res: Res) {
@@ -611,6 +899,16 @@ export class SalesController extends Base {
         scope: this.scope(req),
       }),
     }));
+  }
+  @Get('sales/returns/:id/pdf') @RequirePermission('sales.invoice.print') async returnPdf(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const pdf = await this.read(req, (tx) => renderCreditNotePdf(tx, id, this.scope(req)));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="credit-note.pdf"');
+    return new StreamableFile(pdf);
   }
   @Get('sales/returns/:id') @RequirePermission('sales.view') oneReturn(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getSalesReturn(tx, id, this.scope(req)));

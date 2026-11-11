@@ -566,7 +566,7 @@ test('dashboards: tiles equal the reports, tiles the user may not see are left o
   const b = await run(w, (tx) => branchDashboard(tx, access({ scope: [w.branchId] }), {}));
   assert.equal(b.branch.id, w.branchId);
   assert.equal(b.salesByHour.length, 24);
-  assert.equal(b.tiles.find((t) => t.id === 'deliveries_pending')!.state, 'INSUFFICIENT_DATA');
+  assert.equal(b.tiles.find((t) => t.id === 'deliveries_pending')!.state, 'NO_ACTIVITY', 'no dispatched challan is a real zero');
   await refused(
     run(w, (tx) => branchDashboard(tx, access({ scope: [w.branchId] }), { branchId: uuidv7() })),
     'NOT_FOUND',

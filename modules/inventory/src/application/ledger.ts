@@ -26,7 +26,7 @@ export interface StockRow {
   onHand: string;
   reserved: string;
   available: string;
-  /** Goods dispatched between branches and not yet received (UC-087). Always 0 until inter-branch transfers (UC-072, R5) exist. */
+  /** Goods dispatched between branches and not yet received (UC-087). Quantity dispatched to this branch by an inter-branch transfer and not yet received (UC-072), shown once per product and branch, on its first stock row. */
   inTransit: string;
   avgCost: string | null;
   value: string | null;
@@ -81,7 +81,11 @@ export async function stockInquiry(tx: Tx, access: StockAccess, f: StockFilter):
   const r = await tx.query(
     `SELECT bal.sku_id, s.code AS sku_code, s.name AS sku_name, w.branch_id, br.name AS branch_name, bal.warehouse_id, w.code AS wh_code, w.kind AS wh_kind, w.sellable,
             bal.batch_id, b.batch_no, b.status AS batch_status, to_char(b.expiry_date, 'YYYY-MM-DD') AS expiry_date, (b.expiry_date - $1::date) AS days_to_expiry,
-            bal.on_hand::text, bal.reserved::text, (bal.on_hand - bal.reserved)::text AS available, bal.avg_cost::text, round(bal.on_hand * bal.avg_cost, 4)::text AS value
+            bal.on_hand::text, bal.reserved::text, (bal.on_hand - bal.reserved)::text AS available,
+            (SELECT coalesce(sum(sl.qty - sl.received_qty - sl.resolved_qty), 0) FROM inventory.branch_transfer t JOIN inventory.branch_transfer_slice sl ON sl.tenant_id = t.tenant_id AND sl.transfer_id = t.id
+              WHERE t.status = 'DISPATCHED' AND t.to_branch_id = w.branch_id AND sl.sku_id = bal.sku_id AND (bal.warehouse_id, bal.batch_id) = (SELECT b2.warehouse_id, b2.batch_id FROM inventory.stock_balance b2 JOIN org.warehouse w2 ON w2.tenant_id = b2.tenant_id AND w2.id = b2.warehouse_id
+                   WHERE b2.sku_id = bal.sku_id AND w2.branch_id = w.branch_id ORDER BY b2.warehouse_id, b2.batch_id LIMIT 1))::text AS in_transit,
+            bal.avg_cost::text, round(bal.on_hand * bal.avg_cost, 4)::text AS value
        FROM ${FROM} ${W}
       ORDER BY lower(s.name), s.code, br.name, w.code, b.expiry_date NULLS LAST, bal.batch_id
       LIMIT ${pg.limit} OFFSET ${pg.offset}`,
@@ -107,7 +111,7 @@ export async function stockInquiry(tx: Tx, access: StockAccess, f: StockFilter):
       onHand: x.on_hand,
       reserved: x.reserved,
       available: x.available,
-      inTransit: '0.000000',
+      inTransit: x.in_transit,
       avgCost: maskValue(access, x.avg_cost),
       value: maskValue(access, x.value),
     })),
@@ -358,6 +362,46 @@ export async function listBatches(tx: Tx, access: StockAccess, f: BatchFilter): 
       unitCost: maskValue(access, x.unit_cost),
       valueAtRisk: maskValue(access, x.value_at_risk),
       version: x.version,
+    })),
+  };
+}
+
+export interface QuickStock {
+  productId: string;
+  branchId: string;
+  onHand: string;
+  available: string;
+  batches: {
+    warehouseId: string;
+    batchId: string | null;
+    batchNo: string | null;
+    expiryDate: string | null;
+    onHand: string;
+    available: string;
+    sellable: boolean;
+  }[];
+}
+/** UC-068 POS quick stock: what a product has on the shelf at one branch. Only sellable warehouses count towards the totals; cost and value are never included. */
+export async function quickStock(tx: Tx, scope: readonly string[], productId: string, branchId: string): Promise<QuickStock> {
+  const r = await stockInquiry(tx, { canSeeValue: false, scope }, { skuId: productId, branchId });
+  const sum = (k: 'onHand' | 'available'): string =>
+    r.items
+      .filter((x) => x.sellable)
+      .reduce((a, x) => a + Number(x[k]), 0)
+      .toFixed(6);
+  return {
+    productId,
+    branchId,
+    onHand: sum('onHand'),
+    available: sum('available'),
+    batches: r.items.map((x) => ({
+      warehouseId: x.warehouseId,
+      batchId: x.batchId,
+      batchNo: x.batchNo,
+      expiryDate: x.expiryDate,
+      onHand: x.onHand,
+      available: x.available,
+      sellable: x.sellable,
     })),
   };
 }

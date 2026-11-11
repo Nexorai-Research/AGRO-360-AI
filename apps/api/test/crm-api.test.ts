@@ -1161,7 +1161,7 @@ test('consent registry and preferences: purposes with wording versions, a consen
     ['DATA_ADVISORY', 'PROMOTIONAL', 'TRANSACTIONAL'],
   );
   assert.equal(list.body.items[1].wordingVersion, 1);
-  assert.match(list.body.items[1].wording.en, /^DRAFT/);
+  assert.doesNotMatch(list.body.items[1].wording.en, /DRAFT/, 'the owner confirmed the legal review');
   assert.equal(
     (await call('POST', '/crm/consent/purposes', A.manager, { code: 'EVENTS', name: 'Event invitations' }, key())).status,
     403,

@@ -1,12 +1,23 @@
 // Franchise-scope Procurement & Suppliers API (M06). Thin adapters over #procurement: the tenant comes ONLY from the verified token, every route declares a permission, every mutation
 // requires an Idempotency-Key and runs in one tenant transaction, and a branch-restricted user only sees and changes their branches (cross-branch answers 404).
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
-import { withTenant } from '#kernel';
+import { Body, Controller, StreamableFile, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { DomainError, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
-import { assertNoRestrictedIngredient, authorisationWarnings } from '#compliance';
+import { assertNoRestrictedIngredient, authorisationWarnings, tdsDueForBills } from '#compliance';
+import { XLSX_MIME, toCsv, toXlsx } from '#reporting';
 import type { Pool } from '#db';
 import {
+  leadTimeHistory,
+  supplierPerformance,
+  approveRequisition,
+  cancelRequisition,
+  createRequisition,
+  getRequisition,
+  listRequisitions,
+  markRequisitionConverted,
+  rejectRequisition,
+  submitRequisition,
   addBank,
   addContact,
   allocateAdvance,
@@ -38,6 +49,22 @@ import {
   listOrders,
   listPayments,
   listReturns,
+  acknowledgeReturn,
+  claimsAgeing,
+  disputeReturn,
+  getClaim,
+  linkReplacement,
+  listClaims,
+  raiseClaim,
+  raiseClaimsForReceipt,
+  receiptDiscrepancies,
+  renderDebitNoteHtml,
+  renderRejectionNoteHtml,
+  resolveClaim,
+  returnLifecycle,
+  sendClaim,
+  settleReturn,
+  writeOffClaim,
   listSuppliers,
   overrideVariance,
   payablesAging,
@@ -48,6 +75,10 @@ import {
   purchaseRegister,
   receiveGrn,
   registerCsv,
+  agingTable,
+  ledgerTable,
+  registerTable,
+  orderPrintHtml,
   rejectOrder,
   removeContact,
   retireBank,
@@ -61,8 +92,34 @@ import {
   updateSettings,
   updateSupplier,
   verifyBank,
+  applyLandedCost,
+  cancelLandedCost,
+  createLandedCost,
+  createScheme,
+  getLandedCost,
+  getScheme,
+  getSchemeClaim,
+  listLandedCosts,
+  listSchemeClaims,
+  listSchemes,
+  raiseSchemeClaim,
+  rejectSchemeClaim,
+  schemeFreeQtyFor,
+  setSchemeStatus,
+  settleSchemeClaim,
+  awardRfq,
+  openLowStockRequisition,
+  cancelRfq,
+  closeRfq,
+  compareRfq,
+  createRfq,
+  getRfq,
+  listRfqs,
+  recordQuote,
+  sendRfq,
 } from '#procurement';
 import type { Access, ProcurementDeps } from '#procurement';
+import { lowStockRequisitionDraft } from '#inventory';
 import { parseExpectedVersion } from '#platform';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -248,12 +305,27 @@ export class ProcurementController {
     @Req() req: AuthedRequest,
     @Param('id') id: string,
     @Query() q: unknown,
+    @Res({ passthrough: true }) res: Res,
   ) {
-    const f = singleValued<{ from?: string; to?: string }>(q, ['from', 'to']);
-    return this.read(req, (tx) => supplierLedger(tx, id, f));
+    const f = singleValued<{ from?: string; to?: string; format?: string }>(q, ['from', 'to', 'format']);
+    const { format, ...rest } = f;
+    return this.read(req, async (tx) => {
+      const r = await supplierLedger(tx, id, rest);
+      return format === 'xlsx' || format === 'csv' ? this.table(res, ledgerTable(r), format) : r;
+    });
   }
 
   // ---- UC-095..097, UC-099 purchase orders -----------------------------------------------------------------------------------------------
+  /** UC-097 printable order (HTML the browser prints or saves as PDF). */
+  @Get('purchase-orders/:id/print') @RequirePermission('purchase.view') async printOrder(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const html = await this.read(req, (tx) => orderPrintHtml(tx, id, this.scope(req)));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return html;
+  }
   @Get('purchase-orders') @RequirePermission('purchase.view') orders(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ status?: string; supplierId?: string; branchId?: string; q?: string; from?: string; to?: string; limit?: string }>(q, [
       'status',
@@ -321,6 +393,144 @@ export class ProcurementController {
       { v },
     );
   }
+  // ---- UC-109 supplier rating, UC-301 lead-time history --------------------------------------------------------------------------------
+  @Get('suppliers-performance') @RequirePermission('purchase.supplier.ledger.view') performance(
+    @Req() req: AuthedRequest,
+    @Query() q: { from?: string; to?: string; supplierId?: string },
+  ) {
+    return this.read(req, (tx) =>
+      supplierPerformance(tx, { from: q.from ?? '', to: q.to ?? '', ...(q.supplierId ? { supplierId: q.supplierId } : {}), scope: this.scope(req) }),
+    );
+  }
+  @Get('suppliers/:id/lead-times') @RequirePermission('purchase.supplier.ledger.view') leadTimes(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Query() q: { from?: string; to?: string },
+  ) {
+    return this.read(req, (tx) => leadTimeHistory(tx, id, { ...(q.from ? { from: q.from } : {}), ...(q.to ? { to: q.to } : {}), scope: this.scope(req) }));
+  }
+
+  // ---- UC-093 / 094 purchase requisitions -------------------------------------------------------------------------------------------------
+  @Get('requisitions') @RequirePermission('purchase.view') requisitions(@Req() req: AuthedRequest, @Query('status') status?: string) {
+    return this.read(req, async (tx) => ({ items: await listRequisitions(tx, { status, scope: this.scope(req) }) }));
+  }
+  @Get('requisitions/:id') @RequirePermission('purchase.view') requisition(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getRequisition(tx, id, this.scope(req)));
+  }
+  @Post('requisitions') @RequirePermission('purchase.order.create') requisitionCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.create', (tx) => createRequisition(tx, body, this.scope(req)));
+  }
+  /** UC-076 one-click "Create PO" from a low-stock alert: a draft requisition for the quantity the reorder rule calls for. One is open per product and branch at a time. */
+  @Post('requisitions/from-alert/:alertId') @RequirePermission('purchase.order.create') requisitionFromAlert(
+    @Req() req: AuthedRequest,
+    @Param('alertId') alertId: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.from_alert', async (tx) => {
+      const d = await lowStockRequisitionDraft(tx, { canSeeValue: false, scope: this.scope(req) }, alertId);
+      const open = await openLowStockRequisition(tx, d.skuId, d.branchId);
+      if (open) throw new DomainError('DUPLICATE', `requisition ${open.number} for this product is already open`, { requisitionId: open.id });
+      return createRequisition(
+        tx,
+        { branchId: d.branchId, source: 'LOW_STOCK', reason: `Low stock alert: ${d.basis}`, lines: [{ skuId: d.skuId, qty: d.qty }] },
+        this.scope(req),
+      );
+    });
+  }
+  @Post('requisitions/:id/submit') @HttpCode(200) @RequirePermission('purchase.order.create') requisitionSubmit(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.submit', (tx) => submitRequisition(tx, id, this.scope(req)));
+  }
+  @Post('requisitions/:id/approve') @HttpCode(200) @RequirePermission('purchase.order.approve') requisitionApprove(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.approve', (tx) => approveRequisition(tx, id, this.scope(req)));
+  }
+  @Post('requisitions/:id/reject') @HttpCode(200) @RequirePermission('purchase.order.approve') requisitionReject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.reject', (tx) => rejectRequisition(tx, id, obj(body).note, this.scope(req)));
+  }
+  @Post('requisitions/:id/cancel') @HttpCode(200) @RequirePermission('purchase.order.create') requisitionCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.cancel', (tx) => cancelRequisition(tx, id, this.scope(req)));
+  }
+  // ---- UC-G04 / G05 supplier quotation request, comparison and award ------------------------------------------------------------------
+  @Get('rfqs') @RequirePermission('purchase.view') rfqs(@Req() req: AuthedRequest, @Query('status') status?: string) {
+    return this.read(req, async (tx) => ({ items: await listRfqs(tx, { status, scope: this.scope(req) }) }));
+  }
+  @Get('rfqs/:id') @RequirePermission('purchase.view') rfq(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getRfq(tx, id, this.scope(req)));
+  }
+  @Get('rfqs/:id/comparison') @RequirePermission('purchase.view') rfqComparison(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => compareRfq(tx, id, this.scope(req)));
+  }
+  @Post('rfqs') @RequirePermission('purchase.order.create') rfqCreate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'procurement.rfq.create', (tx) => createRfq(tx, body, this.scope(req)));
+  }
+  @Post('rfqs/:id/send') @HttpCode(200) @RequirePermission('purchase.order.create') rfqSend(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.rfq.send', (tx) => sendRfq(tx, id, this.scope(req)));
+  }
+  @Post('rfqs/:id/quotes') @HttpCode(200) @RequirePermission('purchase.order.create') rfqQuote(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.rfq.quote', (tx) => recordQuote(tx, id, body, this.scope(req)));
+  }
+  @Post('rfqs/:id/close') @HttpCode(200) @RequirePermission('purchase.order.create') rfqClose(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.rfq.close', (tx) => closeRfq(tx, id, this.scope(req)));
+  }
+  @Post('rfqs/:id/award') @HttpCode(200) @RequirePermission('purchase.order.approve') rfqAward(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.rfq.award', (tx) => awardRfq(tx, id, body, this.scope(req)));
+  }
+  @Post('rfqs/:id/cancel') @HttpCode(200) @RequirePermission('purchase.order.create') rfqCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.rfq.cancel', (tx) => cancelRfq(tx, id, this.scope(req)));
+  }
+  @Post('requisitions/:id/convert') @HttpCode(200) @RequirePermission('purchase.order.create') requisitionConvert(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.requisition.convert', (tx) =>
+      markRequisitionConverted(tx, id, String(obj(body).purchaseOrderId ?? ''), this.scope(req)),
+    );
+  }
+
   @Post('purchase-orders/:id/reject') @HttpCode(200) @RequirePermission('purchase.order.approve') reject(
     @Req() req: AuthedRequest,
     @Param('id') id: string,
@@ -484,6 +694,117 @@ export class ProcurementController {
     });
   }
 
+  // ---- UC-100 / UC-296 / UC-311 receipt discrepancies and supplier claims; UC-103 / UC-298 debit-note lifecycle -----------------------------------------
+  @Get('goods-receipts/:id/discrepancies') @RequirePermission('purchase.view') discrepancies(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => receiptDiscrepancies(tx, id, this.scope(req)));
+  }
+  @Get('goods-receipts/:id/rejection-note') @RequirePermission('purchase.view') async rejectionNote(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const html = await this.read(req, (tx) => renderRejectionNoteHtml(tx, id, this.scope(req)));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return html;
+  }
+  @Post('goods-receipts/:id/claims') @HttpCode(201) @RequirePermission('purchase.grn.create') claimsFromReceipt(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.claim.raise_all', (tx) => raiseClaimsForReceipt(tx, id, this.scope(req)));
+  }
+  @Get('supplier-claims') @RequirePermission('purchase.view') claims(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ status?: string; supplierId?: string; kind?: string; grnId?: string; limit?: string }>(q, [
+      'status',
+      'supplierId',
+      'kind',
+      'grnId',
+      'limit',
+    ]);
+    return this.read(req, async (tx) => ({ items: await listClaims(tx, { ...this.lst(f), scope: this.scope(req) }) }));
+  }
+  @Get('supplier-claims/ageing') @RequirePermission('purchase.view') claimAge(@Req() req: AuthedRequest) {
+    return this.read(req, (tx) => claimsAgeing(tx, this.scope(req)));
+  }
+  @Get('supplier-claims/:id') @RequirePermission('purchase.view') claim(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getClaim(tx, id, this.scope(req)));
+  }
+  @Post('supplier-claims') @HttpCode(201) @RequirePermission('purchase.grn.create') newClaim(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.claim.raise', (tx) => raiseClaim(tx, body, this.scope(req)));
+  }
+  @Post('supplier-claims/:id/send') @HttpCode(200) @RequirePermission('purchase.grn.create') claimSend(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.claim.send', (tx) => sendClaim(tx, id, this.scope(req)));
+  }
+  @Post('supplier-claims/:id/resolve') @HttpCode(200) @RequirePermission('purchase.grn.create') claimResolve(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.claim.resolve', (tx) => resolveClaim(tx, id, body, this.scope(req)));
+  }
+  @Post('supplier-claims/:id/write-off') @HttpCode(200) @RequirePermission('purchase.grn.reverse') claimWriteOff(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.claim.writeoff', (tx) => writeOffClaim(tx, id, body, this.scope(req)));
+  }
+  @Get('purchase-returns/:id/lifecycle') @RequirePermission('purchase.view') retLifecycle(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => returnLifecycle(tx, id, this.scope(req)));
+  }
+  @Get('purchase-returns/:id/print') @RequirePermission('purchase.view') async retPrint(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const html = await this.read(req, (tx) => renderDebitNoteHtml(tx, id, this.scope(req)));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return html;
+  }
+  @Post('purchase-returns/:id/acknowledge') @HttpCode(200) @RequirePermission('purchase.return.create') retAck(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return.acknowledge', (tx) => acknowledgeReturn(tx, id, body, this.scope(req)));
+  }
+  @Post('purchase-returns/:id/dispute') @HttpCode(200) @RequirePermission('purchase.return.create') retDispute(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return.dispute', (tx) => disputeReturn(tx, id, body, this.scope(req)));
+  }
+  @Post('purchase-returns/:id/settle') @HttpCode(200) @RequirePermission('purchase.return.create') retSettle(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return.settle', (tx) => settleReturn(tx, id, body, this.scope(req)));
+  }
+  @Post('purchase-returns/:id/replacements') @HttpCode(200) @RequirePermission('purchase.return.create') retReplacement(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return.replacement', (tx) => linkReplacement(tx, id, body, this.scope(req)));
+  }
+
   // ---- UC-103 returns -----------------------------------------------------------------------------------------------------------------
   @Get('purchase-returns') @RequirePermission('purchase.view') returns(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<{ supplierId?: string; billId?: string; limit?: string }>(q, ['supplierId', 'billId', 'limit']);
@@ -512,7 +833,7 @@ export class ProcurementController {
     @Res({ passthrough: true }) res: Res,
   ) {
     res.status(201);
-    return this.write(req, res, 'procurement.payment.create', (tx) => createPayment(tx, body, this.scope(req)));
+    return this.write(req, res, 'procurement.payment.create', (tx) => createPayment(tx, body, this.scope(req), this.deps.tdsDue ?? tdsDueForBills));
   }
   @Get('supplier-payments/:id') @RequirePermission('purchase.view') payment(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getPayment(tx, id, this.scope(req)));
@@ -527,9 +848,32 @@ export class ProcurementController {
   }
 
   // ---- reports (UC-099, UC-105, UC-108, UC-110) ------------------------------------------------------------------------------------------
-  @Get('reports/payables-aging') @RequirePermission('purchase.supplier.ledger.view') aging(@Req() req: AuthedRequest, @Query() q: unknown) {
-    const f = singleValued<{ asOf?: string; supplierId?: string }>(q, ['asOf', 'supplierId']);
-    return this.read(req, (tx) => payablesAging(tx, { ...f, scope: this.scope(req) }));
+  @Get('reports/payables-aging') @RequirePermission('purchase.supplier.ledger.view') aging(
+    @Req() req: AuthedRequest,
+    @Query() q: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const f = singleValued<{ asOf?: string; supplierId?: string; format?: string }>(q, ['asOf', 'supplierId', 'format']);
+    const { format, ...rest } = f;
+    return this.read(req, async (tx) => {
+      const r = await payablesAging(tx, { ...rest, scope: this.scope(req) });
+      return format === 'xlsx' || format === 'csv' ? this.table(res, agingTable(r), format) : r;
+    });
+  }
+  /** One table, two formats; XLSX comes from the M13 writer (no library). */
+  private table(
+    res: Res,
+    t: { name: string; columns: { key: string; label: string }[]; rows: Record<string, string | number | null>[] },
+    format: 'xlsx' | 'csv',
+  ) {
+    if (format === 'xlsx') {
+      res.setHeader('Content-Type', XLSX_MIME);
+      res.setHeader('Content-Disposition', `attachment; filename="${t.name}.xlsx"`);
+      return new StreamableFile(toXlsx(t.columns, t.rows, t.name.replace(/-/g, ' ')));
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${t.name}.csv"`);
+    return toCsv(t.columns, t.rows);
   }
   /** UC-179 acceptance: the receipts no posted bill has released yet, compared with the GRNI accrual account. */
   @Get('reports/grni') @RequirePermission('reports.purchase') grni(@Req() req: AuthedRequest, @Query() q: unknown) {
@@ -559,6 +903,7 @@ export class ProcurementController {
       res.setHeader('Content-Disposition', 'attachment; filename="purchase-register.csv"');
       return registerCsv(r);
     }
+    if (format === 'xlsx') return this.table(res, registerTable(r), 'xlsx');
     return r;
   }
   @Get('products/:id/purchase-history') @RequirePermission('reports.purchase') history(
@@ -570,5 +915,94 @@ export class ProcurementController {
     return this.read(req, (tx) =>
       priceHistory(tx, id, { ...(f.supplierId ? { supplierId: f.supplierId } : {}), ...(f.limit ? { limit: Number(f.limit) } : {}), scope: this.scope(req) }),
     );
+  }
+
+  // ---- UC-106 supplier schemes and claims ---------------------------------------------------------------------------------------------------
+  @Get('schemes') @RequirePermission('purchase.view') schemes(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ supplierId?: string; skuId?: string; status?: string; activeOn?: string }>(q, ['supplierId', 'skuId', 'status', 'activeOn']);
+    return this.read(req, async (tx) => ({ items: await listSchemes(tx, f) }));
+  }
+  @Get('schemes/free-qty') @RequirePermission('purchase.view') schemeFreeQty(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ supplierId?: string; skuId?: string; qty?: string; onDate?: string }>(q, ['supplierId', 'skuId', 'qty', 'onDate']);
+    return this.read(req, (tx) => schemeFreeQtyFor(tx, { supplierId: f.supplierId ?? '', skuId: f.skuId ?? '', qty: f.qty ?? '', onDate: f.onDate }));
+  }
+  @Get('schemes/claims') @RequirePermission('purchase.view') schemeClaims(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ status?: string; supplierId?: string; schemeId?: string }>(q, ['status', 'supplierId', 'schemeId']);
+    return this.read(req, async (tx) => ({ items: await listSchemeClaims(tx, f) }));
+  }
+  @Get('schemes/claims/:id') @RequirePermission('purchase.view') schemeClaim(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getSchemeClaim(tx, id));
+  }
+  @Post('schemes/claims/:id/settle') @HttpCode(200) @RequirePermission('purchase.order.create') schemeClaimSettle(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.scheme.claim.settle', (tx) => settleSchemeClaim(tx, id, body));
+  }
+  @Post('schemes/claims/:id/reject') @HttpCode(200) @RequirePermission('purchase.order.create') schemeClaimReject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.scheme.claim.reject', (tx) => rejectSchemeClaim(tx, id, obj(body).note));
+  }
+  @Get('schemes/:id') @RequirePermission('purchase.view') scheme(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getScheme(tx, id));
+  }
+  @Post('schemes') @RequirePermission('purchase.order.create') schemeCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.scheme.create', (tx) => createScheme(tx, body));
+  }
+  @Post('schemes/:id/status') @HttpCode(200) @RequirePermission('purchase.order.create') schemeStatus(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.scheme.status', (tx) => setSchemeStatus(tx, id, obj(body).status));
+  }
+  @Post('schemes/:id/claims') @RequirePermission('purchase.order.create') schemeClaimRaise(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.scheme.claim', (tx) => raiseSchemeClaim(tx, id, body));
+  }
+
+  // ---- UC-107 / UC-305 landed cost ----------------------------------------------------------------------------------------------------------
+  @Get('landed-costs') @RequirePermission('purchase.view') landedCosts(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ grnId?: string; status?: string }>(q, ['grnId', 'status']);
+    return this.read(req, async (tx) => ({ items: await listLandedCosts(tx, { ...f, scope: this.scope(req) }) }));
+  }
+  @Get('landed-costs/:id') @RequirePermission('purchase.view') landedCost(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getLandedCost(tx, id, this.scope(req)));
+  }
+  @Post('landed-costs') @RequirePermission('purchase.grn.create') landedCostCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.landed_cost.create', (tx) => createLandedCost(tx, body, this.scope(req)));
+  }
+  @Post('landed-costs/:id/apply') @HttpCode(200) @RequirePermission('purchase.order.approve') landedCostApply(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.landed_cost.apply', (tx) => applyLandedCost(tx, id, this.scope(req)));
+  }
+  @Post('landed-costs/:id/cancel') @HttpCode(200) @RequirePermission('purchase.grn.create') landedCostCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.landed_cost.cancel', (tx) => cancelLandedCost(tx, id, this.scope(req)));
   }
 }

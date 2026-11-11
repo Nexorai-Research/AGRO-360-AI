@@ -5,6 +5,7 @@ import type { RequestContext } from '#kernel';
 import { accountBalance, partyBalance } from '#finance';
 import { createCustomer, requireActiveCustomer, setConsents, getConsents, searchCustomers, customerProvisioner } from '#customer';
 import { allocateReceipt, createReceipt, createTerm, customerLedger, getCreditAccount, receivablesAging, setCreditHold, setCreditLimit } from '#credit';
+import { createLicence, savePrintTemplate } from '#org';
 import {
   FULL_SALES_ACCESS,
   NO_SALES_ACCESS,
@@ -18,6 +19,7 @@ import {
   openShift,
   previewInvoice,
   renderInvoiceHtml,
+  renderInvoicePdf,
   salesRegister,
   updateSalesSettings,
   getSalesSettings,
@@ -556,4 +558,64 @@ test('customers: duplicate mobile, quick add, consent history (promotional off b
     run(other, (tx) => requireActiveCustomer(tx, c.id)),
     (e: unknown) => e instanceof DomainError && e.code === 'NOT_FOUND',
   );
+});
+
+test('UC-036 / UC-037 the printed invoice carries the branch licence numbers (an expired licence is left out) and a tax invoice cannot hide them', async () => {
+  const w = await world('s-lic');
+  const a = await fin(db.app, w.ctx, sale(w));
+  const day = (n: number): string => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  await run(w, (tx) =>
+    createLicence(tx, {
+      branchId: w.branchId,
+      licenceType: 'PESTICIDE',
+      number: 'PEST/2026/0042',
+      issuingAuthority: 'District Agriculture Office',
+      validFrom: day(-100),
+      validTo: day(200),
+      categories: ['PESTICIDE'],
+    }),
+  );
+  await run(w, (tx) =>
+    createLicence(tx, {
+      branchId: w.branchId,
+      licenceType: 'FERTILIZER',
+      number: 'FERT/OLD/0001',
+      issuingAuthority: 'District Agriculture Office',
+      validFrom: day(-900),
+      validTo: day(-10),
+      categories: ['FERTILIZER'],
+    }),
+  );
+  const html = await run(w, (tx) => renderInvoiceHtml(tx, a.invoiceId, { logPrint: false }));
+  assert.match(html, /PEST\/2026\/0042/);
+  assert.doesNotMatch(html, /FERT\/OLD\/0001/, 'an expired licence is not printed');
+  await assert.rejects(
+    run(w, (tx) => savePrintTemplate(tx, { docType: 'TAX_INVOICE', showLicenceNumbers: false }, 0)),
+    (e: unknown) => e instanceof DomainError && e.code === 'VALIDATION_FAILED',
+    'a tax invoice cannot hide the licence numbers',
+  );
+});
+
+test('UC-043 the invoice is also available as a real PDF with the same figures and the licence numbers', async () => {
+  const w = await world('s-pdf');
+  const a = await fin(db.app, w.ctx, sale(w));
+  const day = (n: number): string => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  await run(w, (tx) =>
+    createLicence(tx, {
+      branchId: w.branchId,
+      licenceType: 'PESTICIDE',
+      number: 'PEST/2026/0077',
+      issuingAuthority: 'District Agriculture Office',
+      validFrom: day(-100),
+      validTo: day(200),
+      categories: ['PESTICIDE'],
+    }),
+  );
+  const pdf = await run(w, (tx) => renderInvoicePdf(tx, a.invoiceId));
+  const text = pdf.toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4') && text.trimEnd().endsWith('%%EOF'), 'a PDF document');
+  assert.match(text, /TAX INVOICE/);
+  assert.match(text, /PEST\/2026\/0077/);
+  const inv = await run(w, (tx) => getInvoice(tx, a.invoiceId));
+  assert.ok(text.includes(inv.number), 'the invoice number is on the page');
 });

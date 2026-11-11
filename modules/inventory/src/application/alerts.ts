@@ -4,6 +4,7 @@ import { getSetting } from '#org';
 import { invalid } from '../domain/inventory.ts';
 import { NEAR_EXPIRY_SETTING, audit, businessToday, emit, maskValue } from './common.ts';
 import type { StockAccess } from './common.ts';
+import { expireReservations } from './reservations.ts';
 
 // UC-076 low-stock alerts, UC-077 near-expiry alerts, UC-078 expiry marking. An alert is opened ONCE per product and branch (per batch for expiry) and closes itself
 // when the condition clears - the partial unique index alert_one_open makes duplicates impossible even under concurrency. Delivery through the configured channels
@@ -123,12 +124,13 @@ export async function refreshNearExpiry(tx: Tx, today?: string): Promise<{ opene
 /** The daily/hourly job body for one franchise. The scheduler that calls it per franchise is M16 (not built); until then it is an authorised API call (POST /inventory/jobs/run). */
 export async function runStockJobs(
   tx: Tx,
-): Promise<{ expired: number; lowStock: { opened: number; closed: number }; nearExpiry: { opened: number; closed: number } }> {
+): Promise<{ expired: number; reservationsExpired: number; lowStock: { opened: number; closed: number }; nearExpiry: { opened: number; closed: number } }> {
   const expired = await markExpiredBatches(tx);
+  const reservations = await expireReservations(tx); // UC-312
   const nearExpiry = await refreshNearExpiry(tx);
   const lowStock = await refreshLowStock(tx);
   await audit(tx, 'inventory.jobs.run', 'inventory.alert', undefined, { expired: expired.length, lowOpened: lowStock.opened, nearOpened: nearExpiry.opened });
-  return { expired: expired.length, lowStock, nearExpiry };
+  return { expired: expired.length, reservationsExpired: reservations.expired, lowStock, nearExpiry };
 }
 
 export interface AlertRow {

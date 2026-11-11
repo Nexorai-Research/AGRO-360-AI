@@ -6,6 +6,7 @@ import { DomainError, add, dec, sub, toFixed } from '#kernel';
 import type { Pool } from '#db';
 import { billsDue, purchaseRegister } from '#procurement';
 import { receivablesDue } from '#credit';
+import { payrollDue } from '#hr';
 import { salesRegister } from '#sales';
 import {
   acceptSuggestion,
@@ -74,7 +75,7 @@ import type { FinanceAccess } from '#finance';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { CrmBase } from './agri.controller.ts';
-import { runExceptionChecks } from './finance-checks.ts';
+import { returnsComparison, runExceptionChecks } from './finance-checks.ts';
 import { PG_POOL } from './tokens.ts';
 
 interface Res {
@@ -513,13 +514,19 @@ export class FinanceOpsController extends CrmBase {
     return this.read(req, async (tx) => {
       const from = ist();
       const to = addDays(from, days);
-      const [opening, recv, bills, recurring] = await Promise.all([
+      const [opening, recv, bills, recurring, payroll] = await Promise.all([
         cashAndBankBalance(tx, this.access(req)),
         receivablesDue(tx, { from, to }),
         billsDue(tx, { from, to }),
         recurringExpensesNext(tx, days),
+        payrollDue(tx),
       ]);
-      return { from, to, days, ...buildForecast({ openingCash: opening, receivablesDue: recv, billsDue: bills, recurringExpenses: recurring, days }) };
+      return {
+        from,
+        to,
+        days,
+        ...buildForecast({ openingCash: opening, receivablesDue: recv, billsDue: bills, recurringExpenses: recurring, payrollDue: payroll, days }),
+      };
     });
   }
   @Get('reports/working-capital') @RequirePermission('reports.financial') wc(@Req() req: AuthedRequest, @Query() q: unknown) {
@@ -549,9 +556,12 @@ export class FinanceOpsController extends CrmBase {
       const outBooks = -dec(await accountMovement(tx, { code: '2200', from, to }));
       const inBooks = dec(await accountMovement(tx, { code: '1300', from, to }));
       const m = (v: bigint): string => toFixed(v, 2);
+      const monthStart = `${to.slice(0, 7)}-01`;
+      const gstr3b = await returnsComparison(tx, { from: monthStart, to, movement: (code) => accountMovement(tx, { code, from: monthStart, to }) });
       return {
         from,
         to,
+        gstr3b,
         output: { register: m(outReg), books: m(outBooks), difference: m(sub(outReg, outBooks)), reconciled: sub(outReg, outBooks) === 0n, account: '2200' },
         input: { register: m(inReg), books: m(inBooks), difference: m(sub(inReg, inBooks)), reconciled: sub(inReg, inBooks) === 0n, account: '1300' },
         netPayableByRegisters: m(sub(outReg, inReg)),

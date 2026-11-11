@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { DomainError, UUID_RE, add, dec, toFixed, uuidv7, writeAudit, withTenant } from '#kernel';
 import type { Pool, Tx } from '#kernel';
-import { getBranch, getCompanyProfile } from '#org';
+import { getBranch, getCompanyProfile, getPrintTemplate, listLicences } from '#org';
 import { amountInWords } from '#compliance';
 import { customerAliases } from '#customer';
 
@@ -258,6 +258,11 @@ export async function renderInvoiceHtml(tx: Tx, id: string, o: { paper?: 'A4' | 
       id,
       tx.ctx.actorId,
     ]);
+  // UC-036 / UC-037: the branch's valid licence numbers are printed when the invoice print template shows them (M03 UC-043 switch).
+  const tpl = await getPrintTemplate(tx, inv.docType === 'BILL_OF_SUPPLY' ? 'BILL_OF_SUPPLY' : 'TAX_INVOICE');
+  const licences = tpl.showLicenceNumbers
+    ? (await listLicences(tx, { branchId: inv.branchId })).filter((l) => l.recordStatus === 'ACTIVE' && (l.state === 'VALID' || l.state === 'EXPIRING'))
+    : [];
   const title = inv.docType === 'BILL_OF_SUPPLY' ? 'BILL OF SUPPLY' : 'TAX INVOICE';
   const w = o.paper === '80mm' ? '78mm' : '190mm';
   const gst = inv.docType === 'TAX_INVOICE';
@@ -272,7 +277,7 @@ body{font:12px/1.4 system-ui,sans-serif;max-width:${w};margin:8px auto;color:#11
 </style></head><body>
 ${prior > 0 ? '<div class="dup">DUPLICATE COPY</div>' : ''}${inv.status === 'CANCELLED' ? '<div class="dup">CANCELLED</div>' : ''}
 <h1>${title}</h1>
-<div><b>${esc(co?.tradeName ?? co?.legalName ?? '')}</b><br>${esc(br.address ?? co?.address ?? '')}${(br.gstin ?? co?.gstin) ? `<br>GSTIN: ${esc(br.gstin ?? co?.gstin)}` : ''}</div>
+<div><b>${esc(co?.tradeName ?? co?.legalName ?? '')}</b><br>${esc(br.address ?? co?.address ?? '')}${(br.gstin ?? co?.gstin) ? `<br>GSTIN: ${esc(br.gstin ?? co?.gstin)}` : ''}${licences.length ? `<br>Licence: ${licences.map((l) => `${esc(l.licenceType)} ${esc(l.number)} (valid to ${esc(l.validTo)})`).join(' &nbsp; ')}` : ''}</div>
 <p>No: <b>${esc(inv.number)}</b> &nbsp; Date: ${esc(inv.invoiceDate)}${inv.placeOfSupply ? ` &nbsp; Place of supply: ${esc(inv.placeOfSupply)}` : ''}<br>
 Customer: ${esc(inv.customerName ?? 'Walk-in customer')}${inv.customerGstin ? ` &nbsp; GSTIN: ${esc(inv.customerGstin)}` : ''}</p>
 <table><thead><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Disc</th><th class="r">Taxable</th>${gst ? '<th class="r">GST</th>' : ''}<th class="r">Amount</th></tr></thead><tbody>${rows}</tbody></table>

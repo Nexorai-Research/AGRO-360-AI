@@ -2,6 +2,7 @@ import { Pool } from '#db';
 import { log, startTracing } from '#observability';
 import { KeycloakAdmin } from '#keycloak';
 import { createApp } from './app.ts';
+import { messageSenderFromEnv } from '#comms';
 import { loadConfig } from './config.ts';
 import { startCrmScheduler } from './scheduler.ts';
 
@@ -15,7 +16,9 @@ const cfg = loadConfig();
 const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
 const platformPool = new Pool({ connectionString: cfg.platformDatabaseUrl, max: 4 });
+const messageSender = messageSenderFromEnv(cfg.messageProvider, process.env.NODE_ENV);
 const app = await createApp({
+  ...(messageSender ? { messageSender } : {}),
   pool,
   platformPool,
   tokenRoleFallback: cfg.tokenRoleFallback,
@@ -31,7 +34,7 @@ const app = await createApp({
 });
 await app.listen(cfg.port);
 log('info', 'api listening', { port: cfg.port });
-const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, null, cfg.crmScheduleMinutes) : () => {};
+const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, messageSender, cfg.crmScheduleMinutes) : () => {};
 if (cfg.crmScheduleMinutes > 0) log('info', 'crm scheduler on', { everyMinutes: cfg.crmScheduleMinutes });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

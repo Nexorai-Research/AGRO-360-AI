@@ -5,9 +5,12 @@ import type { Pool } from '#db';
 import { log } from '#observability';
 import { dispatchQueued, processCrmEvents, runGreetingJob } from '#comms';
 import type { MessageSender } from '#comms';
+import { dispatchQueuedPoSends } from '#procurement';
 import { escalateBreachedComplaints } from '#customer';
 import { runExpiryAlerts } from '#compliance';
+import { runStockJobs } from '#inventory';
 import { collectionsPass } from './collections-jobs.ts';
+import { runExceptionChecks } from './finance-checks.ts';
 
 export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null): Promise<number> {
   const tenants = await platformPool.query<{ id: string }>(`SELECT id FROM platform.tenant WHERE status = 'ACTIVE'`);
@@ -20,17 +23,33 @@ export async function runCrmPass(pool: Pool, platformPool: Pool, sender: Message
       } catch (e) {
         log('error', 'collections scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
       }
+      // M05: expire batches and reservations, open/close low-stock and near-expiry alerts (UC-076/077/312). Idempotent, so every pass is safe.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runStockJobs(tx));
+      } catch (e) {
+        log('error', 'stock jobs failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
       // M11: licence, registration, authorisation and document expiry alerts (one alert per source and lead time, so repeating is harmless)
       try {
         await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runExpiryAlerts(tx));
       } catch (e) {
         log('error', 'compliance expiry alerts failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
       }
+      // M10: the control-account and books-balance checks raise one exception per cause and close the ones that now agree (UC-368). Idempotent.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runExceptionChecks(tx));
+      } catch (e) {
+        log('error', 'finance exception checks failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
       await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
         await escalateBreachedComplaints(tx);
         await processCrmEvents(tx);
         await runGreetingJob(tx);
         await dispatchQueued(tx, sender); // sends what is due, including the reminders queued just above
+        await dispatchQueuedPoSends(
+          tx,
+          sender ? (m) => sender.send({ id: m.subject, channel: m.channel, recipient: m.recipient, body: m.body, language: 'en' }) : null,
+        );
       });
       ok++;
     } catch (e) {

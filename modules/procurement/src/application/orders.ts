@@ -61,7 +61,7 @@ export interface OrderView {
   reason: string | null;
   version: number;
   lines: OrderLineView[];
-  sends: { id: string; channel: string; status: string; detail: string | null; sentBy: string; sentAt: string }[];
+  sends: { id: string; channel: string; status: string; detail: string | null; sentBy: string; sentAt: string; deliveryStatus: string | null }[];
   revisions: { id: string; revision: number; status: string }[];
 }
 const HCOLS = `po.id, po.root_id, po.revision, po.number, po.branch_id, po.supplier_id, s.name AS supplier_name, po.warehouse_id, to_char(po.order_date, 'YYYY-MM-DD') AS order_date,
@@ -134,14 +134,22 @@ export async function getOrder(tx: Tx, id: string, scope?: readonly string[]): P
     [id],
   );
   const sends = await tx.query(
-    `SELECT id, channel, status, detail, sent_by, sent_at::text FROM procurement.po_send_log WHERE po_id IN (SELECT id FROM procurement.purchase_order WHERE root_id = $1) ORDER BY sent_at`,
+    `SELECT id, channel, status, detail, sent_by, sent_at::text, delivery_status FROM procurement.po_send_log WHERE po_id IN (SELECT id FROM procurement.purchase_order WHERE root_id = $1) ORDER BY sent_at`,
     [h.rows[0].root_id],
   );
   const revs = await tx.query(`SELECT id, revision, status FROM procurement.purchase_order WHERE root_id = $1 ORDER BY revision`, [h.rows[0].root_id]);
   return {
     ...hview(h.rows[0]),
     lines: lines.rows.map(lview),
-    sends: sends.rows.map((x) => ({ id: x.id, channel: x.channel, status: x.status, detail: x.detail, sentBy: x.sent_by, sentAt: x.sent_at })),
+    sends: sends.rows.map((x) => ({
+      id: x.id,
+      channel: x.channel,
+      status: x.status,
+      detail: x.detail,
+      sentBy: x.sent_by,
+      sentAt: x.sent_at,
+      deliveryStatus: x.delivery_status ?? null,
+    })),
     revisions: revs.rows.map((x) => ({ id: x.id, revision: x.revision, status: x.status })),
   };
 }

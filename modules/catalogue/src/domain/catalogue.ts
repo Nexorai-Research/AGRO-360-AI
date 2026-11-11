@@ -485,18 +485,31 @@ export interface RegulatedInput {
   maxQtyPerCustomerDay?: string | null;
   saleBlocked?: boolean;
   banned?: boolean;
+  isSubsidized?: boolean;
+  subsidyNote?: string | null;
 }
-export const REGULATED_FIELDS = ['regulatedType', 'requiresRecommendation', 'requiresFarmerId', 'maxQtyPerCustomerDay', 'saleBlocked', 'banned'] as const;
+export const REGULATED_FIELDS = [
+  'regulatedType',
+  'requiresRecommendation',
+  'requiresFarmerId',
+  'maxQtyPerCustomerDay',
+  'saleBlocked',
+  'banned',
+  'isSubsidized',
+  'subsidyNote',
+] as const;
 function readRegulated(r: Reader): RegulatedInput {
   const out: RegulatedInput = {};
   const t = r.oneOf('regulatedType', REGULATED_TYPES);
   if (t !== undefined) out.regulatedType = t;
-  for (const k of ['requiresRecommendation', 'requiresFarmerId', 'saleBlocked', 'banned'] as const) {
+  for (const k of ['requiresRecommendation', 'requiresFarmerId', 'saleBlocked', 'banned', 'isSubsidized'] as const) {
     const v = r.bool(k);
     if (v !== undefined) out[k] = v;
   }
   const m = r.decimal('maxQtyPerCustomerDay', { dp: 4, positive: true, nullable: true });
   if (m !== undefined) out.maxQtyPerCustomerDay = m;
+  const note = r.str('subsidyNote', { max: 300, nullable: true });
+  if (note !== undefined) out.subsidyNote = note;
   return out;
 }
 export function parseRegulated(body: unknown): RegulatedInput {

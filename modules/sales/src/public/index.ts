@@ -1,5 +1,5 @@
 // Public surface of M07 Sales, POS & Billing (#sales).
-export { finalizeInvoice, previewInvoice, previewInTx, openShiftOf } from '../application/finalize-invoice.ts';
+export { finalizeInvoice, finalizeInvoiceInTx, previewInvoice, previewInTx, openShiftOf } from '../application/finalize-invoice.ts';
 export type { FinalizeInvoiceCommand, FinalizeInvoiceResult, TenderMode, TenderInput, LineInput } from '../application/finalize-invoice.ts';
 export { createSalesReturn, getSalesReturn, listSalesReturns, cancelInvoice } from '../application/returns.ts';
 export type { ReturnView } from '../application/returns.ts';
@@ -40,3 +40,21 @@ export { NO_SALES_ACCESS, FULL_SALES_ACCESS, NO_LIMITS, allocateBillDiscount, sl
 export type { SalesAccess, SalesDeps, LimitKey } from '../domain/sales.ts';
 export { gstOutwardData } from '../application/gst-data.ts';
 export type { OutwardData, OutwardInvoice, OutwardNote, OutwardHsnRow, TaxByRate } from '../application/gst-data.ts';
+export {
+  createQuotation,
+  createSalesOrder,
+  getDocument,
+  listDocuments,
+  sendQuotation,
+  acceptQuotation,
+  rejectQuotation,
+  cancelDocument,
+  quotationToOrder,
+  convertToInvoice,
+} from '../application/sales-documents.ts';
+export type { DocView, DocLine, DocKind, ConvertExtras } from '../application/sales-documents.ts';
+export { createChallan, getChallan, listChallans, markDelivered, markReturned, cancelChallan } from '../application/challans.ts';
+export type { ChallanView } from '../application/challans.ts';
+export * from '../application/m07-extras.ts';
+export { renderInvoicePdf } from '../application/invoice-pdf.ts';
+export { renderCreditNotePdf } from '../application/credit-note-pdf.ts';

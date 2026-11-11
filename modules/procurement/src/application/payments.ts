@@ -1,8 +1,9 @@
 import { DomainError, add, dec, min, sub, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
 import { allocateNumber, assertBranchActive, assertPostingDateOpen, requireEnabledPaymentMode } from '#org';
-import { postJournal } from '#finance';
+import { ensureAccount, postJournal } from '#finance';
 import { parseAllocations, parsePayment } from '../domain/procurement.ts';
+import type { ProcurementDeps } from './common.ts';
 import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
 import { outstandingSql } from './bills.ts';
 
@@ -22,11 +23,15 @@ export interface PaymentView {
   amount: string;
   allocated: string;
   advance: string;
+  /** TDS withheld from this payment (UC-206 via the TDS port); the cash that left is `amount` less this. */
+  tdsWithheld: string;
+  cashPaid: string;
   createdBy: string;
-  allocations: { id: string; billId: string; billNumber: string | null; invoiceNo: string; amount: string }[];
+  allocations: { id: string; billId: string; billNumber: string | null; invoiceNo: string; amount: string; tdsAmount: string }[];
 }
 const PCOLS = `p.id, p.number, p.supplier_id, s.name AS supplier_name, p.branch_id, to_char(p.payment_date,'YYYY-MM-DD') AS payment_date, p.mode_code, p.reference, p.bank_id, p.amount::text, p.created_by,
-  coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0)::text AS allocated`;
+  coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0)::text AS allocated,
+  coalesce((SELECT sum(a.tds_amount) FROM procurement.payment_allocation a WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0)::text AS tds`;
 const PFROM = `procurement.supplier_payment p JOIN procurement.supplier s ON s.tenant_id = p.tenant_id AND s.id = p.supplier_id`;
 const pview = (r: Record<string, unknown>): Omit<PaymentView, 'allocations'> => ({
   id: r.id as string,
@@ -41,6 +46,8 @@ const pview = (r: Record<string, unknown>): Omit<PaymentView, 'allocations'> => 
   amount: r.amount as string,
   allocated: r.allocated as string,
   advance: toFixed(sub(dec(r.amount as string), dec(r.allocated as string)), 4),
+  tdsWithheld: toFixed(dec(r.tds as string), 4),
+  cashPaid: toFixed(sub(dec(r.amount as string), dec(r.tds as string)), 4),
   createdBy: r.created_by as string,
 });
 
@@ -50,12 +57,19 @@ export async function getPayment(tx: Tx, id: string, scope?: readonly string[]):
   if (!h.rows[0]) throw notFound('payment');
   assertInScope(scope, h.rows[0].branch_id, 'payment');
   const a = await tx.query(
-    `SELECT a.id, a.bill_id, b.number AS bill_number, b.supplier_invoice_no, a.amount::text FROM procurement.payment_allocation a JOIN procurement.purchase_bill b ON b.tenant_id = a.tenant_id AND b.id = a.bill_id WHERE a.payment_id = $1 ORDER BY a.allocated_at, b.due_date, b.invoice_date, b.created_at, a.id`,
+    `SELECT a.id, a.bill_id, b.number AS bill_number, b.supplier_invoice_no, a.amount::text, a.tds_amount::text FROM procurement.payment_allocation a JOIN procurement.purchase_bill b ON b.tenant_id = a.tenant_id AND b.id = a.bill_id WHERE a.payment_id = $1 ORDER BY a.allocated_at, b.due_date, b.invoice_date, b.created_at, a.id`,
     [id],
   );
   return {
     ...pview(h.rows[0]),
-    allocations: a.rows.map((x) => ({ id: x.id, billId: x.bill_id, billNumber: x.bill_number, invoiceNo: x.supplier_invoice_no, amount: x.amount })),
+    allocations: a.rows.map((x) => ({
+      id: x.id,
+      billId: x.bill_id,
+      billNumber: x.bill_number,
+      invoiceNo: x.supplier_invoice_no,
+      amount: x.amount,
+      tdsAmount: x.tds_amount,
+    })),
   };
 }
 export async function listPayments(
@@ -94,8 +108,18 @@ async function allocate(
   supplierId: string,
   available: bigint,
   requested: { billId: string; amount: string }[] | null,
-): Promise<bigint> {
+  tdsPort?: TdsPort,
+): Promise<{ used: bigint; tds: bigint }> {
   let used = 0n;
+  let tds = 0n;
+  const insert = async (billId: string, amount: string, outstanding: string): Promise<void> => {
+    const w = await withholding(tx, tdsPort, billId, dec(amount), dec(outstanding));
+    tds = add(tds, w);
+    await tx.query(
+      `INSERT INTO procurement.payment_allocation (tenant_id, id, payment_id, bill_id, amount, tds_amount, allocated_by) VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5::numeric, $6)`,
+      [uuidv7(), paymentId, billId, amount, toFixed(w, 4), tx.ctx.actorId],
+    );
+  };
   if (requested) {
     const open = new Map(
       (
@@ -117,28 +141,39 @@ async function allocate(
       used = add(used, dec(a.amount));
     }
     if (used > available) throw new DomainError('ALLOCATION_EXCEEDS_PAYMENT', 'the allocations add up to more than the unallocated amount of the payment');
-    for (const a of requested)
-      await tx.query(
-        `INSERT INTO procurement.payment_allocation (tenant_id, id, payment_id, bill_id, amount, allocated_by) VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5)`,
-        [uuidv7(), paymentId, a.billId, a.amount, tx.ctx.actorId],
-      );
-    return used;
+    for (const a of requested) await insert(a.billId, a.amount, open.get(a.billId)!);
+    return { used, tds };
   }
   let remaining = available;
   for (const b of await openBills(tx, supplierId)) {
     if (remaining <= 0n) break;
     const take = min(remaining, dec(b.outstanding));
-    await tx.query(
-      `INSERT INTO procurement.payment_allocation (tenant_id, id, payment_id, bill_id, amount, allocated_by) VALUES (shared.current_tenant(), $1, $2, $3, $4::numeric, $5)`,
-      [uuidv7(), paymentId, b.id, toFixed(take, 4), tx.ctx.actorId],
-    );
+    await insert(b.id, toFixed(take, 4), b.outstanding);
     remaining = sub(remaining, take);
     used = add(used, take);
   }
-  return used;
+  return { used, tds };
 }
 
-export async function createPayment(tx: Tx, body: unknown, scope?: readonly string[]): Promise<PaymentView> {
+/** The port M06 uses for TDS (M11 is not an allowed import): the TDS M11 computed for each bill. */
+export type TdsPort = NonNullable<ProcurementDeps['tdsDue']>;
+/**
+ * TDS to withhold on an allocation: what M11 computed for the bill, less what earlier payments already withheld, spread over the bill's outstanding - so paying the whole outstanding withholds all
+ * that is left, and a part payment withholds its share. Never more than what is left.
+ */
+async function withholding(tx: Tx, port: TdsPort | undefined, billId: string, alloc: bigint, outstanding: bigint): Promise<bigint> {
+  if (!port || outstanding <= 0n) return 0n;
+  const due = (await port(tx, [billId])).find((x) => x.billId === billId);
+  if (!due) return 0n;
+  const done = await tx.query<{ t: string }>(`SELECT coalesce(sum(tds_amount), 0)::text AS t FROM procurement.payment_allocation WHERE bill_id = $1`, [billId]);
+  const left = sub(dec(due.amount), dec(done.rows[0]!.t));
+  if (left <= 0n) return 0n;
+  const share = alloc >= outstanding ? left : (left * alloc) / outstanding;
+  const w = share > left ? left : share;
+  return w >= alloc ? 0n : dec(toFixed(w, 2)); // whole rupees and paise only; never the whole allocation
+}
+
+export async function createPayment(tx: Tx, body: unknown, scope?: readonly string[], tdsPort?: TdsPort): Promise<PaymentView> {
   const input = parsePayment(body);
   await assertNotFuture(tx, input.paymentDate, 'paymentDate', 'the payment date');
   assertInScope(scope, input.branchId, 'branch');
@@ -164,7 +199,10 @@ export async function createPayment(tx: Tx, body: unknown, scope?: readonly stri
     [id, number, input.supplierId, input.branchId, input.paymentDate, input.modeCode, input.reference, input.bankId, input.amount, tx.ctx.actorId],
   );
   // `allocations: []` means "this is an advance"; absent means FIFO
-  const used = input.allocations && input.allocations.length === 0 ? 0n : await allocate(tx, id, input.supplierId, dec(input.amount), input.allocations);
+  const { used, tds } =
+    input.allocations && input.allocations.length === 0
+      ? { used: 0n, tds: 0n }
+      : await allocate(tx, id, input.supplierId, dec(input.amount), input.allocations, tdsPort);
   await postJournal(tx, {
     journalDate: input.paymentDate,
     sourceType: 'procurement.payment',
@@ -172,13 +210,15 @@ export async function createPayment(tx: Tx, body: unknown, scope?: readonly stri
     purpose: 'PAYMENT',
     lines: [
       { accountCode: '2010', debit: input.amount, branchId: input.branchId, partyType: 'SUPPLIER', partyId: input.supplierId },
-      { accountId: mode.ledgerAccountId, credit: input.amount, branchId: input.branchId },
+      { accountId: mode.ledgerAccountId, credit: toFixed(sub(dec(input.amount), tds), 4), branchId: input.branchId },
+      ...(tds > 0n ? [{ accountId: await ensureAccount(tx, '2270'), credit: toFixed(tds, 4), branchId: input.branchId }] : []),
     ],
   });
   await audit(tx, 'procurement.payment.create', 'procurement.supplier_payment', id, {
     number,
     amount: input.amount,
     allocated: toFixed(used, 4),
+    tdsWithheld: toFixed(tds, 4),
     mode: input.modeCode,
   });
   await emit(tx, 'SupplierPayment', id, 'SupplierPaid', { paymentId: id, number, supplierId: input.supplierId, amount: input.amount });
@@ -199,7 +239,7 @@ export async function allocateAdvance(tx: Tx, paymentId: string, body: unknown, 
   assertInScope(scope, row.branch_id, 'payment');
   const free = sub(dec(row.amount), dec(row.allocated));
   if (free <= 0n) throw new DomainError('NO_ADVANCE', 'the payment is fully allocated');
-  const used = await allocate(tx, paymentId, row.supplier_id, free, requested);
+  const { used } = await allocate(tx, paymentId, row.supplier_id, free, requested); // no TDS here: the voucher's journal was posted at payment time
   await audit(tx, 'procurement.payment.allocate', 'procurement.supplier_payment', paymentId, { allocated: toFixed(used, 4) });
   return getPayment(tx, paymentId, scope);
 }

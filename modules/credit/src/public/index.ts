@@ -86,6 +86,7 @@ export {
 } from '../application/writeoff.ts';
 export type { WriteOffView, SettlementView, GuarantorView } from '../application/writeoff.ts';
 export { customerStatement, renderStatementHtml, createStatementLink, sharedStatementHtml } from '../application/statement.ts';
+export { renderStatementPdf, PdfDoc } from '../application/statement-pdf.ts';
 export type { Statement, StatementLine } from '../application/statement.ts';
 export { runCollectionsPass } from '../application/jobs.ts';
 export { agingBucket, dueDateFor, AGING_BUCKETS, TERM_KINDS } from '../domain/credit.ts';

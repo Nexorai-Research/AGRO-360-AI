@@ -290,6 +290,8 @@ export interface TdsReport {
   }[];
   bySection: { section: string; kind: string; documents: number; base: string; amount: string }[];
   total: string;
+  /** UC-206: TDS counted on purchase bills vs what payments actually withheld and posted to the TDS payable ledger (M06). `pending` is still to be withheld. */
+  books: { computed: string; withheld: string; pending: string };
 }
 export async function tdsReport(tx: Tx, f: { from: string; to: string; kind?: string }): Promise<TdsReport> {
   const r = await tx.query(
@@ -319,9 +321,20 @@ export async function tdsReport(tx: Tx, f: { from: string; to: string; kind?: st
   }
   let total = 0n;
   for (const e of by.values()) total = add(total, e.amount);
+  const bk = await tx.query<{ c: string; w: string }>(
+    `WITH b AS (
+       SELECT e.doc_id, sum(e.amount) AS amt FROM compliance.tds_entry e JOIN compliance.tds_section s ON s.tenant_id = e.tenant_id AND s.id = e.section_id
+        WHERE e.doc_type = 'PURCHASE_BILL' AND s.kind = 'TDS' AND e.doc_date BETWEEN $1::date AND $2::date GROUP BY e.doc_id)
+     SELECT coalesce((SELECT sum(amt) FROM b), 0)::text AS c,
+            coalesce((SELECT sum(a.tds_amount) FROM procurement.payment_allocation a WHERE a.bill_id IN (SELECT doc_id FROM b)), 0)::text AS w`,
+    [f.from, f.to],
+  );
+  const computed = dec(bk.rows[0]!.c);
+  const withheld = dec(bk.rows[0]!.w);
   return {
     from: f.from,
     to: f.to,
+    books: { computed: toFixed(computed, 2), withheld: toFixed(withheld, 2), pending: toFixed(computed > withheld ? computed - withheld : 0n, 2) },
     rows,
     bySection: [...by.values()].map((e) => ({
       section: e.section,
@@ -349,4 +362,14 @@ export async function getTdsEntry(tx: Tx, id: string): Promise<TdsEntryView> {
   );
   if (!r.rows[0]) throw notFound('TDS entry');
   return entryView(r.rows[0]);
+}
+
+/** UC-104: the TDS counted for each purchase bill (summed over sections). Used by M06 when it pays a bill; nothing is written here. Empty when TDS is switched off. */
+export async function tdsDueForBills(tx: Tx, billIds: readonly string[]): Promise<{ billId: string; amount: string }[]> {
+  if (billIds.length === 0 || !(await getSettings(tx)).tdsEnabled) return [];
+  const r = await tx.query<{ doc_id: string; amount: string }>(
+    `SELECT doc_id::text, sum(amount)::text AS amount FROM compliance.tds_entry WHERE doc_type = 'PURCHASE_BILL' AND doc_id = ANY($1::uuid[]) GROUP BY doc_id HAVING sum(amount) > 0`,
+    [[...billIds]],
+  );
+  return r.rows.map((x) => ({ billId: x.doc_id, amount: x.amount }));
 }

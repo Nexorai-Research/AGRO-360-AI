@@ -1,7 +1,7 @@
 // Franchise-scope M09 collections API (UC-163, 165..175): promises to pay, follow-up tasks, reminders, cheques, interest runs, write-offs, settlements, guarantors, statements and the
 // credit settings. Thin adapters over #credit: the tenant comes ONLY from the verified token, every route declares a permission, every mutation requires an Idempotency-Key and runs in
 // one tenant transaction, and a branch-restricted user only sees and changes their branches (cross-branch answers 404).
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, StreamableFile, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError } from '#kernel';
 import type { Pool } from '#db';
 import {
@@ -50,6 +50,7 @@ import {
   rejectSettlement,
   rejectWriteOff,
   renderStatementHtml,
+  renderStatementPdf,
   runReminders,
   saveReminderRules,
   updateCreditSettings,
@@ -457,6 +458,19 @@ export class CollectionsController extends CrmBase {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     return html;
+  }
+  @Get('customers/:id/statement.pdf') @RequirePermission('customer.ledger.view') async statementPdf(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Query() q: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const f = singleValued<{ from?: string; to?: string }>(q, ['from', 'to']);
+    const pdf = await this.read(req, (tx) => renderStatementPdf(tx, id, { from: f.from ?? null, to: f.to ?? null }));
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="statement.pdf"');
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(pdf);
   }
   /** A secure link to the statement; with `send: true` it also goes to the customer on WhatsApp through M14 (consent and quiet hours apply there). */
   @Post('customers/:id/statement/share') @HttpCode(200) @RequirePermission('receipt.create') share(

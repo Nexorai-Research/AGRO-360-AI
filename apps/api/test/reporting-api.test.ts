@@ -203,14 +203,17 @@ test('validation: unknown parameters, bad group-by, bad dates and bad formats ar
   );
 });
 
-test('export: CSV carries a byte-order mark and a header row, is audited, and XLSX / PDF are refused honestly', async () => {
+test('export: CSV carries a byte-order mark and a header row, is audited, and XLSX and PDF are produced', async () => {
   const csv = await call('GET', '/reports/sales/analysis?groupBy=category&format=csv', A.acct);
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get('content-type') ?? '', /text\/csv/);
   assert.match(csv.headers.get('content-disposition') ?? '', /sales-analysis\.csv/);
   assert.equal(csv.text.charCodeAt(0), 0xfeff, 'a byte-order mark so Hindi and Marathi open correctly');
   assert.match(csv.text, /Net sales/);
-  assert.equal((await call('GET', '/reports/sales/analysis?format=pdf', A.acct)).status, 400, 'PDF is refused honestly');
+  const pdf = await call('GET', '/reports/sales/analysis?groupBy=category&format=pdf', A.acct);
+  assert.equal(pdf.status, 200);
+  assert.match(pdf.headers.get('content-type') ?? '', /pdf/);
+  assert.equal(pdf.text.slice(0, 4), '%PDF', 'a real PDF');
   const xlsx = await call('GET', '/reports/sales/analysis?groupBy=category&format=xlsx', A.acct);
   assert.equal(xlsx.status, 200);
   assert.match(xlsx.headers.get('content-type') ?? '', /spreadsheetml/);

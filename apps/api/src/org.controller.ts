@@ -58,6 +58,7 @@ import {
   updateBranch,
   updateCompanyProfile,
   updateLicence,
+  licenceRenewalSweep,
   updatePolicies,
   updateTaxSetting,
   updateWarehouse,
@@ -167,6 +168,12 @@ export class OrgController {
   @RequirePermission('org.licence.manage')
   postLicence(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'org.licence.create', (tx) => createLicence(tx, body, this.scope(req)));
+  }
+  @Post('licences/renewal-sweep')
+  @HttpCode(200)
+  @RequirePermission('org.licence.manage')
+  licenceSweep(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.licence.reminders', (tx) => licenceRenewalSweep(tx, this.scope(req)));
   }
   @Patch('licences/:id')
   @RequirePermission('org.licence.manage')

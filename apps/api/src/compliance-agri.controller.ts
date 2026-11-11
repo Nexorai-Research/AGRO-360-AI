@@ -4,6 +4,7 @@
 // raised here through the M05 port because M11 keeps no stock of its own.
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { DomainError } from '#kernel';
+import { enqueueMessage } from '#comms';
 import type { Pool } from '#db';
 import type { Tx } from '#kernel';
 import { createAdjustment, submitAdjustment } from '#inventory';
@@ -499,6 +500,52 @@ export class ComplianceAgriController extends CrmBase {
     @Res({ passthrough: true }) res: Res,
   ) {
     return this.write(req, res, 'compliance.recall.notify', (tx) => logNotification(tx, id, body), { id });
+  }
+  /**
+   * UC-323: sends the recall notice to every customer who bought a recalled batch, through M14 (a safety notice goes as TRANSACTIONAL, so a customer who withdrew consent is suppressed and shown as such);
+   * one message per customer and recall (repeating the call sends nothing twice). Each sent customer is logged on the recall. The provider is a mock until a real one is set up.
+   */
+  @Post('compliance/recalls/:id/send-notices') @HttpCode(200) @RequirePermission('compliance.recall.manage') recallSendNotices(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(
+      req,
+      res,
+      'compliance.recall.send_notices',
+      async (tx) => {
+        const d = await getRecall(tx, id, { showPersonal: true });
+        if (d.status === 'CLOSED') throw new DomainError('INVALID_STATE', 'the recall is closed');
+        const ids = [...new Set(d.batches.flatMap((b) => b.customers.map((c) => c.customerId).filter((x): x is string => !!x)))];
+        let queued = 0;
+        let suppressed = 0;
+        const sent: string[] = [];
+        for (const customerId of ids) {
+          const m = await enqueueMessage(tx, {
+            customerId,
+            purpose: 'TRANSACTIONAL',
+            channel: 'WHATSAPP',
+            templateKey: 'compliance.recall',
+            bodies: {
+              en: `Product recall ${d.caseNo}: ${d.title}. Please stop using the affected product and contact the shop.`,
+              hi: `उत्पाद वापसी ${d.caseNo}: ${d.title}। कृपया प्रभावित उत्पाद का उपयोग बंद करें और दुकान से संपर्क करें।`,
+              mr: `उत्पादन परत मागवणे ${d.caseNo}: ${d.title}. कृपया बाधित उत्पादन वापरणे थांबवा आणि दुकानाशी संपर्क साधा.`,
+            },
+            sourceType: 'compliance.recall',
+            sourceId: id,
+            dedupeKey: `recall:${id}:${customerId}`,
+          });
+          if (m.status === 'QUEUED') {
+            queued++;
+            sent.push(customerId);
+          } else suppressed++;
+        }
+        if (sent.length) await logNotification(tx, id, { customerIds: sent, channel: 'WHATSAPP', template: 'compliance.recall' });
+        return { customers: ids.length, queued, suppressed };
+      },
+      { id },
+    );
   }
   @Post('compliance/recalls/:id/return') @HttpCode(200) @RequirePermission('compliance.recall.manage') recallReturn(
     @Req() req: AuthedRequest,

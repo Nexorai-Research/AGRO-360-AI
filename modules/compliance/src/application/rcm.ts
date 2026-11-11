@@ -182,3 +182,27 @@ export async function markRcmReversed(tx: Tx, id: string): Promise<RcmEntryView>
   await audit(tx, 'compliance.rcm.reverse', 'compliance.rcm_entry', id);
   return view(u.rows[0]);
 }
+
+/**
+ * UC-205 posting. The journal itself is written by the caller (M11 cannot import M10): Dr input tax 1300 / Cr reverse-charge payable 2250 for the tax of the self-invoice, and nothing
+ * on the supplier account, because the supplier invoice carries no tax and is paid at its face value (assumption for the open treatment question CR-45 / CR-67: the liability is settled
+ * through the GSTR-3B cash payment, which clears 2250, and the input credit is claimed in the same return). A non-claimable entry (blocked credit) is registered without a journal.
+ */
+export async function postRcmEntry(
+  tx: Tx,
+  entry: RcmEntryView,
+  post: (a: { entryId: string; entryDate: string; amount: string; selfInvoiceNo: string }) => Promise<string>,
+): Promise<RcmEntryView> {
+  const fresh = await getRcmEntry(tx, entry.id);
+  if (fresh.status !== 'DRAFT') throw new DomainError('INVALID_STATE', 'only a draft reverse-charge entry can be posted');
+  const amount = (Number(entry.cgst) + Number(entry.sgst) + Number(entry.igst)).toFixed(2);
+  const journalId =
+    entry.itcClaimable && Number(amount) > 0 ? await post({ entryId: entry.id, entryDate: entry.entryDate, amount, selfInvoiceNo: entry.selfInvoiceNo }) : null;
+  return markRcmPosted(tx, entry.id, journalId);
+}
+/** Reverses an entry; `reverse` undoes the journal when there is one. */
+export async function reverseRcmEntry(tx: Tx, id: string, reverse: (e: { id: string; entryDate: string }) => Promise<void>): Promise<RcmEntryView> {
+  const e = await getRcmEntry(tx, id);
+  if (e.journalId) await reverse({ id: e.id, entryDate: e.entryDate });
+  return markRcmReversed(tx, id);
+}

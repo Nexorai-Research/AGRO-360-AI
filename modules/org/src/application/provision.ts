@@ -11,7 +11,9 @@ import { ensureSeriesForBranch } from './series.ts';
  * its default warehouse and number series, the two structural tax categories (exempt and nil, both 0%), the tax settings row and the seven payment modes (all
  * disabled until a ledger is mapped).
  *
- * It deliberately seeds NO GST percentage: the slabs and their effective dates are a tax-advisor decision (M03-OD-12), not something this code may assume.
+ * GST slabs (UC-041): the owner gave a go-ahead (M03-OD-12) to pre-fill the standard slabs GST5 / GST12 / GST18 / GST28, effective from the start of GST (2017-07-01). Rates are
+ * append-only and effective-dated, so a later rate change (for example the GST Council's 2025 rationalisation) is entered as a NEW row with its own date and never rewrites history;
+ * the tax advisor still confirms which slab applies to which HSN (the HSN map is NOT pre-filled).
  * Number-series defaults follow ADR-A9, whose tax-advisor review is still pending - do not run on real franchise data until it is signed off.
  */
 export const orgProvisioner: Provisioner = {
@@ -58,6 +60,12 @@ export const orgProvisioner: Provisioner = {
         `INSERT INTO org.tax_rate (tenant_id, id, code, name, kind, rate_pct, effective_from, reason) VALUES (shared.current_tenant(), $1, $2, $3, $4, 0, '2017-07-01', 'structural category provisioned at franchise setup')
            ON CONFLICT DO NOTHING`,
         [uuidv7(), code, name, kind],
+      );
+    for (const pct of [5, 12, 18, 28])
+      await tx.query(
+        `INSERT INTO org.tax_rate (tenant_id, id, code, name, kind, rate_pct, effective_from, reason) VALUES (shared.current_tenant(), $1, $2, $3, 'GST', $4, '2017-07-01', 'standard GST slab provisioned at franchise setup (owner go-ahead, M03-OD-12)')
+           ON CONFLICT DO NOTHING`,
+        [uuidv7(), `GST${pct}`, `GST ${pct}%`, pct],
       );
     await tx.query(`INSERT INTO org.tax_setting (tenant_id) VALUES (shared.current_tenant()) ON CONFLICT DO NOTHING`);
     await ensurePaymentModes(tx);
