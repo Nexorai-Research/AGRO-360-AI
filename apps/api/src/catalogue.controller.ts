@@ -6,6 +6,22 @@ import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import {
+  addBreak,
+  addCropMap,
+  assignCategoryTier,
+  createLabel,
+  createTier,
+  decideLabel,
+  currentLabel,
+  listBreaks,
+  listCropMap,
+  listLabels,
+  listTiers,
+  productsForCrop,
+  removeBreak,
+  removeCropMap,
+  setTierStatus,
+  submitLabel,
   addBarcode,
   buildLabels,
   bulkTaxUpdate,
@@ -77,6 +93,22 @@ import {
   updateProduct,
   updateUom,
   validateImport,
+  addSubstitute,
+  clearBundle,
+  createAttributeDef,
+  expandBundle,
+  getAttributes,
+  getBundle,
+  listAttributeDefs,
+  listBranchPrices,
+  listSubstitutes,
+  offerSubstitutes,
+  productsByAttribute,
+  removeSubstitute,
+  setAttributeDefStatus,
+  setAttributes,
+  setBranchPrice,
+  setBundle,
 } from '#catalogue';
 import type { Access, CatalogueDeps, SkuActivityProbe, SkuLimitGate } from '#catalogue';
 import { parseExpectedVersion } from '#platform';
@@ -549,6 +581,207 @@ export class CatalogueController {
   postVariant(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     res.status(201);
     return this.write(req, res, 'catalogue.variant.create', (tx) => createVariant(tx, this.deps, id, body, this.access(req)));
+  }
+
+  // ---- UC-065 crop map, UC-289 price tiers and quantity breaks, UC-322 label versions ----------------------------------------------------
+  @Get('crop-map') @RequirePermission('product.view') cropQuery(@Req() req: AuthedRequest, @Query() q: { crop?: string; target?: string; stage?: string }) {
+    return this.read(req, async (tx) => ({ items: await productsForCrop(tx, q) }));
+  }
+  @Get('products/:id/crop-map') @RequirePermission('product.view') cropMap(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listCropMap(tx, id) }));
+  }
+  @Post('products/:id/crop-map') @RequirePermission('product.update') cropMapAdd(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.crop_map.add', (tx) => addCropMap(tx, id, body));
+  }
+  @Delete('products/:id/crop-map/:mapId') @HttpCode(204) @RequirePermission('product.update') async cropMapDel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('mapId') mapId: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    await this.write(req, res, 'catalogue.crop_map.remove', async (tx) => {
+      await removeCropMap(tx, id, mapId);
+      return null;
+    });
+  }
+  @Get('price-tiers') @RequirePermission('product.view') tiers(@Req() req: AuthedRequest) {
+    return this.read(req, async (tx) => ({ items: await listTiers(tx) }));
+  }
+  @Post('price-tiers') @RequirePermission('pricing.manage') tierCreate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'catalogue.tier.create', (tx) => createTier(tx, body));
+  }
+  @Post('price-tiers/:id/status') @HttpCode(200) @RequirePermission('pricing.manage') tierStatus(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.tier.status', (tx) => setTierStatus(tx, id, obj(body).status));
+  }
+  @Post('price-tiers/assignments') @HttpCode(200) @RequirePermission('pricing.manage') tierAssign(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.tier.assign', (tx) => assignCategoryTier(tx, body));
+  }
+  @Get('products/:id/price-breaks') @RequirePermission('product.view') breaks(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listBreaks(tx, id) }));
+  }
+  @Post('products/:id/price-breaks') @RequirePermission('pricing.manage') breakAdd(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.break.add', (tx) => addBreak(tx, id, body));
+  }
+  @Delete('products/:id/price-breaks/:breakId') @HttpCode(204) @RequirePermission('pricing.manage') async breakDel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('breakId') bid: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    await this.write(req, res, 'catalogue.break.remove', async (tx) => {
+      await removeBreak(tx, id, bid);
+      return null;
+    });
+  }
+  // ---- UC-290 bundles, UC-318/319/320 attributes, UC-334 substitutes, UC-058 branch price ----------------------------------------------
+  @Get('products/:id/bundle') @RequirePermission('product.view') bundleGet(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await getBundle(tx, id) }));
+  }
+  @Get('products/:id/expand') @RequirePermission('product.view') bundleExpand(@Req() req: AuthedRequest, @Param('id') id: string, @Query('qty') qty = '1') {
+    return this.read(req, async (tx) => ({ items: await expandBundle(tx, id, qty) }));
+  }
+  @Post('products/:id/bundle') @HttpCode(200) @RequirePermission('product.update') bundleSet(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.bundle.set', async (tx) => ({ items: await setBundle(tx, id, body) }));
+  }
+  @Delete('products/:id/bundle') @HttpCode(204) @RequirePermission('product.update') bundleClear(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.bundle.clear', (tx) => clearBundle(tx, id));
+  }
+  @Get('attribute-defs') @RequirePermission('product.view') attributeDefs(@Req() req: AuthedRequest, @Query('regulatedType') t?: string) {
+    return this.read(req, async (tx) => ({ items: await listAttributeDefs(tx, t) }));
+  }
+  @Post('attribute-defs') @RequirePermission('product.regulated') attributeDefCreate(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.attribute.create', (tx) => createAttributeDef(tx, body));
+  }
+  @Post('attribute-defs/:id/status') @HttpCode(200) @RequirePermission('product.regulated') attributeDefStatus(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.attribute.status', (tx) => setAttributeDefStatus(tx, id, String((body as { status?: unknown } | null)?.status)));
+  }
+  @Get('products/:id/attributes') @RequirePermission('product.view') attributesGet(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getAttributes(tx, id));
+  }
+  @Get('products-by-attribute') @RequirePermission('product.view') attributesFind(
+    @Req() req: AuthedRequest,
+    @Query('regulatedType') regulatedType = '',
+    @Query('code') code = '',
+    @Query('value') value = '',
+  ) {
+    return this.read(req, async (tx) => ({ items: await productsByAttribute(tx, { regulatedType, code, value }) }));
+  }
+  @Post('products/:id/attributes') @HttpCode(200) @RequirePermission('product.regulated') attributesSet(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.attribute.set', async (tx) => ({ values: await setAttributes(tx, id, body, tx.ctx.actorId) }));
+  }
+  @Get('products/:id/substitutes') @RequirePermission('product.view') substitutesGet(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listSubstitutes(tx, id) }));
+  }
+  @Get('products/:id/substitutes/offer') @RequirePermission('product.view') substitutesOffer(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await offerSubstitutes(tx, id) }));
+  }
+  @Post('products/:id/substitutes') @HttpCode(200) @RequirePermission('product.update') substituteAdd(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.substitute.add', async (tx) => ({ items: await addSubstitute(tx, id, body, tx.ctx.actorId) }));
+  }
+  @Delete('products/:id/substitutes/:substituteId') @HttpCode(204) @RequirePermission('product.update') substituteRemove(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('substituteId') sid: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.substitute.remove', (tx) => removeSubstitute(tx, id, sid));
+  }
+  @Get('products/:id/branch-prices') @RequirePermission('product.view') branchPrices(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listBranchPrices(tx, id) }));
+  }
+  @Post('products/:id/branch-prices') @HttpCode(200) @RequirePermission('pricing.manage') branchPriceSet(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.branch_price.set', (tx) => setBranchPrice(tx, id, body, tx.ctx.actorId));
+  }
+  @Get('products/:id/labels') @RequirePermission('product.view') labelVersions(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listLabels(tx, id) }));
+  }
+  @Get('products/:id/label') @RequirePermission('product.view') labelCurrent(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ current: await currentLabel(tx, id) }));
+  }
+  @Post('products/:id/labels') @RequirePermission('product.regulated') labelCreate(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.label.create', (tx) => createLabel(tx, id, body));
+  }
+  @Post('products/:id/labels/:labelId/submit') @HttpCode(200) @RequirePermission('product.regulated') labelSubmit(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('labelId') lid: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.label.submit', (tx) => submitLabel(tx, id, lid));
+  }
+  @Post('products/:id/labels/:labelId/approve') @HttpCode(200) @RequirePermission('product.regulated') labelApprove(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('labelId') lid: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.label.approve', (tx) => decideLabel(tx, id, lid, 'APPROVE'));
+  }
+  @Post('products/:id/labels/:labelId/reject') @HttpCode(200) @RequirePermission('product.regulated') labelReject(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('labelId') lid: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'catalogue.label.reject', (tx) => decideLabel(tx, id, lid, 'REJECT', obj(body).note));
   }
 
   // ---- price lists (UC-057) ------------------------------------------------------------------------------------------------------------------

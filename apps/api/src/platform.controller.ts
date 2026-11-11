@@ -8,6 +8,15 @@ import { toPlatformContext } from '#auth';
 import type { Pool } from '#db';
 import {
   assignSubscription,
+  createAnnouncement,
+  endSupportAccess,
+  listAnnouncements,
+  publishAnnouncement,
+  requestSupportAccess,
+  setBranding,
+  terminateFranchise,
+  useSupportAccess,
+  withdrawAnnouncement,
   createFranchise,
   createPlan,
   createVersion,
@@ -121,6 +130,70 @@ export class PlatformController {
     const r = await updateFranchise(this.platform, this.ctx(req), this.idem(req, { expected }), id, patch, expected);
     this.replay(res, r.replayed);
     res.setHeader('ETag', `"${r.result.version}"`);
+    return r.result;
+  }
+
+  // ---- UC-017 announcements, UC-424 branding, UC-014 support access, UC-009 terminate ----------------------------------------------------
+  @Get('announcements')
+  @RequirePermission('platform.franchise.read')
+  announcements(@Req() req: AuthedRequest) {
+    return listAnnouncements(this.platform, this.ctx(req)).then((items) => ({ items }));
+  }
+  @Post('announcements')
+  @RequirePermission('platform.franchise.update')
+  async announcementCreate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await createAnnouncement(this.platform, this.ctx(req), this.idem(req), body);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+  @Post('announcements/:id\\:publish')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.update')
+  async announcementPublish(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    const r = await publishAnnouncement(this.platform, this.ctx(req), this.idem(req), id);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+  @Post('announcements/:id\\:withdraw')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.update')
+  async announcementWithdraw(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    const r = await withdrawAnnouncement(this.platform, this.ctx(req), this.idem(req), id);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+  @Put('franchises/:id/branding')
+  @RequirePermission('platform.franchise.update')
+  async branding(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await setBranding(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+  @Post('franchises/:id/support-access')
+  @RequirePermission('platform.tenant.view')
+  async supportRequest(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await requestSupportAccess(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.replay(res, r.replayed);
+    return r.result;
+  }
+  @Get('franchises/:id/support-access/check')
+  @RequirePermission('platform.tenant.view')
+  supportCheck(@Req() req: AuthedRequest, @Param('id') id: string, @Query('purpose') purpose?: string) {
+    return useSupportAccess(this.platform, this.ctx(req), id, purpose ?? 'support look-in');
+  }
+  @Post('franchises/:id/support-access/:rid\\:end')
+  @HttpCode(200)
+  @RequirePermission('platform.tenant.view')
+  supportEnd(@Req() req: AuthedRequest, @Param('id') id: string, @Param('rid') rid: string) {
+    return endSupportAccess(this.platform, this.ctx(req), id, rid);
+  }
+  @Post('franchises/:id\\:terminate')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.suspend')
+  async terminate(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    const r = await terminateFranchise(this.platform, this.ctx(req), this.idem(req), id, body);
+    this.gate.invalidate(id);
+    this.replay(res, r.replayed);
     return r.result;
   }
 

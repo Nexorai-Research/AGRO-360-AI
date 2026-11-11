@@ -44,6 +44,8 @@ export const NO_ACCESS: Access = { canSeeBank: false, canApproveUnlimited: false
 export interface ProcurementDeps {
   /** The `po_value_without_approval` limit of a user (highest among their roles), or null when none of their roles defines one. */
   approvalLimit(tx: Tx, userId: string): Promise<string | null>;
+  /** UC-104 / UC-206: the TDS (M11) computed for each of these purchase bills in total. Absent or empty = no TDS is withheld. */
+  tdsDue?(tx: Tx, billIds: readonly string[]): Promise<{ billId: string; amount: string }[]>;
 }
 export const NO_LIMITS: ProcurementDeps = { approvalLimit: async () => null };
 

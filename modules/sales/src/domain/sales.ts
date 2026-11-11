@@ -22,6 +22,8 @@ export interface SalesAccess {
   refundUnlimited: boolean;
   /** Franchise Admin override of an expired licence (policy-gated, reason mandatory). */
   licenceOverride: boolean;
+  /** Choose a later batch than FEFO with a reason (UC-069). */
+  fefoOverride: boolean;
 }
 export const NO_SALES_ACCESS: SalesAccess = {
   discountUnlimited: false,
@@ -34,6 +36,7 @@ export const NO_SALES_ACCESS: SalesAccess = {
   backdateClosedDay: false,
   refundUnlimited: false,
   licenceOverride: false,
+  fefoOverride: false,
 };
 export const FULL_SALES_ACCESS: SalesAccess = Object.fromEntries(Object.keys(NO_SALES_ACCESS).map((k) => [k, true])) as unknown as SalesAccess;
 
@@ -42,6 +45,8 @@ export type LimitKey = 'line_discount_pct' | 'bill_discount_pct' | 'price_overri
 export interface SalesDeps {
   /** The highest value of a limit among the user's roles, or null when none of their roles defines it. */
   limit(tx: Tx, userId: string | null, key: LimitKey): Promise<string | null>;
+  /** Called inside the sale's own transaction once the invoice is written (plan metering, UC-012): throwing rolls the whole sale back. */
+  onInvoiceFinalized?(tx: Tx, invoiceId: string): Promise<void>;
 }
 export const NO_LIMITS: SalesDeps = { limit: async () => null };
 

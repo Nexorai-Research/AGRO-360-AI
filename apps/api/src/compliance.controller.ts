@@ -18,7 +18,6 @@ import {
   decideBill,
   freezeGstr1,
   freezeGstr3b,
-  getRcmEntry,
   getSettings,
   getSnapshot,
   gstr1Csv,
@@ -36,8 +35,8 @@ import {
   listSnapshots,
   listTdsEntries,
   listTdsSections,
-  markRcmPosted,
-  markRcmReversed,
+  postRcmEntry,
+  reverseRcmEntry,
   periodRange,
   previewRcm,
   reconcileGstr2b,
@@ -357,27 +356,23 @@ export class ComplianceController extends CrmBase {
       async (tx) => {
         const bill = await this.billById(tx, req, billId);
         const e = await createRcmEntry(tx, bill, await this.rates(tx, bill), req.subject!.userId);
-        const tax = Number(e.cgst) + Number(e.sgst) + Number(e.igst);
-        let journalId: string | null = null;
-        if (e.itcClaimable && tax > 0) {
+        return postRcmEntry(tx, e, async (a) => {
           const input = await ensureAccount(tx, '1300');
           const payable = await ensureAccount(tx, '2250');
-          const amt = (Number(e.cgst) + Number(e.sgst) + Number(e.igst)).toFixed(2);
-          journalId = (
+          return (
             await postJournal(tx, {
-              journalDate: e.entryDate,
+              journalDate: a.entryDate,
               sourceType: 'compliance.rcm',
-              sourceId: e.id,
+              sourceId: a.entryId,
               purpose: 'RCM',
-              narration: `Reverse charge ${e.selfInvoiceNo}`,
+              narration: `Reverse charge ${a.selfInvoiceNo}`,
               lines: [
-                { accountId: input, debit: amt, branchId: bill.branchId },
-                { accountId: payable, credit: amt, branchId: bill.branchId },
+                { accountId: input, debit: a.amount, branchId: bill.branchId },
+                { accountId: payable, credit: a.amount, branchId: bill.branchId },
               ],
             })
           ).journalId;
-        }
-        return markRcmPosted(tx, e.id, journalId);
+        });
       },
       { billId },
     );
@@ -392,10 +387,9 @@ export class ComplianceController extends CrmBase {
       res,
       'compliance.rcm.reverse',
       async (tx) => {
-        const e = await getRcmEntry(tx, id);
-        if (e.journalId)
+        return reverseRcmEntry(tx, id, async (e) => {
           await reverseJournal(tx, { sourceType: 'compliance.rcm', sourceId: e.id, purpose: 'RCM', reversePurpose: 'RCM_REVERSE', journalDate: e.entryDate });
-        return markRcmReversed(tx, id);
+        });
       },
       { id },
     );

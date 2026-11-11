@@ -73,3 +73,31 @@ export async function assertWithinLimit(tx: Tx, limitKey: string, currentCount: 
   if (limit !== null && currentCount + adding > limit)
     throw new DomainError('PLAN_LIMIT_REACHED', `plan limit for ${limitKey} reached`, { metric: limitKey, limit, used: currentCount });
 }
+
+/**
+ * UC-006: stores the franchise's own health figures so the platform operator can read them without access to tenant tables. The caller (a scheduled job wired in the API
+ * layer) counts with SQL in the franchise's transaction. A figure that cannot be measured is passed as null and stays "not measured" - it is never stored as zero.
+ */
+export async function recordUsageGauges(
+  tx: Tx,
+  g: { branchCount: number | null; userCount: number | null; lastActivityAt: Date | null; storageBytes: number | null },
+): Promise<void> {
+  const rows: [string, number | null, Date | null][] = [
+    ['branch_count', g.branchCount, null],
+    ['user_count', g.userCount, null],
+    ['last_activity_at', null, g.lastActivityAt],
+    ['storage_bytes', g.storageBytes, null],
+  ];
+  for (const [metric, num, ts] of rows) {
+    if (num !== null && (!Number.isSafeInteger(num) || num < 0)) throw new DomainError('VALIDATION_FAILED', `${metric} must be a whole number of 0 or more`);
+    if (num === null && ts === null) {
+      await tx.query(`DELETE FROM platform.usage_gauge WHERE tenant_id = shared.current_tenant() AND metric = $1`, [metric]);
+      continue;
+    }
+    await tx.query(
+      `INSERT INTO platform.usage_gauge (tenant_id, metric, value_num, value_ts) VALUES (shared.current_tenant(), $1, $2, $3)
+       ON CONFLICT (tenant_id, metric) DO UPDATE SET value_num = EXCLUDED.value_num, value_ts = EXCLUDED.value_ts, measured_at = now()`,
+      [metric, num, ts],
+    );
+  }
+}

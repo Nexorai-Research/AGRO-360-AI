@@ -2,6 +2,7 @@ import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv
 import type { Tx } from '#kernel';
 import { getTracking } from '#catalogue';
 import { emit } from './common.ts';
+import { assertCapacity } from './capacity.ts';
 import type { MovementType } from '../domain/inventory.ts';
 
 // The movement engine (D2705 section 3): every stock change is one append-only movement plus the balance projection updated in the SAME transaction.
@@ -29,8 +30,20 @@ export interface PostedMovement {
   unitCost: string;
 }
 
+/** UC-088: a movement into or out of a warehouse that is being counted (freeze on) is refused. Called by postMovement. */
+export async function assertWarehouseNotFrozen(tx: Tx, warehouseId: string): Promise<void> {
+  const r = await tx.query<{ number: string }>(`SELECT number FROM inventory.stock_count WHERE warehouse_id = $1 AND status = 'COUNTING' AND frozen LIMIT 1`, [
+    warehouseId,
+  ]);
+  if (r.rows[0])
+    throw new DomainError('STOCK_FROZEN', `the warehouse is frozen for stock count ${r.rows[0].number}; finish or cancel the count first`, {
+      count: r.rows[0].number,
+    });
+}
+
 /** Posts one movement. Outward movements check available (on_hand - reserved) under the row lock and fail with STOCK_INSUFFICIENT showing what is available (UC-081). */
 export async function postMovement(tx: Tx, m: PostMovement): Promise<PostedMovement> {
+  await assertWarehouseNotFrozen(tx, m.warehouseId);
   const qty = toFixed(dec(m.qty), 6);
   if (dec(qty) <= 0n) throw new DomainError('VALIDATION_FAILED', 'movement quantity must be > 0');
   let unitCost: string;
@@ -56,6 +69,7 @@ export async function postMovement(tx: Tx, m: PostMovement): Promise<PostedMovem
     }
     unitCost = upd.rows[0].avg_cost;
   } else {
+    if (m.type === 'GRN_RECEIPT' || m.type === 'TRANSFER_IN') await assertCapacity(tx, m.warehouseId, qty); // UC-314
     if (m.unitCost === undefined) throw new DomainError('VALIDATION_FAILED', 'an inward movement needs a unit cost');
     unitCost = toFixed(dec(m.unitCost), 6);
     await tx.query(

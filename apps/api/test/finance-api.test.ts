@@ -222,6 +222,19 @@ test('voucher flow: payment posted at once, replay returns the same voucher, rev
   assert.equal(bs.body.balanced, true);
   const csv = await fetch(`${base}/api/v1/reports/trial-balance.csv?asOn=2026-06-30`, { headers: { Authorization: `Bearer ${A.auditor}` } });
   assert.match(csv.headers.get('content-type') ?? '', /text\/csv/);
+  const xlsx = await fetch(`${base}/api/v1/reports/trial-balance.xlsx?asOn=2026-06-30`, { headers: { Authorization: `Bearer ${A.auditor}` } });
+  assert.match(xlsx.headers.get('content-type') ?? '', /spreadsheetml/);
+  assert.equal(
+    Buffer.from(await xlsx.arrayBuffer())
+      .subarray(0, 2)
+      .toString(),
+    'PK',
+    'an Excel file is a zip',
+  );
+  const pdf = await fetch(`${base}/api/v1/reports/trial-balance.pdf?asOn=2026-06-30`, { headers: { Authorization: `Bearer ${A.auditor}` } });
+  assert.match(pdf.headers.get('content-type') ?? '', /application\/pdf/);
+  assert.match(Buffer.from(await pdf.arrayBuffer()).toString('latin1'), /^%PDF-1\.4/);
+  assert.equal((await fetch(`${base}/api/v1/reports/trial-balance.pdf`, { headers: { Authorization: `Bearer ${A.cashier}` } })).status, 403);
   const text = await csv.text();
   assert.match(text, /^Code,Account,Group,Opening Dr/);
   assert.ok(text.includes('6010,Rent'));

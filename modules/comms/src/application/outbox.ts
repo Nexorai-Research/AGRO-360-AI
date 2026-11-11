@@ -10,7 +10,13 @@ import { consentState, dueGreetings, getPreference, inQuietHours, setConsents } 
 export type Channel = 'SMS' | 'WHATSAPP' | 'EMAIL' | 'CALL';
 export interface MessageSender {
   /** Sends one message; returns the provider's reference. Throwing marks the attempt as failed (retried, then FAILED). */
-  send(m: { id: string; channel: Channel; recipient: string; body: string; language: string }): Promise<{ providerRef: string | null }>;
+  send(m: {
+    id: string;
+    channel: Channel;
+    recipient: string;
+    body: string;
+    language: string;
+  }): Promise<{ providerRef: string | null; delivery?: 'DELIVERED' | 'UNDELIVERED' | 'PENDING' }>;
 }
 export interface EnqueueInput {
   customerId: string;
@@ -38,6 +44,7 @@ export interface MessageView {
   notBefore: string;
   createdAt: string;
   sentAt: string | null;
+  deliveryStatus: string | null;
 }
 const WEEKLY_PURPOSES_EXEMPT = new Set(['TRANSACTIONAL']);
 const istTime = (d: Date): string => new Date(d.getTime() + 5.5 * 3_600_000).toISOString().slice(11, 16);
@@ -184,10 +191,11 @@ export async function dispatchQueued(
     }
     try {
       const r = await sender.send({ id: m.id, channel: m.channel, recipient: m.recipient, body: m.body, language: m.language });
-      await tx.query(`UPDATE comms.message SET status = 'SENT', sent_at = now(), provider_ref = $2, attempts = attempts + 1, error = NULL WHERE id = $1`, [
-        m.id,
-        r.providerRef,
-      ]);
+      await tx.query(
+        `UPDATE comms.message SET status = 'SENT', sent_at = now(), provider_ref = $2, attempts = attempts + 1, error = NULL, delivery_status = $3,
+                                  delivered_at = CASE WHEN $3 = 'DELIVERED' THEN now() END WHERE id = $1`,
+        [m.id, r.providerRef, r.delivery ?? null],
+      );
       out.sent++;
     } catch (e) {
       const last = m.attempts + 1 >= 3;
@@ -216,7 +224,7 @@ export async function listMessages(tx: Tx, f: { customerId?: string; status?: st
     }
   p.push(Math.min(Math.max(f.limit ?? 100, 1), 500));
   const r = await tx.query(
-    `SELECT id, customer_id, channel, purpose, template_key, language, status, suppress_reason, error, attempts, not_before, created_at, sent_at FROM comms.message ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY created_at DESC, id DESC LIMIT $${p.length}`,
+    `SELECT id, customer_id, channel, purpose, template_key, language, status, suppress_reason, error, attempts, not_before, created_at, sent_at, delivery_status FROM comms.message ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY created_at DESC, id DESC LIMIT $${p.length}`,
     p,
   );
   return r.rows.map((x) => ({
@@ -233,6 +241,7 @@ export async function listMessages(tx: Tx, f: { customerId?: string; status?: st
     notBefore: new Date(x.not_before).toISOString(),
     createdAt: new Date(x.created_at).toISOString(),
     sentAt: x.sent_at ? new Date(x.sent_at).toISOString() : null,
+    deliveryStatus: x.delivery_status ?? null,
   }));
 }
 export async function deliverySummary(tx: Tx): Promise<Record<string, number>> {

@@ -26,3 +26,5 @@ export {
   DEFAULT_UOMS,
 } from '../domain/catalogue.ts';
 export type { RegulatedType } from '../domain/catalogue.ts';
+export * from '../application/agri-pricing.ts';
+export * from '../application/product-rules.ts';

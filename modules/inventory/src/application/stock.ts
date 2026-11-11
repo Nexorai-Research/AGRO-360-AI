@@ -1,16 +1,21 @@
 import { DomainError, ZERO_UUID, add, cmp, dec, isZero, min, sub, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
-import { assertWarehousesUsable } from '#org';
+import { assertWarehousesUsable, getSetting } from '#org';
 import { getTracking } from '#catalogue';
-import { fefoCandidates } from './movements.ts';
+import { assertWarehouseNotFrozen, fefoCandidates } from './movements.ts';
+import { assertCapacity } from './capacity.ts';
 import { refreshLowStock } from './alerts.ts';
-import { warehouseFacts } from './common.ts';
+import { FEFO_SETTING, audit, warehouseFacts } from './common.ts';
+import { consumeReservation } from './reservations.ts';
 
 export interface IssueRequest {
   lineId: string;
   warehouseId: string;
   skuId: string;
   qty: string;
+  /** UC-069: the cashier names the batch. Taken from this batch only; with FEFO enforced a later batch than the earliest-expiring one needs a reason and the override right. */
+  batchId?: string | undefined;
+  fefoOverrideReason?: string | undefined;
 }
 export interface Allocation {
   allocationId: string; // becomes the invoice_line id and the movement source_line_id
@@ -28,19 +33,55 @@ export interface Allocation {
  *  - the conditional UPDATE is the authoritative guard (on_hand - reserved >= qty) even if a caller bypassed FEFO;
  *  - every issue appends a SALE_ISSUE movement stamped with the average cost at issue.
  */
-export async function issueForSale(tx: Tx, p: { lines: IssueRequest[]; sourceType: string; sourceId: string; asOf: string }): Promise<Allocation[]> {
+export async function issueForSale(
+  tx: Tx,
+  p: { lines: IssueRequest[]; sourceType: string; sourceId: string; asOf: string; reservationId?: string | undefined; canOverrideFefo?: boolean | undefined },
+): Promise<Allocation[]> {
   // UC-039: quarantine / damaged / in-transit stock is never sold, and an inactive warehouse holds nothing sellable.
   await assertWarehousesUsable(
     tx,
     p.lines.map((l) => l.warehouseId),
     { sellable: true },
   );
+  for (const wh of new Set(p.lines.map((l) => l.warehouseId))) await assertWarehouseNotFrozen(tx, wh); // UC-088
+  // UC-082: a sale that names its reservation takes the reserved stock back into availability first (same transaction); other reservations keep holding theirs.
+  if (p.reservationId)
+    await consumeReservation(tx, p.reservationId, {
+      warehouseIds: p.lines.map((l) => l.warehouseId),
+      skuIds: p.lines.map((l) => l.skuId),
+      sourceId: p.sourceId,
+    });
   const lines = [...p.lines].sort((a, b) => (a.warehouseId + a.skuId).localeCompare(b.warehouseId + b.skuId) || a.lineId.localeCompare(b.lineId));
   const out: Allocation[] = [];
   for (const line of lines) {
     let remaining = dec(line.qty);
     if (remaining <= 0n) throw new DomainError('VALIDATION_FAILED', `quantity must be > 0 for line ${line.lineId}`);
-    const cand = await fefoCandidates(tx, { warehouseId: line.warehouseId, skuId: line.skuId, asOf: p.asOf, lock: true });
+    let cand = await fefoCandidates(tx, { warehouseId: line.warehouseId, skuId: line.skuId, asOf: p.asOf, lock: true });
+    if (line.batchId) {
+      // UC-069: a chosen batch. Only sellable, in-stock batches are candidates, so a blocked/expired/empty one is refused here.
+      const chosen = cand.find((c) => c.batchId === line.batchId);
+      if (!chosen)
+        throw new DomainError('BATCH_NOT_SELLABLE', 'the chosen batch is not in stock, is expired or is blocked', {
+          lineId: line.lineId,
+          batchId: line.batchId,
+        });
+      if (await getSetting<boolean>(tx, FEFO_SETTING)) {
+        const earlier = cand.find(
+          (c) => c.batchId !== line.batchId && c.expiryDate !== null && (chosen.expiryDate === null || c.expiryDate < chosen.expiryDate),
+        );
+        if (earlier) {
+          if (!line.fefoOverrideReason?.trim())
+            throw new DomainError('FEFO_OVERRIDE_REASON_REQUIRED', 'an earlier-expiring batch exists; give a reason to choose this batch', {
+              lineId: line.lineId,
+              earlierBatchId: earlier.batchId,
+            });
+          if (!p.canOverrideFefo)
+            throw new DomainError('FORBIDDEN', 'choosing a later batch than FEFO needs the batch-override permission (inventory.fefo.override)');
+          await audit(tx, 'inventory.fefo.override', 'inventory.batch', line.batchId, { reason: line.fefoOverrideReason.trim(), skuId: line.skuId });
+        }
+      }
+      cand = [chosen];
+    }
     let available = 0n;
     for (const c of cand) {
       if (remaining === 0n) break;
@@ -99,6 +140,8 @@ export async function receiveStock(
     sourceLineId?: string;
   },
 ): Promise<void> {
+  await assertWarehouseNotFrozen(tx, p.warehouseId); // UC-088
+  if (p.movementType === 'GRN_RECEIPT') await assertCapacity(tx, p.warehouseId, p.qty); // UC-314
   const batchId = p.batchId ?? ZERO_UUID;
   // M04 UC-055/056: a batch-tracked product is received into a batch, an expiring one with an expiry date; only a purchasable ACTIVE product may be bought (GRN).
   const trk = await getTracking(tx, p.skuId);

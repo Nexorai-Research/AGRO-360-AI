@@ -4,6 +4,8 @@ import { applyAdjustment, addDays, parseAssignments, parseEndList, parsePriceIte
 import type { PriceItemInput } from '../domain/catalogue.ts';
 import { audit, businessToday, emit, fieldError, lockCatalogue, notFound, staleVersion } from './common.ts';
 import { priceOn } from './parts.ts';
+import { branchPriceOn } from './product-rules.ts';
+import { breakFor } from './agri-pricing.ts';
 
 // UC-057 Pricing and price lists. The default price is the SKU's effective-dated price row (MRP + selling price). A price list (Retail, Wholesale, Dealer, Special) holds
 // fixed prices or a percent markup/discount on that default, is linked to customers or customer categories, and is effective-dated. A published list never changes:
@@ -301,22 +303,44 @@ export interface ResolvedPrice {
   onDate: string;
   price: string;
   mrp: string | null;
-  source: 'CUSTOMER_LIST' | 'CATEGORY_LIST' | 'DEFAULT';
+  source: 'CUSTOMER_LIST' | 'CATEGORY_LIST' | 'TIER_BREAK' | 'BRANCH_PRICE' | 'SUBSIDY_FIXED' | 'DEFAULT';
   priceListId: string | null;
   priceListCode: string | null;
   priceListRevision: number | null;
   cappedAtMrp: boolean;
+  /** UC-064: a subsidized product sells at its fixed MRP only: no override and no discount. */
+  locked: boolean;
 }
 /**
  * PriceFor(sku, customer, date): the price a sale line uses, plus WHICH list and revision produced it so the sale can store them (D2901 §3). `customerId` and
  * `customerCategoryId` are opaque ids until the customer master (M08) exists.
  */
-export async function priceFor(tx: Tx, p: { skuId: string; onDate?: string; customerId?: string; customerCategoryId?: string }): Promise<ResolvedPrice> {
+export async function priceFor(
+  tx: Tx,
+  p: { skuId: string; onDate?: string; customerId?: string; customerCategoryId?: string; qty?: string; branchId?: string },
+): Promise<ResolvedPrice> {
   const onDate = p.onDate ?? (await businessToday(tx));
-  const sku = await tx.query<{ mrp_controlled: boolean }>(`SELECT mrp_controlled FROM catalogue.sku WHERE id = $1`, [p.skuId]);
+  const sku = await tx.query<{ mrp_controlled: boolean; is_subsidized: boolean }>(`SELECT mrp_controlled, is_subsidized FROM catalogue.sku WHERE id = $1`, [
+    p.skuId,
+  ]);
   if (!sku.rows[0]) throw notFound('product');
   const base = await priceOn(tx, p.skuId, onDate);
   if (!base) throw new DomainError('PRICE_NOT_FOUND', 'this product has no price in force on that date', { skuId: p.skuId });
+  if (sku.rows[0].is_subsidized) {
+    if (!base.mrp) throw new DomainError('PRICE_NOT_FOUND', 'a subsidized product needs its fixed MRP', { skuId: p.skuId });
+    return {
+      skuId: p.skuId,
+      onDate,
+      price: base.mrp,
+      mrp: base.mrp,
+      source: 'SUBSIDY_FIXED',
+      priceListId: null,
+      priceListCode: null,
+      priceListRevision: null,
+      cappedAtMrp: false,
+      locked: true,
+    };
+  }
   const find = async (scope: 'CUSTOMER' | 'CUSTOMER_CATEGORY', ref: string) =>
     (
       await tx.query<{ id: string; code: string; revision: number; price: string | null; adjust_pct: string | null }>(
@@ -330,12 +354,23 @@ export async function priceFor(tx: Tx, p: { skuId: string; onDate?: string; cust
     ).rows[0];
   let hit: Awaited<ReturnType<typeof find>>;
   let source: ResolvedPrice['source'] = 'DEFAULT';
+  let tierBreak: Awaited<ReturnType<typeof breakFor>> = null;
   if (p.customerId && (hit = await find('CUSTOMER', p.customerId))) source = 'CUSTOMER_LIST';
-  else if (p.customerCategoryId && (hit = await find('CUSTOMER_CATEGORY', p.customerCategoryId))) source = 'CATEGORY_LIST';
+  else if (p.qty !== undefined && (tierBreak = await breakFor(tx, { skuId: p.skuId, qty: p.qty, onDate, categoryId: p.customerCategoryId }))) {
+    hit = undefined; // UC-289: the quantity break beats the category list; a negotiated customer list beats both
+    source = 'TIER_BREAK';
+  } else if (p.customerCategoryId && (hit = await find('CUSTOMER_CATEGORY', p.customerCategoryId))) source = 'CATEGORY_LIST';
   else hit = undefined;
-  let price = hit ? (hit.price ?? applyAdjustment(base.selling, hit.adjust_pct!)) : base.selling;
+  // UC-058: a branch price replaces the product's normal selling price when no customer / category / tier price applies
+  const branchPrice = !hit && !tierBreak && p.branchId ? await branchPriceOn(tx, p.skuId, p.branchId, onDate) : null;
+  if (branchPrice !== null) source = 'BRANCH_PRICE';
+  let price = hit
+    ? (hit.price ?? applyAdjustment(base.selling, hit.adjust_pct!))
+    : tierBreak
+      ? (tierBreak.price ?? applyAdjustment(base.selling, tierBreak.adjustPct!))
+      : (branchPrice ?? base.selling);
   let capped = false;
-  if (hit && sku.rows[0].mrp_controlled && base.mrp && cmp(dec(price), dec(base.mrp)) > 0) {
+  if ((hit || tierBreak || branchPrice !== null) && sku.rows[0].mrp_controlled && base.mrp && cmp(dec(price), dec(base.mrp)) > 0) {
     price = base.mrp;
     capped = true;
   }
@@ -349,5 +384,6 @@ export async function priceFor(tx: Tx, p: { skuId: string; onDate?: string; cust
     priceListCode: hit?.code ?? null,
     priceListRevision: hit?.revision ?? null,
     cappedAtMrp: capped,
+    locked: false,
   };
 }

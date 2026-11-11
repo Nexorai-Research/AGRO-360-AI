@@ -41,6 +41,8 @@ export interface ProductView {
   requiresRecommendation: boolean;
   requiresFarmerId: boolean;
   maxQtyPerCustomerDay: string | null;
+  isSubsidized: boolean;
+  subsidyNote: string | null;
   saleBlocked: boolean;
   banned: boolean;
   grade: string | null;
@@ -104,6 +106,8 @@ function toView(r: Record<string, unknown>, access: Access): ProductView {
     requiresRecommendation: r.requires_recommendation as boolean,
     requiresFarmerId: r.requires_farmer_id as boolean,
     maxQtyPerCustomerDay: r.max_qty_per_customer_day as string | null,
+    isSubsidized: r.is_subsidized as boolean,
+    subsidyNote: r.subsidy_note as string | null,
     saleBlocked: r.sale_blocked as boolean,
     banned: r.banned as boolean,
     grade: r.grade as string | null,
@@ -398,6 +402,8 @@ const COLUMN_OF: Record<string, string> = {
   requiresRecommendation: 'requires_recommendation',
   requiresFarmerId: 'requires_farmer_id',
   maxQtyPerCustomerDay: 'max_qty_per_customer_day',
+  isSubsidized: 'is_subsidized',
+  subsidyNote: 'subsidy_note',
   saleBlocked: 'sale_blocked',
   banned: 'banned',
 };
@@ -465,6 +471,17 @@ export async function updateProduct(tx: Tx, deps: CatalogueDeps, id: string, bod
     const c = cur.rows[0];
     if (c && (c.mrp === null || dec(c.selling_price) > dec(c.mrp)))
       throw fieldError('mrpControlled', 'the current price has no MRP or is above it; fix the price first', 'PRICE_ABOVE_MRP');
+  }
+  // UC-064: a subsidized product sells at its fixed MRP and only against a farmer reference
+  if (touched('isSubsidized') || touched('requiresFarmerId') || touched('mrpControlled') || touched('subsidyNote')) {
+    const subsidized = next('is_subsidized', 'isSubsidized') as boolean;
+    if (subsidized) {
+      if (!(next('requires_farmer_id', 'requiresFarmerId') as boolean))
+        throw fieldError('requiresFarmerId', 'a subsidized product always needs the farmer identity reference');
+      if (!(next('mrp_controlled', 'mrpControlled') as boolean))
+        throw fieldError('mrpControlled', 'a subsidized product is sold at its fixed MRP, so it must be MRP controlled');
+    } else if (next('subsidy_note', 'subsidyNote') !== null && next('subsidy_note', 'subsidyNote') !== undefined)
+      throw fieldError('subsidyNote', 'the subsidy note applies to a subsidized product only');
   }
   const priceChanged = patch.price !== undefined;
   if (changes.length === 0 && !priceChanged) return getProduct(tx, id, access);

@@ -548,14 +548,22 @@ export interface ForecastLine {
   amount: string;
 }
 /** 90-day forecast: expected inflows from open receivables due in the window, outflows from bills due and recurring expenses. Every line says where it comes from and what it assumes. */
-export function buildForecast(i: { openingCash: string; receivablesDue: string; billsDue: string; recurringExpenses: string; days: number }): {
+export function buildForecast(i: {
+  openingCash: string;
+  receivablesDue: string;
+  billsDue: string;
+  recurringExpenses: string;
+  payrollDue?: string;
+  days: number;
+}): {
   lines: ForecastLine[];
   inflows: string;
   outflows: string;
   closing: string;
 } {
   const inflow = dec(i.receivablesDue);
-  const out = add(dec(i.billsDue), dec(i.recurringExpenses));
+  const payroll = dec(i.payrollDue ?? '0');
+  const out = add(add(dec(i.billsDue), dec(i.recurringExpenses)), payroll);
   const lines: ForecastLine[] = [
     { label: 'Opening cash and bank', source: 'Cash and bank ledgers', assumption: 'Balance as on today', amount: toFixed(dec(i.openingCash), 2) },
     {
@@ -575,6 +583,12 @@ export function buildForecast(i: { openingCash: string; receivablesDue: string; 
       source: 'Active expense templates',
       assumption: `Each template is paid once a month; GST on it is ignored`,
       amount: toFixed(-dec(i.recurringExpenses), 2),
+    },
+    {
+      label: 'Salary to be paid',
+      source: 'Approved payroll runs, net pay not yet paid (M12)',
+      assumption: 'Paid in full on the forecast start; calculated runs that are not approved yet are not counted',
+      amount: toFixed(-payroll, 2),
     },
   ];
   return { lines, inflows: toFixed(inflow, 2), outflows: toFixed(out, 2), closing: toFixed(sub(add(dec(i.openingCash), inflow), out), 2) };

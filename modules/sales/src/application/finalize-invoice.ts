@@ -1,6 +1,6 @@
 import { DomainError, UUID_RE, add, dec, idempotent, mul, requestHash, sub, toFixed, uuidv7, withTenant, writeAudit, writeOutbox } from '#kernel';
 import type { Pool, RequestContext, Tx } from '#kernel';
-import { mrpCeiling, priceFor, toBaseQuantity, assertBaseQuantityFits } from '#catalogue';
+import { mrpCeiling, priceFor, toBaseQuantity, assertBaseQuantityFits, expandBundle } from '#catalogue';
 import {
   allocateNumber,
   assertBranchActive,
@@ -16,7 +16,7 @@ import { issueForSale } from '#inventory';
 import type { Allocation } from '#inventory';
 import { postJournal } from '#finance';
 import type { PostingLine } from '#finance';
-import { getCustomer } from '#customer';
+import { accruePurchasePoints, getCustomer } from '#customer';
 import type { CustomerView } from '#customer';
 import { checkCredit, dueDateOn, registerReceivable } from '#credit';
 import { assertSaleCompliance, assertSeedLotValid, computeTaxDocument, isValidGstin, placeOfSupply, taxForSkus } from '#compliance';
@@ -42,6 +42,11 @@ export interface LineInput {
   discountPct?: string;
   discountAmount?: string;
   overrideNote?: string;
+  /** UC-069: sell from this batch (with FEFO enforced, a later batch needs a reason and the override right). */
+  batchId?: string;
+  fefoOverrideReason?: string;
+  /** Set by the bundle expansion (UC-290), never by a caller: the bundle this component line was sold as. */
+  bundleSkuId?: string;
   /** UC-129 capture for crop-protection products. */
   crop?: string;
   targetPest?: string;
@@ -153,7 +158,64 @@ interface Draft {
   doc: ReturnType<typeof computeTaxDocument>;
 }
 
-async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, deps: SalesDeps): Promise<Draft> {
+/**
+ * UC-290: a bundle line is sold as its components. The bundle's own price (what priceFor gives for the bundle) is shared over the components by their own list prices, so the bundle total is kept
+ * (rounded to 4 decimals per unit); each component takes its own tax and stock. A bundle line takes no typed price, unit, batch or amount discount (a percent discount applies to every component).
+ */
+async function expandBundleLines(tx: Tx, cmd: FinalizeInvoiceCommand, categoryId: string | undefined): Promise<LineInput[]> {
+  const out: LineInput[] = [];
+  for (const [i, l] of cmd.lines.entries()) {
+    const parts = await expandBundle(tx, l.skuId, l.qty);
+    if (!parts[0]!.fromBundle) {
+      out.push(l);
+      continue;
+    }
+    const f = `lines[${i}]`;
+    if (l.unitPrice !== undefined) throw bad(`${f}.unitPrice`, 'a bundle is sold at its list price; the price cannot be typed', 'VALIDATION_FAILED');
+    if (l.uomId) throw bad(`${f}.uomId`, 'a bundle is sold in its own unit', 'VALIDATION_FAILED');
+    if (l.discountAmount !== undefined) throw bad(`${f}.discountAmount`, 'a bundle takes a percent discount, not an amount', 'VALIDATION_FAILED');
+    if (l.batchId) throw bad(`${f}.batchId`, 'a bundle has no batch; its components are picked by FEFO', 'VALIDATION_FAILED');
+    const priceOf = (skuId: string, qty: string) =>
+      priceFor(tx, {
+        skuId,
+        onDate: cmd.invoiceDate,
+        branchId: cmd.branchId,
+        ...(cmd.customerId ? { customerId: cmd.customerId } : {}),
+        ...(categoryId ? { customerCategoryId: categoryId } : {}),
+        qty,
+      }).then((r) => r.price);
+    const bundlePrice = await priceOf(l.skuId, l.qty);
+    const weights: string[] = [];
+    for (const p of parts) {
+      try {
+        weights.push(await priceOf(p.skuId, p.qty));
+      } catch (e) {
+        if (!(e instanceof DomainError && e.code === 'PRICE_NOT_FOUND')) throw e;
+        weights.push('');
+      }
+    }
+    const equal = weights.some((w) => w === ''); // a component without a price: share by quantity
+    const w = weights.map((x) => (equal ? '1' : x));
+    for (const [k, p] of parts.entries()) {
+      const one = await tx.query<{ price: string }>(
+        `SELECT round($1::numeric * $2::numeric / (SELECT sum(q / $5::numeric * w) FROM unnest($3::numeric[], $4::numeric[]) AS t(q, w)), 4)::text AS price`,
+        [bundlePrice, w[k], parts.map((x) => x.qty), w, l.qty],
+      );
+      out.push({
+        skuId: p.skuId,
+        warehouseId: l.warehouseId,
+        qty: p.qty,
+        unitPrice: one.rows[0]!.price,
+        ...(l.discountPct !== undefined ? { discountPct: l.discountPct } : {}),
+        bundleSkuId: l.skuId,
+      });
+    }
+  }
+  return out;
+}
+
+async function buildDraft(tx: Tx, cmd0: FinalizeInvoiceCommand, access: SalesAccess, deps: SalesDeps): Promise<Draft> {
+  const cmd: FinalizeInvoiceCommand = { ...cmd0, lines: await expandBundleLines(tx, cmd0, cmd0.customerCategoryId) };
   const customer = cmd.customerId ? await getCustomer(tx, cmd.customerId) : null;
   if (customer && customer.status !== 'ACTIVE') throw new DomainError('CUSTOMER_INACTIVE', 'the customer is inactive');
   const categoryId = cmd.customerCategoryId ?? customer?.categoryId ?? undefined;
@@ -186,6 +248,7 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
   const lines: DraftLine[] = [];
   const inputs: TaxLineInput[] = [];
   let needsState = false;
+  let lockedAny = false;
   for (const [i, l] of cmd.lines.entries()) {
     if (!l.uomId) await assertBaseQuantityFits(tx, { skuId: l.skuId, qty: l.qty, field: `lines[${i}].qty` }); // 2.5 of a 0-decimal unit is refused in the preview, not only at finalize
     const qty = l.uomId ? (await toBaseQuantity(tx, { skuId: l.skuId, uomId: l.uomId, qty: l.qty })).baseQty : l.qty;
@@ -198,13 +261,23 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
       resolved = await priceFor(tx, {
         skuId: l.skuId,
         onDate: cmd.invoiceDate,
+        branchId: cmd.branchId,
         ...(cmd.customerId ? { customerId: cmd.customerId } : {}),
         ...(categoryId ? { customerCategoryId: categoryId } : {}),
+        qty,
       });
     } catch (e) {
       if (!(e instanceof DomainError && e.code === 'PRICE_NOT_FOUND') || l.unitPrice === undefined) throw e;
     }
     if (resolved) mrp = resolved.mrp;
+    if (resolved?.locked && l.unitPrice !== undefined && dec(l.unitPrice) !== dec(resolved.price))
+      throw new DomainError('PRICE_LOCKED', `line ${i + 1}: a subsidized product is sold at its fixed MRP ${resolved.price}; the price cannot be changed`, {
+        line: i + 1,
+        price: resolved.price,
+      });
+    if (resolved?.locked) lockedAny = true;
+    if (resolved?.locked && (l.discountPct !== undefined || l.discountAmount !== undefined))
+      throw new DomainError('PRICE_LOCKED', `line ${i + 1}: a subsidized product takes no discount`, { line: i + 1 });
     if (l.unitPrice === undefined) {
       unitPrice = resolved!.price;
       if (resolved!.priceListId) list = { id: resolved!.priceListId, code: resolved!.priceListCode!, revision: resolved!.priceListRevision! };
@@ -216,7 +289,7 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
           errors: [{ field: `lines[${i}].unitPrice`, message: `above the MRP ${ceiling}` }],
         });
       // UC-133: a typed price that differs from the resolved one is an override: it needs the right, and a cut beyond the role limit needs the unlimited right
-      if (resolved && dec(l.unitPrice) !== dec(resolved.price)) {
+      if (resolved && !l.bundleSkuId && dec(l.unitPrice) !== dec(resolved.price)) {
         overridden = true;
         if (!access.priceOverride)
           throw new DomainError('PRICE_OVERRIDE_NOT_ALLOWED', `line ${i + 1}: changing the price needs the sales.price.override permission`, {
@@ -270,6 +343,8 @@ async function buildDraft(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAcce
     });
     inputs.push({ gross, discount, ratePct: t.ratePct, kind: t.kind });
   }
+  if (lockedAny && (cmd.billDiscountPct !== undefined || cmd.billDiscountAmount !== undefined))
+    throw new DomainError('PRICE_LOCKED', 'a bill that has a subsidized product takes no bill discount');
   // bill discount (UC-114): shared over the lines by value, then it is just more line discount
   if (cmd.billDiscountPct !== undefined || cmd.billDiscountAmount !== undefined) {
     const nets = inputs.map((x) => money(sub(dec(x.gross), dec(x.discount))));
@@ -374,6 +449,18 @@ export async function finalizeInvoice(
   );
 }
 
+/** The same golden path inside a transaction the caller already holds (UC-125: a quotation or order is converted and marked in ONE transaction). Idempotent on the key. */
+export function finalizeInvoiceInTx(
+  tx: Tx,
+  cmd: FinalizeInvoiceCommand,
+  access: SalesAccess = NO_SALES_ACCESS,
+  deps: SalesDeps = NO_LIMITS,
+): Promise<{ replayed: boolean; result: FinalizeInvoiceResult }> {
+  validate(cmd);
+  const { idempotencyKey, ...body } = cmd;
+  return idempotent<FinalizeInvoiceResult>(tx, 'sales.invoice.finalize', idempotencyKey, requestHash(body), () => run(tx, cmd, access, deps));
+}
+
 /** The open shift of the user at the branch (UC-131), if any. */
 export async function openShiftOf(tx: Tx, userId: string | null, branchId: string): Promise<string | null> {
   const r = await tx.query<{ id: string }>(
@@ -461,7 +548,15 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
 
   const number = await allocateNumber(tx, { branchId: cmd.branchId, docType: d.docType, fy: period.fyLabel });
   const allocations: Allocation[] = await issueForSale(tx, {
-    lines: d.lines.map((l) => ({ lineId: l.lineId, warehouseId: l.req.warehouseId, skuId: l.req.skuId, qty: l.qty })),
+    lines: d.lines.map((l) => ({
+      lineId: l.lineId,
+      warehouseId: l.req.warehouseId,
+      skuId: l.req.skuId,
+      qty: l.qty,
+      ...(l.req.batchId ? { batchId: l.req.batchId } : {}),
+      ...(l.req.fefoOverrideReason ? { fefoOverrideReason: l.req.fefoOverrideReason } : {}),
+    })),
+    canOverrideFefo: access.fefoOverride,
     sourceType: 'sales.invoice',
     sourceId: invoiceId,
     asOf: cmd.invoiceDate,
@@ -553,8 +648,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
   for (const r of rows) {
     await tx.query(
       `INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, sku_id, warehouse_id, batch_id, qty_base, unit_price, unit_cost, line_total, price_list_id, price_list_code, price_list_revision,
-          gross_amount, discount_pct, discount_amount, taxable_value, tax_code, tax_kind, hsn_code, tax_rate_pct, cgst, sgst, igst, mrp, price_overridden, override_note, crop, target_pest, dose)
-       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11,$12,$13,$14::numeric,$15::numeric,$16::numeric,$17::numeric,$18,$19,$20,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26,$27,$28,$29,$30)`,
+          gross_amount, discount_pct, discount_amount, taxable_value, tax_code, tax_kind, hsn_code, tax_rate_pct, cgst, sgst, igst, mrp, price_overridden, override_note, crop, target_pest, dose, bundle_sku_id)
+       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11,$12,$13,$14::numeric,$15::numeric,$16::numeric,$17::numeric,$18,$19,$20,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26,$27,$28,$29,$30,$31)`,
       [
         r.a.allocationId,
         invoiceId,
@@ -586,9 +681,11 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
         r.d.req.crop ?? null,
         r.d.req.targetPest ?? null,
         r.d.req.dose ?? null,
+        r.d.req.bundleSkuId ?? null,
       ],
     );
   }
+  if (deps.onInvoiceFinalized) await deps.onInvoiceFinalized(tx, invoiceId);
   // tax summary per rate (UC-118 sales_invoice_tax)
   const byTax = new Map<string, { rate: string; taxable: bigint; cgst: bigint; sgst: bigint; igst: bigint }>();
   for (const r of rows) {
@@ -644,6 +741,15 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
       dueDate: dueDate!,
       amount: toFixed(credit, 4),
     });
+
+  // UC-134: points for this purchase now, when the franchise switched it on. Same rule and same memory (accrued_points) as the recompute job, so nothing is ever credited twice.
+  if (customer && (await getSetting<boolean>(tx, 'sales.loyalty_earn_on_sale'))) {
+    const spend = await tx.query<{ s: string }>(
+      `SELECT coalesce(sum(total), 0)::text AS s FROM sales.invoice WHERE customer_id = $1 AND status <> 'CANCELLED'`,
+      [customer.id],
+    );
+    await accruePurchasePoints(tx, customer.id, spend.rows[0]!.s);
+  }
 
   const result: FinalizeInvoiceResult = {
     invoiceId,

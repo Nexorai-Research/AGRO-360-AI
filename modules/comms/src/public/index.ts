@@ -16,3 +16,5 @@ export {
   messagesByIds,
 } from '../application/outbox.ts';
 export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';
+export { createMockSender, messageSenderFromEnv } from '../application/mock-sender.ts';
+export type { MockSender, MockSentRecord } from '../application/mock-sender.ts';

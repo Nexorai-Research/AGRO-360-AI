@@ -265,6 +265,54 @@ test('recall: open, close, and another franchise gets 404', async () => {
   assert.ok(again.status >= 400);
 });
 
+test('UC-323 recall notices go to every customer who bought a recalled batch through M14, once, and are logged on the recall', async () => {
+  const s = await sku(A.id, 'RC-2');
+  const cust = await call('POST', '/customers', A.cashier, { name: 'Ramesh Patil', mobile: '9876543210' }, key());
+  assert.equal(cust.status, 201, JSON.stringify(cust.body));
+  const wh = uuidv7();
+  const batch = uuidv7();
+  const inv = uuidv7();
+  await db.admin.query(`INSERT INTO org.warehouse (tenant_id, id, branch_id, code, name) VALUES ($1, $2, $3, 'RW1', 'Recall godown')`, [A.id, wh, A.branchId]);
+  await db.admin.query(`INSERT INTO inventory.batch (tenant_id, id, sku_id, batch_no, expiry_date) VALUES ($1, $2, $3, 'RB-1', '2028-01-01')`, [
+    A.id,
+    batch,
+    s,
+  ]);
+  await db.admin.query(
+    `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, doc_type, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by, customer_id, customer_name)
+     VALUES ($1, $2, $3, 'INV/RC/1', 'TAX_INVOICE', '2026-06-01', 100, 0, 100, 'CASH', $4, $5, $6, 'Ramesh Patil')`,
+    [A.id, inv, A.branchId, `rc-${inv}`, uuidv7(), cust.body.id],
+  );
+  await db.admin.query(
+    `INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, sku_id, warehouse_id, batch_id, qty_base, unit_price, unit_cost, line_total) VALUES ($1, $2, $3, 1, $4, $5, $6, 2, 50, 40, 100)`,
+    [A.id, uuidv7(), inv, s, wh, batch],
+  );
+  const open = await call(
+    'POST',
+    '/compliance/recalls',
+    A.admin,
+    { title: 'Bad lot RB-1', source: 'MANUFACTURER', reason: 'manufacturer notice', severity: 'HIGH', scope: [{ skuId: s, batchId: batch }] },
+    key(),
+  );
+  assert.equal(open.status, 201, JSON.stringify(open.body));
+  assert.equal((await call('POST', `/compliance/recalls/${open.body.id}/send-notices`, A.cashier, {}, key())).status, 403);
+  const sent = await call('POST', `/compliance/recalls/${open.body.id}/send-notices`, A.admin, {}, key());
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.deepEqual([sent.body.customers, sent.body.queued + sent.body.suppressed], [1, 1]);
+  const msgs = await db.admin.query(
+    `SELECT count(*)::int AS n FROM comms.message WHERE tenant_id = $1 AND source_type = 'compliance.recall' AND source_id = $2`,
+    [A.id, open.body.id],
+  );
+  assert.equal(msgs.rows[0].n, 1);
+  await call('POST', `/compliance/recalls/${open.body.id}/send-notices`, A.admin, {}, key());
+  const again = await db.admin.query(
+    `SELECT count(*)::int AS n FROM comms.message WHERE tenant_id = $1 AND source_type = 'compliance.recall' AND source_id = $2`,
+    [A.id, open.body.id],
+  );
+  assert.equal(again.rows[0].n, 1, 'a repeat sends nothing twice');
+  assert.equal((await call('POST', `/compliance/recalls/${open.body.id}/send-notices`, B.admin, {}, key())).status, 404);
+});
+
 test('documents and registers: the vault logs reads; a register needs a month; isolation', async () => {
   const d = await call('POST', '/compliance/documents', A.admin, { docType: 'CERTIFICATE', title: 'Fire safety certificate', validTo: '2026-12-31' }, key());
   assert.equal(d.status, 201, JSON.stringify(d.body));

@@ -5,6 +5,11 @@ import { receivablesReconciliation } from '#credit';
 import { grniReport, payablesReconciliation } from '#procurement';
 import { inventoryReconciliation } from '#inventory';
 import { clearException, raiseException, trialBalance } from '#finance';
+import { gstr3bFor } from '#compliance';
+import { gstInwardData } from '#procurement';
+import { gstOutwardData } from '#sales';
+import { getCompanyProfile } from '#org';
+import { add, dec, sub, toFixed } from '#kernel';
 
 export interface CheckSection {
   key: string;
@@ -93,4 +98,44 @@ export async function runExceptionChecks(tx: Tx, asOn?: string): Promise<{ check
   )
     raised++;
   return { checked: c.sections.length + 1, raised, cleared, sections: c.sections };
+}
+
+export interface ReturnsComparison {
+  period: { from: string; to: string };
+  output: { gstr3b: string; books: string; difference: string; reconciled: boolean; account: string };
+  input: { gstr3bNetCredit: string; books: string; difference: string; reconciled: boolean; account: string };
+  blockedCredit: string;
+  matchesGstr1: boolean;
+  note: string;
+}
+/**
+ * UC-360, composed at the API layer: the GSTR-3B figures of M11 (outward tax and net input credit after blocking and reversal) against what the books hold on 2200 and 1300 for the same dates.
+ * Blocked credit is shown on its own because it is not an asset: it belongs in expense. A difference is reported, never adjusted. `movement` is the books movement of one account (debit - credit).
+ */
+export async function returnsComparison(tx: Tx, o: { from: string; to: string; movement: (code: string) => Promise<string> }): Promise<ReturnsComparison> {
+  const gstin = await getCompanyProfile(tx).then(
+    (p) => p.gstin ?? null,
+    () => null,
+  );
+  const g = await gstr3bFor(
+    tx,
+    await gstOutwardData(tx, { from: o.from, to: o.to, scope: [] }),
+    await gstInwardData(tx, { from: o.from, to: o.to, scope: [] }),
+    o.from.slice(0, 7),
+    gstin,
+  );
+  const tax = (t: { igst: string; cgst: string; sgst: string }): bigint => add(add(dec(t.igst), dec(t.cgst)), dec(t.sgst));
+  const outG = add(tax(g.outward), tax(g.reverseCharge));
+  const inG = tax(g.itc.net);
+  const outBooks = -dec(await o.movement('2200'));
+  const inBooks = dec(await o.movement('1300'));
+  const m = (v: bigint): string => toFixed(v, 2);
+  return {
+    period: { from: o.from, to: o.to },
+    output: { gstr3b: m(outG), books: m(outBooks), difference: m(sub(outG, outBooks)), reconciled: sub(outG, outBooks) === 0n, account: '2200' },
+    input: { gstr3bNetCredit: m(inG), books: m(inBooks), difference: m(sub(inG, inBooks)), reconciled: sub(inG, inBooks) === 0n, account: '1300' },
+    blockedCredit: m(tax(g.itc.blocked)),
+    matchesGstr1: g.matchesGstr1,
+    note: 'Data for a qualified person to review; this is not a return and not tax advice. The comparison runs from the first day of the month of the end date to the end date.',
+  };
 }

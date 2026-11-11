@@ -1,4 +1,4 @@
-// M13 report export (UC-235). CSV is built here and XLSX in xlsx.ts (no library needed); PDF needs a library that is still an open decision (M07-OD-09), so it is refused, not faked.
+// M13 report export (UC-235). CSV is built here and XLSX in xlsx.ts (no library needed); PDF is in pdf.ts (a built-in writer, no library).
 export interface ExportColumn {
   key: string;
   label: string;

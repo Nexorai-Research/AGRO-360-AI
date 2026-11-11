@@ -7,7 +7,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
-import { ProvisionerRegistry, assertWithinLimit } from '#platform';
+import { ProvisionerRegistry, assertWithinLimit, recordUsage } from '#platform';
 import { identityProvisioner, isActiveUser, getEffectiveLimit } from '#identity';
 import { skuActivityProbe, warehouseHasStock } from '#inventory';
 import { catalogueProvisioner } from '#catalogue';
@@ -28,6 +28,7 @@ import { ACCESS_TTL_MS, AccessResolver } from './access-resolver.ts';
 import { IdentityController } from './identity.controller.ts';
 import { SecurityController } from './security.controller.ts';
 import { PlatformController } from './platform.controller.ts';
+import { PlatformTenantController } from './platform-tenant.controller.ts';
 import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
@@ -161,6 +162,7 @@ export function buildAppModule(deps: AppDeps) {
       HealthController,
       SessionController,
       PlatformController,
+      PlatformTenantController,
       IdentityController,
       SecurityController,
       OrgController,
@@ -205,7 +207,15 @@ export function buildAppModule(deps: AppDeps) {
       },
       {
         provide: SALES_DEPS,
-        useValue: deps.sales ?? ({ limit: (tx, userId, key) => (userId ? getEffectiveLimit(tx, userId, key) : Promise.resolve(null)) } satisfies SalesDeps),
+        useValue:
+          deps.sales ??
+          ({
+            limit: (tx, userId, key) => (userId ? getEffectiveLimit(tx, userId, key) : Promise.resolve(null)),
+            // UC-012 / UC-423: every finalized invoice counts against the plan's monthly invoice limit, in the sale's own transaction (idempotent on the invoice id)
+            onInvoiceFinalized: async (tx, invoiceId) => {
+              await recordUsage(tx, { metric: 'limit.invoices_per_month', quantity: 1, eventKey: `invoice:${invoiceId}` });
+            },
+          } satisfies SalesDeps),
       },
       { provide: STOCK_PROBE, useValue: deps.stockProbe ?? { warehouseHasStock } },
       { provide: LEDGER_DIRECTORY, useValue: deps.ledger ?? { allActiveAccounts } },

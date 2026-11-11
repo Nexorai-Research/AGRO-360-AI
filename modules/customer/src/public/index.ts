@@ -194,3 +194,5 @@ export { startPortalOtp, verifyPortalOtp, portalSessionCustomer, revokePortalSes
 
 export { partitionVisible, scopeFilter, scopedCustomersSql } from '../application/scope.ts';
 export type { ScopeWho } from '../application/scope.ts';
+export * from '../application/open-documents.ts';
+export * from '../application/group-allocation.ts';

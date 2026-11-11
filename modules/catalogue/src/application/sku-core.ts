@@ -28,6 +28,8 @@ export interface SkuRow {
   banned: boolean;
   requires_recommendation: boolean;
   requires_farmer_id: boolean;
+  is_subsidized: boolean;
+  subsidy_note: string | null;
   max_qty_per_customer_day: string | null;
   reorder_level: string | null;
   local_name: string | null;

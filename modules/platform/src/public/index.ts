@@ -39,5 +39,6 @@ export type { AssignInput, AssignResult } from '../application/subscription.ts';
 export { queryAudit } from '../application/audit-query.ts';
 export type { AuditPage, AuditQuery } from '../application/audit-query.ts';
 
-export { recordUsage, assertWithinLimit } from '../application/usage.ts';
+export { recordUsage, assertWithinLimit, recordUsageGauges } from '../application/usage.ts';
 export type { UsageResult } from '../application/usage.ts';
+export * from '../application/extras.ts';

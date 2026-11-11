@@ -8,6 +8,9 @@ import {
   approveRun,
   approveIncentives,
   bankFileCsv,
+  recordPayment,
+  listPayments,
+  renderPayslipHtml,
   calculateIncentives,
   calculateRun,
   createRule,
@@ -256,4 +259,45 @@ test('tenant isolation: another franchise cannot see or approve this run', async
     run(b, approver, (tx) => approveRun(tx, acc(approver), a.runId)),
     (e: unknown) => e instanceof DomainError && e.code === 'NOT_FOUND',
   );
+});
+
+test('UC-218 salary payment: partial payments per payslip, no overpayment, the run turns PAID when every slip is settled, the books move, the bank file lists only what is due, and the print view renders', async () => {
+  const { w, runId } = await approved('p9');
+  await refused(
+    run(w, approver, (tx) => recordPayment(tx, acc(approver), uuidv7(), { amount: '100', mode: 'CASH' })),
+    'NOT_FOUND',
+  );
+  const slip = (await run(w, approver, (tx) => listPayslips(tx, acc(approver), { runId })))[0]!;
+  await refused(
+    run(w, approver, (tx) => recordPayment(tx, acc(approver), slip.id, { amount: '100', mode: 'CASH' })),
+    'INVALID_STATE',
+  ); // not approved yet
+  await run(w, approver, (tx) => approveRun(tx, acc(approver), runId));
+  const net = Number(slip.net);
+  const first = await run(w, approver, (tx) => recordPayment(tx, acc(approver), slip.id, { amount: '5000', mode: 'CASH', reference: 'adv-1' }));
+  assert.equal(first.runStatus, 'APPROVED');
+  assert.equal(first.payslipPaid, '5000.00');
+  await refused(
+    run(w, approver, (tx) => recordPayment(tx, acc(approver), slip.id, { amount: String(net), mode: 'CASH' })),
+    'OVERPAYMENT',
+  );
+  await refused(
+    run(w, approver, (tx) => recordPayment(tx, acc(approver), slip.id, { amount: '10', mode: 'CASH', paidOn: '2099-01-01' })),
+    'VALIDATION_FAILED',
+  );
+  const csv = await run(w, approver, (tx) => bankFileCsv(tx, acc(approver), runId));
+  assert.equal(csv.rows, 1);
+  assert.match(csv.csv, new RegExp(String(net - 5000)), 'the bank file carries only the amount still due');
+  const last = await run(w, approver, (tx) => recordPayment(tx, acc(approver), slip.id, { amount: String(net - 5000), mode: 'CASH' }));
+  assert.equal(last.runStatus, 'PAID');
+  assert.equal((await run(w, approver, (tx) => listPayments(tx, { payslipId: slip.id }))).length, 2);
+  assert.equal((await run(w, approver, (tx) => bankFileCsv(tx, acc(approver), runId))).rows, 0, 'nothing left to pay');
+  const paidJournal = await q(
+    `SELECT sum(l.debit)::text AS d, sum(l.credit)::text AS c FROM finance.journal j JOIN finance.journal_line l ON l.journal_id = j.id WHERE j.tenant_id = $1 AND j.purpose = 'SALARY_PAYMENT'`,
+    [w.tenantId],
+  );
+  assert.equal(Number(paidJournal.rows[0].d), net);
+  assert.equal(paidJournal.rows[0].d, paidJournal.rows[0].c, 'the payment journals balance');
+  const html = renderPayslipHtml(await run(w, approver, (tx) => getPayslip(tx, acc(approver), slip.id)));
+  assert.match(html, /EMP-00001/);
 });

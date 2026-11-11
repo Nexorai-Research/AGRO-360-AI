@@ -606,6 +606,15 @@ interface SettingDef {
 }
 export const SETTINGS: Readonly<Record<string, SettingDef>> = {
   'inventory.allow_negative_stock': { type: 'bool', default: false, specified: true, description: 'Allow selling stock below zero' },
+  'inventory.transfer_approval_value': {
+    type: 'int',
+    default: 50000,
+    min: 0,
+    max: 100000000,
+    specified: false,
+    description:
+      'Estimated value (rupees) from which an inter-branch transfer needs approval by a second person before dispatch; 0 = every transfer (UC-313, D2902-OD-01)',
+  },
   'inventory.fefo_enforced': { type: 'bool', default: false, specified: false, description: 'Issue earliest-expiry batches first and refuse others' },
   'inventory.near_expiry_days': {
     type: 'int',
@@ -616,6 +625,12 @@ export const SETTINGS: Readonly<Record<string, SettingDef>> = {
     description: 'Days before expiry at which a batch counts as near-expiry',
   },
   'sales.price_includes_tax': { type: 'bool', default: false, specified: false, description: 'Selling prices already include tax' },
+  'sales.loyalty_earn_on_sale': {
+    type: 'bool',
+    default: false,
+    specified: false,
+    description: 'Credit loyalty points to a registered customer as soon as the invoice is finalised (UC-134); off, the nightly recompute credits them',
+  },
   'sales.round_to_rupee': { type: 'bool', default: false, specified: false, description: 'Round invoice totals to the nearest rupee' },
   'sales.invoice_edit_window_hours': {
     type: 'int',

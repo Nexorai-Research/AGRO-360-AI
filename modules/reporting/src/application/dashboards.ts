@@ -333,7 +333,29 @@ export async function branchDashboard(tx: Tx, a: ReportAccess, f: { branchId?: s
     )
   ).rows;
   const shifts = (await tx.query(`SELECT count(*)::int AS n FROM sales.pos_shift WHERE branch_id = $1 AND status = 'OPEN'`, [branchId])).rows[0]!.n as number;
-  const approvals = (await tx.query(`SELECT count(*)::int AS n FROM identity.approval_request WHERE status = 'PENDING'`)).rows[0]!.n as number;
+  // An approval request stores no branch (M02), so the branch is read from the object it is about. The reference type names the table (schema.table); only tables
+  // that carry a branch_id are known here. A request about anything else is counted as unattributed, never guessed.
+  const approvalRows = (
+    await tx.query<{ branch: string; unattributed: string }>(
+      `WITH p AS (SELECT reference_type, reference_id FROM identity.approval_request WHERE status = 'PENDING')
+       SELECT count(*) FILTER (WHERE
+                (p.reference_type = 'sales.invoice' AND EXISTS (SELECT 1 FROM sales.invoice t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'sales.sales_return' AND EXISTS (SELECT 1 FROM sales.sales_return t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'credit.receipt' AND EXISTS (SELECT 1 FROM credit.receipt t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'procurement.purchase_order' AND EXISTS (SELECT 1 FROM procurement.purchase_order t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'inventory.stock_adjustment' AND EXISTS (SELECT 1 FROM inventory.stock_adjustment t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'inventory.stock_transfer' AND EXISTS (SELECT 1 FROM inventory.stock_transfer t WHERE t.id = p.reference_id AND t.branch_id = $1))
+             OR (p.reference_type = 'inventory.stock_count' AND EXISTS (SELECT 1 FROM inventory.stock_count t WHERE t.id = p.reference_id AND t.branch_id = $1)))::text AS branch,
+              count(*) FILTER (WHERE p.reference_type NOT IN ('sales.invoice','sales.sales_return','credit.receipt','procurement.purchase_order','inventory.stock_adjustment','inventory.stock_transfer','inventory.stock_count'))::text AS unattributed
+         FROM p`,
+      [branchId],
+    )
+  ).rows[0]!;
+  const approvals = Number(approvalRows.branch);
+  const approvalsUnattributed = Number(approvalRows.unattributed);
+  // deliveries still on the road: delivery challans (M07 UC-126) dispatched from this branch and neither delivered, returned nor cancelled
+  const deliveries = (await tx.query(`SELECT count(*)::int AS n FROM sales.delivery_challan WHERE branch_id = $1 AND status = 'DISPATCHED'`, [branchId]))
+    .rows[0]!.n as number;
   const promises = (
     await tx.query(
       `SELECT count(*)::int AS n FROM credit.payment_promise p WHERE p.status = 'PENDING' AND p.promise_date <= $2::date
@@ -424,8 +446,14 @@ export async function branchDashboard(tx: Tx, a: ReportAccess, f: { branchId?: s
       value: stock.n > 0 ? stock.v : undefined,
       unit: 'money',
     },
-    // deliveries need the delivery workflow of M07 (UC-126), which is not built
-    { id: 'deliveries_pending', label: 'Deliveries pending', permission: 'reports.sales', link: link('sales/analysis'), value: undefined, unit: 'count' },
+    {
+      id: 'deliveries_pending',
+      label: 'Deliveries pending',
+      permission: 'reports.sales',
+      link: link('sales/analysis'),
+      value: String(deliveries),
+      unit: 'count',
+    },
   ];
   const tiles = visible(
     specs.map((s) => toTile(s, day, asOf)),
@@ -442,7 +470,10 @@ export async function branchDashboard(tx: Tx, a: ReportAccess, f: { branchId?: s
     tiles,
     salesByHour: can(a, 'reports.sales') ? byHour : [],
     topProducts: can(a, 'reports.sales') ? top.map((x) => ({ id: x.id, label: x.label, quantity: x.quantity, netSales: x.net_sales })) : [],
-    notes: ['Deliveries pending needs the delivery workflow (M07 UC-126), so it shows "insufficient data" for now.'],
+    notes:
+      approvalsUnattributed > 0
+        ? [`${approvalsUnattributed} pending approval(s) are about records that carry no branch and are not counted here; see the approvals inbox.`]
+        : [],
   };
 }
 

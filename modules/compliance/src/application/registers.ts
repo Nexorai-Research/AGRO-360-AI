@@ -43,6 +43,8 @@ export interface SaleEntry {
   crop: string | null;
   pest: string | null;
   dose: string | null;
+  /** UC-209: the product is a subsidised fertiliser (M04 flag). */
+  subsidized: boolean;
   missing: string[];
 }
 export interface ReceiptEntry {
@@ -63,6 +65,8 @@ export interface Register {
   receipts: ReceiptEntry[];
   /** Subsidised products carry a buyer: sales without a customer are flagged. */
   warnings: string[];
+  /** UC-209 (fertiliser only): sales quantity split by the product's subsidised flag, with the buyers counted. */
+  subsidySplit?: { subsidizedQty: string; otherQty: string; subsidizedSales: number; otherSales: number; subsidizedBuyers: number };
 }
 
 export async function buildRegister(tx: Tx, kind: Register['kind'], period: string, scope: readonly string[] = []): Promise<Register> {
@@ -124,7 +128,7 @@ export async function buildRegister(tx: Tx, kind: Register['kind'], period: stri
     .sort((a, b) => (a.skuCode === b.skuCode ? (a.batchNo < b.batchNo ? -1 : 1) : a.skuCode < b.skuCode ? -1 : 1));
   const sales = await tx.query(
     `SELECT to_char(i.invoice_date,'YYYY-MM-DD') AS d, i.number, s.code, coalesce(b.batch_no, '') AS batch_no, l.qty_base::text AS qty, coalesce(i.customer_name, c.name) AS customer,
-            c.village, i.farmer_ref, l.crop, l.target_pest, l.dose, s.requires_farmer_id, s.requires_recommendation
+            c.village, i.farmer_ref, l.crop, l.target_pest, l.dose, s.is_subsidized, s.requires_farmer_id, s.requires_recommendation
        FROM sales.invoice_line l JOIN sales.invoice i ON i.tenant_id = l.tenant_id AND i.id = l.invoice_id JOIN catalogue.sku s ON s.tenant_id = l.tenant_id AND s.id = l.sku_id
        LEFT JOIN inventory.batch b ON b.tenant_id = l.tenant_id AND b.id = l.batch_id LEFT JOIN customer.customer c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
       WHERE s.regulated_type = $1 AND i.status = 'FINALIZED' AND i.invoice_date BETWEEN $2::date AND $3::date AND ($4::uuid[] IS NULL OR i.branch_id = ANY($4::uuid[])) ORDER BY i.invoice_date, i.number, l.line_no`,
@@ -152,9 +156,29 @@ export async function buildRegister(tx: Tx, kind: Register['kind'], period: stri
       crop: x.crop ?? null,
       pest: x.target_pest ?? null,
       dose: x.dose ?? null,
+      subsidized: x.is_subsidized === true,
       missing,
     };
   });
+  let subsidySplit: Register['subsidySplit'];
+  if (kind === 'FERTILIZER') {
+    let sq = 0n;
+    let oq = 0n;
+    const buyers = new Set<string>();
+    for (const e of saleRows) {
+      if (e.subsidized) {
+        sq = add(sq, dec(e.qty));
+        buyers.add(e.farmerRef ?? e.customer ?? e.invoice);
+      } else oq = add(oq, dec(e.qty));
+    }
+    subsidySplit = {
+      subsidizedQty: toFixed(sq, 3),
+      otherQty: toFixed(oq, 3),
+      subsidizedSales: saleRows.filter((e) => e.subsidized).length,
+      otherSales: saleRows.filter((e) => !e.subsidized).length,
+      subsidizedBuyers: buyers.size,
+    };
+  }
   const rec = await tx.query(
     `SELECT to_char(m.business_date,'YYYY-MM-DD') AS d, s.code, coalesce(b.batch_no, '') AS batch_no, m.qty_base::text AS qty, sp.name AS supplier, pb.supplier_invoice_no AS inv
        FROM inventory.stock_movement m JOIN catalogue.sku s ON s.tenant_id = m.tenant_id AND s.id = m.sku_id JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id
@@ -174,6 +198,7 @@ export async function buildRegister(tx: Tx, kind: Register['kind'], period: stri
     sales: saleRows,
     receipts: rec.rows.map((x) => ({ date: x.d, skuCode: x.code, batchNo: x.batch_no, qty: x.qty, supplier: x.supplier ?? null, invoice: x.inv ?? null })),
     warnings,
+    ...(subsidySplit ? { subsidySplit } : {}),
   };
 }
 

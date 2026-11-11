@@ -1,4 +1,6 @@
 export interface ApiConfig {
+  /** MESSAGE_PROVIDER: `mock` (development / demo only) or empty (messages stay QUEUED). */
+  messageProvider: string;
   port: number;
   databaseUrl: string;
   /** Platform-scope database connection (role agro_platform). */
@@ -65,6 +67,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
               cliPath: '',
             }
           : null,
+    // the messaging provider: `mock` (development / demo, refused in production) or empty (messages stay QUEUED); a real gateway is added as another adapter
+    messageProvider: env.MESSAGE_PROVIDER ?? '',
     // development convenience only (returns the portal sign-in code in the response); ignored in production
     portalDevOtp: env.PORTAL_DEV_OTP === 'true' && env.NODE_ENV !== 'production',
     tokenRoleFallback: env.IDENTITY_TOKEN_ROLE_FALLBACK === 'true',

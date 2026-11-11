@@ -1,7 +1,7 @@
 // M13 Reports & Analytics API. Slice 1: the metric registry (D2906), default seasons, saved-view check. Slice 2: dashboards (owner, branch, platform), sales / purchase / inventory / profitability /
 // collection / tax / loss / customer / staff / branch-comparison / audit reports, seasonal comparison, saved views with a parameterized compiler, and CSV export of every report.
 // Thin adapter over #reporting: the tenant comes ONLY from the verified token; branch scope and permissions are applied in SQL by the report code. Every report is read-only (GET) and reads the
-// reporting.ds_* views. Cost and margin need reports.financial; named customers need customer.view. Exports are audited. XLSX and PDF are refused until the library decision (M07-OD-09).
+// reporting.ds_* views. Cost and margin need reports.financial; named customers need customer.view. Exports are audited. CSV, XLSX and PDF exports are built without a library.
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res, Delete, StreamableFile } from '@nestjs/common';
 import { DomainError, withPlatform, writeAudit } from '#kernel';
 import { toPlatformContext } from '#auth';
@@ -36,6 +36,9 @@ import {
   toCsv,
   toXlsx,
   XLSX_MIME,
+  PDF_MIME,
+  MAX_PDF_ROWS,
+  toPdf,
   updateSeasonSettings,
   updateView,
   validateSeasons,
@@ -82,7 +85,7 @@ export class ReportingController extends CrmBase {
     return { scope: req.subject!.branchScope, perms: perms(req), roles: req.subject!.roles, ...(this.uid(req) ? { userId: this.uid(req)! } : {}) };
   }
 
-  /** One answer for every report: JSON by default, CSV with ?format=csv (audited). XLSX and PDF are refused, not faked. */
+  /** One answer for every report: JSON by default, CSV with ?format=csv (audited). PDF is a built-in writer (Latin-1 text only). */
   private async deliver<T>(
     req: AuthedRequest,
     res: Res,
@@ -93,14 +96,21 @@ export class ReportingController extends CrmBase {
     rows: (d: T) => Record<string, Cell>[],
   ): Promise<T | string | StreamableFile> {
     if (format === undefined || format === 'json') return data;
-    if (format !== 'csv' && format !== 'xlsx')
-      throw new DomainError('VALIDATION_FAILED', 'format: csv or xlsx; PDF is not available yet', {
-        errors: [{ field: 'format', message: 'csv or xlsx' }],
+    if (format !== 'csv' && format !== 'xlsx' && format !== 'pdf')
+      throw new DomainError('VALIDATION_FAILED', 'format: csv, xlsx or pdf', {
+        errors: [{ field: 'format', message: 'csv, xlsx or pdf' }],
       });
     const list = rows(data);
     if (list.length > MAX_EXPORT_ROWS)
       throw new DomainError('VALIDATION_FAILED', `the report has more than ${MAX_EXPORT_ROWS} rows; narrow the period or the branch`);
     await this.read(req, (tx) => writeAudit(tx, { action: 'reports.export', targetType: 'report', detail: { report: name, format, rows: list.length } }));
+    if (format === 'pdf') {
+      if (list.length > MAX_PDF_ROWS)
+        throw new DomainError('VALIDATION_FAILED', `a PDF holds at most ${MAX_PDF_ROWS} rows; narrow the selection or use CSV or Excel`);
+      res.setHeader('Content-Type', PDF_MIME);
+      res.setHeader('Content-Disposition', `attachment; filename="${name}.pdf"`);
+      return new StreamableFile(toPdf(columns, list, name.replace(/-/g, ' ')));
+    }
     if (format === 'xlsx') {
       res.setHeader('Content-Type', XLSX_MIME);
       res.setHeader('Content-Disposition', `attachment; filename="${name}.xlsx"`);

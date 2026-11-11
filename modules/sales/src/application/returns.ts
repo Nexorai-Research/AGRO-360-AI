@@ -181,6 +181,12 @@ export async function createSalesReturn(
     });
   await assertBranchActive(tx, inv.branch_id);
   const period = await assertPostingDateOpen(tx, input.returnDate);
+  // UC-132: a closed business day takes no more returns without the same right as for invoices
+  if (
+    !access.backdateClosedDay &&
+    (await tx.query(`SELECT 1 FROM sales.day_end WHERE branch_id = $1 AND business_date = $2::date`, [inv.branch_id, input.returnDate])).rowCount
+  )
+    throw new DomainError('DAY_CLOSED', `the business day ${input.returnDate} is closed for this branch`);
   const window = (await tx.query<{ w: number | null }>(`SELECT return_window_days AS w FROM sales.setting`)).rows[0]?.w ?? null;
   if (window !== null && Math.round((Date.parse(input.returnDate) - Date.parse(inv.d)) / 86_400_000) > window && !access.refundUnlimited)
     throw new DomainError(

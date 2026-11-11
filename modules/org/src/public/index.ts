@@ -20,7 +20,15 @@ export {
 export type { WarehouseView, BinView, WarehouseFacts } from '../application/warehouses.ts';
 export { getCompanyProfile, getCompanyProfileAsOf, updateCompanyProfile } from '../application/profile.ts';
 export type { CompanyProfile } from '../application/profile.ts';
-export { listLicences, getLicence, createLicence, updateLicence, checkLicenceForSale, assertLicenceAllowsSale } from '../application/licences.ts';
+export {
+  listLicences,
+  getLicence,
+  createLicence,
+  updateLicence,
+  checkLicenceForSale,
+  assertLicenceAllowsSale,
+  licenceRenewalSweep,
+} from '../application/licences.ts';
 export type { LicenceView, SaleLicenceCheck, LicenceState } from '../application/licences.ts';
 export {
   listFinancialYears,

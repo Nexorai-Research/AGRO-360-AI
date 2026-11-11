@@ -74,6 +74,7 @@ import {
   uploadKyc,
   verifyApplication,
 } from '#customer';
+import { allocateToMembers, getGroupShares, listGroupAllocations, setGroupShares } from '#customer';
 import type { ApplicationFacts, KycCipher, PurchaseFacts } from '#customer';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -368,6 +369,33 @@ export class CrmController extends CrmBase {
   ) {
     res.status(201);
     return this.write(req, res, 'customer.group.create', (tx) => createGroup(tx, body));
+  }
+  // ---- UC-348 group shares and invoice allocation to members (by share percent) ----------------------------------------------------------------
+  @Get('customer-groups/:id/shares') @RequirePermission('customer.view') groupShares(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Query('asOn') asOn?: string,
+  ) {
+    return this.read(req, (tx) => getGroupShares(tx, id, asOn));
+  }
+  @Put('customer-groups/:id/shares') @RequirePermission('customer.group') putGroupShares(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.group.shares', (tx) => setGroupShares(tx, id, body), { id });
+  }
+  @Get('customer-groups/:id/allocations') @RequirePermission('customer.view') groupAllocations(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listGroupAllocations(tx, id) }));
+  }
+  @Post('customer-groups/:id/allocations') @HttpCode(200) @RequirePermission('customer.group') postGroupAllocation(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.group.allocate', (tx) => allocateToMembers(tx, id, body), { id });
   }
   @Get('customer-groups/:id') @RequirePermission('customer.view') group(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getGroup(tx, id));

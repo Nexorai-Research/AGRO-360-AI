@@ -1,10 +1,16 @@
 // Franchise-scope M10 Accounting & Finance API (UC-176..199): chart of accounts and groups, cost centres, vouchers (journal, payment, receipt, contra), opening balances, bank accounts, periods
 // and the financial reports. Thin adapters over #finance: the tenant comes ONLY from the verified token, every route declares a permission, every mutation requires an Idempotency-Key and
 // runs in one tenant transaction, and a branch-restricted user is limited to their branches in SQL.
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import { DomainError } from '#kernel';
 import type { Pool } from '#db';
 import {
+  cashByBranch,
+  listPostingRules,
+  postGatewayFee,
+  postIneligibleInputTax,
+  renderVoucherHtml,
+  setPostingRule,
   approveVoucher,
   balanceSheet,
   cancelVoucher,
@@ -52,6 +58,8 @@ import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { CrmBase } from './agri.controller.ts';
 import { controlChecks } from './finance-checks.ts';
+import { PDF_MIME, XLSX_MIME, toPdf, toXlsx } from '#reporting';
+import type { Cell, ExportColumn } from '#reporting';
 import { KYC_CIPHER, PG_POOL } from './tokens.ts';
 
 interface Res {
@@ -210,6 +218,44 @@ export class FinanceController extends CrmBase {
     if (!k) throw new DomainError('NOT_FOUND', 'voucher type not found');
     res.status(201);
     return this.write(req, res, `finance.voucher.create.${kind}`, (tx) => createVoucher(tx, this.access(req), k, body), { kind });
+  }
+  // ---- UC-177 / 178 / 179 / 180 / 183 -------------------------------------------------------------------------------------------------------------
+  @Get('finance/posting-rules') @RequirePermission('finance.account.view') postingRules(@Req() req: AuthedRequest) {
+    return this.read(req, (tx) => listPostingRules(tx));
+  }
+  @Post('finance/posting-rules') @RequirePermission('finance.settings.manage') postingRuleSet(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    res.status(201);
+    return this.write(req, res, 'finance.posting_rule.set', (tx) => setPostingRule(tx, body));
+  }
+  @Post('finance/ineligible-input-tax') @HttpCode(200) @RequirePermission('finance.voucher.create') ineligibleItc(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'finance.itc.ineligible', (tx) => postIneligibleInputTax(tx, this.access(req), body));
+  }
+  @Post('finance/gateway-fees') @HttpCode(200) @RequirePermission('finance.voucher.create') gatewayFee(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'finance.gateway_fee.post', (tx) => postGatewayFee(tx, this.access(req), body));
+  }
+  @Get('reports/cash-by-branch') @RequirePermission('reports.financial') cashByBranchRoute(@Req() req: AuthedRequest, @Query('asOn') asOn?: string) {
+    return this.read(req, (tx) => cashByBranch(tx, this.access(req), { ...(asOn ? { asOn } : {}) }));
+  }
+  @Get('finance/vouchers/:id/print') @RequirePermission('finance.account.view') async voucherPrint(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const v = await this.read(req, (tx) => getVoucher(tx, id));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return new StreamableFile(Buffer.from(renderVoucherHtml(v as never), 'utf8'));
   }
   @Get('finance/vouchers/:id') @RequirePermission('finance.account.view') voucher(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getVoucher(tx, id));
@@ -396,6 +442,57 @@ export class FinanceController extends CrmBase {
         ['', 'Total', '', r.totals.openingDr, r.totals.openingCr, r.totals.debit, r.totals.credit, r.totals.closingDr, r.totals.closingCr],
       ],
     );
+  }
+  /** UC-190: the same trial balance as an Excel file or a PDF (built-in writers, no library). */
+  private async tbTable(req: AuthedRequest, q: unknown) {
+    const f = singleValued<RangeQ>(q, RANGE);
+    const r = await this.read(req, (tx) => trialBalance(tx, this.access(req), pick(f)));
+    const columns: ExportColumn[] = [
+      { key: 'code', label: 'Code' },
+      { key: 'name', label: 'Account' },
+      { key: 'group', label: 'Group' },
+      { key: 'openingDr', label: 'Opening Dr' },
+      { key: 'openingCr', label: 'Opening Cr' },
+      { key: 'debit', label: 'Debit' },
+      { key: 'credit', label: 'Credit' },
+      { key: 'closingDr', label: 'Closing Dr' },
+      { key: 'closingCr', label: 'Closing Cr' },
+    ];
+    const rows: Record<string, Cell>[] = [
+      ...r.rows.map((x) => ({
+        code: x.code,
+        name: x.name,
+        group: x.groupName ?? '',
+        openingDr: x.openingDr,
+        openingCr: x.openingCr,
+        debit: x.debit,
+        credit: x.credit,
+        closingDr: x.closingDr,
+        closingCr: x.closingCr,
+      })),
+      { code: '', name: 'Total', group: '', ...r.totals },
+    ];
+    return { columns, rows, to: r.to };
+  }
+  @Get('reports/trial-balance.xlsx') @RequirePermission('reports.financial') async tbXlsx(
+    @Req() req: AuthedRequest,
+    @Query() q: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const t = await this.tbTable(req, q);
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Content-Disposition', `attachment; filename="trial-balance-${t.to}.xlsx"`);
+    return new StreamableFile(toXlsx(t.columns, t.rows, 'Trial balance'));
+  }
+  @Get('reports/trial-balance.pdf') @RequirePermission('reports.financial') async tbPdf(
+    @Req() req: AuthedRequest,
+    @Query() q: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const t = await this.tbTable(req, q);
+    res.setHeader('Content-Type', PDF_MIME);
+    res.setHeader('Content-Disposition', `attachment; filename="trial-balance-${t.to}.pdf"`);
+    return new StreamableFile(toPdf(t.columns, t.rows, 'Trial balance'));
   }
   @Get('reports/profit-loss') @RequirePermission('reports.financial') pl(@Req() req: AuthedRequest, @Query() q: unknown) {
     const f = singleValued<RangeQ & { compare?: string }>(q, [...RANGE, 'compare']);

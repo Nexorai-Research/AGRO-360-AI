@@ -92,6 +92,7 @@ export const COMPLAINT_STATUSES = ['OPEN', 'IN_PROGRESS', 'ESCALATED_SUPPLIER', 
 export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number];
 export const RESOLUTION_TYPES = ['REPLACEMENT', 'CREDIT_NOTE', 'ADVICE', 'REFUND', 'OTHER'] as const;
 /** PROPOSED defaults (UC-344-OD-01 is open): hours allowed to resolve a complaint, by severity. A franchise edits them in the SLA policy. */
+/** Owner-confirmed defaults (UC-344-OD-01 closed): LOW 120 / MEDIUM 72 / HIGH 48 / CRITICAL 24 hours. Each franchise can still edit its own policy. */
 export const DEFAULT_SLA_HOURS: Record<(typeof SEVERITIES)[number], number> = { LOW: 120, MEDIUM: 72, HIGH: 48, CRITICAL: 24 };
 export const REOPEN_WINDOW_DAYS = 7;
 

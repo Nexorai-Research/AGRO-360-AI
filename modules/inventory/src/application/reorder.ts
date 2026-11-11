@@ -193,7 +193,11 @@ export interface ReorderSuggestion {
   suggestedMaxQty: string;
   suggestedReorderQty: string;
   basis: string;
+  /** Where the lead time came from: the caller's number, the supplier history (M06, through the port) or the default. */
+  leadTimeSource: 'REQUESTED' | 'OBSERVED' | 'SUPPLIER_STATED' | 'DEFAULT';
 }
+/** UC-302: M06 supplies how long a product really takes to arrive; the API layer wires it (M05 does not import M06). */
+export type LeadTimePort = (tx: Tx, skuId: string) => Promise<{ days: number; source: 'OBSERVED' | 'SUPPLIER_STATED' } | null>;
 /**
  * Suggested reorder point from the product's own sales issues at a branch over the last `windowDays` days: demand/day x (lead time + safety days). It is derived from the
  * stock ledger (SALE_ISSUE movements), so it needs no sales tables. Returns zeros when there were no sales. Nothing is saved - the user accepts it into the rules (UC-075).
@@ -202,11 +206,20 @@ export async function suggestReorder(
   tx: Tx,
   a: StockAccess,
   q: { skuId: string; branchId: string; windowDays?: number | undefined; leadTimeDays?: number | undefined; safetyDays?: number | undefined },
+  leadTimeFor?: LeadTimePort,
 ): Promise<ReorderSuggestion> {
   if (!UUID_RE.test(q.skuId) || !UUID_RE.test(q.branchId)) throw invalid([{ field: 'skuId', message: 'skuId and branchId must be ids' }]);
   assertInScope(a.scope, q.branchId);
   const windowDays = q.windowDays ?? 90;
-  const leadTimeDays = q.leadTimeDays ?? 7;
+  let leadTimeDays = q.leadTimeDays ?? 7;
+  let leadTimeSource: ReorderSuggestion['leadTimeSource'] = q.leadTimeDays !== undefined ? 'REQUESTED' : 'DEFAULT';
+  if (q.leadTimeDays === undefined && leadTimeFor) {
+    const lt = await leadTimeFor(tx, q.skuId);
+    if (lt && Number.isInteger(lt.days) && lt.days >= 0 && lt.days <= 180) {
+      leadTimeDays = lt.days;
+      leadTimeSource = lt.source;
+    }
+  }
   const safetyDays = q.safetyDays ?? 3;
   const errs = [];
   if (!Number.isInteger(windowDays) || windowDays < 7 || windowDays > 365) errs.push({ field: 'windowDays', message: 'must be a whole number from 7 to 365' });
@@ -233,6 +246,7 @@ export async function suggestReorder(
     branchId: q.branchId,
     windowDays,
     leadTimeDays,
+    leadTimeSource,
     safetyDays,
     soldQty: x.sold,
     avgDailyDemand: x.per_day,
@@ -242,4 +256,43 @@ export async function suggestReorder(
     suggestedReorderQty: x.qty,
     basis: `reorder level = daily demand x (lead time + safety days); minimum = daily demand x safety days; reorder quantity = one cycle of demand over lead time + safety days; maximum = level + reorder quantity. Demand is the average of SALE_ISSUE over ${windowDays} days. A suggestion only (M05-OD-04).`,
   };
+}
+
+// ---- UC-076 one-click purchase requisition from a low-stock alert -------------------------------------------------------------------------------
+export interface LowStockRequisitionDraft {
+  alertId: string;
+  skuId: string;
+  branchId: string;
+  qty: string;
+  basis: string;
+}
+/**
+ * What to order for an OPEN low-stock alert: the rule's reorder quantity, else up to the maximum, else up to the reorder level. The caller (API layer) raises the purchase requisition
+ * through M06; inventory never imports procurement.
+ */
+export async function lowStockRequisitionDraft(tx: Tx, a: StockAccess, alertId: string): Promise<LowStockRequisitionDraft> {
+  if (!UUID_RE.test(alertId)) throw notFound('alert');
+  const r = await tx.query<{ sku_id: string; branch_id: string; qty: string; status: string; alert_type: string }>(
+    `SELECT sku_id, branch_id, qty::text, status, alert_type FROM inventory.alert WHERE id = $1`,
+    [alertId],
+  );
+  const x = r.rows[0];
+  if (!x || !inScope(a.scope, x.branch_id) || x.alert_type !== 'LOW_STOCK') throw notFound('alert');
+  if (x.status !== 'OPEN') throw new DomainError('INVALID_TRANSITION', 'the alert is closed; stock is back above the reorder level');
+  const rule = await effectiveRule(tx, x.sku_id, x.branch_id);
+  const have = Number(x.qty);
+  let need = 0;
+  let basis = '';
+  if (rule.reorderQty && Number(rule.reorderQty) > 0) {
+    need = Number(rule.reorderQty);
+    basis = 'the reorder quantity of the rule';
+  } else if (rule.maxQty && Number(rule.maxQty) > have) {
+    need = Number(rule.maxQty) - have;
+    basis = 'up to the maximum level';
+  } else if (rule.reorderLevel && Number(rule.reorderLevel) > have) {
+    need = Number(rule.reorderLevel) - have;
+    basis = 'up to the reorder level';
+  }
+  if (need <= 0) throw invalid([{ field: 'alertId', message: 'no quantity can be worked out; set a reorder quantity or maximum for this product' }]);
+  return { alertId, skuId: x.sku_id, branchId: x.branch_id, qty: need.toFixed(6).replace(/\.?0+$/, ''), basis };
 }

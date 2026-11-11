@@ -129,3 +129,14 @@ export {
 export type { CashFlowActual, ConsolidationColumn, IntercompanyView } from '../application/analysis.ts';
 export { accountMovement } from '../application/balances.ts';
 export { buildForecast } from '../domain/finance-b.ts';
+export {
+  listPostingRules,
+  setPostingRule,
+  resolvePostingAccount,
+  postIneligibleInputTax,
+  postGatewayFee,
+  cashByBranch,
+  renderVoucherHtml,
+  POSTING_RULE_DEFAULTS,
+} from '../application/more.ts';
+export type { PostingRuleView, BranchCash } from '../application/more.ts';

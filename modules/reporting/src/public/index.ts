@@ -5,6 +5,7 @@ export type { MetricDefinition } from '../domain/metrics.ts';
 export { toCsv, csvCell, MAX_EXPORT_ROWS, MAX_EXPORT_COLUMNS } from '../domain/export.ts';
 export type { ExportColumn, ExportFormat, Cell } from '../domain/export.ts';
 export { toXlsx, XLSX_MIME } from '../domain/xlsx.ts';
+export { toPdf, PDF_MIME, MAX_PDF_ROWS } from '../domain/pdf.ts';
 export { DEFAULT_SEASONS, validateSeasons, seasonOf, compareSeason, monthsOf } from '../domain/seasons.ts';
 export type { Season, SaleRow, SeasonalComparison } from '../domain/seasons.ts';
 export { DATASETS, OPERATORS, validateView } from '../domain/views.ts';

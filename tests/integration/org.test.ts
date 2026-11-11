@@ -107,7 +107,7 @@ after(async () => {
   await db.drop();
 });
 
-test('provisioner: profile, head office + warehouse, current financial year with 12 periods, series, exempt/nil only (NO GST percentages), payment modes - idempotent', async () => {
+test('provisioner: profile, head office + warehouse, current financial year with 12 periods, series, exempt/nil and the standard GST slabs (no HSN map), payment modes - idempotent', async () => {
   const t = await franchise();
   const p = await run(t, (x) => getCompanyProfile(x));
   assert.ok(p.legalName.length > 2 && p.version === 1);
@@ -128,9 +128,13 @@ test('provisioner: profile, head office + warehouse, current financial year with
     rates.current.map((r) => [r.code, r.ratePct]).sort(),
     [
       ['EXEMPT', '0.00'],
+      ['GST12', '12.00'],
+      ['GST18', '18.00'],
+      ['GST28', '28.00'],
+      ['GST5', '5.00'],
       ['NIL', '0.00'],
     ],
-    'no GST slab is assumed by the code',
+    'the standard GST slabs are pre-filled (owner go-ahead), with no HSN mapping',
   );
   const modes = await run(t, (x) => listPaymentModes(x));
   assert.equal(modes.length, 7);
