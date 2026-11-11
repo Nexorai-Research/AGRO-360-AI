@@ -1,6 +1,7 @@
 // Idempotent DEV bootstrap of the Keycloak realm via the Admin REST API (ADR-A2: single realm, tenant as a claim).
 // Creates: realm, roles, client scope with claim mappers (tid, branch_scope, roles, audience), clients, dev users.
 // Dev-only conveniences (password grant, http, simple passwords) MUST NOT be copied to production configuration.
+import { randomBytes } from 'node:crypto';
 import { DEV_PASSWORD, DEV_USERS, KEYCLOAK as KC, ROLES } from './dev-constants.ts';
 
 type Json = Record<string, any>;
@@ -212,8 +213,24 @@ async function ensureUsers(t: string): Promise<void> {
   console.log(`users: ${DEV_USERS.length} ensured (password: ${DEV_PASSWORD})`);
 }
 
+/** Production: any development user left by an earlier bootstrap is disabled and its published password is replaced by a random one. */
+async function retireDevUsers(t: string): Promise<void> {
+  let retired = 0;
+  for (const du of DEV_USERS) {
+    const found = (await http('GET', `${R}/users?username=${encodeURIComponent(du.username)}&exact=true`, t)).data as Json[];
+    const user = found[0];
+    if (!user) continue;
+    await http('PUT', `${R}/users/${user.id}`, t, { ...user, enabled: false });
+    await http('PUT', `${R}/users/${user.id}/reset-password`, t, { type: 'password', value: randomBytes(24).toString('base64url'), temporary: false });
+    retired += 1;
+  }
+  console.log(`development users retired: ${retired}`);
+}
+
 // A production realm is not a development one: no password grant, no localhost redirects, and no ready-made users with a published password (APP_ENV=production).
 const PRODUCTION = process.env.APP_ENV === 'production';
+if (PRODUCTION && !process.env.KC_ADMIN_PASSWORD)
+  throw new Error('KC_ADMIN_PASSWORD is required to bootstrap a production realm (the development default is not accepted)');
 if (PRODUCTION && !process.env.PUBLIC_URL) throw new Error('PUBLIC_URL is required to bootstrap a production realm (it is the only allowed redirect origin)');
 
 await waitForKeycloak();
@@ -239,9 +256,8 @@ await ensureClient(t, scopeId, {
   attributes: { 'pkce.code.challenge.method': 'S256' },
 });
 await ensureClient(t, scopeId, { clientId: KC.apiClient, name: 'AGRO 360 API', enabled: true, bearerOnly: true, protocol: 'openid-connect' });
-if (PRODUCTION)
-  console.log(
-    'production realm: the development users (and their published password) are NOT created; create the first owner through the franchise invitation',
-  );
-else await ensureUsers(t);
+if (PRODUCTION) {
+  await retireDevUsers(t);
+  console.log('production realm: the development users are not created (existing ones are disabled); create the first owner through the franchise invitation');
+} else await ensureUsers(t);
 console.log('keycloak bootstrap complete');

@@ -54,8 +54,8 @@ export const JAEGER = { ui: 'http://localhost:16686', otlpHttp: 'http://localhos
 export const KEYCLOAK = {
   baseUrl: process.env.KC_URL ?? 'http://localhost:8081',
   realm: 'agro360',
-  adminUser: 'admin',
-  adminPassword: 'admin',
+  adminUser: process.env.KC_ADMIN_USER ?? 'admin',
+  adminPassword: process.env.KC_ADMIN_PASSWORD ?? 'admin',
   webClient: 'agro360-web',
   apiClient: 'agro360-api',
 };
