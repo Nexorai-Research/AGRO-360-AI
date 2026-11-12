@@ -11,6 +11,7 @@ import { runExpiryAlerts } from '#compliance';
 import { runStockJobs } from '#inventory';
 import { collectionsPass } from './collections-jobs.ts';
 import { runExceptionChecks } from './finance-checks.ts';
+import { runAiPass, runWeeklyInsights } from './ai-jobs.ts';
 
 export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null): Promise<number> {
   const tenants = await platformPool.query<{ id: string }>(`SELECT id FROM platform.tenant WHERE status = 'ACTIVE'`);
@@ -40,6 +41,19 @@ export async function runCrmPass(pool: Pool, platformPool: Pool, sender: Message
         await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runExceptionChecks(tx));
       } catch (e) {
         log('error', 'finance exception checks failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      // M15: the daily scan into the risk register and the inbox, the accuracy snapshot, the drift scan and the reminders for late cases. Claimed once a day per branch; a franchise with AI switched off or
+      // out of quota is skipped. Read-only for every other module.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runAiPass(tx));
+      } catch (e) {
+        log('error', 'ai scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      // M15: the weekly insight and the shop health score, once a week per branch, delivered to the inbox.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runWeeklyInsights(tx));
+      } catch (e) {
+        log('error', 'ai weekly insights failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
       }
       await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
         await escalateBreachedComplaints(tx);

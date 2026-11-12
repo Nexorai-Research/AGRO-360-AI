@@ -35,3 +35,5 @@ export * from '../application/performance.ts';
 export { paidDays, computeSlip, applyAdjustment, payrollJournal, incentiveFor, slabRate } from '../domain/payroll.ts';
 export type { AttendanceStatus, LeaveFact, PaidDays, Slip, SlipLine, AdvanceDue, CommissionFact, Slab, IncentiveResult } from '../domain/payroll.ts';
 export * from '../application/forecast.ts';
+export { payrollOutlook } from '../application/ai-feeds.ts';
+export type { PayrollOutlook } from '../application/ai-feeds.ts';

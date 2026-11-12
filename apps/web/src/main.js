@@ -32,6 +32,7 @@ import { financePage } from './pages/finance.js';
 import { compliancePage } from './pages/compliance.js';
 import { hrPage } from './pages/hr.js';
 import { platformDashboardPage, reportsPage } from './pages/reports.js';
+import { aiPage } from './pages/ai.js';
 
 const app = document.getElementById('app');
 
@@ -49,6 +50,7 @@ const TENANT_ROUTES = [
   { group: 'Operations', path: 'sales', label: 'Sales', page: salesPage, need: 'sales.view' },
   { group: 'Accounts', path: 'finance', label: 'Accounting', page: financePage, need: 'finance.account.view' },
   { group: 'Accounts', path: 'compliance', label: 'Compliance & tax', page: compliancePage, need: 'compliance.registers.view' },
+  { group: 'Intelligence', path: 'ai', label: 'AI & intelligence', page: aiPage, need: 'ai.assistant.use' },
   {
     group: 'Reports',
     path: 'reports',

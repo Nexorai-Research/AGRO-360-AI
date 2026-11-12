@@ -8,15 +8,18 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Body, Controller, HttpCode, Inject, Post, Req } from '@nestjs/common';
-import { DomainError } from '#kernel';
+import { DomainError, withTenant } from '#kernel';
+import { toRequestContext } from '#auth';
+import type { Pool } from '#db';
+import { assertAiAllowed, logInvocation, payloadHash } from '#ai';
 import { SYSTEM, TOOLS, cliPrompt, cliSystem, parseCliReply, validateConversation } from './assistant-core.ts';
 import type { Block, Cfg } from './assistant-core.ts';
 import type { AuthedRequest } from './http.ts';
 import { RequirePermission } from './http.ts';
-import { ASSISTANT_CONFIG } from './tokens.ts';
+import { ASSISTANT_CONFIG, PG_POOL } from './tokens.ts';
 
 /** Asks the Claude Code program (no tools, no project files, a fresh empty folder) and returns the text it printed. */
-function askClaudeCli(cfg: Cfg, system: string, prompt: string): Promise<string> {
+export function askClaudeCli(cfg: Cfg, system: string, prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const args = [
       '-p',
@@ -52,12 +55,40 @@ function askClaudeCli(cfg: Cfg, system: string, prompt: string): Promise<string>
   });
 }
 
+/** Which system prompt and tool list answered: a hash of both, so a change to either shows in the decision log (UC-390). */
+export const PROMPT_VERSION = payloadHash({ system: SYSTEM('', '', ''), tools: TOOLS }).slice(0, 16);
+/** The model name recorded in the decision log and returned with every answer (UC-249). */
+export const modelVersionOf = (cfg: Cfg | null): string => (cfg?.provider === 'claude-cli' ? 'claude-cli' : (cfg?.model ?? 'unknown'));
+
 @Controller()
 export class AssistantController {
   private readonly cfg: Cfg | null;
   private readonly hits = new Map<string, number[]>();
-  constructor(@Inject(ASSISTANT_CONFIG) cfg: Cfg | null) {
+  private readonly pool: Pool;
+  constructor(@Inject(ASSISTANT_CONFIG) cfg: Cfg | null, @Inject(PG_POOL) pool: Pool) {
     this.cfg = cfg;
+    this.pool = pool;
+  }
+
+  /** M15 control (UC-270): the franchise switch, the tool switch and the monthly quota apply to the assistant like to every AI call. Fails closed. */
+  private guard(req: AuthedRequest): Promise<void> {
+    return withTenant(this.pool, toRequestContext(req.subject!, req.correlationId ?? 'unknown'), (tx) => assertAiAllowed(tx, 'ai.assistant_chat'));
+  }
+  /** UC-390: one row per turn with the size of the conversation and the tools the model asked for; never the text of the conversation. */
+  private async record(req: AuthedRequest, outcome: 'OK' | 'ERROR', messages: number, content: Block[], ms: number): Promise<void> {
+    const tools = content.filter((b) => b.type === 'tool_use').map((b) => String(b.name));
+    await withTenant(this.pool, toRequestContext(req.subject!, req.correlationId ?? 'unknown'), (tx) =>
+      logInvocation(tx, {
+        tool: 'ai.assistant_chat',
+        modelVersion: modelVersionOf(this.cfg),
+        promptVersion: PROMPT_VERSION,
+        outcome,
+        input: { messages },
+        output: { tools, blocks: content.length },
+        summary: tools.length ? 'asked for ' + tools.join(', ') : 'answered',
+        durationMs: ms,
+      }),
+    );
   }
 
   /** The answer of the model to the conversation so far: { content: blocks, stopReason }. Every signed-in person may use it; what its tools can do is decided by the API. */
@@ -71,12 +102,22 @@ export class AssistantController {
     this.hits.set(user, recent);
 
     const { messages, today, lang } = validateConversation(body);
+    await this.guard(req);
+    const started = Date.now();
     if (this.cfg.provider === 'claude-cli') {
       try {
         const raw = await askClaudeCli(this.cfg, cliSystem(SYSTEM(today, 'the signed-in user', lang)), cliPrompt(messages));
         const content = parseCliReply(raw);
-        return { content, stopReason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn' };
-      } catch {
+        await this.record(req, 'OK', messages.length, content, Date.now() - started);
+        return {
+          content,
+          stopReason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn',
+          modelVersion: modelVersionOf(this.cfg),
+          promptVersion: PROMPT_VERSION,
+        };
+      } catch (e) {
+        if (e instanceof DomainError) throw e;
+        await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
         throw new DomainError('ASSISTANT_UNAVAILABLE', 'the local Claude Code program could not answer');
       }
     }
@@ -95,15 +136,18 @@ export class AssistantController {
         signal: AbortSignal.timeout(60_000),
       });
     } catch {
+      await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
       throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service could not be reached');
     }
     if (!r.ok) {
+      await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
       // The provider's error text can name the key or the account; it is logged by the caller's tracing, never echoed to the browser.
       throw new DomainError('ASSISTANT_UNAVAILABLE', `the AI service answered ${r.status}`);
     }
     const data = (await r.json()) as { content?: Block[]; stop_reason?: string };
     // Only plain text and tool calls go back: other block kinds would be refused when the conversation is sent again, and an empty text block is refused by the model.
     const content = (data.content ?? []).filter((b) => b.type === 'tool_use' || (b.type === 'text' && typeof b.text === 'string' && b.text.trim() !== ''));
-    return { content, stopReason: data.stop_reason ?? 'end_turn' };
+    await this.record(req, 'OK', messages.length, content, Date.now() - started);
+    return { content, stopReason: data.stop_reason ?? 'end_turn', modelVersion: modelVersionOf(this.cfg), promptVersion: PROMPT_VERSION };
   }
 }

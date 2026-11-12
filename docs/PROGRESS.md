@@ -21,9 +21,10 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M11 Compliance & Tax | 26 | 16 | 10 | 0 | 0 | [M11-status.md](modules/M11-status.md) |
 | M12 Workforce & Payroll | 10 | 10 | 0 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
 | M13 Reports & Analytics | 20 | 12 | 5 | 0 | 3 | [M13-status.md](modules/M13-status.md) |
-| **Tracked so far** | **333** | **250** | **64** | **8** | **11** | |
+| M15 AI & Intelligence | 49 | 30 | 4 | 15 | 0 | [M15-status.md](modules/M15-status.md) |
+| **Tracked so far** | **382** | **280** | **68** | **23** | **11** | |
 
-Modules without a tracker yet (not started): M14, M15, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M14, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -190,6 +191,32 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - **UC-420 Multi-Entity Analytics (V2 proposed)** - BLOCKED: Proposed feature; needs the multi-entity model decision
 - **UC-G08 Transportation Cost Analysis (draft)** - BLOCKED: Draft, unapproved gap-closure use case; needs the transport cost data model and an owner decision
 
+## M15 AI & Intelligence
+
+**Completed (30):** UC-251 Demand Forecasting per SKU and Branch; UC-252 Seasonal Demand Planning; UC-253 AI Reorder Suggestions; UC-258 Customer Credit Risk Scoring; UC-259 Collection Prioritization; UC-260 Inactive and Churn-Risk Customer Detection; UC-261 Transaction Anomaly Detection; UC-262 Pricing Suggestions; UC-268 Weekly AI Business Insights; UC-270 AI Governance, Quotas and Evaluation; UC-371 Daily Exception Digest; UC-372 Forecast Explainability; UC-373 Forecast Accuracy Dashboard; UC-374 Model Drift Detection; UC-375 Seasonal Anomaly Detection; UC-376 Supplier Price Anomaly Detection; UC-377 Cash-Flow Risk Alerts; UC-378 Procurement Budget Scenario Analysis; UC-379 Natural-Language Report Drafting; UC-380 Natural-Language Report Filters; UC-381 Data-Quality Scoring; UC-382 Recommendation Feedback Capture; UC-383 Human Approval Policy Management; UC-384 Action Simulation and Dry-Run; UC-385 Enterprise Risk Register; UC-386 Cross-Branch Intelligence; UC-387 Model Champion-Challenger Comparison; UC-388 Recommendation Outcome Tracking; UC-389 Anomaly Investigation Workspace; UC-390 AI Decision Provenance and Audit
+
+**Pending / partial / blocked (19):**
+
+- **UC-249 AI Business Assistant (Chat)** - PARTIAL: Built: GET /ai/invoices/search (invoice number, customer name and/or dates, at most 20 rows, needs sales.view, a customer search needs customer.view, branch scope applies, customer name hidden without customer.view) and GET /ai/s...
+- **UC-250 Natural-Language Report Generation** - PARTIAL: POST /ai/reports/run: a question becomes the plan (UC-250 planner, now 11 governed reports: sales, purchases, expiry, low stock, slow stock, stock, collections, profit and NEW dashboard, tax summary, branch comparison), the repor...
+- **UC-254 Pest and Disease Identification from Photo** - PENDING: Not started
+- **UC-255 Product Recommendation for Identified Problem** - PENDING: Not started
+- **UC-256 Crop Advisory Generation** - PENDING: Not started
+- **UC-257 Weather-Based Alerts** - PENDING: Not started
+- **UC-263 Expiry Risk and Liquidation Suggestions** - PARTIAL: Built: GET /ai/stock/expiry-plan (needs inventory.view) sizes the discount from the margin = price in force (M04 priceFor) less the stock-weighted cost at the branch (M05) less the franchise floor margin, so a discount never goes...
+- **UC-264 Smart Multilingual Product Search** - PENDING: Not started
+- **UC-265 Voice Input for Billing and Search** - PENDING: Not started
+- **UC-266 Supplier Invoice OCR to Draft Bill** - PENDING: Not started
+- **UC-267 AI Marketing Message Drafts** - PENDING: Not started
+- **UC-269 AI Action Authorization and Audit** - PARTIAL: Built: a GENERALISED ACTION REGISTRY (modules/ai/src/domain/actions.ts) keyed by action name: procurement.requisition.draft (existing), catalogue.price_revision.draft, catalogue.discount.draft, inventory.transfer.draft; each has...
+- **UC-G09 Product Label Scan to Draft Attributes** - PENDING: Not started
+- **UC-G10 Document Classification** - PENDING: Not started
+- **UC-G11 Village Demand Model and Purchasing-Power Trends** - PENDING: Not started
+- **UC-G12 Crop Distribution Heatmap and Predicted Shortage Map** - PENDING: Not started
+- **UC-G13 Staff Training Assistant** - PENDING: Not started
+- **UC-G14 Business Expansion Scenario Simulator** - PENDING: Not started
+- **UC-G16 Camera-Assisted Shelf Stock Estimation** - PENDING: Not started
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -209,6 +236,7 @@ Modules without a tracker yet (not started): M14, M15, M16. The full scope is in
 - [ADR 0015 - M12 Workforce & Payroll (UC-213..222: employees, attendance, leave, salary structures, payroll, payslips, payments, incentives, field visits, advances, performance)](adr/0015-m12-workforce-payroll.md) - PROPOSED - implementation decisions awaiting owner approval. Design record, not an approval. Sources: the M12...
 - [ADR 0016 - M13 Reports & Analytics, slice 1](adr/0016-m13-reports-analytics.md) - proposed. Issue #51. Source: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240
 - [ADR 0017 - M13 Reports & Analytics, slice 2 (dashboards, the reports of UC-226..240, saved views, seasons)](adr/0017-m13-reports-slice-2.md) - proposed. Issue #59. Sources: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240, ADR 0016 (slice 1)
+- [ADR 0018 - M15 AI & Intelligence, slice 1](adr/0018-m15-ai-intelligence-slice-1.md) - proposed. Branch 72-m15-ai-intelligence. Source: M15 module pack (UC-249..270, UC-371..390), D3301, D3305, an...
 
 ## Conformance register: 38 open or partly mitigated of 66
 

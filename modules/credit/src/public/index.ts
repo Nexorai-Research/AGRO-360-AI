@@ -93,3 +93,5 @@ export { agingBucket, dueDateFor, AGING_BUCKETS, TERM_KINDS } from '../domain/cr
 export { parseStatementShare, overdueBalanceDays, interestFromBalanceDays, promiseState, afterQuietHours, renderReminder } from '../domain/collections.ts';
 export { receivablesReconciliation, receivablesDue } from '../application/reconciliation.ts';
 export type { ControlReconciliation } from '../application/reconciliation.ts';
+export { collectionLinks, receiptRhythm } from '../application/ai-feeds.ts';
+export type { CollectionLink, ReceiptRhythm } from '../application/ai-feeds.ts';

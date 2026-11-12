@@ -42,6 +42,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   ],
   platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
   franchise_admin: [
+    'ai.assistant.use',
+    'ai.recommendation.view',
+    'ai.recommendation.decide',
+    'ai.audit.view',
+    'ai.governance.manage',
     'identity.session.view',
     'identity.user.manage',
     'identity.role.manage',
@@ -256,6 +261,9 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   branch_manager: [
+    'ai.assistant.use',
+    'ai.recommendation.view',
+    'ai.recommendation.decide',
     'identity.session.view',
     'identity.approval.review',
     'org.config.view',
@@ -367,6 +375,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   inventory_keeper: [
+    'ai.assistant.use',
+    'ai.recommendation.view',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -399,6 +409,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   purchase_officer: [
+    'ai.assistant.use',
+    'ai.recommendation.view',
     'identity.session.view',
     'org.config.view',
     'product.view',
@@ -421,6 +433,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   accountant: [
+    'ai.assistant.use',
     'identity.session.view',
     'org.config.view',
     'org.document.view',

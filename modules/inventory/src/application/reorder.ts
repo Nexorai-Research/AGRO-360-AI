@@ -296,3 +296,62 @@ export async function lowStockRequisitionDraft(tx: Tx, a: StockAccess, alertId: 
   if (need <= 0) throw invalid([{ field: 'alertId', message: 'no quantity can be worked out; set a reorder quantity or maximum for this product' }]);
   return { alertId, skuId: x.sku_id, branchId: x.branch_id, qty: need.toFixed(6).replace(/\.?0+$/, ''), basis };
 }
+
+// ---- M15 read port (ADR 0018): the demand history and stock position the AI forecast needs. Read-only; M15 never reads inventory tables itself. -----------------------------
+export interface DemandSeries {
+  skuId: string;
+  branchId: string;
+  periodDays: number;
+  /** Oldest first; units sold (SALE_ISSUE) per period, up to and including today. A period with no sale is a real 0. */
+  history: number[];
+  onHand: string;
+  reserved: string;
+  /** First business date with any stock movement of this product at this branch; periods before it are not history. */
+  firstMovementDate: string | null;
+  /** Stock-weighted average cost per base unit of what is on hand now; null without inventory.value.view or with no stock. */
+  avgCost: string | null;
+}
+export async function demandSeries(
+  tx: Tx,
+  a: StockAccess,
+  q: { skuId: string; branchId: string; periods: number; periodDays?: number | undefined },
+): Promise<DemandSeries> {
+  if (!UUID_RE.test(q.skuId) || !UUID_RE.test(q.branchId)) throw invalid([{ field: 'skuId', message: 'skuId and branchId must be ids' }]);
+  assertInScope(a.scope, q.branchId);
+  const periodDays = q.periodDays ?? 7;
+  if (!Number.isInteger(periodDays) || periodDays < 1 || periodDays > 31) throw invalid([{ field: 'periodDays', message: 'must be 1 to 31' }]);
+  if (!Number.isInteger(q.periods) || q.periods < 1 || q.periods > 160) throw invalid([{ field: 'periods', message: 'must be 1 to 160' }]);
+  const today = await businessToday(tx);
+  const r = await tx.query<{ idx: number; sold: string }>(
+    `SELECT (($1::date - m.business_date) / $2::int)::int AS idx, sum(-m.qty_base)::text AS sold
+       FROM inventory.stock_movement m JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id
+      WHERE m.sku_id = $3 AND w.branch_id = $4 AND m.movement_type = 'SALE_ISSUE'
+        AND m.business_date <= $1::date AND m.business_date > $1::date - ($2::int * $5::int)
+      GROUP BY 1`,
+    [today, periodDays, q.skuId, q.branchId, q.periods],
+  );
+  const history = Array<number>(q.periods).fill(0);
+  for (const x of r.rows) if (x.idx >= 0 && x.idx < q.periods) history[q.periods - 1 - x.idx] = Number(x.sold);
+  const b = await tx.query<{ on_hand: string; reserved: string; cost: string | null }>(
+    `SELECT coalesce(sum(sb.on_hand),0)::text AS on_hand, coalesce(sum(sb.reserved),0)::text AS reserved,
+            (sum(sb.on_hand * sb.avg_cost) / nullif(sum(sb.on_hand), 0))::numeric(19,6)::text AS cost
+       FROM inventory.stock_balance sb JOIN org.warehouse w ON w.tenant_id = sb.tenant_id AND w.id = sb.warehouse_id
+      WHERE sb.sku_id = $1 AND w.branch_id = $2`,
+    [q.skuId, q.branchId],
+  );
+  const f = await tx.query<{ d: string | null }>(
+    `SELECT to_char(min(m.business_date),'YYYY-MM-DD') AS d FROM inventory.stock_movement m JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id
+      WHERE m.sku_id = $1 AND w.branch_id = $2`,
+    [q.skuId, q.branchId],
+  );
+  return {
+    skuId: q.skuId,
+    branchId: q.branchId,
+    periodDays,
+    history,
+    onHand: b.rows[0]!.on_hand,
+    reserved: b.rows[0]!.reserved,
+    avgCost: a.canSeeValue ? (b.rows[0]!.cost ?? null) : null,
+    firstMovementDate: f.rows[0]?.d ?? null,
+  };
+}

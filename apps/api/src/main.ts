@@ -27,6 +27,7 @@ const app = await createApp({
   corsOrigins: cfg.corsOrigins,
   ...(cfg.kycKey ? { kycKey: cfg.kycKey } : {}),
   ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),
+  ...(cfg.aiSecret ? { aiSecret: cfg.aiSecret } : {}),
   ...(cfg.assistant ? { assistant: cfg.assistant } : {}),
   portalDevOtp: cfg.portalDevOtp,
   ...(cfg.keycloak ? { idp: new KeycloakAdmin(cfg.keycloak) } : {}),

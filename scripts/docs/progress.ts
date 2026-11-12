@@ -56,6 +56,7 @@ const MODULE_NAMES: Record<string, string> = {
   M11: 'Compliance & Tax',
   M12: 'Workforce & Payroll',
   M13: 'Reports & Analytics',
+  M15: 'AI & Intelligence',
 };
 
 export function build(): string {

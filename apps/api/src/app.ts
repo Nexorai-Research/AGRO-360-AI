@@ -33,6 +33,13 @@ import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ReportingController } from './reporting.controller.ts';
+import { AiController } from './ai.controller.ts';
+import { AiInsightsController } from './ai-insights.controller.ts';
+import { AiOpsController } from './ai-ops.controller.ts';
+import { AiReportsController } from './ai-reports.controller.ts';
+import { AiActionsController } from './ai-actions.controller.ts';
+import { AiForecastController } from './ai-forecast.controller.ts';
+import { AiFeedsController } from './ai-feeds.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
 import { CollectionsController } from './collections.controller.ts';
@@ -65,6 +72,7 @@ import {
   SALES_DEPS,
   KYC_CIPHER,
   COMMS_SECRET,
+  AI_SECRET,
   ASSISTANT_CONFIG,
   MESSAGE_SENDER,
   PORTAL_DEV_OTP,
@@ -148,6 +156,8 @@ export interface AppDeps {
   kycKey?: string;
   /** Secret that signs opt-out links and hashes portal codes and sessions (M08 UC-147 / UC-159). Absent => those endpoints answer 503. */
   commsSecret?: string;
+  /** Secret (32+ characters) that signs M15 approval tokens. Absent => AI approve / execute answer 503 AI_NOT_CONFIGURED. */
+  aiSecret?: string;
   /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
   assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string };
   /** The gateway that really sends SMS / WhatsApp (M14 port). Absent => messages stay QUEUED. */
@@ -169,6 +179,13 @@ export function buildAppModule(deps: AppDeps) {
       CatalogueController,
       InventoryController,
       ReportingController,
+      AiController,
+      AiInsightsController,
+      AiOpsController,
+      AiActionsController,
+      AiReportsController,
+      AiForecastController,
+      AiFeedsController,
       ProcurementController,
       AgriController,
       CrmController,
@@ -226,6 +243,7 @@ export function buildAppModule(deps: AppDeps) {
       { provide: IDP, useValue: deps.idp ?? null },
       { provide: KYC_CIPHER, useValue: deps.kycKey ? aesGcmCipher(deps.kycKey) : null },
       { provide: COMMS_SECRET, useValue: deps.commsSecret ?? null },
+      { provide: AI_SECRET, useValue: deps.aiSecret ?? null },
       { provide: ASSISTANT_CONFIG, useValue: deps.assistant ?? null },
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },

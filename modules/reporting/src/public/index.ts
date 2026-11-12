@@ -20,3 +20,7 @@ export * from '../application/dashboards.ts';
 export * from '../application/seasons.ts';
 export { ensureSalesSummary } from '../application/summary.ts';
 export * from '../application/views.ts';
+export * from '../application/ai-feeds.ts';
+export * from '../application/ai-cash.ts';
+export * from '../application/ai-cash-plus.ts';
+export * from '../application/ai-village.ts';

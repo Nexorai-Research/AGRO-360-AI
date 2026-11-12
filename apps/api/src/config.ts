@@ -13,6 +13,8 @@ export interface ApiConfig {
   kycKey: string | null;
   crmScheduleMinutes: number;
   commsSecret: string | null;
+  /** Signs M15 approval tokens (at least 32 characters); null = AI approve / execute answer 503 and nothing is executed. */
+  aiSecret: string | null;
   /** Anthropic API key and model for the AI assistant; null = the assistant endpoint answers 503 and the web app uses its built-in rules. */
   assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string } | null;
   portalDevOtp: boolean;
@@ -54,6 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     // minutes between scheduled CRM passes (SLA sweep, greetings, queued messages); 0 = off
     crmScheduleMinutes: Math.max(0, Math.min(1440, Number(env.CRM_SCHEDULE_MINUTES ?? 0) || 0)),
     commsSecret: env.COMMS_SECRET ?? null,
+    aiSecret: env.AI_APPROVAL_SECRET && env.AI_APPROVAL_SECRET.length >= 32 ? env.AI_APPROVAL_SECRET : null,
     // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
     assistant:
       env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'
