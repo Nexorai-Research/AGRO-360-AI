@@ -13,16 +13,22 @@ import {
   finishJob,
   logInvocation,
   notify,
+  latestSnapshot,
+  listLocations,
   overdueRisks,
+  pruneSnapshots,
   raiseRisks,
+  raiseWeatherNotices,
   saveAccuracySnapshot,
+  weatherView,
 } from '#ai';
-import type { JobName } from '#ai';
+import type { JobName, WeatherProvider } from '#ai';
 import { branchAccuracy, scanBranch, systemWho, today } from './ai-scan.ts';
 import { runReorderProposals } from './ai-reorder-plan.ts';
 import { qualityBranchWork, qualityFranchiseWork, runShadow, syncPlanQuotaFromPlan } from './ai-forecast-scan.ts';
 import { creditSnapshotWork, priceScanWork } from './ai-feeds-jobs.ts';
 import { healthFor, weeklyFor } from './ai-reports-data.ts';
+import { fetchAndStore } from './weather-provider.ts';
 
 /** The ISO week of a date, so a standing problem is reported once a week and not every day. */
 export function isoWeek(day: string): string {
@@ -293,6 +299,74 @@ export async function runWeeklyInsights(tx: Tx, opts: { force?: boolean } = {}):
       await finishJob(tx, run, 'ERROR', { error: msg.slice(0, 300) });
       result.ran.push({ job: 'WEEKLY_INSIGHTS', branchId: b.id, outcome: 'ERROR', detail: { error: msg.slice(0, 300) } });
     }
+  }
+  return result;
+}
+
+/** A forecast younger than this is reused: the scheduler passes every few minutes, the provider is asked a few times a day. */
+const WEATHER_REFRESH_MINUTES = 180;
+/**
+ * UC-257: for each branch with an active weather location, fetch a fresh forecast when the last one is older than three hours, check it against the rules and write one inbox notice per alert (once
+ * per branch, rule and day). A separate pass, like the weekly one. When the provider is missing or fails there is NO alert and an operational log entry; the next pass tries again. Old forecasts
+ * are removed once a day.
+ */
+export async function runWeatherScan(tx: Tx, provider: WeatherProvider | null, opts: { force?: boolean; now?: Date } = {}): Promise<PassResult> {
+  const day = await today(tx);
+  const result: PassResult = { skipped: null, day, ran: [] };
+  const now = opts.now ?? new Date();
+  try {
+    await assertAiAllowed(tx, 'ai.weather');
+  } catch (e) {
+    result.skipped = e instanceof Error ? e.message : String(e);
+    return result;
+  }
+  const names = new Map((await tx.query<{ id: string; name: string }>(`SELECT id, name FROM org.branch`)).rows.map((b) => [b.id, b.name]));
+  for (const loc of await listLocations(tx, undefined, true)) {
+    const detail: Record<string, unknown> = {};
+    await tx.query('SAVEPOINT weather_scan');
+    try {
+      const last = await latestSnapshot(tx, loc.id);
+      const fresh = !!last && now.getTime() - Date.parse(last.fetchedAt) < WEATHER_REFRESH_MINUTES * 60_000;
+      if (!fresh || opts.force) {
+        if (!provider) {
+          detail.unavailable = 'no weather provider is configured';
+          log('warn', 'weather: no provider configured', { branchId: loc.branchId });
+        } else {
+          const r = await fetchAndStore(tx, provider, loc);
+          detail.fetched = r.hours;
+          detail.dropped = r.dropped;
+        }
+      } else detail.reused = true;
+      const v = await weatherView(tx, loc, now);
+      if (v.evaluation && v.source && v.fetchedAt) {
+        detail.alerts = v.evaluation.alerts.length;
+        detail.notices = await raiseWeatherNotices(
+          tx,
+          { branchId: loc.branchId, branchName: names.get(loc.branchId) ?? loc.name, day, source: v.source, fetchedAt: v.fetchedAt },
+          v.evaluation,
+        );
+      } else detail.noAlert = v.unavailable;
+      await tx.query('RELEASE SAVEPOINT weather_scan');
+      result.ran.push({ job: 'WEATHER_SCAN', branchId: loc.branchId, outcome: 'OK', detail });
+    } catch (e) {
+      await tx.query('ROLLBACK TO SAVEPOINT weather_scan');
+      const msg = e instanceof Error ? e.message : String(e);
+      // the provider is down or unreadable: no alert, an operational log entry, and the next pass tries again
+      log('warn', 'weather scan failed', { branchId: loc.branchId, error: msg });
+      await logInvocation(tx, {
+        tool: 'ai.weather',
+        outcome: 'ERROR',
+        input: { branchId: loc.branchId, day },
+        output: { error: msg.slice(0, 200) },
+        summary: `weather not fetched: ${msg.slice(0, 120)}`,
+      });
+      result.ran.push({ job: 'WEATHER_SCAN', branchId: loc.branchId, outcome: 'ERROR', detail: { error: msg.slice(0, 300) } });
+    }
+  }
+  const run = await claimJob(tx, 'WEATHER_SCAN', null, day, opts.force ?? false);
+  if (run) {
+    const removed = await pruneSnapshots(tx, 30);
+    await finishJob(tx, run, 'OK', { removed });
   }
   return result;
 }

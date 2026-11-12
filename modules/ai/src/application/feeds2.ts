@@ -60,7 +60,7 @@ export async function creditHistory(tx: Tx, customerId: string, days = 180): Pro
 export interface SavedScenario {
   id: string;
   name: string;
-  kind: 'PRODUCT' | 'BUDGET';
+  kind: 'PRODUCT' | 'BUDGET' | 'EXPANSION';
   inputs: Record<string, unknown>;
   fingerprint: string;
   result: Record<string, unknown>;
@@ -82,7 +82,7 @@ const sview = (x: Record<string, any>): SavedScenario => ({
 const SCOLS = `id, name, kind, inputs, fingerprint, result, created_at`;
 export async function saveScenario(
   tx: Tx,
-  s: { name: unknown; kind: 'PRODUCT' | 'BUDGET'; inputs: Record<string, unknown>; fingerprint: string; result: Record<string, unknown> },
+  s: { name: unknown; kind: 'PRODUCT' | 'BUDGET' | 'EXPANSION'; inputs: Record<string, unknown>; fingerprint: string; result: Record<string, unknown> },
 ): Promise<SavedScenario> {
   if (typeof s.name !== 'string' || s.name.trim().length < 2 || s.name.trim().length > 80)
     throw new DomainError('VALIDATION_FAILED', 'name: 2 to 80 characters', { errors: [{ field: 'name', message: '2 to 80 characters' }] });

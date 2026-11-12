@@ -40,6 +40,7 @@
     "env:keycloak": "node scripts/env/keycloak-bootstrap.ts",
     "env:prod-check": "node scripts/env/prod-check.ts",
     "env:seed": "node scripts/env/seed-dev.ts",
+    "env:seed-demo": "node --import ./scripts/dev/register.mjs scripts/env/seed-demo.ts",
     "env:doctor": "node scripts/env/doctor.ts",
     "db:up": "docker compose -f infra/docker/compose.yml up -d db",
     "db:down": "docker compose -f infra/docker/compose.yml stop db",

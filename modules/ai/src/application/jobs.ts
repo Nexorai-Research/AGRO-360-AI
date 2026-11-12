@@ -19,6 +19,7 @@ export const JOBS = [
   'QUALITY_SNAPSHOT',
   'SHADOW_FORECAST',
   'WEEKLY_INSIGHTS',
+  'WEATHER_SCAN',
 ] as const;
 export type JobName = (typeof JOBS)[number];
 /** Claims `job` for this branch and day. Returns the run id, or null when it already ran today (the scheduler passes every few minutes; the daily work happens once). */
@@ -66,7 +67,7 @@ export async function listJobRuns(tx: Tx, limit = 50): Promise<JobRun[]> {
 
 // ---- inbox ---------------------------------------------------------------------------------------------------------------------------------------------------------
 export interface NewNotice {
-  kind: 'DIGEST' | 'CASE_OVERDUE' | 'CASH_FLOW' | 'DRIFT' | 'WEEKLY';
+  kind: 'DIGEST' | 'CASE_OVERDUE' | 'CASH_FLOW' | 'DRIFT' | 'WEEKLY' | 'WEATHER';
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
   title: string;
   body: string;

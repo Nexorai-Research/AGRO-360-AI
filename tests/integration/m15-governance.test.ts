@@ -84,7 +84,7 @@ test('approval policy: defaults apply with no row; it can only add rules; unknow
   const w = await seedWorld(db, { code: 'gv1' });
   const d = await run(w.ctx, (tx) => getPolicy(tx, ACTION));
   assert.deepEqual([d.isDefault, d.requireDistinctActor, d.ttlMinutes, d.ownerAboveQty, d.version], [true, false, 10, null, 1]);
-  assert.equal((await run(w.ctx, (tx) => listPolicies(tx))).length, 4);
+  assert.equal((await run(w.ctx, (tx) => listPolicies(tx))).length, 7);
   await refused(
     run(w.ctx, (tx) => savePolicy(tx, ACTION, { approvalRequired: false }, 1)),
     'VALIDATION_FAILED',

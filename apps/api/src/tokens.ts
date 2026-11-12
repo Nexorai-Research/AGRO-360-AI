@@ -18,6 +18,11 @@ export const KYC_CIPHER = 'KYC_CIPHER';
 export const COMMS_SECRET = 'COMMS_SECRET';
 export const AI_SECRET = 'AI_SECRET';
 export const ASSISTANT_CONFIG = 'ASSISTANT_CONFIG';
+export const WEATHER_PROVIDER = 'WEATHER_PROVIDER'; // the forecast service of UC-257 (a WeatherProvider, or null when none is configured)
 export const MESSAGE_SENDER = 'MESSAGE_SENDER';
 export const PORTAL_DEV_OTP = 'PORTAL_DEV_OTP';
 export const ENFORCE_MFA = 'ENFORCE_MFA'; // refuse single-factor sign-ins for the roles the franchise's security policy lists
+export const VISION_PROVIDER = 'VISION_PROVIDER'; // the vision service of UC-266 / UC-G09 / UC-G10 (a VisionProvider, or null when none is configured)
+export const SHELF_VISION = 'SHELF_VISION'; // the photo reader of UC-G16 (a ShelfVision, or null when none is configured)
+
+export const AGRO_VISION = 'AGRO_VISION'; // the photo service of the crop doctor, UC-254 (an AgroVisionPort, or null when none is configured)

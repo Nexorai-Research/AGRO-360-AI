@@ -12,11 +12,21 @@ export const ACTION_REQUISITION = 'procurement.requisition.draft';
 export const ACTION_PRICE = 'catalogue.price_revision.draft';
 export const ACTION_DISCOUNT = 'catalogue.discount.draft';
 export const ACTION_TRANSFER = 'inventory.transfer.draft';
+export const KIND_RETURN = 'procurement.return';
+export const KIND_VOUCHER = 'finance.voucher';
+export const KIND_MESSAGE = 'comms.message';
+export const ACTION_RETURN = 'procurement.return.draft';
+export const ACTION_VOUCHER = 'finance.voucher.draft';
+export const ACTION_MESSAGE = 'comms.message.draft';
 
 /** A price change bigger than this (percent) is a T3 action: it needs the owner (or the designated T3 approver) and a second person. */
 export const PRICE_T3_PCT = 10;
 /** A clearance discount deeper than this (percent) is a T3 action. */
 export const DISCOUNT_T3_PCT = 25;
+/** An accounting entry above this amount is a T3 action (two people, owner or designated T3 approver). */
+export const VOUCHER_T3_AMOUNT = 100_000;
+/** A message to more people than this is a T3 action. */
+export const MESSAGE_T3_AUDIENCE = 200;
 
 export interface PriceRevisionPayload {
   skuId: string;
@@ -54,12 +64,43 @@ export interface TransferPayload {
   reason: string;
 }
 
+export interface ReturnPayload {
+  skuId: string;
+  branchId: string;
+  billId: string;
+  billLineId: string;
+  batchId: string;
+  batchNo: string;
+  expiryDate: string;
+  quantity: string;
+  warehouseId: string | null;
+  reason: 'EXPIRED' | 'NEAR_EXPIRY_AGREEMENT';
+}
+export interface VoucherPayload {
+  branchId: string;
+  narration: string;
+  /** Account codes (not ids): the codes are what a person reads in the chart of accounts. */
+  debitAccountCode: string;
+  creditAccountCode: string;
+  amount: string;
+  reason: string;
+}
+export interface MessagePayload {
+  branchId: string;
+  name: string;
+  channel: 'SMS' | 'WHATSAPP' | 'EMAIL' | 'CALL';
+  purpose: string;
+  body: string;
+  customerIds: string[];
+  campaignDraftId: string | null;
+}
+
 export interface ActionDef {
   kind: string;
   action: string;
   label: string;
   /** What the size is measured in, for the policy ("above 100 units", "above 10 percent"). */
-  sizeUnit: 'units' | 'percent';
+  sizeUnit: 'units' | 'percent' | 'amount' | 'people';
   /** Where the draft is made and what a person does next. */
   draftIn: string;
   /** The permission the person who executes needs for the owning module (the AI never has more access than the person). */
@@ -185,7 +226,76 @@ const transfer: ActionDef = {
   tierOf: () => 'T2',
 };
 
-export const ACTIONS: readonly ActionDef[] = [reorder, price, discount, transfer];
+const purchaseReturn: ActionDef = {
+  kind: KIND_RETURN,
+  action: ACTION_RETURN,
+  label: 'Return to supplier',
+  sizeUnit: 'units',
+  draftIn: 'a purchase return DRAFT in procurement (no stock moves and no debit note is posted until a person posts the draft there)',
+  executePermission: 'purchase.return.create',
+  validate(p) {
+    const o = rec(p);
+    uuid(o, 'skuId');
+    uuid(o, 'branchId');
+    uuid(o, 'billId');
+    uuid(o, 'billLineId');
+    uuid(o, 'batchId');
+    optUuid(o, 'warehouseId');
+    num(o, 'quantity', { positive: true, max: 1_000_000 });
+    if (o.reason !== 'EXPIRED' && o.reason !== 'NEAR_EXPIRY_AGREEMENT') throw bad('reason: EXPIRED or NEAR_EXPIRY_AGREEMENT');
+    if (typeof o.batchNo !== 'string' || o.batchNo.length < 1 || o.batchNo.length > 60) throw bad('batchNo: 1 to 60 characters');
+    if (typeof o.expiryDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.expiryDate)) throw bad('expiryDate: a date');
+  },
+  size: (p) => Number(rec(p).quantity),
+  tierOf: () => 'T2',
+};
+const voucher: ActionDef = {
+  kind: KIND_VOUCHER,
+  action: ACTION_VOUCHER,
+  label: 'Accounting entry',
+  sizeUnit: 'amount',
+  draftIn: 'a journal voucher DRAFT in accounts (nothing is posted to the books until a person posts the voucher there)',
+  executePermission: 'finance.voucher.create',
+  validate(p) {
+    const o = rec(p);
+    uuid(o, 'branchId');
+    const dr = o.debitAccountCode;
+    const cr = o.creditAccountCode;
+    if (typeof dr !== 'string' || !/^[0-9A-Za-z.-]{2,20}$/.test(dr)) throw bad('debitAccountCode: an account code');
+    if (typeof cr !== 'string' || !/^[0-9A-Za-z.-]{2,20}$/.test(cr)) throw bad('creditAccountCode: an account code');
+    if (dr === cr) throw bad('creditAccountCode: must be a different account');
+    num(o, 'amount', { positive: true, max: 1e10 });
+    if (typeof o.narration !== 'string' || o.narration.length < 3 || o.narration.length > 400) throw bad('narration: 3 to 400 characters');
+    if (typeof o.reason !== 'string' || o.reason.length < 3 || o.reason.length > 300) throw bad('reason: 3 to 300 characters');
+  },
+  size: (p) => Number(rec(p).amount),
+  tierOf: (p) => (Number(rec(p).amount) > VOUCHER_T3_AMOUNT ? 'T3' : 'T2'),
+};
+const message: ActionDef = {
+  kind: KIND_MESSAGE,
+  action: ACTION_MESSAGE,
+  label: 'Customer message',
+  sizeUnit: 'people',
+  draftIn:
+    'a message DRAFT in communications (nothing is queued or sent until a different person queues it there; consent is checked per customer at that moment)',
+  executePermission: 'crm.greeting.manage',
+  validate(p) {
+    const o = rec(p);
+    uuid(o, 'branchId');
+    optUuid(o, 'campaignDraftId');
+    if (typeof o.name !== 'string' || o.name.trim().length < 3 || o.name.length > 80) throw bad('name: 3 to 80 characters');
+    if (!['SMS', 'WHATSAPP', 'EMAIL', 'CALL'].includes(String(o.channel))) throw bad('channel: SMS, WHATSAPP, EMAIL or CALL');
+    if (typeof o.purpose !== 'string' || o.purpose.length < 2 || o.purpose.length > 40) throw bad('purpose: a consent purpose code');
+    if (typeof o.body !== 'string' || o.body.trim().length < 1 || o.body.length > 600) throw bad('body: 1 to 600 characters');
+    const ids = o.customerIds;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500) throw bad('customerIds: 1 to 500 customers');
+    if (!ids.every((x) => typeof x === 'string' && UUID_RE.test(x)) || new Set(ids).size !== ids.length) throw bad('customerIds: distinct ids');
+  },
+  size: (p) => (Array.isArray(rec(p).customerIds) ? (rec(p).customerIds as unknown[]).length : 0),
+  tierOf: (p) => ((Array.isArray(rec(p).customerIds) ? (rec(p).customerIds as unknown[]).length : 0) > MESSAGE_T3_AUDIENCE ? 'T3' : 'T2'),
+};
+
+export const ACTIONS: readonly ActionDef[] = [reorder, price, discount, transfer, purchaseReturn, voucher, message];
 export const POLICY_ACTION_NAMES: readonly string[] = ACTIONS.map((a) => a.action);
 export const RECOMMENDATION_KINDS: readonly string[] = ACTIONS.map((a) => a.kind);
 export const actionOfKind = (kind: string): ActionDef => {

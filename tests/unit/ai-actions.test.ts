@@ -4,11 +4,19 @@ import { DomainError } from '#kernel';
 import {
   ACTIONS,
   ACTION_DISCOUNT,
+  ACTION_MESSAGE,
   ACTION_PRICE,
+  ACTION_RETURN,
   ACTION_TRANSFER,
+  ACTION_VOUCHER,
   KIND_DISCOUNT,
+  KIND_MESSAGE,
   KIND_PRICE,
+  KIND_RETURN,
   KIND_TRANSFER,
+  KIND_VOUCHER,
+  MESSAGE_T3_AUDIENCE,
+  VOUCHER_T3_AMOUNT,
   actionByName,
   actionOfKind,
   chooseSupplier,
@@ -66,10 +74,13 @@ const transfer = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-test('the registry knows four actions with distinct names; each kind maps to its action and an unknown kind is refused', () => {
-  assert.equal(ACTIONS.length, 4);
-  assert.equal(new Set(ACTIONS.map((a) => a.action)).size, 4);
-  assert.equal(new Set(ACTIONS.map((a) => a.kind)).size, 4);
+test('the registry knows seven actions with distinct names; each kind maps to its action and an unknown kind is refused', () => {
+  assert.equal(ACTIONS.length, 7);
+  assert.equal(new Set(ACTIONS.map((a) => a.action)).size, 7);
+  assert.equal(new Set(ACTIONS.map((a) => a.kind)).size, 7);
+  assert.equal(actionOfKind(KIND_RETURN).action, ACTION_RETURN);
+  assert.equal(actionOfKind(KIND_VOUCHER).action, ACTION_VOUCHER);
+  assert.equal(actionOfKind(KIND_MESSAGE).action, ACTION_MESSAGE);
   assert.equal(actionOfKind(KIND_PRICE).action, ACTION_PRICE);
   assert.equal(actionByName(ACTION_TRANSFER)?.kind, KIND_TRANSFER);
   assert.equal(actionByName('nope'), undefined);
@@ -314,4 +325,82 @@ test('where expiring stock can go: the branch that can sell the most of it befor
   assert.equal(small!.quantity, 30, '4 x 10 - 10 free');
   assert.equal(pickTransferTarget({ branchId: 'a', atRiskQty: 50, daysLeft: 4 }, branches), null, 'nothing can be sold in the one day left after transit');
   assert.equal(pickTransferTarget({ branchId: 'a', atRiskQty: 50, daysLeft: 30 }, [branches[0]!]), null, 'only its own branch is visible');
+});
+
+const returnPayload = (over: Record<string, unknown> = {}) => ({
+  skuId: ID,
+  branchId: ID,
+  billId: ID2,
+  billLineId: ID2,
+  batchId: ID,
+  batchNo: 'B-1',
+  expiryDate: '2027-03-31',
+  quantity: '12',
+  warehouseId: null,
+  reason: 'NEAR_EXPIRY_AGREEMENT',
+  ...over,
+});
+
+test('return payload: a bill line, a batch, a quantity above 0 and a reason of expiry are required; it is always T2 and sized in units (UC-263, UC-269)', () => {
+  const def = actionOfKind(KIND_RETURN);
+  def.validate(returnPayload());
+  assert.equal(def.size(returnPayload()), 12);
+  assert.equal(def.tierOf(returnPayload({ quantity: '5000' })), 'T2');
+  assert.equal(def.executePermission, 'purchase.return.create');
+  refused(() => def.validate(returnPayload({ quantity: '0' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(returnPayload({ billLineId: 'x' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(returnPayload({ reason: 'DEFECTIVE' })), 'AI_PAYLOAD_INVALID'); // the AI proposes only expiry returns
+  refused(() => def.validate(returnPayload({ expiryDate: '31-03-2027' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(returnPayload({ batchNo: '' })), 'AI_PAYLOAD_INVALID');
+});
+
+const voucherPayload = (over: Record<string, unknown> = {}) => ({
+  branchId: ID,
+  narration: 'Reclassify a price difference',
+  debitAccountCode: '5040',
+  creditAccountCode: '2100',
+  amount: '500.00',
+  reason: 'The supplier confirmed the rate',
+  ...over,
+});
+
+test('voucher payload: two different accounts, an amount above 0, a narration and a reason; above the limit it is T3 and sized in rupees (UC-269)', () => {
+  const def = actionOfKind(KIND_VOUCHER);
+  def.validate(voucherPayload());
+  assert.equal(def.sizeUnit, 'amount');
+  assert.equal(def.tierOf(voucherPayload({ amount: String(VOUCHER_T3_AMOUNT) })), 'T2');
+  assert.equal(def.tierOf(voucherPayload({ amount: String(VOUCHER_T3_AMOUNT + 1) })), 'T3');
+  assert.equal(def.executePermission, 'finance.voucher.create');
+  refused(() => def.validate(voucherPayload({ creditAccountCode: '5040' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(voucherPayload({ amount: '0' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(voucherPayload({ debitAccountCode: 'bad code!' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(voucherPayload({ narration: 'ab' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(voucherPayload({ reason: '' })), 'AI_PAYLOAD_INVALID');
+});
+
+const messagePayload = (n = 3, over: Record<string, unknown> = {}) => ({
+  branchId: ID,
+  name: 'Win back',
+  channel: 'SMS',
+  purpose: 'PROMOTIONAL',
+  body: 'Namaste. Reply STOP to stop.',
+  customerIds: Array.from({ length: n }, (_, i) => `0190a000-0000-7000-8000-${String(i + 100).padStart(12, '0')}`),
+  campaignDraftId: null,
+  ...over,
+});
+
+test('message payload: distinct customer ids, a channel, a purpose and a text; a large audience is T3 and sized in people (UC-267, UC-269)', () => {
+  const def = actionOfKind(KIND_MESSAGE);
+  def.validate(messagePayload());
+  assert.equal(def.size(messagePayload(7)), 7);
+  assert.equal(def.sizeUnit, 'people');
+  assert.equal(def.tierOf(messagePayload(MESSAGE_T3_AUDIENCE)), 'T2');
+  assert.equal(def.tierOf(messagePayload(MESSAGE_T3_AUDIENCE + 1)), 'T3');
+  assert.equal(def.executePermission, 'crm.greeting.manage');
+  refused(() => def.validate(messagePayload(0)), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(messagePayload(501)), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(messagePayload(2, { channel: 'PIGEON' })), 'AI_PAYLOAD_INVALID');
+  refused(() => def.validate(messagePayload(2, { body: '' })), 'AI_PAYLOAD_INVALID');
+  const dup = messagePayload(2);
+  refused(() => def.validate({ ...dup, customerIds: [dup.customerIds[0], dup.customerIds[0]] }), 'AI_PAYLOAD_INVALID');
 });

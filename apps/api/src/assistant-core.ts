@@ -202,3 +202,120 @@ export function parseCliReply(raw: string, newId: () => string = () => `toolu_${
   for (const c of valid) out.push({ type: 'tool_use', id: newId(), name: c.name as string, input: c.input && typeof c.input === 'object' ? c.input : {} });
   return out;
 }
+
+// ---- streaming (UC-249) ------------------------------------------------------------------------------------------------------------------------------------------
+/** One server-sent event: its name and its data (the data lines joined, as the SSE format says). */
+export interface SseEvent {
+  event: string;
+  data: string;
+}
+/**
+ * An incremental reader of a server-sent-events byte stream. A network chunk can end anywhere (inside a line, between the CR and the LF of a line break), so unfinished text is kept for the
+ * next `feed`. Comment lines (starting with ':') are ignored; an event without data is dropped.
+ */
+export class SseParser {
+  private buf = '';
+  private event = '';
+  private data: string[] = [];
+  feed(chunk: string): SseEvent[] {
+    this.buf += chunk;
+    const out: SseEvent[] = [];
+    // a CR at the very end may be the first half of a CRLF: wait for the next chunk before treating it as a line break
+    const keep = this.buf.endsWith('\r') ? 1 : 0;
+    const text = keep ? this.buf.slice(0, -1) : this.buf;
+    const lines = text.split(/\r\n|\n|\r/);
+    this.buf = (lines.pop() ?? '') + (keep ? '\r' : '');
+    for (const line of lines) {
+      if (line === '') {
+        if (this.data.length) out.push({ event: this.event || 'message', data: this.data.join('\n') });
+        this.event = '';
+        this.data = [];
+      } else if (line.startsWith(':')) {
+        continue;
+      } else {
+        const i = line.indexOf(':');
+        const field = i === -1 ? line : line.slice(0, i);
+        const value = i === -1 ? '' : line.slice(i + 1).replace(/^ /, '');
+        if (field === 'event') this.event = value;
+        else if (field === 'data') this.data.push(value);
+      }
+    }
+    return out;
+  }
+  /** The stream has ended: a CR held back in case an LF followed is now a line break, so the last event is not lost. */
+  flush(): SseEvent[] {
+    return this.buf.endsWith('\r') ? this.feed('\n') : [];
+  }
+}
+
+/** What the model's stream gave so far, turned into the same blocks the non-streaming answer has. */
+export interface StreamResult {
+  content: Block[];
+  stopReason: string;
+}
+/**
+ * Puts the events of the model's message stream back together: text arrives in pieces (each piece is handed to `onText` as it comes) and a tool call arrives as pieces of JSON that are
+ * parsed only when the block is complete. Only text and tool calls are kept, and an empty text block is dropped, exactly as for a whole answer. A stream that reports an error, or that
+ * ends before the message is complete, is refused: half an answer is never returned as an answer.
+ */
+export class StreamAssembler {
+  private blocks = new Map<number, { type: 'text' | 'tool_use'; text: string; id: string; name: string; json: string }>();
+  private stop: string | null = null;
+  private done = false;
+  private readonly onText: (piece: string) => void;
+  constructor(onText: (piece: string) => void = () => undefined) {
+    this.onText = onText;
+  }
+
+  push(e: SseEvent): void {
+    if (e.event === 'ping') return;
+    let d: Record<string, any>;
+    try {
+      d = JSON.parse(e.data) as Record<string, any>;
+    } catch {
+      throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service sent an unreadable stream');
+    }
+    const type = String(d.type ?? e.event);
+    if (type === 'error') throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service stopped the answer');
+    if (type === 'content_block_start') {
+      const b = d.content_block ?? {};
+      if (b.type === 'text') this.blocks.set(d.index, { type: 'text', text: typeof b.text === 'string' ? b.text : '', id: '', name: '', json: '' });
+      else if (b.type === 'tool_use') this.blocks.set(d.index, { type: 'tool_use', text: '', id: String(b.id ?? ''), name: String(b.name ?? ''), json: '' });
+      if (b.type === 'text' && typeof b.text === 'string' && b.text) this.onText(b.text);
+    } else if (type === 'content_block_delta') {
+      const blk = this.blocks.get(d.index);
+      if (!blk) return;
+      if (d.delta?.type === 'text_delta' && blk.type === 'text' && typeof d.delta.text === 'string') {
+        blk.text += d.delta.text;
+        this.onText(d.delta.text);
+      } else if (d.delta?.type === 'input_json_delta' && blk.type === 'tool_use' && typeof d.delta.partial_json === 'string') {
+        blk.json += d.delta.partial_json;
+      }
+    } else if (type === 'message_delta') {
+      if (typeof d.delta?.stop_reason === 'string') this.stop = d.delta.stop_reason;
+    } else if (type === 'message_stop') {
+      this.done = true;
+    }
+  }
+
+  result(): StreamResult {
+    if (!this.done) throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service ended the answer early');
+    const content: Block[] = [];
+    for (const [, b] of [...this.blocks.entries()].sort((x, y) => x[0] - y[0])) {
+      if (b.type === 'text') {
+        if (b.text.trim() !== '') content.push({ type: 'text', text: b.text });
+      } else {
+        let input: unknown = {};
+        if (b.json.trim() !== '') {
+          try {
+            input = JSON.parse(b.json);
+          } catch {
+            throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service sent a tool call that could not be read');
+          }
+        }
+        content.push({ type: 'tool_use', id: b.id, name: b.name, input });
+      }
+    }
+    return { content, stopReason: this.stop ?? 'end_turn' };
+  }
+}

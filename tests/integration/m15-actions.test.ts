@@ -159,7 +159,7 @@ test('a price DRAFT in the catalogue: a new list with one line for a customer ca
     }),
   );
   assert.deepEqual([d.created, d.how, d.status, d.revision], [true, 'NEW_LIST', 'DRAFT', 1]);
-  assert.equal(d.code, 'AI-ABCDEF123456');
+  assert.equal(d.code, 'AI-ONCEAAAA0001');
   const full = await run(w.ctx, (tx) => getPriceList(tx, d.id));
   assert.deepEqual(
     [full.status, full.effectiveFrom, full.publishedAt, full.items.map((i) => [i.skuId, i.price]), full.assignments],
@@ -576,14 +576,17 @@ test('a discount is T2 up to 25 percent and T3 above; a rejected proposal can no
   await refused(mk(), 'ALREADY_OPEN');
 });
 
-test('policies for the new actions: all four are listed, a second approver can be required always or above a size, and a T2 transfer then needs two people', async () => {
+test('policies for the new actions: all seven are listed, a second approver can be required always or above a size, and a T2 transfer then needs two people', async () => {
   const w = await world('ac8');
   const all = await run(w.ctx, (tx) => listPolicies(tx));
   assert.deepEqual(all.map((p) => p.action).sort(), [
     'catalogue.discount.draft',
     'catalogue.price_revision.draft',
+    'comms.message.draft',
+    'finance.voucher.draft',
     'inventory.transfer.draft',
     'procurement.requisition.draft',
+    'procurement.return.draft',
   ]);
   assert.ok(all.every((p) => p.requireSecondApprover === false && p.secondApproverAbove === null && p.isDefault));
   await refused(

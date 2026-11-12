@@ -707,7 +707,47 @@ export async function homePage(ctx, who = 'there') {
           ),
       });
 
-    const wide = [W.week, W.mix, W.bills, W.attention, W.insights, W.dues, W.expiring, W.stock, W.debtors].filter(Boolean);
+    // UC-257: the weather of each branch with a location, with where the forecast comes from and when it was fetched. No location or no provider: the card is not shown.
+    if (can('ai.assistant.use'))
+      W.weather = widget({
+        title: 'Weather',
+        sub: 'Forecast for the next 24 hours',
+        link: 'ai',
+        load: async () => {
+          const r = await api('GET', '/ai/weather/overview');
+          if (!r.items.length) throw new Error('no weather location');
+          return r.items;
+        },
+        draw: (items) =>
+          h(
+            'div',
+            { class: 'pd-weather' },
+            ...items.map((v) => {
+              const e = v.evaluation;
+              const when = v.fetchedAt
+                ? new Date(v.fetchedAt).toLocaleString(locales(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                : null;
+              return h(
+                'div',
+                { class: 'pd-wx' },
+                h('strong', {}, v.location.name),
+                e?.summary
+                  ? h(
+                      'span',
+                      { class: 'pd-wx-sum' },
+                      `Rain ${e.summary.rainMm} mm · ${e.summary.minTempC}–${e.summary.maxTempC} °C · wind up to ${e.summary.maxWindKmh} km/h`,
+                    )
+                  : h('span', { class: 'muted' }, v.unavailable ?? 'No forecast'),
+                ...(e?.alerts ?? []).map((a) =>
+                  h('span', { class: `badge ${a.severity === 'HIGH' ? 'bad' : a.severity === 'MEDIUM' ? 'warn' : 'off'}`, title: a.detail }, a.title),
+                ),
+                v.source ? h('small', { class: 'muted' }, `Source: ${v.source}${when ? ` · fetched ${when}` : ''}${v.stale ? ' · out of date' : ''}`) : null,
+              );
+            }),
+          ),
+      });
+
+    const wide = [W.week, W.mix, W.bills, W.attention, W.insights, W.dues, W.expiring, W.weather, W.stock, W.debtors].filter(Boolean);
     const actions = ACTIONS.filter((a) => can(a.need)).map((a) =>
       h(
         'a',

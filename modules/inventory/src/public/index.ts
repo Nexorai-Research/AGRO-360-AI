@@ -84,3 +84,5 @@ export type { AdjustmentSignal } from '../application/ai-adjustments.ts';
 export { soldBetween } from '../application/ai-forecast-feeds.ts';
 export { draftBranchTransfer } from '../application/ai-drafts.ts';
 export type { AiTransferDraft } from '../application/ai-drafts.ts';
+
+export { sellableStockAtBranch } from '../application/ai-agro.ts';

@@ -3307,3 +3307,183 @@ div.tile {
   border: 0;
   cursor: pointer;
 }
+
+/* AI reports: the bar chart of a plain-words report (UC-250) */
+.rpt-q {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.rpt-chart {
+  margin: 12px 0;
+}
+.rpt-bars {
+  display: grid;
+  gap: 6px;
+}
+.rpt-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 10rem) 1fr minmax(4.5rem, 7rem);
+  align-items: center;
+  gap: 10px;
+  font-size: 0.875rem;
+}
+.rpt-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rpt-track {
+  position: relative;
+  height: 16px;
+  background: color-mix(in srgb, var(--c-blue, #2563eb) 7%, transparent);
+  border-radius: 4px;
+}
+.rpt-bar {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+  background: var(--c-blue, #2563eb);
+}
+.rpt-bar.neg {
+  background: var(--c-red, #dc2626);
+}
+.rpt-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: currentColor;
+  opacity: 0.45;
+}
+.rpt-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 560px) {
+  .rpt-row {
+    grid-template-columns: 1fr 5.5rem;
+  }
+  .rpt-track {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+}
+
+/* the assistant's words while they are still being written (UC-249) */
+.ai-msg.live > div::after {
+  content: 'CD';
+  margin-left: 2px;
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ai-msg.live > div::after {
+    animation: ai-caret 1s steps(2, start) infinite;
+  }
+}
+@keyframes ai-caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* weather (UC-257): the dashboard widget and the alerts on the AI screen */
+.pd-weather {
+  display: grid;
+  gap: 12px;
+}
+.pd-wx {
+  display: grid;
+  gap: 4px;
+}
+.pd-wx .badge {
+  justify-self: start;
+}
+.wx-alert {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--c-orange, #ef8a00);
+  background: color-mix(in srgb, var(--c-orange, #ef8a00) 8%, transparent);
+  border-radius: 4px;
+}
+.wx-alert p {
+  margin: 4px 0 0;
+}
+
+/* M15 analytics: crop heatmap (classes, no inline styles) and the expansion chart */
+.heatmap {
+  display: grid;
+  gap: 2px;
+  overflow-x: auto;
+}
+.heat-row {
+  display: flex;
+  gap: 2px;
+}
+.heat-label,
+.heat-col,
+.heat {
+  flex: 1 1 5rem;
+  min-width: 5rem;
+  padding: 4px 6px;
+  font-size: 0.85rem;
+  text-align: center;
+}
+.heat-label {
+  flex-basis: 10rem;
+  text-align: left;
+}
+.heat-head {
+  font-weight: 600;
+}
+.heat-0 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 4%, transparent);
+}
+.heat-1 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 20%, transparent);
+}
+.heat-2 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 38%, transparent);
+}
+.heat-3 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 56%, transparent);
+}
+.heat-4 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 74%, transparent);
+}
+.heat-5 {
+  background: color-mix(in srgb, var(--accent, #2e7d32) 92%, transparent);
+}
+.exp-banner {
+  padding: 6px 10px;
+  font-weight: 600;
+  border-left: 4px solid var(--warn, #b26a00);
+}
+.exp-chart {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+}
+.exp-zero {
+  stroke: currentColor;
+  stroke-opacity: 0.4;
+  stroke-dasharray: 4 3;
+}
+.exp-line {
+  stroke: var(--accent, #2e7d32);
+  stroke-width: 2;
+}
+
+/* M15 Documents tab: a value the reader was unsure of */
+.needs-check {
+  border-color: #d98e04;
+  background: #fff8e6;
+}
+
+.mkt-text {
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--accent, #2e7d32);
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  white-space: pre-wrap;
+}

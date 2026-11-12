@@ -4,7 +4,7 @@
 // - Doing: the tools (assistant-tools.js) run here in the browser through the normal API with the person's own sign-in, so the server's permission checks and audit trail
 //   apply exactly as on the screens. A task that changes data (a new customer, a payment, sign-out) is read back and only runs after a Yes (button, typed or spoken).
 // - Voice: speech recognition for input, speech synthesis for the reply, in the language chosen for the screens (or the script of the reply) where the browser has a voice.
-import { api, qs } from './api.js';
+import { api, apiStream, qs } from './api.js';
 import { h, toast } from './ui.js';
 import { ico } from './icons.js';
 import { getLang } from './i18n.js';
@@ -433,13 +433,50 @@ export function mountAssistant(ctx) {
     while (i < history.length && !(history[i].role === 'user' && typeof history[i].content === 'string')) i++;
     history = history.slice(i);
   };
+  /**
+   * One turn with the model. The answer is streamed: the words appear in a preview bubble as they are written (UC-249), and the final `done` event is the answer that is kept. The preview is
+   * hidden from screen readers (the log would read out every few letters) and is replaced by the normal reply when the turn ends; a turn that ends in a tool call shows no preview text.
+   * If the server cannot stream (an older server, a proxy that holds the stream back), the same turn is asked again the old way.
+   */
+  async function askModel(body) {
+    let preview = null;
+    let said = '';
+    let answer = null;
+    const drop = () => {
+      preview?.remove();
+      preview = null;
+    };
+    try {
+      await apiStream('/assistant/chat/stream', {
+        body,
+        onEvent(name, data) {
+          if (name === 'text' && typeof data.text === 'string') {
+            said += data.text;
+            if (!preview) {
+              preview = h('div', { class: 'ai-msg bot live', 'aria-hidden': 'true' }, h('div', {}, ''));
+              log.append(preview);
+            }
+            preview.firstChild.textContent = said;
+            scroll();
+          } else if (name === 'done') answer = data;
+        },
+      });
+    } catch (e) {
+      drop();
+      if (answer === null && !said && !e.streamed && (e.status === 404 || e.status === 405 || e.notStream)) return api('POST', '/assistant/chat', { body });
+      throw e;
+    }
+    drop();
+    if (answer === null) throw new Error('the answer was cut short');
+    return answer;
+  }
   /** One question to the model, following its tool calls until it has an answer. Throws when the service is not available (the caller then uses the rules). */
   async function think(q) {
     const mark = history.length;
     history.push({ role: 'user', content: q });
     try {
       for (let step = 0; step < 8; step++) {
-        const r = await api('POST', '/assistant/chat', { body: { messages: history, today: day(new Date()), lang: getLang() } });
+        const r = await askModel({ messages: history, today: day(new Date()), lang: getLang() });
         if (!r.content.length) {
           bot({ text: 'I have nothing to add. Please ask again.', kind: 'warn' });
           return;

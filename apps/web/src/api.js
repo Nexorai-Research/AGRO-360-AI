@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { accessToken, login } from './auth.js';
+import { readSse } from './stream.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -42,6 +43,44 @@ export async function api(method, path, { body, version, headers } = {}) {
     throw new ApiError(r.status, data);
   }
   return data;
+}
+
+/**
+ * A POST whose answer is a stream of events (the assistant's words as they are written, UC-249). `onEvent(name, data)` is called for each event; the promise resolves when the stream ends.
+ * A refusal before the first event (not configured, rate limit, signed out) is an ApiError exactly as for api(); an `error` event after the stream began is thrown as an ApiError too.
+ */
+export async function apiStream(path, { body, signal, onEvent }) {
+  const token = await accessToken();
+  if (!token) throw new ApiError(401, { title: 'You are signed out' });
+  const r = await fetch(config.apiBase + path, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Idempotency-Key': uuid() },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!r.ok) {
+    let data;
+    try {
+      data = await r.json();
+    } catch {
+      data = null;
+    }
+    throw new ApiError(r.status, data);
+  }
+  if (!(r.headers.get('content-type') ?? '').includes('text/event-stream')) {
+    const e = new ApiError(502, { title: 'The server did not stream the answer' });
+    e.notStream = true; // a proxy or an older server: the caller may ask the same question the old way
+    throw e;
+  }
+  let failed = null;
+  await readSse(r, (name, data) => {
+    if (name === 'error') {
+      // 502, not 503: 503 means "not switched on" to the assistant, and a hiccup in one answer must not turn it off for the session
+      failed = new ApiError(502, { code: data?.code, detail: data?.message ?? 'the AI service stopped answering' });
+      failed.streamed = true;
+    } else onEvent(name, data);
+  });
+  if (failed) throw failed;
 }
 
 /** A GET whose answer is text (a CSV export, a printable statement), with the same sign-in as every other call. */

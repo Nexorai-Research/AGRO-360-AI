@@ -21,8 +21,8 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M11 Compliance & Tax | 26 | 16 | 10 | 0 | 0 | [M11-status.md](modules/M11-status.md) |
 | M12 Workforce & Payroll | 10 | 10 | 0 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
 | M13 Reports & Analytics | 20 | 12 | 5 | 0 | 3 | [M13-status.md](modules/M13-status.md) |
-| M15 AI & Intelligence | 49 | 30 | 4 | 15 | 0 | [M15-status.md](modules/M15-status.md) |
-| **Tracked so far** | **382** | **280** | **68** | **23** | **11** | |
+| M15 AI & Intelligence | 49 | 49 | 0 | 0 | 0 | [M15-status.md](modules/M15-status.md) |
+| **Tracked so far** | **382** | **299** | **64** | **8** | **11** | |
 
 Modules without a tracker yet (not started): M14, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
@@ -193,29 +193,7 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 
 ## M15 AI & Intelligence
 
-**Completed (30):** UC-251 Demand Forecasting per SKU and Branch; UC-252 Seasonal Demand Planning; UC-253 AI Reorder Suggestions; UC-258 Customer Credit Risk Scoring; UC-259 Collection Prioritization; UC-260 Inactive and Churn-Risk Customer Detection; UC-261 Transaction Anomaly Detection; UC-262 Pricing Suggestions; UC-268 Weekly AI Business Insights; UC-270 AI Governance, Quotas and Evaluation; UC-371 Daily Exception Digest; UC-372 Forecast Explainability; UC-373 Forecast Accuracy Dashboard; UC-374 Model Drift Detection; UC-375 Seasonal Anomaly Detection; UC-376 Supplier Price Anomaly Detection; UC-377 Cash-Flow Risk Alerts; UC-378 Procurement Budget Scenario Analysis; UC-379 Natural-Language Report Drafting; UC-380 Natural-Language Report Filters; UC-381 Data-Quality Scoring; UC-382 Recommendation Feedback Capture; UC-383 Human Approval Policy Management; UC-384 Action Simulation and Dry-Run; UC-385 Enterprise Risk Register; UC-386 Cross-Branch Intelligence; UC-387 Model Champion-Challenger Comparison; UC-388 Recommendation Outcome Tracking; UC-389 Anomaly Investigation Workspace; UC-390 AI Decision Provenance and Audit
-
-**Pending / partial / blocked (19):**
-
-- **UC-249 AI Business Assistant (Chat)** - PARTIAL: Built: GET /ai/invoices/search (invoice number, customer name and/or dates, at most 20 rows, needs sales.view, a customer search needs customer.view, branch scope applies, customer name hidden without customer.view) and GET /ai/s...
-- **UC-250 Natural-Language Report Generation** - PARTIAL: POST /ai/reports/run: a question becomes the plan (UC-250 planner, now 11 governed reports: sales, purchases, expiry, low stock, slow stock, stock, collections, profit and NEW dashboard, tax summary, branch comparison), the repor...
-- **UC-254 Pest and Disease Identification from Photo** - PENDING: Not started
-- **UC-255 Product Recommendation for Identified Problem** - PENDING: Not started
-- **UC-256 Crop Advisory Generation** - PENDING: Not started
-- **UC-257 Weather-Based Alerts** - PENDING: Not started
-- **UC-263 Expiry Risk and Liquidation Suggestions** - PARTIAL: Built: GET /ai/stock/expiry-plan (needs inventory.view) sizes the discount from the margin = price in force (M04 priceFor) less the stock-weighted cost at the branch (M05) less the franchise floor margin, so a discount never goes...
-- **UC-264 Smart Multilingual Product Search** - PENDING: Not started
-- **UC-265 Voice Input for Billing and Search** - PENDING: Not started
-- **UC-266 Supplier Invoice OCR to Draft Bill** - PENDING: Not started
-- **UC-267 AI Marketing Message Drafts** - PENDING: Not started
-- **UC-269 AI Action Authorization and Audit** - PARTIAL: Built: a GENERALISED ACTION REGISTRY (modules/ai/src/domain/actions.ts) keyed by action name: procurement.requisition.draft (existing), catalogue.price_revision.draft, catalogue.discount.draft, inventory.transfer.draft; each has...
-- **UC-G09 Product Label Scan to Draft Attributes** - PENDING: Not started
-- **UC-G10 Document Classification** - PENDING: Not started
-- **UC-G11 Village Demand Model and Purchasing-Power Trends** - PENDING: Not started
-- **UC-G12 Crop Distribution Heatmap and Predicted Shortage Map** - PENDING: Not started
-- **UC-G13 Staff Training Assistant** - PENDING: Not started
-- **UC-G14 Business Expansion Scenario Simulator** - PENDING: Not started
-- **UC-G16 Camera-Assisted Shelf Stock Estimation** - PENDING: Not started
+**Completed (49):** UC-249 AI Business Assistant (Chat); UC-250 Natural-Language Report Generation; UC-251 Demand Forecasting per SKU and Branch; UC-252 Seasonal Demand Planning; UC-253 AI Reorder Suggestions; UC-254 Pest and Disease Identification from Photo; UC-255 Product Recommendation for Identified Problem; UC-256 Crop Advisory Generation; UC-257 Weather-Based Alerts; UC-258 Customer Credit Risk Scoring; UC-259 Collection Prioritization; UC-260 Inactive and Churn-Risk Customer Detection; UC-261 Transaction Anomaly Detection; UC-262 Pricing Suggestions; UC-263 Expiry Risk and Liquidation Suggestions; UC-264 Smart Multilingual Product Search; UC-265 Voice Input for Billing and Search; UC-266 Supplier Invoice OCR to Draft Bill; UC-267 AI Marketing Message Drafts; UC-268 Weekly AI Business Insights; UC-269 AI Action Authorization and Audit; UC-270 AI Governance, Quotas and Evaluation; UC-371 Daily Exception Digest; UC-372 Forecast Explainability; UC-373 Forecast Accuracy Dashboard; UC-374 Model Drift Detection; UC-375 Seasonal Anomaly Detection; UC-376 Supplier Price Anomaly Detection; UC-377 Cash-Flow Risk Alerts; UC-378 Procurement Budget Scenario Analysis; UC-379 Natural-Language Report Drafting; UC-380 Natural-Language Report Filters; UC-381 Data-Quality Scoring; UC-382 Recommendation Feedback Capture; UC-383 Human Approval Policy Management; UC-384 Action Simulation and Dry-Run; UC-385 Enterprise Risk Register; UC-386 Cross-Branch Intelligence; UC-387 Model Champion-Challenger Comparison; UC-388 Recommendation Outcome Tracking; UC-389 Anomaly Investigation Workspace; UC-390 AI Decision Provenance and Audit; UC-G09 Product Label Scan to Draft Attributes; UC-G10 Document Classification; UC-G11 Village Demand Model and Purchasing-Power Trends; UC-G12 Crop Distribution Heatmap and Predicted Shortage Map; UC-G13 Staff Training Assistant; UC-G14 Business Expansion Scenario Simulator; UC-G16 Camera-Assisted Shelf Stock Estimation
 
 ## Architecture decisions awaiting owner approval
 

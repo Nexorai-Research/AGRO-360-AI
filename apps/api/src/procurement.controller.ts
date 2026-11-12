@@ -32,6 +32,11 @@ import {
   createOrder,
   createPayment,
   createReturn,
+  createReturnDraft,
+  discardReturnDraft,
+  getReturnDraft,
+  listReturnDrafts,
+  postReturnDraft,
   createSupplier,
   directPurchase,
   discardBill,
@@ -820,6 +825,39 @@ export class ProcurementController {
   }
   @Get('purchase-returns/:id') @RequirePermission('purchase.view') ret(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getReturn(tx, id, this.scope(req)));
+  }
+
+  // ---- UC-263 / UC-269 purchase return DRAFTS: nothing moves until a person posts the draft ------------------------------------------------
+  @Get('purchase-return-drafts') @RequirePermission('purchase.view') returnDrafts(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ status?: string; supplierId?: string; billId?: string; limit?: string }>(q, ['status', 'supplierId', 'billId', 'limit']);
+    return this.read(req, async (tx) => ({ items: await listReturnDrafts(tx, { ...this.lst(f), scope: this.scope(req) }) }));
+  }
+  @Post('purchase-return-drafts') @RequirePermission('purchase.return.create') postReturnDraftNew(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    res.status(201);
+    return this.write(req, res, 'procurement.return_draft.create', (tx) => createReturnDraft(tx, body, this.scope(req)));
+  }
+  @Get('purchase-return-drafts/:id') @RequirePermission('purchase.view') returnDraft(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getReturnDraft(tx, id, this.scope(req)));
+  }
+  @Post('purchase-return-drafts/:id/post') @HttpCode(200) @RequirePermission('purchase.return.create') returnDraftPost(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return_draft.post', (tx) => postReturnDraft(tx, id, body, this.scope(req)));
+  }
+  @Post('purchase-return-drafts/:id/discard') @HttpCode(200) @RequirePermission('purchase.return.create') returnDraftDiscard(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'procurement.return_draft.discard', (tx) => discardReturnDraft(tx, id, body, this.scope(req)));
   }
 
   // ---- UC-104 payments ----------------------------------------------------------------------------------------------------------------

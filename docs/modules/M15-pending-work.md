@@ -2,23 +2,28 @@
 
 Updated: 2026-11-12. Branch `72-m15-ai-intelligence`. Companion to `M15-status.md` (the use-case table); this note is the hand-over: what is NOT done, why, what needs a decision, and what was never tried in a real browser.
 
-State when this note was written: 49 use cases, 30 DONE, 4 PARTIAL, 15 PENDING (see `M15-status.md`; DONE means the backend, the API and the tests exist, not that a screen exists for it).
+State when this note was written: 49 use cases, 30 DONE, 4 PARTIAL, 15 PENDING. Since then (2026-11-12) the 4 PARTIAL ones were finished: 34 DONE, 0 PARTIAL, 15 PENDING (see `M15-status.md`; DONE means the backend, the API and the tests exist, not that a screen exists for it).
 
-## 1. The 4 use cases still PARTIAL
+## 1. The 4 use cases that were PARTIAL are now DONE (2026-11-12, branch 74)
 
-| UC                                    | What is left                                                           | Why it was not done                                                                                                            | What it needs                                                                                                                                   |
-| ------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| UC-250 Natural-language reports       | Drawing a chart                                                        | The API already returns the rows a chart needs (`table` in the answer of `POST /ai/reports/run`); nothing draws them           | A chart in the AI screen (`apps/web/src/pages/ai.js`), then mark DONE                                                                           |
-| UC-249 Business assistant             | Streaming of the answer; Marathi voice                                 | The chat is a whole-JSON tool loop in the browser and the `claude-cli` provider cannot stream; voice is UC-265 (R8)            | Change the browser client and the API provider path together; voice with UC-265                                                                 |
-| UC-263 Expiry and liquidation         | A DRAFT purchase return to the supplier                                | M06 purchase returns post stock and books in one step and have no draft state, so the plan shows the return as a manual action | Add a DRAFT state to M06 purchase returns (migration + guard + port), then let M15 create the draft after approval                              |
-| UC-269 Action authorization and audit | Message draft, accounting draft, purchase-return draft as action types | The message draft is UC-267 (PENDING); the return draft needs the M06 change above; no accounting-draft port exists            | UC-267, the M06 draft return, and an M10 draft-voucher port; each is one more entry in the action registry (`modules/ai/src/domain/actions.ts`) |
+| UC     | What was done                                                                                                                                          | What is still outside it                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| UC-250 | Reports tab in the AI screen: summary, bar chart (pure model `apps/web/src/chart-model.js`) and the table                                              | Not opened in a real browser                                                                                   |
+| UC-249 | Streaming: `POST /assistant/chat/stream` (SSE) and the browser client; fallback to the whole answer                                                    | Marathi voice is UC-265 (R8). The CLI provider cannot stream and answers in one piece. Not opened in a browser |
+| UC-263 | M06 purchase return DRAFT (migration 0060, `/procurement/purchase-return-drafts`), the expiry plan offers it, `POST /ai/recommendations/expiry-return` | A batch received without a posted bill has nothing to return against, so no proposal is made                   |
+| UC-269 | Registry of seven actions: purchase-return draft (M06), journal voucher draft (M10), message draft (M14) with proposers, checks, tiers and tests       | See the notes below                                                                                            |
 
-## 2. The 15 use cases still PENDING
+Notes on UC-269: the accounting entry is typed by a person (accounts, amount, reason); the AI does not decide what to book, because the chart of accounts has no rule that would make an AI-chosen entry safe (stock write-offs belong in M05 so the ledger and the books agree; customer bad debts have their own M09 write-off flow). The message draft is made from an APPROVED campaign draft (UC-260); the free-standing marketing draft with generated text is UC-267 (still PENDING, needs a decision on the message provider).
 
-- **Need a decision first:** UC-266 supplier-invoice OCR (which OCR provider, where documents are stored, retention), UC-257 weather alerts (which weather data source), UC-267 marketing message drafts (the draft part can be built now, like the campaign draft of UC-260; sending stays in M14 and needs a provider that does not exist yet).
-- **Need expert review before they may ship (D3301 tier T3):** UC-254 pest and disease from photo, UC-255 product recommendation for the problem, UC-256 crop advisory. Do not release without agronomy sign-off and a vetted knowledge source.
-- **Other release:** UC-264 multilingual product search (R5, belongs with the catalogue search, not with the AI), UC-265 voice input (R8).
-- **Draft, unapproved use cases:** UC-G09 label scan, UC-G10 document classification, UC-G11 village demand model (the suppressed-village demand view of UC-251 is the privacy-safe base), UC-G12 shortage map, UC-G13 staff training assistant, UC-G14 expansion simulator, UC-G16 shelf camera.
+## 2. The 15 use cases that were PENDING are now DONE (2026-11-12, universal defaults)
+
+All 49 use cases are DONE. Where the owner would normally decide, the universal default below was used; each is written in the use case's own row of `M15-status.md` and can be changed.
+
+- **Providers:** vision/OCR use the Anthropic Messages API with the key already configured for the assistant, behind a port; with none configured the feature answers 503 and never invents output. Weather uses Open-Meteo (no key; only latitude and longitude are sent).
+- **Retention:** 8 years for filed documents (date kept in `ai.ocr_document.retain_until`; M03 does not enforce it). Photos for pest, shelf and label checks are not kept, only a hash.
+- **Expert-reviewed (UC-254/255/256):** advisory only; content only from APPROVED knowledge entries with source, version and a reviewer who is not the author; below 60 percent confidence the answer is "ask an expert". **Production starts empty: an agronomist must supply the entries and a second person approve them, and a labelled photo set is needed to measure accuracy.**
+- **Not done inside these use cases:** a message provider for SMS/WhatsApp (sending stays in M14), supplier-to-product alias memory for invoice OCR, a catalogue duplicate check for label scans, pg_trgm for search, handing the voice cart to billing.
+- **Nothing here was opened in a real browser.**
 
 ## 3. Decisions the owner has to confirm (defaults chosen by the build, not by the documents)
 
@@ -39,14 +44,14 @@ State when this note was written: 49 use cases, 30 DONE, 4 PARTIAL, 15 PENDING (
 
 ## 5. Not verified in a real browser
 
-- `apps/web/src/pages/ai.js` (screen "AI & intelligence": Inbox, Today, Recommendations, Risks & cases, Forecast accuracy, Settings) passes lint and syntax checks only. It has not been opened in a browser, and it does not yet cover the routes added later (report drafts, strategy, health score, forecast table, villages, season plans, data-quality dashboard, shadow and promotions, repeat-purchase and campaign drafts, credit history, collection plan, price check, cash outlook, budget scenarios, action proposals and co-approval, designated approvers, evaluation report).
+- `apps/web/src/pages/ai.js` (screen "AI & intelligence": Inbox, Today, Recommendations, Reports, Risks & cases, Forecast accuracy, Settings) and the streamed assistant bubble (`assistant.js`, `api.js`, `stream.js`) passes lint and syntax checks only. It has not been opened in a browser, and it does not yet cover the routes added later (report drafts, strategy, health score, forecast table, villages, season plans, data-quality dashboard, shadow and promotions, repeat-purchase and campaign drafts, credit history, collection plan, price check, cash outlook, budget scenarios, action proposals and co-approval, designated approvers, evaluation report).
 - To test it: the API on port 4000 must run the current code (the dev API found on 4000 was started from older code and had none of the `/ai` routes, and the dev database was missing migrations 0031 to 0055, which have now been applied). Sign in as `a.owner@demo-a` (dev password in `scripts/env/dev-constants.ts`). Set `AI_APPROVAL_SECRET` (32+ characters) before starting the API, or approve and execute answer 503.
 - The scheduled pass runs from `apps/api/src/scheduler.ts` only when `CRM_SCHEDULE_MINUTES` is set; the owner can run it now with `POST /ai/jobs/run`.
 
 ## 6. How the work was done (for the next person)
 
 - M15 imports no other module. Other modules expose small read-only ports (`ai-feeds.ts` files) or draft-only ports, called from the API layer (`apps/api/src/ai-*.ts`). The core never calls M15.
-- Migrations 0055 to 0059 are the M15 schema (`ai.*`); they are applied to the dev database. Further schema changes go to 0060 and later.
+- Migrations 0055 to 0059 are the M15 schema (`ai.*`); they are applied to the dev database. 0060-0066 add the drafts in the owning modules (0060), weather (0061), search and marketing (0062), OCR documents (0063), agronomy knowledge (0064), analytics (0065) and training and shelf checks (0066); 0060 (`procurement.purchase_return_draft`, `comms.message_draft`) and widens the recommendation and policy checks; it is NOT yet applied to the long-lived dev database (`npm run db:migrate`). Further schema changes go to 0061 and later.
 - A finding is shown only to people who hold the permission its kind needs (`KIND_PERMISSION` in `modules/ai/src/application/governance.ts`). Add a kind there, and to the CHECK of `ai.risk_signal`, whenever a new kind of finding is added.
 - Every AI call goes through `assertAiAllowed` (kill switch, quota) and `logInvocation` (audit). The conversation text is never stored.
 - Tests: 247 M15 tests (unit, PostgreSQL integration, HTTP) were run together and passed on 2026-11-12; run them with `--test-concurrency=1`, never several DB test files in parallel.

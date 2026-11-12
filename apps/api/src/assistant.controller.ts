@@ -7,12 +7,12 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Body, Controller, HttpCode, Inject, Post, Req } from '@nestjs/common';
+import { Body, Controller, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import { assertAiAllowed, logInvocation, payloadHash } from '#ai';
-import { SYSTEM, TOOLS, cliPrompt, cliSystem, parseCliReply, validateConversation } from './assistant-core.ts';
+import { SYSTEM, SseParser, StreamAssembler, TOOLS, cliPrompt, cliSystem, parseCliReply, validateConversation } from './assistant-core.ts';
 import type { Block, Cfg } from './assistant-core.ts';
 import type { AuthedRequest } from './http.ts';
 import { RequirePermission } from './http.ts';
@@ -60,6 +60,16 @@ export const PROMPT_VERSION = payloadHash({ system: SYSTEM('', '', ''), tools: T
 /** The model name recorded in the decision log and returned with every answer (UC-249). */
 export const modelVersionOf = (cfg: Cfg | null): string => (cfg?.provider === 'claude-cli' ? 'claude-cli' : (cfg?.model ?? 'unknown'));
 
+/** The part of the HTTP response the stream needs (an Express response). */
+interface SseRes {
+  status(n: number): unknown;
+  setHeader(k: string, v: string): unknown;
+  flushHeaders?(): void;
+  write(chunk: string): unknown;
+  end(): unknown;
+  on(event: 'close', fn: () => void): unknown;
+}
+
 @Controller()
 export class AssistantController {
   private readonly cfg: Cfg | null;
@@ -91,15 +101,20 @@ export class AssistantController {
     );
   }
 
-  /** The answer of the model to the conversation so far: { content: blocks, stopReason }. Every signed-in person may use it; what its tools can do is decided by the API. */
-  @Post('assistant/chat') @HttpCode(200) @RequirePermission('identity.session.view') async chat(@Req() req: AuthedRequest, @Body() body: unknown) {
-    if (!this.cfg) throw new DomainError('ASSISTANT_NOT_CONFIGURED', 'the AI assistant needs ANTHROPIC_API_KEY on the server');
+  /** At most 30 assistant requests a minute for one person, whether they ask for a whole answer or a streamed one. */
+  private admit(req: AuthedRequest): void {
     const user = req.subject!.userId;
     const now = Date.now();
     const recent = (this.hits.get(user) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= 30) throw new DomainError('RATE_LIMITED', 'too many assistant requests; wait a minute');
     recent.push(now);
     this.hits.set(user, recent);
+  }
+
+  /** The answer of the model to the conversation so far: { content: blocks, stopReason }. Every signed-in person may use it; what its tools can do is decided by the API. */
+  @Post('assistant/chat') @HttpCode(200) @RequirePermission('identity.session.view') async chat(@Req() req: AuthedRequest, @Body() body: unknown) {
+    if (!this.cfg) throw new DomainError('ASSISTANT_NOT_CONFIGURED', 'the AI assistant needs ANTHROPIC_API_KEY on the server');
+    this.admit(req);
 
     const { messages, today, lang } = validateConversation(body);
     await this.guard(req);
@@ -149,5 +164,96 @@ export class AssistantController {
     const content = (data.content ?? []).filter((b) => b.type === 'tool_use' || (b.type === 'text' && typeof b.text === 'string' && b.text.trim() !== ''));
     await this.record(req, 'OK', messages.length, content, Date.now() - started);
     return { content, stopReason: data.stop_reason ?? 'end_turn', modelVersion: modelVersionOf(this.cfg), promptVersion: PROMPT_VERSION };
+  }
+  /**
+   * The same answer as POST /assistant/chat, streamed (UC-249) as server-sent events: `text` events carry the words as the model writes them, and one final `done` event carries the whole
+   * answer (blocks, stop reason, versions); that last event is the answer, the `text` events are only a preview of it. With the API provider the model's own stream is passed on. The Claude
+   * Code (CLI) provider cannot stream and replies in a fixed JSON format, so it answers with the `done` event alone. Everything before the first event (the key, the rate limit, the kill switch,
+   * the quota, a bad conversation, a refusal by the model's service) is an ordinary JSON error with its status; once the stream has begun a failure is an `error` event.
+   */
+  @Post('assistant/chat/stream') @HttpCode(200) @RequirePermission('identity.session.view') async chatStream(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res() res: SseRes,
+  ) {
+    if (!this.cfg) throw new DomainError('ASSISTANT_NOT_CONFIGURED', 'the AI assistant needs ANTHROPIC_API_KEY on the server');
+    const cfg = this.cfg;
+    this.admit(req);
+    const { messages, today, lang } = validateConversation(body);
+    await this.guard(req);
+    const started = Date.now();
+    const meta = { modelVersion: modelVersionOf(cfg), promptVersion: PROMPT_VERSION };
+    let open = false;
+    const begin = (): void => {
+      if (open) return;
+      open = true;
+      res.status(200);
+      res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+      res.setHeader('cache-control', 'no-store, no-transform');
+      res.setHeader('x-accel-buffering', 'no'); // a proxy must not hold the words back
+      res.flushHeaders?.();
+    };
+    const send = (event: string, data: unknown): void => {
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        /* the person closed the page */
+      }
+    };
+    if (cfg.provider === 'claude-cli') {
+      let content: Block[];
+      try {
+        content = parseCliReply(await askClaudeCli(cfg, cliSystem(SYSTEM(today, 'the signed-in user', lang)), cliPrompt(messages)));
+      } catch (e) {
+        if (e instanceof DomainError) throw e;
+        await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
+        throw new DomainError('ASSISTANT_UNAVAILABLE', 'the local Claude Code program could not answer');
+      }
+      await this.record(req, 'OK', messages.length, content, Date.now() - started);
+      begin();
+      send('done', { content, stopReason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', ...meta });
+      res.end();
+      return;
+    }
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    let r: Response;
+    try {
+      r = await fetch(`${cfg.baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: cfg.model, max_tokens: 1024, stream: true, system: SYSTEM(today, 'the signed-in user', lang), tools: TOOLS, messages }),
+        signal: AbortSignal.any([gone.signal, AbortSignal.timeout(90_000)]),
+      });
+    } catch {
+      await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
+      throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service could not be reached');
+    }
+    if (!r.ok || !r.body) {
+      await this.record(req, 'ERROR', messages.length, [], Date.now() - started);
+      throw new DomainError('ASSISTANT_UNAVAILABLE', `the AI service answered ${r.status}`);
+    }
+    begin();
+    const asm = new StreamAssembler((text) => send('text', { text }));
+    const parser = new SseParser();
+    const dec = new TextDecoder();
+    try {
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        for (const ev of parser.feed(dec.decode(value, { stream: true }))) asm.push(ev);
+      }
+      for (const ev of [...parser.feed(dec.decode()), ...parser.flush()]) asm.push(ev);
+      const out = asm.result();
+      await this.record(req, 'OK', messages.length, out.content, Date.now() - started);
+      send('done', { content: out.content, stopReason: out.stopReason, ...meta });
+    } catch (e) {
+      await this.record(req, 'ERROR', messages.length, [], Date.now() - started).catch(() => undefined);
+      // the provider's own error text can name the key or the account: only a fixed sentence goes to the browser
+      send('error', { code: 'ASSISTANT_UNAVAILABLE', message: e instanceof DomainError ? e.message : 'the AI service stopped answering' });
+    } finally {
+      res.end();
+    }
   }
 }

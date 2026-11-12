@@ -65,6 +65,8 @@ export * from '../application/forecast-ops.ts';
 export * from '../domain/reports.ts';
 export * from '../domain/strategy.ts';
 export * from '../application/reports.ts';
+export * from '../domain/weather.ts';
+export * from '../application/weather.ts';
 export {
   ACTIONS,
   POLICY_ACTION_NAMES,
@@ -73,6 +75,14 @@ export {
   KIND_PRICE,
   KIND_DISCOUNT,
   KIND_TRANSFER,
+  KIND_RETURN,
+  KIND_VOUCHER,
+  KIND_MESSAGE,
+  ACTION_RETURN,
+  ACTION_VOUCHER,
+  ACTION_MESSAGE,
+  VOUCHER_T3_AMOUNT,
+  MESSAGE_T3_AUDIENCE,
   ACTION_PRICE,
   ACTION_DISCOUNT,
   ACTION_TRANSFER,
@@ -83,7 +93,17 @@ export {
   needsSecondApprover,
   mayApprove,
 } from '../domain/actions.ts';
-export type { ActionDef, ActionTier, PriceRevisionPayload, DiscountPayload, TransferPayload, SecondApproverRule } from '../domain/actions.ts';
+export type {
+  ActionDef,
+  ActionTier,
+  PriceRevisionPayload,
+  DiscountPayload,
+  TransferPayload,
+  ReturnPayload,
+  VoucherPayload,
+  MessagePayload,
+  SecondApproverRule,
+} from '../domain/actions.ts';
 export { shelfLifeCap, chooseSupplier, fitBudget, transferCost, pickTransferTarget } from '../domain/basket.ts';
 export type {
   ShelfLifeInput,
@@ -100,3 +120,22 @@ export type {
 } from '../domain/basket.ts';
 export * from '../application/actions.ts';
 export * from '../application/approval-rules.ts';
+export * from '../domain/voice.ts';
+export * from '../domain/village-trend.ts';
+export * from '../domain/crop-map.ts';
+export * from '../domain/expansion.ts';
+export * from '../application/crop-factors.ts';
+
+export * from '../domain/agro.ts';
+export * from '../application/agro.ts';
+export * from '../domain/agro-import.ts';
+export * from '../application/agro-import.ts';
+export * from '../domain/ocr.ts';
+export * from '../application/ocr.ts';
+export * from '../domain/training.ts';
+export * from '../domain/shelf.ts';
+export * from '../application/training.ts';
+export * from '../application/shelf.ts';
+export * from '../domain/search.ts';
+export * from '../application/search.ts';
+export * from '../domain/marketing.ts';

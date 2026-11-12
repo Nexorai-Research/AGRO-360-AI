@@ -17,6 +17,10 @@ export interface ApiConfig {
   aiSecret: string | null;
   /** Anthropic API key and model for the AI assistant; null = the assistant endpoint answers 503 and the web app uses its built-in rules. */
   assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string } | null;
+  /** The forecast service for weather alerts (UC-257): WEATHER_PROVIDER=open-meteo (the default) or `none`; WEATHER_BASE_URL overrides the address. */
+  weather: { provider: 'open-meteo'; baseUrl: string; timeoutMs: number } | null;
+  /** The vision service for invoice / label / document reading (UC-266, UC-G09, UC-G10): VISION_PROVIDER=anthropic (the default when an assistant key exists) or `none`. Uses the assistant key. */
+  vision: { provider: 'anthropic'; apiKey: string; model: string; baseUrl: string; timeoutMs: number } | null;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   enforceMfa: boolean;
@@ -70,6 +74,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
               cliPath: '',
             }
           : null,
+    vision:
+      env.VISION_PROVIDER === 'none' || !env.ANTHROPIC_API_KEY || env.ASSISTANT_PROVIDER === 'claude-cli'
+        ? null
+        : {
+            provider: 'anthropic',
+            apiKey: env.ANTHROPIC_API_KEY,
+            model: env.VISION_MODEL ?? env.ASSISTANT_MODEL ?? 'claude-sonnet-5-5',
+            baseUrl: env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
+            timeoutMs: 60_000,
+          },
+    weather:
+      env.WEATHER_PROVIDER === 'none' ? null : { provider: 'open-meteo', baseUrl: env.WEATHER_BASE_URL ?? 'https://api.open-meteo.com', timeoutMs: 8000 },
     // the messaging provider: `mock` (development / demo, refused in production) or empty (messages stay QUEUED); a real gateway is added as another adapter
     messageProvider: env.MESSAGE_PROVIDER ?? '',
     // development convenience only (returns the portal sign-in code in the response); ignored in production

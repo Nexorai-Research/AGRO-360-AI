@@ -66,7 +66,20 @@ import {
   createCustomer,
 } from '#customer';
 import type { SegmentFacts } from '#customer';
-import { deliverySummary, dispatchQueued, handleInboundReply, listMessages, optOutToken, processCrmEvents, runGreetingJob } from '#comms';
+import {
+  createMessageDraft,
+  deliverySummary,
+  discardMessageDraft,
+  dispatchQueued,
+  getMessageDraft,
+  handleInboundReply,
+  listMessageDrafts,
+  listMessages,
+  optOutToken,
+  processCrmEvents,
+  queueMessageDraft,
+  runGreetingJob,
+} from '#comms';
 import type { MessageSender } from '#comms';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -286,6 +299,39 @@ export class CrmAdminController extends CrmBase {
       dispatch: await dispatchQueued(tx, this.sender),
       providerConfigured: this.sender !== null,
     }));
+  }
+  // ---- UC-267 / UC-269 message DRAFTS: nothing is queued by making one; a different person queues it and consent is checked per customer then ----------------------------------
+  @Get('crm/comms/drafts') @RequirePermission('customer.view') messageDrafts(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ status?: string; limit?: string }>(q, ['status', 'limit']);
+    return this.read(req, async (tx) => ({
+      items: await listMessageDrafts(tx, { ...(f.status ? { status: f.status } : {}), ...(f.limit ? { limit: Number(f.limit) } : {}) }),
+    }));
+  }
+  @Get('crm/comms/drafts/:id') @RequirePermission('customer.view') messageDraft(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getMessageDraft(tx, id));
+  }
+  @Post('crm/comms/drafts') @RequirePermission('crm.greeting.manage') messageDraftNew(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    res.status(201);
+    return this.write(req, res, 'comms.message_draft.create', (tx) => createMessageDraft(tx, body));
+  }
+  @Post('crm/comms/drafts/:id/queue') @HttpCode(200) @RequirePermission('crm.greeting.manage') messageDraftQueue(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'comms.message_draft.queue', (tx) => queueMessageDraft(tx, id));
+  }
+  @Post('crm/comms/drafts/:id/discard') @HttpCode(200) @RequirePermission('crm.greeting.manage') messageDraftDiscard(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'comms.message_draft.discard', (tx) => discardMessageDraft(tx, id, body));
   }
   /** A reply received from a customer's phone (the SMS / WhatsApp gateway posts it here): STOP withdraws promotional consent. */
   @Post('crm/comms/inbound') @HttpCode(200) @RequirePermission('crm.greeting.manage') inbound(

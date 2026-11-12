@@ -9,15 +9,23 @@ import type { Pool } from '#db';
 import { draftPriceChange, priceFor } from '#catalogue';
 import { listCategories } from '#customer';
 import { branchStockDemand, draftBranchTransfer, expiryExposure, demandSeries } from '#inventory';
-import { createRequisition } from '#procurement';
+import { createReturnDraft, createRequisition, findReturnableBillLine } from '#procurement';
+import { createMessageDraft } from '#comms';
+import { aiVoucherAccountsUsable, draftJournalVoucher } from '#finance';
 import {
   ACTION_DISCOUNT,
+  ACTION_MESSAGE,
   ACTION_PRICE,
   ACTION_REQUISITION,
+  ACTION_RETURN,
   ACTION_TRANSFER,
+  ACTION_VOUCHER,
   KIND_DISCOUNT,
+  KIND_MESSAGE,
   KIND_PRICE,
+  KIND_RETURN,
   KIND_TRANSFER,
+  KIND_VOUCHER,
   MODEL_VERSION,
   actionOfKind,
   approveRecommendation,
@@ -28,6 +36,7 @@ import {
   designatedFor,
   executeRecommendation,
   getActionSetting,
+  getCampaignDraft,
   getPolicy,
   getRecommendation,
   getSetting,
@@ -43,7 +52,21 @@ import {
   transferCost,
   updateActionSetting,
 } from '#ai';
-import type { DiscountPayload, DraftPorts, ExpiryRisk, PriceRevisionPayload, Recommendation, ReorderPayload, TransferPayload, TransferTarget } from '#ai';
+import type {
+  DiscountPayload,
+  DraftPorts,
+  ExpiryRisk,
+  MessagePayload,
+  PriceRevisionPayload,
+  Recommendation,
+  ReorderPayload,
+  ReturnPayload,
+  TransferPayload,
+  TransferTarget,
+  VoucherPayload,
+} from '#ai';
+import { checkMarketingText } from '#ai';
+import { marketingFacts } from './ai-marketing.ts';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { CrmBase } from './agri.controller.ts';
@@ -260,6 +283,7 @@ export class AiActionsController extends CrmBase {
       locked: boolean;
       transfer: TransferTarget | null;
       returnNote: string | null;
+      purchaseReturn: { billId: string; billNumber: string | null; supplierName: string; quantity: string; openOnBill: string } | null;
     })[] = [];
     const stockCache = new Map<string, Awaited<ReturnType<typeof branchStockDemand>>>();
     for (const [bid, items] of byBranch) {
@@ -289,11 +313,29 @@ export class AiActionsController extends CrmBase {
         const f = facts.get(r.skuId)!;
         let transfer: TransferTarget | null = null;
         let returnNote: string | null = null;
+        let purchaseReturn: (typeof out)[number]['purchaseReturn'] = null;
         if (r.action === 'RETURN_OR_TRANSFER' && r.atRiskQty >= 1) {
           if (!stockCache.has(r.skuId)) stockCache.set(r.skuId, await branchStockDemand(tx, this.stock(req), r.skuId));
           transfer = pickTransferTarget(r, stockCache.get(r.skuId)!.branches);
-          returnNote =
-            'A return to the supplier is done by a person in procurement. A purchase return posts the stock and the books in one step, so it cannot be left as a draft, and the AI does not create one.';
+          if (!this.has(req, 'purchase.view')) {
+            returnNote = 'A return to the supplier can be drafted for this batch; seeing the bill needs the permission purchase.view.';
+          } else {
+            const line = await findReturnableBillLine(tx, { skuId: r.skuId, branchId: r.branchId, batchId: r.batchId }, this.scope(req));
+            const qty = line ? Math.min(Math.floor(r.atRiskQty), Math.floor(Number(line.open))) : 0;
+            if (line && qty >= 1) {
+              purchaseReturn = {
+                billId: line.billId,
+                billNumber: line.billNumber,
+                supplierName: line.supplierName,
+                quantity: String(qty),
+                openOnBill: line.open,
+              };
+              returnNote = `A purchase return DRAFT of ${qty} can be proposed against bill ${line.billNumber ?? line.billId.slice(0, 8)} of ${line.supplierName}. Nothing moves until a person posts the draft in procurement.`;
+            } else {
+              returnNote =
+                'No posted purchase bill with quantity still open was found for this batch, so no return draft can be proposed (stock received without a bill, or already returned).';
+            }
+          }
         }
         const discounted = r.discountPct !== null && f.price !== null ? r2(f.price * (1 - r.discountPct / 100)) : null;
         out.push({
@@ -304,6 +346,7 @@ export class AiActionsController extends CrmBase {
           locked: f.locked,
           transfer,
           returnNote,
+          purchaseReturn,
           note: f.locked ? 'This product has a fixed (subsidized) price, so it cannot be discounted. ' + r.note : r.note,
         });
       }
@@ -425,6 +468,151 @@ export class AiActionsController extends CrmBase {
           { transferCost: cost.assumption },
           { target: it.transfer.note },
         ],
+      });
+    });
+  }
+
+  /** UC-263 / UC-269: stores a purchase-return DRAFT proposal for expiring stock, against the posted bill the batch was bought on. Nothing moves; a person still posts the draft in procurement. */
+  @Post('ai/recommendations/expiry-return')
+  @RequirePermission('ai.assistant.use')
+  proposeExpiryReturn(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    this.need(req, 'inventory.view', 'purchase.view', 'purchase.return.create');
+    const b = obj(body);
+    return this.write(req, res, 'ai.recommendation.create', async (tx) => {
+      await assertAiAllowed(tx, 'ai.expiry_return');
+      const it = await this.batchItem(tx, req, b);
+      if (it.action !== 'RETURN_OR_TRANSFER')
+        throw new DomainError('NO_RECOMMENDATION', 'a return to the supplier is not advised for this batch: ' + it.note, { action: it.action });
+      const line = await findReturnableBillLine(tx, { skuId: it.skuId, branchId: it.branchId, batchId: it.batchId }, this.scope(req));
+      const qty = line ? Math.min(Math.floor(it.atRiskQty), Math.floor(Number(line.open))) : 0;
+      if (!line || qty < 1)
+        throw new DomainError(
+          'NO_RECOMMENDATION',
+          'no posted purchase bill with quantity still open was found for this batch, so there is nothing to draft a return against',
+        );
+      const payload: ReturnPayload = {
+        skuId: it.skuId,
+        branchId: it.branchId,
+        billId: line.billId,
+        billLineId: line.billLineId,
+        batchId: it.batchId,
+        batchNo: it.batchNo,
+        expiryDate: it.expiryDate,
+        quantity: String(qty),
+        warehouseId: line.warehouseId,
+        reason: it.daysLeft <= 0 ? 'EXPIRED' : 'NEAR_EXPIRY_AGREEMENT',
+      };
+      return storeRecommendation(tx, {
+        kind: KIND_RETURN,
+        branchId: it.branchId,
+        subjectRef: `${it.skuId}:${it.batchId}`,
+        tool: 'ai.expiry_return',
+        payload: { ...payload },
+        ttlHours: Math.max(1, Math.min(24, it.daysLeft * 24)),
+        evidence: [
+          { source: 'inventory.expiry', daysLeft: it.daysLeft, expectedSold: it.expectedSold, atRiskQty: it.atRiskQty, severity: it.severity },
+          { source: 'procurement.bill', billNumber: line.billNumber, supplier: line.supplierName, openOnBill: line.open },
+          { note: it.note },
+        ],
+      });
+    });
+  }
+
+  // ---- UC-269 an accounting entry as a draft voucher ---------------------------------------------------------------------------------------------------------
+  /**
+   * Stores an accounting entry (one debit account, one credit account, one amount) as a recommendation. The AI decides nothing here: the accounts, the amount and the reason come from the
+   * person; M15 adds the approval (one or two people, T3 above the amount limit), the check that the accounts are active, and the audit. Executing creates a journal voucher DRAFT in M10.
+   */
+  @Post('ai/recommendations/accounting-entry')
+  @RequirePermission('ai.assistant.use')
+  proposeAccountingEntry(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    this.need(req, 'finance.voucher.create');
+    const b = obj(body);
+    const branchId = idOf(b, 'branch');
+    if (!this.inScope(req, branchId)) throw new DomainError('FORBIDDEN', 'this branch is outside your access');
+    const payload: VoucherPayload = {
+      branchId,
+      debitAccountCode: String(b.debitAccount ?? ''),
+      creditAccountCode: String(b.creditAccount ?? ''),
+      amount: String(b.amount ?? ''),
+      narration: String(b.narration ?? ''),
+      reason: String(b.reason ?? ''),
+    };
+    return this.write(req, res, 'ai.recommendation.create', async (tx) => {
+      await assertAiAllowed(tx, 'ai.accounting_entry');
+      const usable = await aiVoucherAccountsUsable(tx, payload.debitAccountCode, payload.creditAccountCode);
+      if (!usable.ok) throw bad('debitAccount', usable.detail);
+      return storeRecommendation(tx, {
+        kind: KIND_VOUCHER,
+        branchId,
+        subjectRef: `${payload.debitAccountCode}:${payload.creditAccountCode}:${payload.amount}`,
+        tool: 'ai.accounting_entry',
+        payload: { ...payload },
+        evidence: [
+          { source: 'person', note: 'The accounts, the amount and the reason were entered by a person; the AI does not decide what to book.' },
+          { accounts: usable.detail },
+        ],
+      });
+    });
+  }
+
+  // ---- UC-267 / UC-269 a customer message as a draft -----------------------------------------------------------------------------------------------------------
+  /** Stores a message to the customers of an APPROVED campaign draft (UC-260) as a recommendation. Their consent was checked again when the campaign draft was approved. */
+  @Post('ai/recommendations/campaign-message')
+  @RequirePermission('ai.assistant.use')
+  proposeCampaignMessage(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    this.need(req, 'customer.view', 'crm.greeting.manage');
+    const b = obj(body);
+    const campaignId = idOf(b, 'campaignDraft');
+    const branchId = idOf(b, 'branch');
+    if (!this.inScope(req, branchId)) throw new DomainError('FORBIDDEN', 'this branch is outside your access');
+    return this.write(req, res, 'ai.recommendation.create', async (tx) => {
+      await assertAiAllowed(tx, 'ai.campaign_message');
+      const c = await getCampaignDraft(tx, campaignId);
+      if (c.status !== 'APPROVED' || !c.approvedIds || c.approvedIds.length === 0)
+        throw new DomainError('NO_RECOMMENDATION', 'only an approved campaign draft with people who still consent can be turned into a message');
+      // UC-267: the text is a fixed template filled from data (or the person's own wording), and either way it must pass the promotional rules: opt-out line, channel length, no claims,
+      // no offers, no figures that are not on the price list. Sending stays in communications.
+      const channel = c.channel as MessagePayload['channel'];
+      let text: string;
+      let allowed: string[] = [];
+      let must: string[] = [];
+      if (typeof b.body === 'string' && b.body.trim()) text = b.body.trim();
+      else {
+        const f = await marketingFacts(tx, {
+          template: b.template,
+          language: b.language,
+          product: b.product,
+          shop: b.shop,
+          channel,
+          branchId,
+          branchScope: this.scope(req),
+        });
+        text = f.composed.text;
+        allowed = f.composed.allowedNumbers;
+        must = f.composed.mustContain;
+      }
+      const problems = checkMarketingText(text, { channel, allowedNumbers: allowed, mustContain: must });
+      if (problems.length)
+        throw new DomainError('VALIDATION_FAILED', `body: ${problems.map((p) => p.message).join('; ')}`, {
+          errors: problems.map((p) => ({ field: 'body', message: p.message })),
+        });
+      const payload: MessagePayload = {
+        branchId,
+        name: c.name.slice(0, 80),
+        channel,
+        purpose: 'PROMOTIONAL',
+        body: text,
+        customerIds: c.approvedIds,
+        campaignDraftId: c.id,
+      };
+      return storeRecommendation(tx, {
+        kind: KIND_MESSAGE,
+        branchId,
+        subjectRef: c.id,
+        tool: 'ai.campaign_message',
+        payload: { ...payload },
+        evidence: [{ source: 'ai.campaign_draft', status: c.status, audience: c.approvedIds.length, consentCheckedAtApproval: true }],
       });
     });
   }
@@ -690,6 +878,62 @@ export class AiActionsController extends CrmBase {
         detail: to ? `${Math.round(to.dailyDemand * 10) / 10} sold a day, ${to.onHand - to.reserved} free there` : 'not known',
         hard: false,
       });
+    } else if (rec.kind === KIND_RETURN) {
+      const p = rec.payload as unknown as ReturnPayload;
+      const line = await findReturnableBillLine(tx, { skuId: p.skuId, branchId: p.branchId, batchId: p.batchId }, this.scope(req));
+      c.push({
+        name: 'you may see the branch',
+        ok: this.inScope(req, p.branchId),
+        detail: this.inScope(req, p.branchId) ? 'yes' : 'the branch is outside your access',
+        hard: true,
+      });
+      c.push({
+        name: 'the bill line still has the quantity open',
+        ok: !!line && line.billLineId === p.billLineId && Number(line.open) >= Number(p.quantity),
+        detail: line
+          ? `${line.open} open on bill ${line.billNumber ?? line.billId.slice(0, 8)}, ${p.quantity} to return`
+          : 'no posted bill with quantity open for this batch',
+        hard: true,
+      });
+      const e = await expiryExposure(tx, { canSeeValue: false, scope: this.scope(req) }, { branchId: p.branchId, withinDays: 730 });
+      const batch = e.items.find((i) => i.batchId === p.batchId);
+      c.push({
+        name: 'the batch still has the stock',
+        ok: !!batch && batch.qty >= Number(p.quantity),
+        detail: batch ? `${batch.qty} in stock, ${p.quantity} to return` : 'no stock of this batch',
+        hard: true,
+      });
+    } else if (rec.kind === KIND_VOUCHER) {
+      const p = rec.payload as unknown as VoucherPayload;
+      c.push({
+        name: 'you may see the branch',
+        ok: this.inScope(req, p.branchId),
+        detail: this.inScope(req, p.branchId) ? 'yes' : 'the branch is outside your access',
+        hard: true,
+      });
+      const u = await aiVoucherAccountsUsable(tx, p.debitAccountCode, p.creditAccountCode);
+      c.push({ name: 'both accounts exist and are active', ok: u.ok, detail: u.detail, hard: true });
+    } else if (rec.kind === KIND_MESSAGE) {
+      const p = rec.payload as unknown as MessagePayload;
+      c.push({
+        name: 'you may see the branch',
+        ok: this.inScope(req, p.branchId),
+        detail: this.inScope(req, p.branchId) ? 'yes' : 'the branch is outside your access',
+        hard: true,
+      });
+      const camp = p.campaignDraftId ? await getCampaignDraft(tx, p.campaignDraftId).catch(() => null) : null;
+      c.push({
+        name: 'the campaign draft is still approved',
+        ok: !p.campaignDraftId || camp?.status === 'APPROVED',
+        detail: p.campaignDraftId ? `the campaign draft is ${camp?.status ?? 'not found'}` : 'not tied to a campaign draft',
+        hard: true,
+      });
+      c.push({
+        name: 'consent is checked per customer when a person queues the message',
+        ok: true,
+        detail: `${p.customerIds.length} customers; those without consent are suppressed, not sent`,
+        hard: false,
+      });
     }
     return c;
   }
@@ -833,6 +1077,47 @@ export class AiActionsController extends CrmBase {
               key: nonce,
             });
             return { ref: t.id };
+          },
+          [ACTION_RETURN]: async (p: ReturnPayload, nonce: string) => {
+            await verify();
+            const today = (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
+            const d = await createReturnDraft(
+              tx,
+              {
+                billId: p.billId,
+                returnDate: today,
+                reason: p.reason,
+                note: `AI proposal (recommendation ${id}): batch ${p.batchNo} expires ${p.expiryDate}. Key ${nonce.slice(0, 8)}.`,
+                lines: [{ billLineId: p.billLineId, qty: p.quantity, ...(p.warehouseId ? { warehouseId: p.warehouseId } : {}) }],
+              },
+              this.scope(req),
+              { source: 'AI', sourceRef: id },
+            );
+            return { ref: d.id };
+          },
+          [ACTION_VOUCHER]: async (p: VoucherPayload) => {
+            await verify();
+            const v = await draftJournalVoucher(
+              tx,
+              { scope: this.scope(req), perms: req.subject!.permissions ?? [] },
+              {
+                branchId: p.branchId,
+                narration: `${p.narration} (AI recommendation ${id}: ${p.reason})`.slice(0, 500),
+                debitAccountCode: p.debitAccountCode,
+                creditAccountCode: p.creditAccountCode,
+                amount: p.amount,
+              },
+            );
+            return { ref: v.id };
+          },
+          [ACTION_MESSAGE]: async (p: MessagePayload) => {
+            await verify();
+            const d = await createMessageDraft(
+              tx,
+              { name: p.name, channel: p.channel, purpose: p.purpose, body: p.body, customerIds: p.customerIds },
+              { source: 'AI', sourceRef: id },
+            );
+            return { ref: d.id };
           },
         };
         const done = await executeRecommendation(tx, secret, id, b.approvalToken, ports, this.scope(req), Date.now());
