@@ -11,7 +11,7 @@ const MAX_ROWS = 25;
 
 /** Reads the model may do: these areas only, never documents, printouts, photos, shares or file contents. */
 const READ_OK =
-  /^\/(reports|sales|inventory|alerts|customers|products|complaints|crm|receipts|procurement|branches|warehouses|users|credit|collections|catalogue|settings|agri|me)(\/|\?|$)/;
+  /^\/(reports|sales|inventory|alerts|customers|products|complaints|crm|receipts|procurement|branches|warehouses|users|credit|collections|catalogue|settings|agri|ai|me)(\/|\?|$)/;
 const READ_NO = /(\/print|\/content|\/photos|\/documents|\/access-log|\/share|\.\.|\/\/|:|\\|#)/;
 const MODES = new Set(['CASH', 'UPI', 'CARD', 'CHEQUE', 'BANK_TRANSFER']);
 

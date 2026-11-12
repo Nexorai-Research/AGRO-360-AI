@@ -60,6 +60,8 @@ export {
 export type { LedgerRow, BookAccount, BookDay } from '../application/reports.ts';
 export { cashDepositsOn } from '../application/deposits.ts';
 export { accountBalancesByBranch } from '../application/balances.ts';
+export { draftJournalVoucher, aiVoucherAccountsUsable } from '../application/ai-drafts.ts';
+export type { AiVoucherDraft } from '../application/ai-drafts.ts';
 export type { FinanceAccess } from '../application/common.ts';
 export { FULL_ACCESS } from '../application/common.ts';
 export { toCsv, VOUCHER_KINDS, DEFAULT_GROUPS } from '../domain/finance.ts';

@@ -24,6 +24,11 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'franchise_admin',
     name: 'Franchise Admin',
     permissions: [
+      'ai.assistant.use',
+      'ai.recommendation.view',
+      'ai.recommendation.decide',
+      'ai.audit.view',
+      'ai.governance.manage',
       'identity.session.view',
       'identity.user.manage',
       'identity.role.manage',
@@ -239,6 +244,9 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'branch_manager',
     name: 'Branch Manager',
     permissions: [
+      'ai.assistant.use',
+      'ai.recommendation.view',
+      'ai.recommendation.decide',
       'identity.session.view',
       'identity.approval.review',
       'org.config.view',
@@ -358,6 +366,8 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'inventory_keeper',
     name: 'Inventory Keeper',
     permissions: [
+      'ai.assistant.use',
+      'ai.recommendation.view',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -394,6 +404,8 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'purchase_officer',
     name: 'Purchase Officer',
     permissions: [
+      'ai.assistant.use',
+      'ai.recommendation.view',
       'identity.session.view',
       'org.config.view',
       'product.view',
@@ -420,6 +432,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'accountant',
     name: 'Accountant',
     permissions: [
+      'ai.assistant.use',
       'identity.session.view',
       'org.config.view',
       'org.document.view',

@@ -7,6 +7,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { JwtVerifier } from '#auth';
 import type { AuthConfig } from '#auth';
 import type { Pool } from '#db';
+import type { AgroVisionPort, VisionProvider, WeatherProvider } from '#ai';
 import { ProvisionerRegistry, assertWithinLimit, recordUsage } from '#platform';
 import { identityProvisioner, isActiveUser, getEffectiveLimit } from '#identity';
 import { skuActivityProbe, warehouseHasStock } from '#inventory';
@@ -33,6 +34,22 @@ import { OrgController } from './org.controller.ts';
 import { CatalogueController } from './catalogue.controller.ts';
 import { InventoryController } from './inventory.controller.ts';
 import { ReportingController } from './reporting.controller.ts';
+import { AiController } from './ai.controller.ts';
+import { AiInsightsController } from './ai-insights.controller.ts';
+import { AiOpsController } from './ai-ops.controller.ts';
+import { AiWeatherController } from './ai-weather.controller.ts';
+import { AiSearchController } from './ai-search.controller.ts';
+import { AiMarketingController } from './ai-marketing.controller.ts';
+import { AiStaffController } from './ai-staff.controller.ts';
+import type { ShelfVision } from './shelf-vision.ts';
+import { AiAnalyticsController } from './ai-analytics.controller.ts';
+import { AiAgroController } from './ai-agro.controller.ts';
+import { anthropicVision } from './agro-vision.ts';
+import { AiOcrController } from './ai-ocr.controller.ts';
+import { AiReportsController } from './ai-reports.controller.ts';
+import { AiActionsController } from './ai-actions.controller.ts';
+import { AiForecastController } from './ai-forecast.controller.ts';
+import { AiFeedsController } from './ai-feeds.controller.ts';
 import { ProcurementController } from './procurement.controller.ts';
 import { CustomerController, SalesController } from './sales.controller.ts';
 import { CollectionsController } from './collections.controller.ts';
@@ -65,7 +82,12 @@ import {
   SALES_DEPS,
   KYC_CIPHER,
   COMMS_SECRET,
+  AI_SECRET,
   ASSISTANT_CONFIG,
+  WEATHER_PROVIDER,
+  VISION_PROVIDER,
+  SHELF_VISION,
+  AGRO_VISION,
   MESSAGE_SENDER,
   PORTAL_DEV_OTP,
   PROVISIONERS,
@@ -148,8 +170,18 @@ export interface AppDeps {
   kycKey?: string;
   /** Secret that signs opt-out links and hashes portal codes and sessions (M08 UC-147 / UC-159). Absent => those endpoints answer 503. */
   commsSecret?: string;
+  /** Secret (32+ characters) that signs M15 approval tokens. Absent => AI approve / execute answer 503 AI_NOT_CONFIGURED. */
+  aiSecret?: string;
   /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
   assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string };
+  /** The forecast service for weather alerts (UC-257). Absent => no forecast is fetched and the weather answers say so. */
+  weather?: WeatherProvider;
+  /** The photo reader for shelf stock estimation (UC-G16). Absent => POST /ai/shelf-check answers 503 SHELF_VISION_NOT_CONFIGURED. */
+  shelfVision?: ShelfVision;
+  /** The vision service that reads invoices, labels and documents (UC-266, UC-G09, UC-G10). Absent => those uploads answer 503 VISION_NOT_CONFIGURED (classification falls back to keywords). */
+  vision?: VisionProvider;
+  /** The photo service of the crop doctor (UC-254). Absent => the ASSISTANT key is used when configured, else the photo path answers 503 AGRO_VISION_NOT_CONFIGURED (typed symptoms still work). */
+  agroVision?: AgroVisionPort;
   /** The gateway that really sends SMS / WhatsApp (M14 port). Absent => messages stay QUEUED. */
   messageSender?: MessageSender;
   /** Development only: the portal returns the sign-in code in its answer. Never set in production. */
@@ -169,6 +201,20 @@ export function buildAppModule(deps: AppDeps) {
       CatalogueController,
       InventoryController,
       ReportingController,
+      AiController,
+      AiInsightsController,
+      AiOpsController,
+      AiWeatherController,
+      AiSearchController,
+      AiMarketingController,
+      AiStaffController,
+      AiAnalyticsController,
+      AiAgroController,
+      AiOcrController,
+      AiActionsController,
+      AiReportsController,
+      AiForecastController,
+      AiFeedsController,
       ProcurementController,
       AgriController,
       CrmController,
@@ -226,7 +272,15 @@ export function buildAppModule(deps: AppDeps) {
       { provide: IDP, useValue: deps.idp ?? null },
       { provide: KYC_CIPHER, useValue: deps.kycKey ? aesGcmCipher(deps.kycKey) : null },
       { provide: COMMS_SECRET, useValue: deps.commsSecret ?? null },
+      { provide: AI_SECRET, useValue: deps.aiSecret ?? null },
       { provide: ASSISTANT_CONFIG, useValue: deps.assistant ?? null },
+      { provide: WEATHER_PROVIDER, useValue: deps.weather ?? null },
+      { provide: VISION_PROVIDER, useValue: deps.vision ?? null },
+      { provide: SHELF_VISION, useValue: deps.shelfVision ?? null },
+      {
+        provide: AGRO_VISION,
+        useValue: deps.agroVision ?? (deps.assistant?.provider === 'api' && deps.assistant.apiKey ? anthropicVision(deps.assistant) : null),
+      },
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },

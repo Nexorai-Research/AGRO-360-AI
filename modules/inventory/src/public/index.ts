@@ -23,7 +23,16 @@ export { createTransfer, getTransfer, listTransfers, moveToDamaged, writeOffStoc
 export type { TransferView, WriteOffView } from '../application/transfers.ts';
 export { blockBatch, unblockBatch, requestExtension, decideExtension, getExtension, listExtensions, batchHistory } from '../application/batches.ts';
 export type { ExtensionView } from '../application/batches.ts';
-export { listReorderRules, saveReorderRules, bulkReorderByCategory, deleteReorderRule, effectiveRule, suggestReorder } from '../application/reorder.ts';
+export {
+  listReorderRules,
+  saveReorderRules,
+  bulkReorderByCategory,
+  deleteReorderRule,
+  effectiveRule,
+  suggestReorder,
+  demandSeries,
+} from '../application/reorder.ts';
+export type { DemandSeries } from '../application/reorder.ts';
 export type { ReorderRuleView, ReorderSuggestion, LeadTimePort } from '../application/reorder.ts';
 export { refreshLowStock, refreshNearExpiry, markExpiredBatches, runStockJobs, listAlerts } from '../application/alerts.ts';
 export { lowStockRequisitionDraft } from '../application/reorder.ts';
@@ -64,3 +73,16 @@ export * from '../application/cycle-plan.ts';
 export * from '../application/investigations.ts';
 export * from '../application/fifo.ts';
 export * from '../application/loading.ts';
+export { expiryExposure } from '../application/ai-feeds.ts';
+export type { ExpiryExposure } from '../application/ai-feeds.ts';
+export { weeklyDemandByProduct, branchStockDemand } from '../application/ai-scan.ts';
+export type { ProductDemand, BranchStock } from '../application/ai-scan.ts';
+export { receivedSince } from '../application/ai-scan.ts';
+export type { ReceivedSince } from '../application/ai-scan.ts';
+export { adjustmentSignals } from '../application/ai-adjustments.ts';
+export type { AdjustmentSignal } from '../application/ai-adjustments.ts';
+export { soldBetween } from '../application/ai-forecast-feeds.ts';
+export { draftBranchTransfer } from '../application/ai-drafts.ts';
+export type { AiTransferDraft } from '../application/ai-drafts.ts';
+
+export { sellableStockAtBranch } from '../application/ai-agro.ts';

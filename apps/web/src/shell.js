@@ -51,6 +51,7 @@ const ICONS = {
   compliance: 'shield',
   hr: 'users',
   reports: 'clipboard',
+  ai: 'sparkle',
   dashboard: 'home',
   complaints: 'message',
   territories: 'map',
@@ -71,6 +72,7 @@ const GROUP_ICONS = {
   Customers: 'sprout',
   Accounts: 'wallet',
   Reports: 'clipboard',
+  Intelligence: 'sparkle',
   Setup: 'sliders',
   Platform: 'store',
 };

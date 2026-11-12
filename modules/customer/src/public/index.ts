@@ -196,3 +196,5 @@ export { partitionVisible, scopeFilter, scopedCustomersSql } from '../applicatio
 export type { ScopeWho } from '../application/scope.ts';
 export * from '../application/open-documents.ts';
 export * from '../application/group-allocation.ts';
+export { customerQualityCounts } from '../application/ai-quality.ts';
+export type { CustomerQualityCounts } from '../application/ai-quality.ts';

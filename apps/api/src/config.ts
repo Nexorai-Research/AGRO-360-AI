@@ -13,8 +13,14 @@ export interface ApiConfig {
   kycKey: string | null;
   crmScheduleMinutes: number;
   commsSecret: string | null;
+  /** Signs M15 approval tokens (at least 32 characters); null = AI approve / execute answer 503 and nothing is executed. */
+  aiSecret: string | null;
   /** Anthropic API key and model for the AI assistant; null = the assistant endpoint answers 503 and the web app uses its built-in rules. */
   assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string } | null;
+  /** The forecast service for weather alerts (UC-257): WEATHER_PROVIDER=open-meteo (the default) or `none`; WEATHER_BASE_URL overrides the address. */
+  weather: { provider: 'open-meteo'; baseUrl: string; timeoutMs: number } | null;
+  /** The vision service for invoice / label / document reading (UC-266, UC-G09, UC-G10): VISION_PROVIDER=anthropic (the default when an assistant key exists) or `none`. Uses the assistant key. */
+  vision: { provider: 'anthropic'; apiKey: string; model: string; baseUrl: string; timeoutMs: number } | null;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   enforceMfa: boolean;
@@ -54,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     // minutes between scheduled CRM passes (SLA sweep, greetings, queued messages); 0 = off
     crmScheduleMinutes: Math.max(0, Math.min(1440, Number(env.CRM_SCHEDULE_MINUTES ?? 0) || 0)),
     commsSecret: env.COMMS_SECRET ?? null,
+    aiSecret: env.AI_APPROVAL_SECRET && env.AI_APPROVAL_SECRET.length >= 32 ? env.AI_APPROVAL_SECRET : null,
     // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
     assistant:
       env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'
@@ -67,6 +74,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
               cliPath: '',
             }
           : null,
+    vision:
+      env.VISION_PROVIDER === 'none' || !env.ANTHROPIC_API_KEY || env.ASSISTANT_PROVIDER === 'claude-cli'
+        ? null
+        : {
+            provider: 'anthropic',
+            apiKey: env.ANTHROPIC_API_KEY,
+            model: env.VISION_MODEL ?? env.ASSISTANT_MODEL ?? 'claude-sonnet-5-5',
+            baseUrl: env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
+            timeoutMs: 60_000,
+          },
+    weather:
+      env.WEATHER_PROVIDER === 'none' ? null : { provider: 'open-meteo', baseUrl: env.WEATHER_BASE_URL ?? 'https://api.open-meteo.com', timeoutMs: 8000 },
     // the messaging provider: `mock` (development / demo, refused in production) or empty (messages stay QUEUED); a real gateway is added as another adapter
     messageProvider: env.MESSAGE_PROVIDER ?? '',
     // development convenience only (returns the portal sign-in code in the response); ignored in production

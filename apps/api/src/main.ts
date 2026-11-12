@@ -1,3 +1,6 @@
+import { openMeteoProvider } from './weather-provider.ts';
+import { anthropicShelfVision } from './shelf-vision.ts';
+import { anthropicVisionProvider } from './vision-provider.ts';
 import { Pool } from '#db';
 import { log, startTracing } from '#observability';
 import { KeycloakAdmin } from '#keycloak';
@@ -17,6 +20,8 @@ const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
 const platformPool = new Pool({ connectionString: cfg.platformDatabaseUrl, max: 4 });
 const messageSender = messageSenderFromEnv(cfg.messageProvider, process.env.NODE_ENV);
+const weatherProvider = cfg.weather ? openMeteoProvider(cfg.weather) : null;
+const shelfVision = cfg.assistant ? anthropicShelfVision(cfg.assistant) : null;
 const app = await createApp({
   ...(messageSender ? { messageSender } : {}),
   pool,
@@ -27,14 +32,18 @@ const app = await createApp({
   corsOrigins: cfg.corsOrigins,
   ...(cfg.kycKey ? { kycKey: cfg.kycKey } : {}),
   ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),
+  ...(cfg.aiSecret ? { aiSecret: cfg.aiSecret } : {}),
   ...(cfg.assistant ? { assistant: cfg.assistant } : {}),
+  ...(weatherProvider ? { weather: weatherProvider } : {}),
+  ...(shelfVision ? { shelfVision } : {}),
+  ...(cfg.vision ? { vision: anthropicVisionProvider(cfg.vision) } : {}),
   portalDevOtp: cfg.portalDevOtp,
   ...(cfg.keycloak ? { idp: new KeycloakAdmin(cfg.keycloak) } : {}),
   auth: { issuer: cfg.oidcIssuer, audience: cfg.oidcAudience, jwksUri: cfg.oidcJwksUri },
 });
 await app.listen(cfg.port);
 log('info', 'api listening', { port: cfg.port });
-const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, messageSender, cfg.crmScheduleMinutes) : () => {};
+const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, messageSender, cfg.crmScheduleMinutes, weatherProvider) : () => {};
 if (cfg.crmScheduleMinutes > 0) log('info', 'crm scheduler on', { everyMinutes: cfg.crmScheduleMinutes });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

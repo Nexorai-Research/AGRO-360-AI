@@ -18,3 +18,5 @@ export {
 export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';
 export { createMockSender, messageSenderFromEnv } from '../application/mock-sender.ts';
 export type { MockSender, MockSentRecord } from '../application/mock-sender.ts';
+export { createMessageDraft, getMessageDraft, listMessageDrafts, queueMessageDraft, discardMessageDraft } from '../application/message-drafts.ts';
+export type { MessageDraftView, MessageDraftSource } from '../application/message-drafts.ts';

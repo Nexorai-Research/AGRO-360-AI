@@ -28,3 +28,10 @@ export {
 export type { RegulatedType } from '../domain/catalogue.ts';
 export * from '../application/agri-pricing.ts';
 export * from '../application/product-rules.ts';
+export { priceQualityCounts } from '../application/ai-quality.ts';
+export type { PriceQualityCounts } from '../application/ai-quality.ts';
+export * from '../application/ai-drafts.ts';
+
+export { skusWithIngredients } from '../application/ai-agro.ts';
+export type { AgroSkuFact } from '../application/ai-agro.ts';
+export * from '../application/ai-search.ts';

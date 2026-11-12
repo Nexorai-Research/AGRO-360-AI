@@ -11,8 +11,10 @@ import { runExpiryAlerts } from '#compliance';
 import { runStockJobs } from '#inventory';
 import { collectionsPass } from './collections-jobs.ts';
 import { runExceptionChecks } from './finance-checks.ts';
+import { runAiPass, runWeatherScan, runWeeklyInsights } from './ai-jobs.ts';
+import type { WeatherProvider } from '#ai';
 
-export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null): Promise<number> {
+export async function runCrmPass(pool: Pool, platformPool: Pool, sender: MessageSender | null, weather: WeatherProvider | null = null): Promise<number> {
   const tenants = await platformPool.query<{ id: string }>(`SELECT id FROM platform.tenant WHERE status = 'ACTIVE'`);
   let ok = 0;
   for (const t of tenants.rows) {
@@ -41,6 +43,25 @@ export async function runCrmPass(pool: Pool, platformPool: Pool, sender: Message
       } catch (e) {
         log('error', 'finance exception checks failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
       }
+      // M15: the daily scan into the risk register and the inbox, the accuracy snapshot, the drift scan and the reminders for late cases. Claimed once a day per branch; a franchise with AI switched off or
+      // out of quota is skipped. Read-only for every other module.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runAiPass(tx));
+      } catch (e) {
+        log('error', 'ai scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      // M15: weather alerts (UC-257): a fresh forecast for each branch with a location, the rules, one notice per alert and day. No provider or a failing one means no alert and a log entry.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runWeatherScan(tx, weather));
+      } catch (e) {
+        log('error', 'ai weather scan failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
+      // M15: the weekly insight and the shop health score, once a week per branch, delivered to the inbox.
+      try {
+        await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => runWeeklyInsights(tx));
+      } catch (e) {
+        log('error', 'ai weekly insights failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+      }
       await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
         await escalateBreachedComplaints(tx);
         await processCrmEvents(tx);
@@ -60,12 +81,18 @@ export async function runCrmPass(pool: Pool, platformPool: Pool, sender: Message
 }
 
 /** Returns a stop function. */
-export function startCrmScheduler(pool: Pool, platformPool: Pool, sender: MessageSender | null, minutes: number): () => void {
+export function startCrmScheduler(
+  pool: Pool,
+  platformPool: Pool,
+  sender: MessageSender | null,
+  minutes: number,
+  weather: WeatherProvider | null = null,
+): () => void {
   let running = false;
   const timer = setInterval(() => {
     if (running) return; // never overlap two passes
     running = true;
-    runCrmPass(pool, platformPool, sender)
+    runCrmPass(pool, platformPool, sender, weather)
       .catch((e) => log('error', 'crm scheduler', { error: String(e) }))
       .finally(() => (running = false));
   }, minutes * 60_000);

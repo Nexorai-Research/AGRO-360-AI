@@ -30,3 +30,8 @@ export * from '../application/quarantine.ts';
 export * from '../application/authenticity.ts';
 export * from '../application/templates.ts';
 export * from '../application/evidence.ts';
+export { openComplianceAlerts } from '../application/ai-feeds.ts';
+export type { OpenComplianceAlert } from '../application/ai-feeds.ts';
+
+export { agroComplianceFacts } from '../application/ai-agro.ts';
+export type { AgroComplianceFact } from '../application/ai-agro.ts';

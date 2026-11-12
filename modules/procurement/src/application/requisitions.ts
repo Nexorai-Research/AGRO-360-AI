@@ -211,3 +211,43 @@ export async function openLowStockRequisition(tx: Tx, skuId: string, branchId: s
   );
   return r.rows[0] ?? null;
 }
+
+/**
+ * M15 read port (ADR 0018): quantity of a product already on its way at a branch, so the AI never recommends buying twice. Counts the pending quantity of purchase orders
+ * that are submitted, approved, sent or part received, plus lines of requisitions that are submitted or approved and not yet converted. Read-only.
+ */
+export async function onOrderQty(tx: Tx, skuId: string, branchId: string): Promise<{ purchaseOrders: string; requisitions: string }> {
+  assertId(skuId, 'product');
+  assertId(branchId, 'branch');
+  const po = await tx.query<{ q: string }>(
+    `SELECT coalesce(sum(greatest(l.qty - l.received_qty - l.closed_qty, 0)), 0)::text AS q
+       FROM procurement.purchase_order_line l JOIN procurement.purchase_order p ON p.tenant_id = l.tenant_id AND p.id = l.po_id
+      WHERE l.sku_id = $1 AND p.branch_id = $2 AND p.status IN ('SUBMITTED','APPROVED','SENT','PART_RECEIVED')`,
+    [skuId, branchId],
+  );
+  const rq = await tx.query<{ q: string }>(
+    `SELECT coalesce(sum(l.qty), 0)::text AS q
+       FROM procurement.requisition_line l JOIN procurement.requisition r ON r.tenant_id = l.tenant_id AND r.id = l.requisition_id
+      WHERE l.sku_id = $1 AND r.branch_id = $2 AND r.status IN ('SUBMITTED','APPROVED')`,
+    [skuId, branchId],
+  );
+  return { purchaseOrders: po.rows[0]!.q, requisitions: rq.rows[0]!.q };
+}
+
+/** M15 read port: purchase rates of a product on orders that were really placed (not draft or cancelled), newest first. Used to spot a price far from the usual. */
+export async function purchaseRateHistory(
+  tx: Tx,
+  skuId: string,
+  limit = 200,
+  scope?: readonly string[],
+): Promise<{ ref: string; at: string; supplierId: string; rate: number }[]> {
+  assertId(skuId, 'product');
+  const r = await tx.query<{ ref: string; at: string; supplier_id: string; rate: string }>(
+    `SELECT p.id AS ref, to_char(p.order_date,'YYYY-MM-DD') AS at, p.supplier_id, l.net_unit_cost::text AS rate
+       FROM procurement.purchase_order_line l JOIN procurement.purchase_order p ON p.tenant_id = l.tenant_id AND p.id = l.po_id
+      WHERE l.sku_id = $1 AND p.status IN ('APPROVED','SENT','PART_RECEIVED','RECEIVED','CLOSED') AND ($3::uuid[] IS NULL OR p.branch_id = ANY($3::uuid[]))
+      ORDER BY p.order_date DESC, p.id LIMIT $2`,
+    [skuId, Math.min(Math.max(limit, 1), 500), scope && scope.length ? scope : null],
+  );
+  return r.rows.map((x) => ({ ref: x.ref, at: x.at, supplierId: x.supplier_id, rate: Number(x.rate) }));
+}
