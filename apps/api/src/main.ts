@@ -10,6 +10,7 @@ import { loadConfig } from './config.ts';
 import { startCrmScheduler } from './scheduler.ts';
 import type { IntegrationRuntime } from './scheduler.ts';
 import { fetchSender, fileBackupStore } from './integration-runtime.ts';
+import { configureErrorSink } from './error-sink.ts';
 
 // Optional file holding only the AI assistant key (ANTHROPIC_API_KEY=...), git-ignored; real environment variables win over it.
 try {
@@ -18,6 +19,7 @@ try {
   /* no file: the assistant keeps its built-in basic mode */
 }
 const cfg = loadConfig();
+configureErrorSink(cfg.errorWebhookUrl);
 const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
 const platformPool = new Pool({ connectionString: cfg.platformDatabaseUrl, max: 4 });

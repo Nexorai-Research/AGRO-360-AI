@@ -5,6 +5,7 @@ import { DomainError } from '#kernel';
 import type { Pool } from '#db';
 import {
   JOB_DEFS,
+  acknowledgeAlert,
   cancelExercise,
   closeFinding,
   completeExercise,
@@ -18,6 +19,8 @@ import {
   getSubscription,
   healthView,
   idempotencyStats,
+  healthPass,
+  listAlerts,
   listApiKeys,
   listBackups,
   listDeletions,
@@ -134,7 +137,7 @@ export class IntegrationController extends CrmBase {
       case 'webhooks.deliver':
         return (tx) => deliverDue(tx, this.hooks);
       case 'health.sample':
-        return async (tx) => ({ samples: (await takeSamples(tx)).length });
+        return (tx) => healthPass(tx);
       case 'integrity.check':
         return (tx) => runIntegrityChecks(tx, 'MANUAL', rt?.extraChecks ?? []);
       case 'backup.run':
@@ -445,6 +448,19 @@ export class IntegrationController extends CrmBase {
         }),
       { id },
     );
+  }
+
+  // ---- alerts (UC-278) -----------------------------------------------------------------------------------------------------------------------------------------------
+  @Get('alerts') @RequirePermission('integration.health.view') alerts(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ status?: string }>(q, ['status']);
+    return this.read(req, async (tx) => ({ items: await listAlerts(tx, f.status) }));
+  }
+  @Post('alerts/:id/acknowledge') @HttpCode(200) @RequirePermission('integration.health.manage') alertAck(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'integration.alert.ack', (tx) => acknowledgeAlert(tx, id), { id });
   }
 
   // ---- idempotency keys (UC-397) -------------------------------------------------------------------------------------------------------------------------------

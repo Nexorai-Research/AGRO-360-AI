@@ -15,7 +15,7 @@ import { collectionsPass } from './collections-jobs.ts';
 import { runExceptionChecks } from './finance-checks.ts';
 import { runAiPass, runWeatherScan, runWeeklyInsights } from './ai-jobs.ts';
 import type { WeatherProvider } from '#ai';
-import { verifyBackup, deliverDue, fanOut, purgeExpired, runBackup, runIntegrityChecks, runTenantJob, takeSamples } from '#integration';
+import { verifyBackup, deliverDue, fanOut, purgeExpired, runBackup, runIntegrityChecks, runTenantJob, healthPass } from '#integration';
 import type { BackupDeps, IntegrityCheck, WebhookDeps } from '#integration';
 
 /** What the M16 jobs need from the process: the webhook sender and secret, the backup store. Absent = those jobs are not run (nothing is faked). */
@@ -71,7 +71,7 @@ export async function integrationJobs(pool: Pool, tenantId: string, rt: Integrat
     const r = await deliverDue(tx, rt.webhooks);
     return { ...r, idle: r.attempted === 0 && r.deferredByRate === 0 };
   });
-  await run('health.sample', async (tx) => ({ samples: (await takeSamples(tx)).length }));
+  await run('health.sample', (tx) => healthPass(tx));
   await run('integrity.check', async (tx) => runIntegrityChecks(tx, 'SCHEDULE', rt.extraChecks ?? []));
   if (rt.backups.store && rt.backups.secret)
     await runTenantJob(pool, tenantId, 'backup.run', 'SCHEDULE', async () => {

@@ -25,6 +25,8 @@ export interface ApiConfig {
   integrationSecret: string | null;
   /** Directory for backup files (BACKUP_DIR); null = no backup store, backups answer 503. */
   backupDir: string | null;
+  /** ERROR_WEBHOOK_URL: unhandled server errors are posted here (small JSON, no personal data). Null = off. */
+  errorWebhookUrl: string | null;
   /** METRICS_TOKEN (24+ characters): bearer token for GET /ops/metrics. Null = the route answers 404. */
   metricsToken: string | null;
   /** Development only (WEBHOOK_ALLOW_INTERNAL=true): webhooks may go to http:// and private addresses. */
@@ -70,6 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     commsSecret: env.COMMS_SECRET ?? null,
     aiSecret: env.AI_APPROVAL_SECRET && env.AI_APPROVAL_SECRET.length >= 32 ? env.AI_APPROVAL_SECRET : null,
     integrationSecret: env.INTEGRATION_SECRET && env.INTEGRATION_SECRET.length >= 32 ? env.INTEGRATION_SECRET : null,
+    errorWebhookUrl: env.ERROR_WEBHOOK_URL && /^https?:\/\//.test(env.ERROR_WEBHOOK_URL) ? env.ERROR_WEBHOOK_URL : null,
     metricsToken: env.METRICS_TOKEN && env.METRICS_TOKEN.length >= 24 ? env.METRICS_TOKEN : null,
     backupDir: env.BACKUP_DIR && env.BACKUP_DIR.trim() ? env.BACKUP_DIR.trim() : null,
     webhookAllowInternal: env.WEBHOOK_ALLOW_INTERNAL === 'true' && env.NODE_ENV !== 'production',

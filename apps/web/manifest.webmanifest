@@ -1,0 +1,11 @@
+{
+  "name": "AGRO 360 AI",
+  "short_name": "AGRO 360",
+  "description": "Stock, purchases, sales and accounts for agro-retail franchises; works offline.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1b5e20",
+  "icons": [{ "src": "/src/assets/tile-leaf.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

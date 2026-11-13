@@ -203,6 +203,9 @@ async function start() {
       onLang: (l) => {
         setLang(l);
         if (!isPlatform) api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
+        // UC-275: the app shell is cached so the installed app opens without a network. Failure to register is harmless: the app then works online only.
+        if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
         start().catch((e) => signInScreen(e.message)); // repaint the shell in the new language
       },
     }),
@@ -303,5 +306,8 @@ async function start() {
   paint(document.documentElement.dataset.themeChoice);
   await route();
 }
+
+// UC-275: the app shell is cached so the installed app opens without a network. Failure to register is harmless: the app then works online only.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 start().catch((e) => signInScreen(e.message));

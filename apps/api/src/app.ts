@@ -60,6 +60,9 @@ import { HrController } from './hr.controller.ts';
 import { IntegrationController } from './integration.controller.ts';
 import { PublicApiController } from './public-api.controller.ts';
 import { OpsController } from './ops.controller.ts';
+import { PlatformOpsController } from './platform-ops.controller.ts';
+import { PlatformReleaseController, SyncController } from './sync.controller.ts';
+import { ConnectorCertificationController, InboundController, IntegrationExtController } from './integration-ext.controller.ts';
 import { observeRequest } from './metrics.ts';
 import type { IntegrationRuntime } from './scheduler.ts';
 import { ComplianceAgriController } from './compliance-agri.controller.ts';
@@ -243,6 +246,12 @@ export function buildAppModule(deps: AppDeps) {
       IntegrationController,
       PublicApiController,
       OpsController,
+      PlatformOpsController,
+      SyncController,
+      PlatformReleaseController,
+      IntegrationExtController,
+      InboundController,
+      ConnectorCertificationController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
@@ -322,7 +331,7 @@ export function buildAppModule(deps: AppDeps) {
 
 /** Creates (but does not listen) the HTTP app. Used by main.ts and by integration tests. */
 export async function createApp(deps: AppDeps) {
-  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'] });
+  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'], rawBody: true });
   // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
   app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api/v1'); // ADR-C1

@@ -1,0 +1,6 @@
+# Add to postgresql.conf, then restart PostgreSQL once.
+wal_level = replica
+archive_mode = on
+archive_command = 'pgbackrest --stanza=agro360 archive-push %p'
+archive_timeout = 300        # a WAL segment is closed at least every 5 minutes: this is what bounds the RPO
+max_wal_senders = 3

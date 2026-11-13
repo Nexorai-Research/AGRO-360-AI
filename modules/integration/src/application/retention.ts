@@ -54,6 +54,8 @@ export async function setPolicy(tx: Tx, dataClass: string, body: unknown): Promi
 export async function purgeExpired(tx: Tx, onBackupFiles?: (locations: string[]) => Promise<void>): Promise<Record<string, number>> {
   const policies = await listPolicies(tx);
   const out: Record<string, number> = {};
+  // per-minute rate counters are only ever needed for the current minute; a day is generous
+  await tx.query(`DELETE FROM integration.rate_window WHERE bucket < now() - interval '1 day'`);
   for (const p of policies) {
     if (p.legalHold) {
       out[p.dataClass] = 0;

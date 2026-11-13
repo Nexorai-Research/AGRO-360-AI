@@ -228,3 +228,23 @@ export async function usageReport(tx: Tx, hours: number): Promise<{ rows: UsageR
     }),
   };
 }
+
+/**
+ * Counts one call against the key's allowance for the current minute and says whether it may go ahead. The counter lives in the database (one atomic upsert), so it is the same for every
+ * API instance: two instances cannot each allow the full limit. Old minutes are removed by the retention purge.
+ */
+export async function consumeRate(
+  tx: Tx,
+  keyId: string,
+  limit: number,
+): Promise<{ allowed: boolean; count: number; limit: number; remaining: number; resetSeconds: number }> {
+  const r = (
+    await tx.query<{ n: number; reset: number }>(
+      `INSERT INTO integration.rate_window (tenant_id, key_id, bucket, n) VALUES (shared.current_tenant(), $1, date_trunc('minute', clock_timestamp()), 1)
+       ON CONFLICT (tenant_id, key_id, bucket) DO UPDATE SET n = integration.rate_window.n + 1
+       RETURNING n, ceil(extract(epoch FROM date_trunc('minute', clock_timestamp()) + interval '1 minute' - clock_timestamp()))::int AS reset`,
+      [keyId],
+    )
+  ).rows[0]!;
+  return { allowed: r.n <= limit, count: r.n, limit, remaining: Math.max(0, limit - r.n), resetSeconds: Math.max(1, r.reset) };
+}

@@ -41,3 +41,20 @@ export {
   sha256,
 } from '../domain/backup.ts';
 export { CLASSES as RETENTION_CLASSES, DEFAULT_DAYS, FLOOR_DAYS, blockedBecause } from '../domain/retention.ts';
+export * from '../application/sync.ts';
+export { DEVICE_ID, OP_ID, classify, compareVersions, decodeCursor, encodeCursor, opProblem, tooOld, validVersion } from '../domain/sync.ts';
+export type { ConflictPolicy, OpStatus } from '../domain/sync.ts';
+export { checkRelease, makeGrant, makeManifest, permissionsHash, signingKeys, verifySignature as verifyEd25519 } from '../domain/signing.ts';
+export type { GrantClaims, ReleaseManifest, SigningKeys } from '../domain/signing.ts';
+export * from '../application/connectors.ts';
+export * from '../application/payments.ts';
+export * from '../application/feeds.ts';
+export * from '../application/devices.ts';
+export { MANIFESTS, manifestOf, sandboxProvider } from '../domain/manifests.ts';
+export { ProviderError, certify, executeWithPolicy, providerRefFor, manifestProblems, breakerMinutes, circuitOpen } from '../domain/connector.ts';
+export type { ConnectorAdapter, Manifest, ProviderHarness, Scenario } from '../domain/connector.ts';
+export { checkAmount, upiLink, matchLine as matchSettlement, refundAllowed, missingInProvider, canMove as canMovePayment } from '../domain/payments.ts';
+export { matchLine as matchFeedLine, diffLine, parseFeed, touchesRegulated } from '../domain/feed.ts';
+export type { FeedLine, KnownProduct } from '../domain/feed.ts';
+export { checkReading, convert as convertUnit, isUnit, labelState } from '../domain/devices.ts';
+export * from '../application/alerts.ts';

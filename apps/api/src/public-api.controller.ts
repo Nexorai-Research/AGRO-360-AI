@@ -7,7 +7,7 @@ import type { Pool } from '#db';
 import { listProducts, NO_EXTRA_ACCESS } from '#catalogue';
 import { stockInquiry } from '#inventory';
 import { listInvoices } from '#sales';
-import { PUBLIC_ROUTES, authenticateKey, buildOpenApi, recordUsage } from '#integration';
+import { PUBLIC_ROUTES, authenticateKey, buildOpenApi, consumeRate, recordUsage } from '#integration';
 import type { KeyContext, Scope } from '#integration';
 import { Public, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -41,11 +41,16 @@ export class PublicApiController {
   private async enter<T>(req: AuthedRequest, res: RateRes, scope: Scope, work: (tx: Tx, k: KeyContext) => Promise<T>): Promise<T> {
     const k = await authenticateKey(this.pool, header(req, 'x-api-key'), scope, new Date(), (req as unknown as { ip?: string }).ip);
     await this.gate.assertActive(k.tenantId);
-    try {
-      this.limiter.hit(`apikey:${k.keyId}`, k.perMinute, res);
-    } catch (e) {
+    // the allowance is counted in the database, so it is one number for every API instance
+    const rate = await withTenant(this.pool, { tenantId: k.tenantId, actorId: null, correlationId: req.correlationId ?? 'public-api' }, (tx) =>
+      consumeRate(tx, k.keyId, k.perMinute),
+    );
+    res.setHeader('X-RateLimit-Limit', rate.limit);
+    res.setHeader('X-RateLimit-Remaining', rate.remaining);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', rate.resetSeconds);
       await recordUsage(this.pool, k.tenantId, k.keyId, 'throttled');
-      throw e;
+      throw new DomainError('RATE_LIMITED', 'too many requests');
     }
     const out = await withTenant(this.pool, { tenantId: k.tenantId, actorId: null, correlationId: req.correlationId ?? 'public-api' }, (tx) => work(tx, k));
     await recordUsage(this.pool, k.tenantId, k.keyId, 'served');
