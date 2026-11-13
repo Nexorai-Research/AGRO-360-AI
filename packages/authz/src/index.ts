@@ -42,6 +42,15 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
   ],
   platform_support: ['platform.tenant.view', 'platform.franchise.read', 'platform.plan.read'],
   franchise_admin: [
+    'integration.job.view',
+    'integration.job.manage',
+    'integration.apikey.manage',
+    'integration.webhook.manage',
+    'integration.health.view',
+    'integration.health.manage',
+    'integration.backup.manage',
+    'integration.retention.manage',
+    'integration.idempotency.view',
     'ai.assistant.use',
     'ai.recommendation.view',
     'ai.recommendation.decide',
@@ -261,6 +270,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   branch_manager: [
+    'integration.health.view',
     'ai.assistant.use',
     'ai.recommendation.view',
     'ai.recommendation.decide',
@@ -433,6 +443,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'hr.payslip.self',
   ],
   accountant: [
+    'integration.health.view',
     'ai.assistant.use',
     'identity.session.view',
     'org.config.view',

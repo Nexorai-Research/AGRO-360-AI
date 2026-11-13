@@ -24,6 +24,15 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'franchise_admin',
     name: 'Franchise Admin',
     permissions: [
+      'integration.job.view',
+      'integration.job.manage',
+      'integration.apikey.manage',
+      'integration.webhook.manage',
+      'integration.health.view',
+      'integration.health.manage',
+      'integration.backup.manage',
+      'integration.retention.manage',
+      'integration.idempotency.view',
       'ai.assistant.use',
       'ai.recommendation.view',
       'ai.recommendation.decide',
@@ -244,6 +253,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'branch_manager',
     name: 'Branch Manager',
     permissions: [
+      'integration.health.view',
       'ai.assistant.use',
       'ai.recommendation.view',
       'ai.recommendation.decide',
@@ -432,6 +442,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDef[] = [
     key: 'accountant',
     name: 'Accountant',
     permissions: [
+      'integration.health.view',
       'ai.assistant.use',
       'identity.session.view',
       'org.config.view',

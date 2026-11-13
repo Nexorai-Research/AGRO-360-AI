@@ -22,9 +22,10 @@ Nothing here is ACCEPTED: acceptance needs named owner approval (Execution Gover
 | M12 Workforce & Payroll | 10 | 10 | 0 | 0 | 0 | [M12-status.md](modules/M12-status.md) |
 | M13 Reports & Analytics | 20 | 12 | 5 | 0 | 3 | [M13-status.md](modules/M13-status.md) |
 | M15 AI & Intelligence | 49 | 49 | 0 | 0 | 0 | [M15-status.md](modules/M15-status.md) |
-| **Tracked so far** | **382** | **299** | **64** | **8** | **11** | |
+| M16 Integration, Portals & Platform Reliability | 39 | 7 | 5 | 27 | 0 | [M16-status.md](modules/M16-status.md) |
+| **Tracked so far** | **421** | **306** | **69** | **35** | **11** | |
 
-Modules without a tracker yet (not started): M14, M16. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
+Modules without a tracker yet (not started): M14. The full scope is in `06_Modules/README.md` of the documentation pack (445 use cases).
 
 ## M01 Platform & Franchise Management
 
@@ -35,7 +36,7 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 - **UC-003 Auto-provision defaults** - PARTIAL: Orchestration, leasing, resume and readiness gate done. M02 (identity.defaults) and M03 (org.defaults) provisioners now registered by default and tested; M04 and M10 (default chart of accounts, D2708) provisioners now registered;...
 - **UC-004 Admin user + invite** - PARTIAL: FranchiseCreated + the M02 worker create the IdP account and send the Keycloak invite (verified live for ordinary users). Delivery via M14 channels (SMS) and invite expiry (M02-OD-09) pending
 - **UC-006 Detail and health** - PARTIAL: Profile, plan, entitlements, provisioning, audit and now this month's metered usage (invoices, messages, ...) are in the detail (test m01-platform-extras). Branch count, user count, last activity and storage still come from the o...
-- **UC-008 Suspend / reactivate** - PARTIAL: API gate + events done. IdP session revocation on FranchiseSuspended now done (M02 consumer, tested). Job skipping (M16) pending (CR-022); read-only mode not decided
+- **UC-008 Suspend / reactivate** - PARTIAL: API gate + events done. IdP session revocation on FranchiseSuspended now done (M02 consumer, tested). Job skipping now done (M16 runner: a suspended franchise runs no scheduled or manual job, tested); read-only mode not decided
 - **UC-012 Enforce usage limits** - PARTIAL: assertWithinLimit + recordUsage (atomic, concurrency-tested). Wired in the callers: limit.branches (M03), limit.users (M02), limit.skus (M04) and now limit.invoices_per_month (every finalized invoice is metered in the sale's own...
 - **UC-013 Platform users** - BLOCKED: Needs M02/Keycloak 2FA and break-glass decision (M01-OD-08)
 - **UC-015 Global master data** - BLOCKED: Needs governance of GST rates / crop / restricted-ingredient lists (M01-OD-10) and tax review
@@ -195,6 +196,45 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 
 **Completed (49):** UC-249 AI Business Assistant (Chat); UC-250 Natural-Language Report Generation; UC-251 Demand Forecasting per SKU and Branch; UC-252 Seasonal Demand Planning; UC-253 AI Reorder Suggestions; UC-254 Pest and Disease Identification from Photo; UC-255 Product Recommendation for Identified Problem; UC-256 Crop Advisory Generation; UC-257 Weather-Based Alerts; UC-258 Customer Credit Risk Scoring; UC-259 Collection Prioritization; UC-260 Inactive and Churn-Risk Customer Detection; UC-261 Transaction Anomaly Detection; UC-262 Pricing Suggestions; UC-263 Expiry Risk and Liquidation Suggestions; UC-264 Smart Multilingual Product Search; UC-265 Voice Input for Billing and Search; UC-266 Supplier Invoice OCR to Draft Bill; UC-267 AI Marketing Message Drafts; UC-268 Weekly AI Business Insights; UC-269 AI Action Authorization and Audit; UC-270 AI Governance, Quotas and Evaluation; UC-371 Daily Exception Digest; UC-372 Forecast Explainability; UC-373 Forecast Accuracy Dashboard; UC-374 Model Drift Detection; UC-375 Seasonal Anomaly Detection; UC-376 Supplier Price Anomaly Detection; UC-377 Cash-Flow Risk Alerts; UC-378 Procurement Budget Scenario Analysis; UC-379 Natural-Language Report Drafting; UC-380 Natural-Language Report Filters; UC-381 Data-Quality Scoring; UC-382 Recommendation Feedback Capture; UC-383 Human Approval Policy Management; UC-384 Action Simulation and Dry-Run; UC-385 Enterprise Risk Register; UC-386 Cross-Branch Intelligence; UC-387 Model Champion-Challenger Comparison; UC-388 Recommendation Outcome Tracking; UC-389 Anomaly Investigation Workspace; UC-390 AI Decision Provenance and Audit; UC-G09 Product Label Scan to Draft Attributes; UC-G10 Document Classification; UC-G11 Village Demand Model and Purchasing-Power Trends; UC-G12 Crop Distribution Heatmap and Predicted Shortage Map; UC-G13 Staff Training Assistant; UC-G14 Business Expansion Scenario Simulator; UC-G16 Camera-Assisted Shelf Stock Estimation
 
+## M16 Integration, Portals & Platform Reliability
+
+**Completed (7):** UC-272 Public REST API with API Keys; UC-273 Outbound Webhooks; UC-397 Idempotency Key Management; UC-400 Database Integrity Checks; UC-401 Backup Restore Verification; UC-402 Disaster Recovery Exercises; UC-407 Service Health and SLO Monitoring
+
+**Pending / partial / blocked (32):**
+
+- **UC-271 UPI and Payment Gateway Integration** - PENDING: Slice 3. Needs the provider decision D3402-OD-01 and Legal review (D3402-OD-02) before production credentials; the connector framework and a fake provider with the failure modes of D3402 s9 come first.
+- **UC-274 Offline POS with Sync** - PENDING: Slice 2 (with UC-391..396, 408, 409). Server side first: sync endpoint with per-device idempotency, outbox/inbox tables, conflict records. The browser store and service worker need a design decision (M16-OD-02).
+- **UC-275 Mobile PWA for Owners and Field Staff** - PENDING: Slice 2/4. Depends on UC-274 and on S04-OD-03 (PWA only or Flutter).
+- **UC-276 Backup and Restore** - PARTIAL: Per-franchise logical backup (every table with a tenant_id, read under row-level security, so only that franchise's rows), gzip + AES-256-GCM with a key derived per franchise, stored through a BackupStore port (file store built;...
+- **UC-277 Data Import Wizard (Migration)** - PENDING: Slice 3. No driving feature (needs a requirement owner). M04 product import and M08/M06 imports exist; the wizard is the generic layer over them (Doc 24).
+- **UC-278 Monitoring, Logging and Health** - PARTIAL: Built: /health/live and /health/ready; request id on every response and in logs; log redaction now covers secrets AND personal data (mobile, e-mail, Aadhaar, bank, date of birth), tested; GET /ops/metrics (Prometheus text, bearer...
+- **UC-279 Multi-Language UI** - PARTIAL: The web app has English, Hindi and Marathi dictionaries and DOM translation with tests (apps/web/src/i18n*.js, tests/unit/web-i18n*.test.ts), and the user preference exists in M02 (UC-033). Not audited in this slice: coverage per...
+- **UC-280 Security Hardening and Data Privacy** - PENDING: Slice 4. Several controls exist elsewhere (rate limit, lockout, RLS, audit, KYC encryption, privacy requests in M08); this use case is the review and the missing pieces (security headers review, dependency policy, pen-test findin...
+- **UC-391 Local-First Transaction Journal** - PENDING: Slice 2.
+- **UC-392 Offline Authentication Policy** - PENDING: Slice 2. Needs M02 decisions on offline grace and device keys.
+- **UC-393 Encrypted Local Data Management** - PENDING: Slice 2 (client side).
+- **UC-394 Durable Sync Outbox and Inbox** - PENDING: Slice 2.
+- **UC-395 Offline Conflict Resolution Policies** - PENDING: Slice 2. Invariant: no last-write-wins for money or stock.
+- **UC-396 Sync Health Dashboard** - PENDING: Slice 2.
+- **UC-405 Data Retention and Deletion Workflow** - PARTIAL: Retention periods per class with floors and a legal hold (job runs, webhook deliveries, idempotency keys, health samples, integrity runs, API usage, backup records and files), nightly purge; accounting, stock and tax records are...
+- **UC-406 API Rate Limiting** - PARTIAL: Per-key limit, franchise limit (default 120 a minute, setting with a version), 429 with Retry-After, X-RateLimit-* headers, hourly counters of served, throttled and rejected calls per key. The counters of the window are in memory...
+- **UC-408 Client-Server Version Compatibility** - PENDING: Slice 2.
+- **UC-409 Failed Transaction Recovery** - PENDING: Slice 2.
+- **UC-410 Signed Application Updates** - PENDING: Slice 2/4. Needs the desktop-shell decision (D3404-OD-02).
+- **UC-411 Distributor Portal** - PENDING: Slice 4 (S04). Needs the separate partner identity pool decision (S04-OD-01).
+- **UC-412 Manufacturer Integration Framework** - PENDING: Slice 3 (D3401 / D3405).
+- **UC-413 Supplier Portal** - PENDING: Slice 4 (S04).
+- **UC-414 B2B Ordering Portal** - PENDING: Slice 4 (S04). Draft order stays DRAFT until an internal approval (S04-OD-02 limits).
+- **UC-415 Consent-Based Dealer Stock Visibility** - PENDING: Slice 4 (S04).
+- **UC-416 Accounting System Adapters** - PENDING: Slice 3. M10 already exports Tally-format data; the adapter framework wraps it.
+- **UC-417 Government Portal Integration Framework** - PENDING: Slice 3.
+- **UC-418 GST Software Adapter Framework** - PENDING: Slice 3. GSP choice is a tax decision (M07 / M11).
+- **UC-419 Product Catalogue Synchronisation** - PENDING: Slice 3.
+- **UC-425 Integration Marketplace and Connector Catalogue** - PENDING: Slice 3 (D3401 s2 / s7: capability manifests, certification).
+- **UC-G15 Weighing-Scale Integration** - PENDING: Slice 3 (D3404). Needs supported models (D3404-OD-01) and legal-metrology advice (D3404-OD-03).
+- **UC-G18 Digital Shelf Label Integration** - PENDING: Slice 3 (D3404).
+- **UC-G20 Custom Workflow Builder** - PENDING: Slice 4 (Doc 28). M02 maker-checker approvals are the fixed workflow today.
+
 ## Architecture decisions awaiting owner approval
 
 - [ADR 0001 — Repository layout and R0 tooling](adr/0001-repository-and-tooling.md) - no status line
@@ -215,8 +255,9 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 - [ADR 0016 - M13 Reports & Analytics, slice 1](adr/0016-m13-reports-analytics.md) - proposed. Issue #51. Source: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240
 - [ADR 0017 - M13 Reports & Analytics, slice 2 (dashboards, the reports of UC-226..240, saved views, seasons)](adr/0017-m13-reports-slice-2.md) - proposed. Issue #59. Sources: D2906 Reporting & KPI Semantic Layer, Doc 10, UC-223..240, ADR 0016 (slice 1)
 - [ADR 0018 - M15 AI & Intelligence, slice 1](adr/0018-m15-ai-intelligence-slice-1.md) - proposed. Branch 72-m15-ai-intelligence. Source: M15 module pack (UC-249..270, UC-371..390), D3301, D3305, an...
+- [ADR 0019 - M16 Integration, Portals & Platform Reliability, slice 1 (reliability foundation)](adr/0019-m16-integration-reliability-slice-1.md) - proposed. Branch 76-m16-integration-portals-reliability. Source: M16 module pack (39 use cases), D3401, D3402...
 
-## Conformance register: 38 open or partly mitigated of 66
+## Conformance register: 42 open or partly mitigated of 70
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
@@ -227,7 +268,7 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 - **CR-019** (Low) Fiscal-year label function uses April–March convention - Open
 - **CR-020** (Medium) Costing = weighted average per batch balance row (not per SKU/warehouse across batches) - Open
 - **CR-021** (Medium) M01 provisioning has no registered provisioners yet: M02 (roles), M03 (branch/warehouse/series), M10 (chart of accounts, fiscal year) must register t... - Partly mitigated: M02, M03, M04 and M10 (default chart of accounts: D2708 template plus 3020 PROPOSED) provisioners are...
-- **CR-022** (Medium) Franchise lifecycle is enforced at the API gate (15 s per-instance cache); Keycloak login / refresh-token revocation (M02) and scheduled-job skipping... - Partly mitigated: M02 revokes IdP sessions on FranchiseSuspended (live-verified); job skipping (M16) pending
+- **CR-022** (Medium) Franchise lifecycle is enforced at the API gate (15 s per-instance cache); Keycloak login / refresh-token revocation (M02) and scheduled-job skipping... - Partly mitigated: M02 revokes IdP sessions on FranchiseSuspended (live-verified); job skipping done in M16 (a suspended...
 - **CR-023** (Low) Error codes differ from D2709: header problems use VALIDATION (422) and permission failures FORBIDDEN where D2709 lists VALIDATION_FAILED (400) / PER... - Open
 - **CR-024** (Low) Platform audit has a per-row hash only (no chain); denied platform attempts (401/403) are neither audited nor logged (only the HTTP response exists);... - Open
 - **CR-026** (Medium) Permission cache is per API instance (10 s); revocation on other replicas converges within the TTL; Keycloak sessions ARE revoked on deactivation by... - Open
@@ -256,6 +297,10 @@ Modules without a tracker yet (not started): M14, M16. The full scope is in `06_
 - **CR-62** (Medium) The exception checks (control accounts, books balance) run when a person asks, not on a schedule; the bank reconciliation raises EX-12 only when some... - Open
 - **CR-63** (Medium) The Tally XML and the generic CSV export were verified by tests of their structure, not by importing into a real Tally - Open
 - **CR-64** (Low) A closed financial year cannot be reopened (M03 locks a year for good); the specification asks for reopening by reversing the closing entries - Open
+- **CR-79** (Medium) The API rate limiter (global and per API key) counts in memory per API instance; with several instances the allowance multiplies. The same interface... - Open
+- **CR-80** (Medium) The webhook sender refuses private addresses by resolving the host first, but fetch resolves again, so DNS rebinding is not excluded at the applicati... - Open
+- **CR-81** (High) Franchise backup is consistent per table, not across tables, and is built in memory; whole-database backup, WAL archiving and PITR are infrastructure... - Open
+- **CR-82** (Low) Job passes (stock, collections, compliance, finance, AI, M16 jobs) run in the API process under CRM_SCHEDULE_MINUTES, now through the M16 runner with... - Open
 
 ## How to keep this current
 

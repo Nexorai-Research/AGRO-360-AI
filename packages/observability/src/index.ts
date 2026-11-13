@@ -45,7 +45,8 @@ export function acceptCorrelationId(v: string | undefined): string {
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
-const SECRET_KEYS = /pass(word)?|secret|token|authorization|cookie|api[-_]?key/i;
+// secrets, and personal data a log line has no business carrying (UC-278: personal-data redaction in logs)
+const SECRET_KEYS = /pass(word)?|secret|token|authorization|cookie|api[-_]?key|mobile|phone|e-?mail|aadhaar|aadhar|account_?(no|number)|ifsc|dob|birth_?date/i;
 export function redact(o: unknown, depth = 0): unknown {
   if (depth > 5 || o === null || typeof o !== 'object') return o;
   if (Array.isArray(o)) return o.map((x) => redact(x, depth + 1));
