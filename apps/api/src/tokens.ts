@@ -26,3 +26,5 @@ export const VISION_PROVIDER = 'VISION_PROVIDER'; // the vision service of UC-26
 export const SHELF_VISION = 'SHELF_VISION'; // the photo reader of UC-G16 (a ShelfVision, or null when none is configured)
 
 export const AGRO_VISION = 'AGRO_VISION'; // the photo service of the crop doctor, UC-254 (an AgroVisionPort, or null when none is configured)
+export const INTEGRATION_RUNTIME = 'INTEGRATION_RUNTIME'; // M16: webhook sender and secret, backup store (an IntegrationRuntime, or null when INTEGRATION_SECRET is not set)
+export const METRICS_TOKEN = 'METRICS_TOKEN'; // bearer token for GET /ops/metrics (null = the route answers 404)

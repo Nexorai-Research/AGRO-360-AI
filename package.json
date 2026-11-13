@@ -29,7 +29,8 @@
     "#hr": "./modules/hr/src/public/index.ts",
     "#comms": "./modules/comms/src/public/index.ts",
     "#reporting": "./modules/reporting/src/public/index.ts",
-    "#ai": "./modules/ai/src/public/index.ts"
+    "#ai": "./modules/ai/src/public/index.ts",
+    "#integration": "./modules/integration/src/public/index.ts"
   },
   "scripts": {
     "env:setup": "node scripts/env/setup.ts",

@@ -1,0 +1,5 @@
+# /etc/cron.d/agro360-backup  (run as the postgres user; PLATFORM_API_URL and PLATFORM_API_TOKEN come from /etc/agro360/backup.env)
+# Nightly full backup at 01:30, hourly differential in between. Each run reports to the application, which shows it on the platform backup status and raises an alert when it is late.
+30 1 * * *  postgres  . /etc/agro360/backup.env && pgbackrest --stanza=agro360 --type=full backup  && node /opt/agro360/scripts/ops/report-backup.ts --kind FULL --ok true  || node /opt/agro360/scripts/ops/report-backup.ts --kind FULL --ok false
+0 * * * *   postgres  . /etc/agro360/backup.env && pgbackrest --stanza=agro360 --type=diff backup  && node /opt/agro360/scripts/ops/report-backup.ts --kind DIFF --ok true  || node /opt/agro360/scripts/ops/report-backup.ts --kind DIFF --ok false
+*/5 * * * * postgres  . /etc/agro360/backup.env && node /opt/agro360/scripts/ops/report-backup.ts --kind WAL --from-pgbackrest

@@ -777,3 +777,27 @@ export async function skuBasics(
     requiresRecommendation: r.requires_recommendation,
   };
 }
+
+/**
+ * The change feed for devices that work offline (UC-419, UC-274): products changed after the position the device holds, oldest first, archived ones included so a device can drop them.
+ * The position is the time (as text, with microseconds, because a JavaScript date would round it and the last row would come back for ever) and id of the last row received; an equal time is broken by id, so two rows changed in the same instant are neither skipped nor repeated.
+ */
+export async function productChanges(
+  tx: Tx,
+  after: { at: string; id: string } | null,
+  limit: number,
+  access: Access,
+): Promise<{ items: ProductView[]; next: { at: string; id: string } | null; more: boolean }> {
+  const today = await businessToday(tx);
+  const n = Math.min(Math.max(limit, 1), 500);
+  const params: unknown[] = [today];
+  let where = 'true';
+  if (after) {
+    params.push(after.at, after.id);
+    where = `(s.updated_at, s.id) > ($2::timestamptz, $3::uuid)`;
+  }
+  const r = await tx.query(`SELECT ${SELECT}, s.updated_at::text AS cursor_at FROM ${FROM} WHERE ${where} ORDER BY s.updated_at, s.id LIMIT ${n + 1}`, params);
+  const rows = r.rows.slice(0, n);
+  const last = rows[rows.length - 1] as { cursor_at: string; id: string } | undefined;
+  return { items: rows.map((x) => toView(x, access)), next: last ? { at: last.cursor_at, id: last.id } : after, more: r.rows.length > n };
+}

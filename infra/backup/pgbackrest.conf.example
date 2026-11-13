@@ -1,0 +1,21 @@
+; Copy to /etc/pgbackrest/pgbackrest.conf and fill in the paths and the cipher pass phrase (from the vault, never commit it).
+[global]
+repo1-path=/var/lib/pgbackrest
+repo1-retention-full=14
+repo1-retention-archive=30
+repo1-retention-archive-type=full
+repo1-cipher-type=aes-256-cbc
+; repo1-cipher-pass is supplied through the environment variable PGBACKREST_REPO1_CIPHER_PASS
+; A second repository in another region protects against losing the first:
+; repo2-type=s3
+; repo2-s3-bucket=agro360-backups
+; repo2-s3-region=ap-south-2
+; repo2-s3-endpoint=s3.ap-south-2.amazonaws.com
+; repo2-path=/agro360
+process-max=2
+log-level-console=info
+start-fast=y
+
+[agro360]
+pg1-path=/var/lib/postgresql/16/main
+pg1-port=5432

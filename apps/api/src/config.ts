@@ -21,6 +21,16 @@ export interface ApiConfig {
   weather: { provider: 'open-meteo'; baseUrl: string; timeoutMs: number } | null;
   /** The vision service for invoice / label / document reading (UC-266, UC-G09, UC-G10): VISION_PROVIDER=anthropic (the default when an assistant key exists) or `none`. Uses the assistant key. */
   vision: { provider: 'anthropic'; apiKey: string; model: string; baseUrl: string; timeoutMs: number } | null;
+  /** M16 (INTEGRATION_SECRET, 32+ characters): derives webhook signing secrets and backup keys. Null = webhooks and backups answer 503 and their jobs do not run. */
+  integrationSecret: string | null;
+  /** Directory for backup files (BACKUP_DIR); null = no backup store, backups answer 503. */
+  backupDir: string | null;
+  /** ERROR_WEBHOOK_URL: unhandled server errors are posted here (small JSON, no personal data). Null = off. */
+  errorWebhookUrl: string | null;
+  /** METRICS_TOKEN (24+ characters): bearer token for GET /ops/metrics. Null = the route answers 404. */
+  metricsToken: string | null;
+  /** Development only (WEBHOOK_ALLOW_INTERNAL=true): webhooks may go to http:// and private addresses. */
+  webhookAllowInternal: boolean;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   enforceMfa: boolean;
@@ -61,6 +71,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     crmScheduleMinutes: Math.max(0, Math.min(1440, Number(env.CRM_SCHEDULE_MINUTES ?? 0) || 0)),
     commsSecret: env.COMMS_SECRET ?? null,
     aiSecret: env.AI_APPROVAL_SECRET && env.AI_APPROVAL_SECRET.length >= 32 ? env.AI_APPROVAL_SECRET : null,
+    integrationSecret: env.INTEGRATION_SECRET && env.INTEGRATION_SECRET.length >= 32 ? env.INTEGRATION_SECRET : null,
+    errorWebhookUrl: env.ERROR_WEBHOOK_URL && /^https?:\/\//.test(env.ERROR_WEBHOOK_URL) ? env.ERROR_WEBHOOK_URL : null,
+    metricsToken: env.METRICS_TOKEN && env.METRICS_TOKEN.length >= 24 ? env.METRICS_TOKEN : null,
+    backupDir: env.BACKUP_DIR && env.BACKUP_DIR.trim() ? env.BACKUP_DIR.trim() : null,
+    webhookAllowInternal: env.WEBHOOK_ALLOW_INTERNAL === 'true' && env.NODE_ENV !== 'production',
     // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
     assistant:
       env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'

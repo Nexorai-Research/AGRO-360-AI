@@ -9,6 +9,7 @@ import type { JwtVerifier } from '#auth';
 import { acceptCorrelationId, log } from '#observability';
 import { ACCESS_RESOLVER, ENFORCE_MFA, TENANT_GATE, TOKEN_ROLE_FALLBACK } from './tokens.ts';
 import { RateLimiter } from './rate-limit.ts';
+import { reportError } from './error-sink.ts';
 import type { AccessResolver } from './access-resolver.ts';
 import type { TenantGate } from './tenant-gate.ts';
 
@@ -380,6 +381,24 @@ const STATUS: Record<string, number> = {
   VISION_UNAVAILABLE: 502,
   VISION_UNREADABLE: 502,
   AI_NOT_CONFIGURED: 503,
+  INTEGRATION_NOT_CONFIGURED: 503,
+  INBOUND_REJECTED: 401,
+  CONNECTION_NOT_ACTIVE: 409,
+  OPERATION_NOT_ENABLED: 409,
+  CIRCUIT_OPEN: 503,
+  CONNECTOR_NOT_CERTIFIED: 409,
+  CONNECTOR_NOT_AVAILABLE: 503,
+  CHECKLIST_INCOMPLETE: 409,
+  IMPORT_ORDER: 409,
+  CALIBRATION_OVERDUE: 409,
+  UNSTABLE: 409,
+  UPGRADE_REQUIRED: 426,
+  UNKNOWN_KIND: 422,
+  OP_ID_REUSED: 409,
+  KEY_INVALID: 401,
+  SCOPE_MISSING: 403,
+  BACKUP_FAILED: 500,
+  BACKUP_CORRUPT: 422,
   AI_APPROVER_NOT_ALLOWED: 403,
   APPROVAL_SAME_PERSON: 409,
   AI_DISABLED: 503,
@@ -456,6 +475,8 @@ export class ProblemFilter implements ExceptionFilter {
       code = status === 404 ? 'NOT_FOUND' : status === 400 ? 'VALIDATION' : 'HTTP_ERROR';
       detail = status >= 500 ? 'internal error' : err.message;
     }
+    if (status >= 500)
+      reportError({ status, code, method: req.method, url: req.url, correlationId: req.correlationId, franchiseId: req.subject?.tenantId ?? null });
     if (status >= 500) log('error', 'unhandled error', { path: req.url, correlationId: req.correlationId, error: String((err as Error)?.message ?? err) });
     res.status(status).json({ type: `urn:agro360:error:${code}`, title: code, status, detail, correlationId: req.correlationId, ...extra });
   }

@@ -57,6 +57,14 @@ import { FinanceController } from './finance.controller.ts';
 import { FinanceOpsController } from './finance-ops.controller.ts';
 import { ComplianceController } from './compliance.controller.ts';
 import { HrController } from './hr.controller.ts';
+import { IntegrationController } from './integration.controller.ts';
+import { PublicApiController } from './public-api.controller.ts';
+import { OpsController } from './ops.controller.ts';
+import { PlatformOpsController } from './platform-ops.controller.ts';
+import { PlatformReleaseController, SyncController } from './sync.controller.ts';
+import { ConnectorCertificationController, InboundController, IntegrationExtController } from './integration-ext.controller.ts';
+import { observeRequest } from './metrics.ts';
+import type { IntegrationRuntime } from './scheduler.ts';
 import { ComplianceAgriController } from './compliance-agri.controller.ts';
 import { AgriController } from './agri.controller.ts';
 import { TerritoryScopeInterceptor } from './territory-scope.ts';
@@ -92,6 +100,8 @@ import {
   PORTAL_DEV_OTP,
   PROVISIONERS,
   TENANT_GATE,
+  INTEGRATION_RUNTIME,
+  METRICS_TOKEN,
 } from './tokens.ts';
 
 @Controller('health')
@@ -184,6 +194,10 @@ export interface AppDeps {
   agroVision?: AgroVisionPort;
   /** The gateway that really sends SMS / WhatsApp (M14 port). Absent => messages stay QUEUED. */
   messageSender?: MessageSender;
+  /** M16: webhook secret and sender, backup store, extra integrity checks. Absent => webhooks and backups answer 503 INTEGRATION_NOT_CONFIGURED and those jobs do not run. */
+  integration?: IntegrationRuntime;
+  /** Bearer token for GET /ops/metrics (UC-278). Absent => that route answers 404. */
+  metricsToken?: string;
   /** Development only: the portal returns the sign-in code in its answer. Never set in production. */
   portalDevOtp?: boolean;
 }
@@ -229,6 +243,15 @@ export function buildAppModule(deps: AppDeps) {
       ComplianceController,
       ComplianceAgriController,
       HrController,
+      IntegrationController,
+      PublicApiController,
+      OpsController,
+      PlatformOpsController,
+      SyncController,
+      PlatformReleaseController,
+      IntegrationExtController,
+      InboundController,
+      ConnectorCertificationController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
@@ -282,6 +305,8 @@ export function buildAppModule(deps: AppDeps) {
         useValue: deps.agroVision ?? (deps.assistant?.provider === 'api' && deps.assistant.apiKey ? anthropicVision(deps.assistant) : null),
       },
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
+      { provide: INTEGRATION_RUNTIME, useValue: deps.integration ?? null },
+      { provide: METRICS_TOKEN, useValue: deps.metricsToken ?? null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
       { provide: ENFORCE_MFA, useValue: deps.enforceMfa ?? false },
@@ -306,7 +331,7 @@ export function buildAppModule(deps: AppDeps) {
 
 /** Creates (but does not listen) the HTTP app. Used by main.ts and by integration tests. */
 export async function createApp(deps: AppDeps) {
-  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'] });
+  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'], rawBody: true });
   // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
   app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api/v1'); // ADR-C1
@@ -320,6 +345,11 @@ export async function createApp(deps: AppDeps) {
     });
   }
   app.disable('x-powered-by'); // do not announce the framework on every response
+  app.use((req: { method: string }, res: { statusCode: number; on(e: 'finish', f: () => void): void }, next: () => void) => {
+    const t0 = process.hrtime.bigint();
+    res.on('finish', () => observeRequest(req.method, res.statusCode, Number(process.hrtime.bigint() - t0) / 1e9));
+    next();
+  });
   app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => {
     // sent over plain HTTP too (browsers ignore HSTS there); the public entry point (Caddy) sets the same headers
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

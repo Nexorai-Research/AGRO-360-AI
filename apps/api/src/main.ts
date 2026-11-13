@@ -8,6 +8,9 @@ import { createApp } from './app.ts';
 import { messageSenderFromEnv } from '#comms';
 import { loadConfig } from './config.ts';
 import { startCrmScheduler } from './scheduler.ts';
+import type { IntegrationRuntime } from './scheduler.ts';
+import { fetchSender, fileBackupStore } from './integration-runtime.ts';
+import { configureErrorSink } from './error-sink.ts';
 
 // Optional file holding only the AI assistant key (ANTHROPIC_API_KEY=...), git-ignored; real environment variables win over it.
 try {
@@ -16,13 +19,25 @@ try {
   /* no file: the assistant keeps its built-in basic mode */
 }
 const cfg = loadConfig();
+configureErrorSink(cfg.errorWebhookUrl);
 const tracing = startTracing('agro360-api');
 const pool = new Pool({ connectionString: cfg.databaseUrl, max: 10 });
 const platformPool = new Pool({ connectionString: cfg.platformDatabaseUrl, max: 4 });
 const messageSender = messageSenderFromEnv(cfg.messageProvider, process.env.NODE_ENV);
 const weatherProvider = cfg.weather ? openMeteoProvider(cfg.weather) : null;
 const shelfVision = cfg.assistant ? anthropicShelfVision(cfg.assistant) : null;
+// M16: webhooks and backups exist only when the server has a secret to derive their keys from; without it they answer 503 and their jobs stay off (nothing is faked).
+const integration: IntegrationRuntime | null = cfg.integrationSecret
+  ? {
+      webhooks: { secret: cfg.integrationSecret, allowInsecure: cfg.webhookAllowInternal, sender: fetchSender(cfg.webhookAllowInternal) },
+      backups: { secret: cfg.integrationSecret, store: cfg.backupDir ? fileBackupStore(cfg.backupDir) : null },
+      messageSender,
+      weather: weatherProvider,
+    }
+  : null;
 const app = await createApp({
+  ...(integration ? { integration } : {}),
+  ...(cfg.metricsToken ? { metricsToken: cfg.metricsToken } : {}),
   ...(messageSender ? { messageSender } : {}),
   pool,
   platformPool,
@@ -43,7 +58,8 @@ const app = await createApp({
 });
 await app.listen(cfg.port);
 log('info', 'api listening', { port: cfg.port });
-const stopScheduler = cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, messageSender, cfg.crmScheduleMinutes, weatherProvider) : () => {};
+const stopScheduler =
+  cfg.crmScheduleMinutes > 0 ? startCrmScheduler(pool, platformPool, messageSender, cfg.crmScheduleMinutes, weatherProvider, integration) : () => {};
 if (cfg.crmScheduleMinutes > 0) log('info', 'crm scheduler on', { everyMinutes: cfg.crmScheduleMinutes });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
