@@ -34,8 +34,8 @@ export const receiptVoidSql = (p: string, upTo?: string): string =>
   `EXISTS (SELECT 1 FROM credit.receipt_void v WHERE v.tenant_id = ${p}.tenant_id AND v.receipt_id = ${p}.id${upTo ? ` AND v.void_date <= ${upTo}::date` : ''})`;
 
 /** Next number of a document that has no M03 series: INTEREST_RUN -> IR-000001. The row lock of the counter serialises concurrent callers. */
-export async function nextNumber(tx: Tx, kind: 'INTEREST_RUN' | 'WRITE_OFF' | 'SETTLEMENT'): Promise<string> {
-  const prefix = { INTEREST_RUN: 'IR', WRITE_OFF: 'WO', SETTLEMENT: 'SD' }[kind];
+export async function nextNumber(tx: Tx, kind: 'INTEREST_RUN' | 'WRITE_OFF' | 'SETTLEMENT' | 'ADJUSTMENT'): Promise<string> {
+  const prefix = { INTEREST_RUN: 'IR', WRITE_OFF: 'WO', SETTLEMENT: 'SD', ADJUSTMENT: 'AJ' }[kind];
   const r = await tx.query<{ n: string }>(
     `INSERT INTO credit.counter (tenant_id, kind, last_no) VALUES (shared.current_tenant(), $1, 1)
      ON CONFLICT (tenant_id, kind) DO UPDATE SET last_no = credit.counter.last_no + 1 RETURNING last_no::text AS n`,

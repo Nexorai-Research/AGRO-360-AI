@@ -5,7 +5,7 @@ import { ensureAccount, postJournal } from '#finance';
 import { parseAllocations, parsePayment } from '../domain/procurement.ts';
 import type { ProcurementDeps } from './common.ts';
 import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, notFound, scopeClause } from './common.ts';
-import { outstandingSql } from './bills.ts';
+import { outstandingSql } from './payables-sql.ts';
 
 // UC-104 supplier payments. A payment is one voucher (Dr supplier payables, Cr the payment mode's ledger from M03) and a set of allocations to bills - FIFO by due date when the
 // caller names none. What is not allocated is an advance, kept on the payment and allocated later. Bills are locked in a fixed order so concurrent payments cannot over-allocate.

@@ -1,6 +1,6 @@
 import type { Tx } from '#kernel';
 import { businessToday, scopeClause } from './common.ts';
-import { outstandingSql } from './bills.ts';
+import { outstandingSql } from './payables-sql.ts';
 
 /**
  * M15 read port (UC-377): what is owed to suppliers and when. Overdue bills, and bills falling due in the next 7, 14 and 30 days (each window excludes the one before), then later.

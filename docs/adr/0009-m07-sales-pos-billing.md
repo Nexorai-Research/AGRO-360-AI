@@ -1,6 +1,6 @@
 # ADR 0009 - M07 Sales, POS & Billing, R2 slice (with the M08 / M09 / M11 slices it depends on)
 
-Status: **PROPOSED - implementation decisions awaiting owner approval.** Refines D2706, D2901, the refined UC specs M07 V1.1 (UC-111..140), M08 (UC-141..160), M09 (UC-161..175) and M11 (UC-201..212), and the D3102 tax-engine intent. Design record, not an approval. Items marked PROPOSED are not stated by the source and are recorded as open decisions.
+Status: **ACCEPTED by the owner on 2026-11-14 (stated in the Prompt 08 working session).** Refines D2706, D2901, the refined UC specs M07 V1.1 (UC-111..140), M08 (UC-141..160), M09 (UC-161..175) and M11 (UC-201..212), and the D3102 tax-engine intent. Design record, not an approval. Items marked PROPOSED are not stated by the source and are recorded as open decisions.
 
 Scope of this slice: the P1 counter cycle end to end - GST invoice with split tender and credit, return with credit note, cancellation, shifts, day-end, held carts, print / share and the sales register - plus the parts of customers, credit and tax that the counter cannot work without. Quotations, orders, advances, challans, offers, loyalty, cross-sell and the government e-invoice / e-way bill integrations are not built (see `docs/modules/M07-status.md`). The other M08 / M09 / M11 use cases are PENDING.
 

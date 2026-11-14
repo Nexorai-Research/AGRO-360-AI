@@ -248,13 +248,25 @@ export async function seasonOutstanding(tx: Tx, customerId: string, onDate: stri
   );
   return r.rows[0]!.v;
 }
+/** Open items past their due date on `asOn`: the total and the age of the oldest (null when nothing is overdue). */
+export async function overdueSummary(tx: Tx, customerId: string, asOn: string): Promise<{ amount: string; days: number } | null> {
+  const ids = await customerAliases(tx, customerId);
+  const r = (
+    await tx.query<{ amt: string; days: number | null }>(
+      `SELECT coalesce(sum(${outstandingSql('r')}), 0)::text AS amt, ($2::date - min(r.due_date))::int AS days
+         FROM credit.receivable r WHERE r.customer_id = ANY($1::uuid[]) AND r.due_date < $2::date AND ${outstandingSql('r')} > 0`,
+      [ids, asOn],
+    )
+  ).rows[0]!;
+  return r.days === null || dec(r.amt) <= 0n ? null : { amount: r.amt, days: r.days };
+}
 /**
  * UC-117, under a per-customer lock so two parallel bills cannot both pass: the customer must exist and be active, must not be on hold, and outstanding + amount must stay within the limit
  * (zero limit = cash only). Over the limit is refused (CREDIT_LIMIT_EXCEEDED) unless the caller may override and gave a reason; the override is audited.
  */
 export async function checkCredit(
   tx: Tx,
-  p: { customerId: string; amount: string; override?: { allowed: boolean; reason?: string | undefined }; onDate?: string },
+  p: { customerId: string; amount: string; override?: { allowed: boolean; reason?: string | undefined; confirmed?: boolean | undefined }; onDate?: string },
 ): Promise<CreditCheck> {
   await lockCustomer(tx, p.customerId);
   const c = await getCustomer(tx, p.customerId);
@@ -264,6 +276,24 @@ export async function checkCredit(
   // the automatic hold rule applies at once, without waiting for the job to set the flag
   const breach = await holdRuleBreach(tx, p.customerId);
   if (breach) throw new DomainError('CREDIT_HOLD', `the customer is on credit hold by rule: ${breach}`);
+  // UC-117 overdue status: a customer with an open item past its due date gets no new credit unless a permitted user gives a reason AND confirms the second prompt (two steps, audited)
+  const overdue = await overdueSummary(tx, p.customerId, p.onDate ?? (await today(tx)));
+  if (overdue) {
+    const reason = p.override?.reason?.trim() ?? '';
+    if (!p.override?.allowed || reason.length < 3)
+      throw new DomainError(
+        'CREDIT_OVERDUE',
+        `the customer has ${overdue.amount} overdue (oldest ${overdue.days} days); new credit needs sales.credit.override and a reason`,
+        { ...overdue },
+      );
+    if (!p.override.confirmed)
+      throw new DomainError(
+        'CREDIT_OVERDUE_CONFIRM_REQUIRED',
+        `the customer has ${overdue.amount} overdue (oldest ${overdue.days} days); confirm once to sell on credit anyway`,
+        { ...overdue },
+      );
+    await audit(tx, 'credit.overdue.override', 'credit.account', p.customerId, { ...overdue, requested: p.amount, reason });
+  }
   const total = add(dec(a.outstanding), dec(p.amount));
   let over = total > dec(a.creditLimit);
   let seasonInfo: { seasonLimit: string; seasonOutstanding: string } | null = null;

@@ -148,7 +148,7 @@ export async function createReturnDraft(
   const bill = b.rows[0];
   if (!bill) throw notFound('purchase bill');
   assertInScope(scope, bill.branch_id, 'purchase bill');
-  if (bill.status !== 'POSTED' || bill.kind === 'OPENING')
+  if (bill.status !== 'POSTED' || bill.kind === 'OPENING' || bill.kind === 'ADJUSTMENT')
     throw new DomainError('BILL_NOT_POSTED', 'goods can be returned only against a posted purchase bill');
   await assertBranchActive(tx, bill.branch_id);
   if (input.returnDate < bill.invoice_date) throw fieldError('returnDate', `cannot be before the bill date (${bill.invoice_date})`);

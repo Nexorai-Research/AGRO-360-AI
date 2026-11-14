@@ -6,6 +6,7 @@ import { addDays, lineTaxable, normInvoice, parseBill, parseReason } from '../do
 import type { BillInput } from '../domain/procurement.ts';
 import { assertId, assertInScope, assertNotFuture, audit, emit, fieldError, isIntraState, loadSettings, notFound, scopeClause } from './common.ts';
 import { priceLine, totalsOf } from './lines.ts';
+import { billPaidSql, billReturnedSql, outstandingSql } from './payables-sql.ts';
 import type { PricedLine } from './lines.ts';
 import { insertGrnDraft, receiveGrn } from './receipts.ts';
 import { requireActiveSupplier } from './suppliers.ts';
@@ -14,10 +15,8 @@ import { requireActiveSupplier } from './suppliers.ts';
 // unit cost); a bill that is over-billed is BLOCKED, one outside the price tolerance needs a different user to accept the variance, and a posted bill is immutable.
 // Posting reverses the GRNI accrual, books input GST, posts any rate difference to purchase price variance and credits the supplier (party ledger).
 
-/** Outstanding of a bill = total - payments allocated - purchase returns against it. Shared by ledger, ageing and payment allocation so they cannot disagree. */
-export const outstandingSql = (alias = 'b'): string =>
-  `(${alias}.total - coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a WHERE a.tenant_id = ${alias}.tenant_id AND a.bill_id = ${alias}.id), 0)
-                   - coalesce((SELECT sum(r.total) FROM procurement.purchase_return r WHERE r.tenant_id = ${alias}.tenant_id AND r.bill_id = ${alias}.id), 0))`;
+/** Outstanding of a bill: the one standard definition lives in payables-sql.ts (total - paid - returned - reduced by a supplier credit note); re-exported so every caller keeps its import. */
+export { outstandingSql };
 
 export interface BillLineView {
   id: string;
@@ -78,8 +77,8 @@ export interface BillView {
 const BCOLS = `b.id, b.kind, b.number, b.supplier_id, s.name AS supplier_name, b.branch_id, b.supplier_invoice_no, to_char(b.invoice_date,'YYYY-MM-DD') AS invoice_date,
   to_char(b.due_date,'YYYY-MM-DD') AS due_date, b.status, b.match_status, b.match_notes, b.override_by, b.override_reason, b.intra_state, b.subtotal::text, b.tax_total::text, b.cgst::text,
   b.sgst::text, b.igst::text, b.total::text, b.variance_total::text, b.grni_total::text, b.notes, b.created_by, b.version,
-  coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a WHERE a.tenant_id = b.tenant_id AND a.bill_id = b.id), 0)::text AS paid,
-  coalesce((SELECT sum(r.total) FROM procurement.purchase_return r WHERE r.tenant_id = b.tenant_id AND r.bill_id = b.id), 0)::text AS returned,
+  ${billPaidSql('b')}::text AS paid,
+  ${billReturnedSql('b')}::text AS returned,
   ${outstandingSql('b')}::text AS outstanding`;
 const BFROM = `procurement.purchase_bill b JOIN procurement.supplier s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id`;
 const LCOLS = `l.id, l.line_no, l.grn_line_id, g.number AS grn_number, l.sku_id, k.code AS sku_code, k.name AS sku_name, l.qty::text, l.rate::text, l.discount_pct::text, l.net_unit_cost::text,
@@ -175,7 +174,7 @@ export async function listBills(
   } = {},
 ): Promise<Omit<BillView, 'lines'>[]> {
   const p: unknown[] = [];
-  let where = `WHERE b.kind <> 'OPENING'` + scopeClause(f.scope, 'b.branch_id', p);
+  let where = `WHERE b.kind NOT IN ('OPENING','ADJUSTMENT')` + scopeClause(f.scope, 'b.branch_id', p);
   for (const [col, v] of [
     ['b.supplier_id::text', f.supplierId],
     ['b.status', f.status],

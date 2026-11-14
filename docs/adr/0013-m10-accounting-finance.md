@@ -1,6 +1,6 @@
 # ADR 0013 - M10 Accounting & Finance (slice A: UC-176..184, 186, 188..195, 197, 199; slice B: UC-185, 187, 196, 198, 200 and the V2 use cases UC-355..370)
 
-Status: **PROPOSED - implementation decisions awaiting owner approval.** Design record, not an approval. Sources: the M10 use-case document (UC-176..200), D2708 (posting and chart of accounts), D2905 (expenses, cash book, treasury-lite), D2713 (runbook), S03 (close and reconciliation), ADR 0005 (M03), ADR 0007 to 0012, and the code read before this work.
+Status: **ACCEPTED by the owner on 2026-11-14 (stated in the Prompt 08 working session).** Design record, not an approval. Sources: the M10 use-case document (UC-176..200), D2708 (posting and chart of accounts), D2905 (expenses, cash book, treasury-lite), D2713 (runbook), S03 (close and reconciliation), ADR 0005 (M03), ADR 0007 to 0012, and the code read before this work.
 
 ## Where it lives
 
@@ -44,3 +44,19 @@ Status: **PROPOSED - implementation decisions awaiting owner approval.** Design 
 - **Posting rules table** (`finance.posting_rule`, effective-dated, versioned; D2708 section 4): modules still post with codes in their own code. Changing a mapping needs a release (CR-59).
 - **PDF and Excel** exports, **printable vouchers**, **attachments** (no library, no storage decision): CR-42, CR-49.
 - **Credit and debit adjustments against a party (UC-356)**, the M11 return data sets behind UC-360, payroll as an input to the cash-flow forecast (M12), scheduled runs of the exception checks (M16), reopening a closed year, and a real-Tally check of the export.
+
+## Addendum 2026-11-14 - UC-356 customer and supplier adjustments (Prompt 08, owner-approved C3)
+
+Migrations 0071 (customer side, M09) and 0072 (supplier side, M06). Both are additive; rollback = drop the new tables / columns and restore the previous check constraints (no rows exist before first use).
+
+**Customer (M09).** `credit.adjustment` (+ items). CREDIT lowers the dues through append-only `ADJUSTMENT` receivable entries (Dr 4030 / 4040 / 5050, Cr 1100 party = customer); DEBIT adds a `CHARGE` open item (Dr 1100 party, Cr 4900 / 4910). Permission `credit.adjustment`; reason mandatory; Idempotency-Key stored under a unique index; the customer lock serialises parallel adjustments.
+
+**Supplier (M06).** Vocabulary: REDUCTION = the supplier's credit note (we owe less); INCREASE = the supplier's debit note (we owe more).
+
+- REDUCTION names one posted bill and is a term of the outstanding formula, like a purchase return. Dr 2010 (party = supplier), Cr 5040 (taxable), Cr 1300 (tax, only with a GST document).
+- INCREASE is a posted bill of the new kind `ADJUSTMENT` (the `OPENING` kind is the precedent), so payment allocation, ageing, ledger and TDS need no change. Dr 5040 or 6030 (taxable), Dr 1300 (tax, only with a GST document), Cr 2010 (party = supplier). It is excluded from the purchase register, price history, GST bill data and returns; it appears in the GST `notes` and in the ledger by its note number.
+- Permission `purchase.supplier.adjustment` (Franchise Admin). Table `procurement.supplier_adjustment` is append-only (trigger), RLS-forced, with database CHECKs: `total = taxable + tax`, tax only with a GST document, IGST xor CGST+SGST, a reduction always names a bill, one supplier document number once per supplier.
+
+**One standard outstanding formula.** `modules/procurement/src/application/payables-sql.ts` is the only definition: `outstanding = total - paid - returned - reduced`. Ledger, ageing, payment allocation, reconciliation, bills-due forecast, AI feeds and the bill views all import it (`bills.ts` re-exports it for compatibility). A new way to settle a bill is added there only. Impact analysis: every caller of `outstandingSql` picks the new term up automatically; no other module computes a supplier outstanding (M11 reads only the TDS column of the allocations).
+
+**Tax advisory (input tax credit).** Read for this decision: secondary commentary on CGST Section 34 and Rule 53 (links in the final report). The CBIC primary page could not be fetched (TLS certificate failure) and the verbatim statute text was NOT verified. What the commentary agrees on: a credit note lowers the supplier's output tax only within the Section 34(2) time limit (sources differ on the date; 30 November following the financial year is the likelier current rule); a debit note has no time limit and the recipient's ITC follows the debit note date subject to Section 16(4); a note that is not a GST document (a commercial or financial adjustment) is not a statutory note. Decision: **the system never derives tax, ITC eligibility or timing.** Input tax moves only when the entry carries the supplier's GST document (number and date) and the tax amounts keyed from it; otherwise the tax effect is zero and the whole amount goes to the variance account. The accountant decides eligibility and the Section 16(4) / Section 34(2) timing. **Needs confirmation by a tax advisor before go-live:** the current Section 34(2) date, the current status of Circular 212/6/2024 (one source says part of it was withdrawn), and whether inventory cost should be revalued by a price-reduction note (today it is not: the variance account takes it).
