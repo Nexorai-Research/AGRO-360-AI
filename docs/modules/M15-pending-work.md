@@ -1,5 +1,7 @@
 # M15 AI & Intelligence - what is left, and what to check before relying on it
 
+> **Reconciliation note (2026-11-13, Prompt 03 documentation audit).** This hand-over note was written on 2026-11-12 and is **not** updated since. Commit `8994477` ("finish the 4 partial and all 15 pending use cases (49 of 49 done)") and `M15-status.md` now report all 49 use cases DONE, which the note below does not reflect. DONE in the tracker means backend, API and tests exist, not that a screen exists, that the tests were run in a real browser, or that an owner accepted it. The unvalidated-browser and agronomy sign-off items below are still open until evidence says otherwise. Use `M15-status.md` for current status and treat this file as history.
+
 Updated: 2026-11-12. Branch `72-m15-ai-intelligence`. Companion to `M15-status.md` (the use-case table); this note is the hand-over: what is NOT done, why, what needs a decision, and what was never tried in a real browser.
 
 State when this note was written: 49 use cases, 30 DONE, 4 PARTIAL, 15 PENDING. Since then (2026-11-12) the 4 PARTIAL ones were finished: 34 DONE, 0 PARTIAL, 15 PENDING (see `M15-status.md`; DONE means the backend, the API and the tests exist, not that a screen exists for it).

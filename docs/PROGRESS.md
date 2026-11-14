@@ -241,12 +241,11 @@ Modules without a tracker yet (not started): M14. The full scope is in `06_Modul
 - [ADR 0020 - M16 slice 2: offline work and sync](adr/0020-m16-offline-sync-slice-2.md) - proposed. Branch 76-m16-integration-portals-reliability. Source: UC-274, 275, 391..396, 408, 409, 410, 419; f...
 - [ADR 0021 - M16 slice 3: connector framework, payments, feeds, assisted tasks, import wizard, devices](adr/0021-m16-connectors-payments-devices-slice-3.md) - proposed. Branch 76-m16-integration-portals-reliability. Source: D3401, D3402, D3404, D3405, UC-271, 277, 412...
 
-## Conformance register: 44 open or partly mitigated of 74
+## Conformance register: 44 open or partly mitigated of 75
 
 - **CR-013** (Low) Single package + subpath imports instead of Bun workspaces + Turborepo - Open
 - **CR-014** (Low) pg + SQL instead of Drizzle ORM - Open
 - **CR-015** (Low) node:test instead of Vitest - Open
-- **CR-016** (Medium) NestJS API, authn/z (OIDC), outbox relay worker, OpenAPI generation not yet implemented - Open
 - **CR-017** (Medium) Tax is a stub (0); credit tender not supported; no returns/cancellation flows - Partly mitigated: GST is computed (M11 engine), credit tender and returns / credit notes / cancellation exist (ADR 0009...
 - **CR-018** (Low) Audit rows carry a per-row hash but no chain - Open
 - **CR-019** (Low) Fiscal-year label function uses April–March convention - Open
@@ -287,6 +286,7 @@ Modules without a tracker yet (not started): M14. The full scope is in `06_Modul
 - **CR-83** (Medium) A sync conflict retried by a manager books the sale under the manager and the retry date; the cashier and the original sale date are kept only on the... - Open
 - **CR-84** (Medium) The offline client (IndexedDB adapter, service worker, PIN encryption) is tested only on in-memory stores and pure functions; it has not been run in... - Open
 - **CR-86** (Medium) The only payment and shelf-label gateways are in-process SANDBOX simulators; the reference adapters pass certification but no real provider is contra... - Open
+- **CR-87** (Medium) Module SQL reads other schemas along edges the DAG forbids and no CR covers: M05 to M02, M07 to M02, M08 to M14, M12 to M04, M15 to M02/M03/M04, M16... - Open
 
 ## How to keep this current
 
