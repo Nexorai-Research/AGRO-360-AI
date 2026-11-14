@@ -283,13 +283,13 @@ export async function checkCredit(
     if (!p.override?.allowed || reason.length < 3)
       throw new DomainError(
         'CREDIT_OVERDUE',
-        `the customer has ${overdue.amount} overdue (oldest ${overdue.days} days); new credit needs sales.credit.override and a reason`,
+        `the customer has ${toFixed(dec(overdue.amount), 2)} overdue, the oldest for ${overdue.days} days; selling more on credit needs the credit override right and a reason`,
         { ...overdue },
       );
     if (!p.override.confirmed)
       throw new DomainError(
         'CREDIT_OVERDUE_CONFIRM_REQUIRED',
-        `the customer has ${overdue.amount} overdue (oldest ${overdue.days} days); confirm once to sell on credit anyway`,
+        `the customer has ${toFixed(dec(overdue.amount), 2)} overdue, the oldest for ${overdue.days} days; confirm once to sell on credit anyway`,
         { ...overdue },
       );
     await audit(tx, 'credit.overdue.override', 'credit.account', p.customerId, { ...overdue, requested: p.amount, reason });

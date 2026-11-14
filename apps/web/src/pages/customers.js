@@ -1531,6 +1531,11 @@ async function customerPage(ctx, id) {
         tile('Next tier', l.nextTier?.name ?? '-', l.nextTier ? `needs ${money(l.nextTier.minSpend)} and ${l.nextTier.minInvoices} bills` : ''),
       ),
       h('p', {}, h('strong', {}, 'Why: '), l.why),
+      h(
+        'p',
+        { class: 'muted' },
+        'Points can be used at the counter to pay part of a bill, when the franchise has switched redemption on. Points taken for a bill come back if the bill is cancelled or goods are returned.',
+      ),
       can('crm.loyalty.manage')
         ? action('Adjust points', () =>
             formDialog({

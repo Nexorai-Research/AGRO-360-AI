@@ -4,12 +4,19 @@
 //   outstanding = total - paid (payment allocations) - returned (purchase returns) - reduced (supplier credit-note adjustments, UC-356)
 //
 // A supplier INCREASE (debit note) is not a term: it is a bill of kind ADJUSTMENT with its own total, so it flows through the same formula.
+//
+// "As of a date": pass `asOf`, a SQL expression for a date (for example `$1::date`), and only settlements dated on or before it count, each by the date the general ledger books it
+// (payment date, return date, note date). Without `asOf` everything counts: today's balance. This is what lets a back-dated report agree with the ledger as of the same date.
 
-const exists = (alias: string, expr: string, table: string, key: string): string =>
-  `coalesce((SELECT sum(${expr}) FROM ${table} x WHERE x.tenant_id = ${alias}.tenant_id AND x.${key} = ${alias}.id), 0)`;
+const clause = (asOf: string | undefined, column: string): string => (asOf ? ` AND ${column} <= ${asOf}` : '');
 
-export const billPaidSql = (alias = 'b'): string => exists(alias, 'x.amount', 'procurement.payment_allocation', 'bill_id');
-export const billReturnedSql = (alias = 'b'): string => exists(alias, 'x.total', 'procurement.purchase_return', 'bill_id');
-export const billReducedSql = (alias = 'b'): string =>
-  `coalesce((SELECT sum(x.total) FROM procurement.supplier_adjustment x WHERE x.tenant_id = ${alias}.tenant_id AND x.bill_id = ${alias}.id AND x.kind = 'REDUCTION'), 0)`;
-export const outstandingSql = (alias = 'b'): string => `(${alias}.total - ${billPaidSql(alias)} - ${billReturnedSql(alias)} - ${billReducedSql(alias)})`;
+export const billPaidSql = (alias = 'b', asOf?: string): string =>
+  `coalesce((SELECT sum(x.amount) FROM procurement.payment_allocation x ${
+    asOf ? 'JOIN procurement.supplier_payment sp ON sp.tenant_id = x.tenant_id AND sp.id = x.payment_id ' : ''
+  }WHERE x.tenant_id = ${alias}.tenant_id AND x.bill_id = ${alias}.id${clause(asOf, 'sp.payment_date')}), 0)`;
+export const billReturnedSql = (alias = 'b', asOf?: string): string =>
+  `coalesce((SELECT sum(x.total) FROM procurement.purchase_return x WHERE x.tenant_id = ${alias}.tenant_id AND x.bill_id = ${alias}.id${clause(asOf, 'x.return_date')}), 0)`;
+export const billReducedSql = (alias = 'b', asOf?: string): string =>
+  `coalesce((SELECT sum(x.total) FROM procurement.supplier_adjustment x WHERE x.tenant_id = ${alias}.tenant_id AND x.bill_id = ${alias}.id AND x.kind = 'REDUCTION'${clause(asOf, 'x.adjustment_date')}), 0)`;
+export const outstandingSql = (alias = 'b', asOf?: string): string =>
+  `(${alias}.total - ${billPaidSql(alias, asOf)} - ${billReturnedSql(alias, asOf)} - ${billReducedSql(alias, asOf)})`;

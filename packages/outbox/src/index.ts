@@ -42,6 +42,12 @@ export async function relayOnce(pool: Pool, publish: Publisher, opts: RelayOptio
   const base = opts.backoffBaseSeconds ?? 2;
   const cap = opts.backoffCapSeconds ?? 300;
   const client = await pool.connect();
+  let drop: Error | undefined;
+  // while the relay holds the connection the pool does not listen to it: a session ended by the database (restart, failover, network) would be an uncaught exception that ends the worker
+  const onClientError = (e: Error) => {
+    drop = e;
+  };
+  client.on('error', onClientError);
   const result: RelayResult = { published: 0, failed: 0, dead: 0 };
   try {
     await client.query('BEGIN');
@@ -83,10 +89,13 @@ export async function relayOnce(pool: Pool, publish: Publisher, opts: RelayOptio
     await client.query('COMMIT');
     return result;
   } catch (e) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    await client.query('ROLLBACK').catch((r: unknown) => {
+      drop = r instanceof Error ? r : new Error(String(r)); // the connection is broken: destroy it instead of returning it to the pool
+    });
     throw e;
   } finally {
-    client.release();
+    client.removeListener('error', onClientError);
+    client.release(drop);
   }
 }
 

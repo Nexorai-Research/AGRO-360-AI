@@ -3,8 +3,26 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import pg from 'pg';
 
-export const { Pool } = pg;
-export type Pool = pg.Pool;
+/**
+ * The connection pool every part of the system uses (the API, the worker, the scripts and the tests).
+ * node-postgres emits an 'error' event on a pool when an IDLE connection breaks: the database restarts or fails over, an administrator ends a session, the network drops. Node treats an 'error'
+ * event that nobody listens to as an uncaught exception and ends the process, so one broken idle connection would take the whole server down. This pool always has a listener: it writes one
+ * structured line and carries on. The broken connection has already been removed from the pool, and the next request opens a new one. Proof: tests/integration/p09-crash.test.ts.
+ */
+export class Pool extends pg.Pool {
+  constructor(config?: pg.PoolConfig) {
+    super(config);
+    this.on('error', (e: Error) => {
+      const line = JSON.stringify({
+        ts: new Date().toISOString(),
+        level: 'warn',
+        msg: 'database pool: an idle connection failed and was dropped',
+        error: e.message,
+      });
+      process.stdout.write(line + '\n');
+    });
+  }
+}
 
 export interface MigrationResult {
   applied: string[];

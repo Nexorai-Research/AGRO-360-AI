@@ -103,14 +103,15 @@ export async function payablesAging(
 ): Promise<{ asOf: string; rows: AgingRow[]; totals: Record<AgingBucket, string>; total: string }> {
   const asOf = f.asOf ?? (await businessToday(tx));
   if (!isIsoDate(asOf)) throw fieldError('asOf', 'must be a date (YYYY-MM-DD)');
-  const p: unknown[] = [];
-  let where = `WHERE b.status = 'POSTED' AND ${outstandingSql('b')} > 0` + scopeClause(f.scope, 'b.branch_id', p);
+  const p: unknown[] = [asOf];
+  const out = outstandingSql('b', '$1::date'); // only what was settled by the as-of date counts, so a back-dated ageing agrees with the ledger of that date
+  let where = `WHERE b.status = 'POSTED' AND b.invoice_date <= $1::date AND ${out} > 0` + scopeClause(f.scope, 'b.branch_id', p);
   if (f.supplierId) {
     p.push(f.supplierId);
     where += ` AND b.supplier_id = $${p.length}`;
   }
   const r = await tx.query<{ supplier_id: string; name: string; due: string; out: string }>(
-    `SELECT b.supplier_id::text, s.name, to_char(b.due_date,'YYYY-MM-DD') AS due, ${outstandingSql('b')}::text AS out FROM procurement.purchase_bill b
+    `SELECT b.supplier_id::text, s.name, to_char(b.due_date,'YYYY-MM-DD') AS due, ${out}::text AS out FROM procurement.purchase_bill b
        JOIN procurement.supplier s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id ${where} ORDER BY s.name, b.due_date`,
     p,
   );
@@ -123,8 +124,10 @@ export async function payablesAging(
     by.set(x.supplier_id, e);
   }
   const adv = await tx.query<{ supplier_id: string; v: string }>(
-    `SELECT p.supplier_id::text, sum(p.amount - coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id), 0))::text AS v
-       FROM procurement.supplier_payment p GROUP BY p.supplier_id`,
+    `SELECT p.supplier_id::text, sum(p.amount - coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a JOIN procurement.purchase_bill ab ON ab.tenant_id = a.tenant_id AND ab.id = a.bill_id
+         WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id AND ab.invoice_date <= $1::date), 0))::text AS v
+       FROM procurement.supplier_payment p WHERE p.payment_date <= $1::date GROUP BY p.supplier_id`,
+    [asOf],
   );
   const advBy = new Map(adv.rows.map((x) => [x.supplier_id, x.v]));
   const totals = zero();

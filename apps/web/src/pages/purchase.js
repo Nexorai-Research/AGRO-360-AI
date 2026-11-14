@@ -836,6 +836,116 @@ export async function purchasePage(ctx) {
     );
   }
 
+  // ---- UC-356 supplier credit / debit notes ----------------------------------------------------------------------------------------------------------
+  // REDUCTION = the supplier's credit note: we owe less on ONE posted bill. INCREASE = the supplier's debit note: we owe more (it becomes a bill of its own).
+  // Tax moves only when the supplier's own GST document number and date are entered with the tax amounts printed on it; the system never works the tax out itself.
+  async function adjustmentsTab() {
+    const r = await api('GET', '/procurement/supplier-adjustments');
+    const rows = Array.isArray(r) ? r : (r.items ?? []);
+    const supplierName = new Map(lookups.suppliers.map((s) => [s.id, s.name]));
+    const add = async () => {
+      const open = await api('GET', '/procurement/purchase-bills?open=true&limit=200');
+      const bills = (open.items ?? []).filter((b) => b.status === 'POSTED' && b.kind !== 'ADJUSTMENT');
+      const key = crypto.randomUUID(); // one key per dialog: a double click or a retry never posts two notes
+      await formDialog({
+        title: 'Supplier credit or debit note',
+        intro:
+          'Credit note: pick the bill it lowers. Debit note: leave the bill empty. Tick "GST document" only if the supplier issued one, and key the number, date and tax exactly as printed on it.',
+        fields: [
+          { name: 'supplierId', label: 'Supplier', type: 'select', required: true, options: opt(lookups.suppliers, 'id', (s) => s.name) },
+          { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
+          {
+            name: 'kind',
+            label: 'Type',
+            type: 'select',
+            required: true,
+            options: [
+              { value: 'REDUCTION', label: 'Credit note - we owe less' },
+              { value: 'INCREASE', label: 'Debit note - we owe more' },
+            ],
+          },
+          {
+            name: 'billId',
+            label: 'Bill lowered (credit note only)',
+            type: 'select',
+            options: [
+              { value: '', label: '-' },
+              ...bills.map((b) => ({ value: b.id, label: `${b.number} - ${b.supplierName} - due ${money(b.outstanding)}` })),
+            ],
+          },
+          { name: 'taxable', label: 'Amount before tax', type: 'number', required: true, attrs: { min: '0.01' } },
+          {
+            name: 'accountCode',
+            label: 'Account',
+            type: 'select',
+            options: [
+              { value: '', label: 'Default' },
+              { value: '5040', label: '5040 - Purchase variance' },
+              { value: '6030', label: '6030 - Expense (debit note)' },
+            ],
+          },
+          { name: 'gstDocument', label: 'Backed by the supplier GST document', type: 'checkbox' },
+          { name: 'supplierDocNo', label: 'Supplier document number' },
+          { name: 'supplierDocDate', label: 'Supplier document date', type: 'date' },
+          { name: 'cgst', label: 'CGST (as printed)', type: 'number', attrs: { min: '0' } },
+          { name: 'sgst', label: 'SGST (as printed)', type: 'number', attrs: { min: '0' } },
+          { name: 'igst', label: 'IGST (as printed)', type: 'number', attrs: { min: '0' } },
+          { name: 'adjustmentDate', label: 'Date', type: 'date', value: new Date().toISOString().slice(0, 10) },
+          { name: 'reason', label: 'Reason', type: 'textarea', required: true, attrs: { minlength: '3', maxlength: '500' } },
+        ],
+        submitLabel: 'Post note',
+        submit: async (x) => {
+          if (x.kind === 'REDUCTION' && !x.billId) throw new Error('A credit note must name the bill it lowers.');
+          if (x.kind === 'INCREASE' && x.billId) throw new Error('A debit note creates its own bill; leave the bill empty.');
+          const tax = ['cgst', 'sgst', 'igst'].some((k) => Number(x[k]) > 0);
+          if (tax && !x.gstDocument) throw new Error('Tax can be entered only with the supplier GST document.');
+          if (x.gstDocument && (!x.supplierDocNo || !x.supplierDocDate)) throw new Error('Enter the supplier document number and date.');
+          const res = await api('POST', '/procurement/supplier-adjustments', {
+            headers: { 'Idempotency-Key': key },
+            body: {
+              supplierId: x.supplierId,
+              branchId: x.branchId,
+              kind: x.kind,
+              ...(x.billId ? { billId: x.billId } : {}),
+              taxable: x.taxable,
+              ...(x.accountCode ? { accountCode: x.accountCode } : {}),
+              gstDocument: x.gstDocument,
+              ...(x.gstDocument ? { supplierDocNo: x.supplierDocNo, supplierDocDate: x.supplierDocDate } : {}),
+              ...(tax ? { cgst: x.cgst || '0', sgst: x.sgst || '0', igst: x.igst || '0' } : {}),
+              ...(x.adjustmentDate ? { adjustmentDate: x.adjustmentDate } : {}),
+              reason: x.reason,
+            },
+          });
+          toast(`Note ${res.number} posted for ${money(res.total)}.`);
+        },
+      });
+    };
+    return h(
+      'div',
+      {},
+      can('purchase.supplier.adjustment')
+        ? h(
+            'div',
+            { class: 'toolbar' },
+            action('New supplier note', async () => void (await add()), { cls: 'btn primary', after: show }),
+          )
+        : null,
+      table(
+        [
+          { title: 'Number', render: (x) => h('div', {}, h('strong', {}, x.number), h('div', { class: 'muted small' }, x.adjustmentDate)) },
+          { title: 'Supplier', render: (x) => supplierName.get(x.supplierId) ?? x.supplierId.slice(0, 8) },
+          { title: 'Type', render: (x) => badge(x.kind === 'REDUCTION' ? 'Credit note' : 'Debit note', x.kind === 'REDUCTION' ? 'ok' : 'warn') },
+          { title: 'Tax', render: (x) => (Number(x.taxTotal) > 0 ? money(x.taxTotal) : '-') },
+          { title: 'Total', render: (x) => money(x.total) },
+          { title: 'Supplier document', render: (x) => (x.gstDocument ? `${x.supplierDocNo} (${x.supplierDocDate})` : 'none') },
+          { title: 'Reason', render: (x) => x.reason },
+        ],
+        rows,
+        'No supplier notes yet.',
+      ),
+    );
+  }
+
   // ---- reports -----------------------------------------------------------------------------------------------------------------------------
   async function reportsTab() {
     const [aging, reg, pend] = await Promise.all([
@@ -914,6 +1024,7 @@ export async function purchasePage(ctx) {
     ['receipts', 'Receipts', receiptsTab],
     ['bills', 'Bills & returns', billsTab],
     ['payments', 'Payments', paymentsTab],
+    ['adjustments', 'Credit & debit notes', adjustmentsTab],
     ['suppliers', 'Suppliers', suppliersTab],
     ['reports', 'Reports', reportsTab],
   ];

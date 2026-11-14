@@ -702,6 +702,104 @@ export async function collectionsPage(ctx) {
     );
   };
 
+  // ---- UC-356 customer credit / debit adjustments ------------------------------------------------------------------------------------------------------
+  const CREDIT_ACCOUNTS = [
+    { value: '4030', label: '4030 - Discounts and loyalty (contra revenue)' },
+    { value: '4040', label: '4040 - Sales adjustments' },
+    { value: '5050', label: '5050 - Expense (goodwill)' },
+  ];
+  const DEBIT_ACCOUNTS = [
+    { value: '4900', label: '4900 - Other income' },
+    { value: '4910', label: '4910 - Charges recovered' },
+  ];
+  const adjustmentsTab = async (show) => {
+    const r = await api('GET', '/credit/adjustments');
+    const rows = Array.isArray(r) ? r : (r.items ?? []);
+    const names = new Map((await customers()).map((c) => [c.value, c.label.split(' - ')[0]]));
+    const add = async () => {
+      const [cs, branches] = await Promise.all([customers(), api('GET', '/branches')]);
+      const key = crypto.randomUUID(); // one key per dialog: pressing Save twice, or retrying after a lost answer, never posts twice
+      await formDialog({
+        title: 'Credit or debit adjustment',
+        intro:
+          'A credit lowers what the customer owes (oldest dues first). A debit adds a charge. Nothing is edited later: a mistake is corrected by another adjustment. A reason is required and the entry is audited.',
+        fields: [
+          { name: 'customerId', label: 'Customer', type: 'select', required: true, options: cs },
+          {
+            name: 'branchId',
+            label: 'Branch',
+            type: 'select',
+            required: true,
+            options: branches.items.filter((b) => b.status === 'ACTIVE').map((b) => ({ value: b.id, label: b.name })),
+          },
+          {
+            name: 'kind',
+            label: 'Type',
+            type: 'select',
+            required: true,
+            options: [
+              { value: 'CREDIT', label: 'Credit - customer owes less' },
+              { value: 'DEBIT', label: 'Debit - customer owes more' },
+            ],
+          },
+          { name: 'amount', label: 'Amount', type: 'number', required: true, attrs: { min: '0.01' } },
+          {
+            name: 'accountCode',
+            label: 'Account on the other side',
+            type: 'select',
+            required: true,
+            hint: 'Credit: 4030, 4040 or 5050. Debit: 4900 or 4910.',
+            options: [...CREDIT_ACCOUNTS, ...DEBIT_ACCOUNTS],
+          },
+          { name: 'adjustmentDate', label: 'Date', type: 'date', value: today() },
+          { name: 'reason', label: 'Reason', type: 'textarea', required: true, attrs: { minlength: '3', maxlength: '500' } },
+        ],
+        submitLabel: 'Post adjustment',
+        submit: async (x) => {
+          const ok = x.kind === 'DEBIT' ? DEBIT_ACCOUNTS : CREDIT_ACCOUNTS;
+          if (!ok.some((a) => a.value === x.accountCode)) throw new Error(`For a ${x.kind.toLowerCase()} use account ${ok.map((a) => a.value).join(', ')}.`);
+          const res = await api('POST', '/credit/adjustments', {
+            headers: { 'Idempotency-Key': key },
+            body: {
+              customerId: x.customerId,
+              branchId: x.branchId,
+              kind: x.kind,
+              amount: x.amount,
+              accountCode: x.accountCode,
+              reason: x.reason,
+              ...(x.adjustmentDate ? { adjustmentDate: x.adjustmentDate } : {}),
+            },
+          });
+          toast(`Adjustment ${res.number} posted for ${money(res.amount)}.`);
+        },
+      });
+    };
+    return h(
+      'div',
+      {},
+      can('credit.adjustment')
+        ? h(
+            'div',
+            { class: 'toolbar' },
+            action('New adjustment', async () => void (await add()), { cls: 'btn primary', after: show }),
+          )
+        : null,
+      table(
+        [
+          { title: 'Number', render: (x) => x.number },
+          { title: 'Date', render: (x) => fmtDate(x.adjustmentDate) },
+          { title: 'Customer', render: (x) => names.get(x.customerId) ?? x.customerId.slice(0, 8) },
+          { title: 'Type', render: (x) => badge(x.kind === 'CREDIT' ? 'Credit' : 'Debit', x.kind === 'CREDIT' ? 'ok' : 'warn') },
+          { title: 'Amount', render: (x) => money(x.amount) },
+          { title: 'Account', render: (x) => x.accountCode },
+          { title: 'Reason', render: (x) => x.reason },
+        ],
+        rows,
+        'No adjustments yet.',
+      ),
+    );
+  };
+
   return tabbed(ctx, 'collections', 'Collections', 'Overdue dues, promises, cheques, interest, write-offs and reminders.', [
     ['tasks', 'Follow-up', can('credit.followup'), tasksTab],
     ['promises', 'Promises', can('credit.promise'), promisesTab],
@@ -710,6 +808,7 @@ export async function collectionsPage(ctx) {
     ['interest', 'Interest', can('credit.interest'), interestTab],
     ['writeoffs', 'Write-offs', can('reports.receivables'), writeoffsTab],
     ['settlements', 'Settlements', can('reports.receivables'), settlementsTab],
+    ['adjustments', 'Adjustments', can('reports.receivables'), adjustmentsTab],
     ['reminders', 'Reminders', can('credit.reminders'), remindersTab],
     ['efficiency', 'Efficiency', can('credit.followup.assign'), efficiencyTab],
     ['settings', 'Settings', can('credit.settings.manage'), settingsTab],

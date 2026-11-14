@@ -84,6 +84,12 @@ test('UC-117 overdue: no new credit while an item is overdue; a permitted user n
     finalizeInvoice(db.app, w.ctx, sale(w, { customerId: c.id, invoiceDate: later, creditOverrideReason: 'known good payer' }), noOverride),
     'CREDIT_OVERDUE',
   );
+  // the refusal reads in plain words (a rounded amount, no internal permission code) and carries the figures so a screen can say it its own way
+  const said = await finalizeInvoice(db.app, w.ctx, sale(w, { customerId: c.id, invoiceDate: later }), noOverride).catch((e: unknown) => e as DomainError);
+  assert.ok(said instanceof DomainError && said.code === 'CREDIT_OVERDUE');
+  assert.match(said.message, /has \d+\.\d{2} overdue, the oldest for \d+ days/);
+  assert.ok(!/\.\d{4}(?!\d)/.test(said.message) && !said.message.includes('sales.credit.override'), 'no four-decimal amount and no internal permission name');
+  assert.ok(typeof said.details?.amount === 'string' && typeof said.details?.days === 'number', 'the amount and the age travel as details');
   // permitted + reason, but nobody confirmed yet: the caller must ask once and resend
   await refused(
     finalizeInvoice(db.app, w.ctx, sale(w, { customerId: c.id, invoiceDate: later, creditOverrideReason: 'known good payer' }), FULL_SALES_ACCESS),

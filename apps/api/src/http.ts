@@ -442,6 +442,8 @@ function publicDetails(err: DomainError): Record<string, unknown> {
   else if (typeof d.field === 'string') out.errors = [{ field: d.field, message: err.message.replace(`${err.code}: `, '') }];
   if (typeof d.currentVersion === 'number') out.currentVersion = d.currentVersion;
   if (err.code === 'LICENCE_INVALID') for (const k of ['state', 'categoryCode']) if (k in d) out[k] = d[k];
+  // UC-117: the overdue amount and age, so the counter can say it in its own words (they are the customer's own figures, already shown on the customer page)
+  if (err.code === 'CREDIT_OVERDUE' || err.code === 'CREDIT_OVERDUE_CONFIRM_REQUIRED') for (const k of ['amount', 'days']) if (k in d) out[k] = d[k];
   if (err.code === 'PLAN_LIMIT_REACHED') for (const k of ['metric', 'limit', 'used']) if (k in d) out[k] = d[k];
   // M04: a warning the caller can acknowledge (confirmDuplicate / confirmStock) carries what it must show the user.
   if (err.code === 'DUPLICATE_WARNING' && 'matches' in d) out.matches = d.matches;

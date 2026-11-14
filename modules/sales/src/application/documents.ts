@@ -76,7 +76,7 @@ export async function getInvoice(tx: Tx, id: string, scope?: readonly string[]):
   if (!h) throw notFound('invoice');
   inScope(scope, h.branch_id, 'invoice');
   const ls = await tx.query(
-    `SELECT l.id::text, l.line_no, l.sku_id::text, k.code AS sku_code, k.name AS sku_name, l.hsn_code, l.warehouse_id::text, l.batch_id::text, b.batch_no, to_char(b.expiry_date,'YYYY-MM-DD') AS expiry, l.qty_base::text, l.unit_price::text,
+    `SELECT l.id::text, l.line_no, l.sku_id::text, coalesce(l.sku_code, k.code) AS sku_code, coalesce(l.sku_name, k.name) AS sku_name, l.hsn_code, l.warehouse_id::text, l.batch_id::text, b.batch_no, to_char(b.expiry_date,'YYYY-MM-DD') AS expiry, l.qty_base::text, l.unit_price::text,
             l.gross_amount::text, l.discount_amount::text, l.taxable_value::text, l.tax_rate_pct::text, l.cgst::text, l.sgst::text, l.igst::text, l.line_total::text, l.price_overridden,
             coalesce((SELECT sum(rl.qty_base) FROM sales.sales_return_line rl WHERE rl.tenant_id = l.tenant_id AND rl.invoice_line_id = l.id), 0)::text AS returned
        FROM sales.invoice_line l JOIN catalogue.sku k ON k.tenant_id = l.tenant_id AND k.id = l.sku_id LEFT JOIN inventory.batch b ON b.tenant_id = l.tenant_id AND b.id = l.batch_id WHERE l.invoice_id = $1 ORDER BY l.line_no`,
@@ -230,7 +230,7 @@ export async function customerPurchases(
   p.push(Math.min(Math.max(f.limit ?? 100, 1), 500), Math.max(f.offset ?? 0, 0));
   return (
     await tx.query(
-      `SELECT i.id::text AS invoice_id, i.number, to_char(i.invoice_date,'YYYY-MM-DD') AS d, i.status, k.code AS sku_code, k.name AS sku_name, l.qty_base::text AS qty, l.unit_price::text, l.line_total::text, b.batch_no,
+      `SELECT i.id::text AS invoice_id, i.number, to_char(i.invoice_date,'YYYY-MM-DD') AS d, i.status, coalesce(l.sku_code, k.code) AS sku_code, coalesce(l.sku_name, k.name) AS sku_name, l.qty_base::text AS qty, l.unit_price::text, l.line_total::text, b.batch_no,
             coalesce((SELECT sum(rl.qty_base) FROM sales.sales_return_line rl WHERE rl.tenant_id = l.tenant_id AND rl.invoice_line_id = l.id), 0)::text AS returned
        FROM sales.invoice i JOIN sales.invoice_line l ON l.tenant_id = i.tenant_id AND l.invoice_id = i.id JOIN catalogue.sku k ON k.tenant_id = l.tenant_id AND k.id = l.sku_id
        LEFT JOIN inventory.batch b ON b.tenant_id = l.tenant_id AND b.id = l.batch_id ${where} ORDER BY i.invoice_date DESC, i.number DESC, l.line_no LIMIT $${p.length - 1} OFFSET $${p.length}`,

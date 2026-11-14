@@ -262,3 +262,26 @@ test('day-end over HTTP (UC-132): the day can be previewed before it is closed, 
   assert.equal((await call('POST', '/pos/day-end', A.admin, { branchId: A.branchId, businessDate: day }, key())).status, 409);
   assert.equal((await call('GET', `/pos/day-end${q}`, B.admin)).status, 404, 'another franchise cannot see this branch');
 });
+
+test('invoice fields added for loyalty redemption and the overdue override are accepted by the HTTP whitelist (a field the whitelist forgets is a silent 400)', async () => {
+  for (const f of [{ redeemPoints: 1 }, { confirmOverdue: true }, { creditOverrideReason: 'known customer' }, { reservationId: uuidv7() }]) {
+    const r = await call('POST', '/sales/invoices', A.cashier, { branchId: A.branchId, invoiceDate: '2026-06-15', lines: [], ...f }, key());
+    assert.ok(!JSON.stringify(r.body).includes('not an accepted field'), `${Object.keys(f)[0]} must be an accepted field, got ${JSON.stringify(r.body)}`);
+  }
+  const unknown = await call('POST', '/sales/invoices', A.cashier, { branchId: A.branchId, invoiceDate: '2026-06-15', lines: [], total: '1' }, key());
+  assert.ok(JSON.stringify(unknown.body).includes('not an accepted field'), 'a client-supplied total is still refused');
+});
+
+test('customer adjustments over HTTP: the admin posts and lists them, a repeat of the same Idempotency-Key posts once, the cashier is refused, a wrong account is 400', async () => {
+  const c = (await call('POST', '/customers', A.manager, cust(), key())).body;
+  const k = key();
+  const body = { customerId: c.id, branchId: A.branchId, kind: 'DEBIT', amount: '25.00', accountCode: '4910', reason: 'service charge' };
+  const first = await call('POST', '/credit/adjustments', A.admin, body, k);
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  const again = await call('POST', '/credit/adjustments', A.admin, body, k);
+  assert.equal(again.body.number, first.body.number, 'a retry returns the same adjustment');
+  const mine = (await call('GET', `/credit/adjustments?customerId=${c.id}`, A.admin)).body;
+  assert.equal((Array.isArray(mine) ? mine : mine.items).length, 1, 'posted once');
+  assert.equal((await call('POST', '/credit/adjustments', A.cashier, body, key())).status, 403);
+  assert.equal((await call('POST', '/credit/adjustments', A.admin, { ...body, accountCode: '4030' }, key())).status, 400);
+});
