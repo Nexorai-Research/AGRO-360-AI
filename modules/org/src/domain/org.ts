@@ -631,6 +631,28 @@ export const SETTINGS: Readonly<Record<string, SettingDef>> = {
     specified: false,
     description: 'Credit loyalty points to a registered customer as soon as the invoice is finalised (UC-134); off, the nightly recompute credits them',
   },
+  'sales.loyalty_redeem_enabled': {
+    type: 'bool',
+    default: false,
+    specified: true,
+    description: 'Let a registered customer pay part of a bill with loyalty points (UC-135); off, no redemption is possible',
+  },
+  'sales.loyalty_point_value_paise': {
+    type: 'int',
+    default: 100,
+    min: 1,
+    max: 100000,
+    specified: true,
+    description: 'Value of one loyalty point in paise (100 = Re 1); applied when points are redeemed, never to points already redeemed',
+  },
+  'sales.loyalty_max_redeem_pct': {
+    type: 'int',
+    default: 50,
+    min: 1,
+    max: 100,
+    specified: true,
+    description: 'Highest share of one bill (percent of the total) that points may pay',
+  },
   'sales.round_to_rupee': { type: 'bool', default: false, specified: false, description: 'Round invoice totals to the nearest rupee' },
   'sales.invoice_edit_window_hours': {
     type: 'int',

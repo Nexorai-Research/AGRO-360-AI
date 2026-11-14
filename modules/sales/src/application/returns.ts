@@ -5,6 +5,7 @@ import { receiveStock } from '#inventory';
 import { postJournal, reverseJournal } from '#finance';
 import type { PostingLine } from '#finance';
 import { receivableOf, settleReceivable } from '#credit';
+import { restorePoints } from '#customer';
 import { REFUND_MODES, slice } from '../domain/sales.ts';
 import type { SalesAccess, SalesDeps } from '../domain/sales.ts';
 import { openShiftOf } from './finalize-invoice.ts';
@@ -168,7 +169,7 @@ export async function createSalesReturn(
   const input = parseReturn(body);
   const inv = (
     await tx.query(
-      `SELECT id::text, branch_id::text, number, status, customer_id::text, to_char(invoice_date,'YYYY-MM-DD') AS d, round_off::text FROM sales.invoice WHERE id = $1 FOR UPDATE`,
+      `SELECT id::text, branch_id::text, number, status, customer_id::text, to_char(invoice_date,'YYYY-MM-DD') AS d, round_off::text, total::text AS inv_total, loyalty_points, loyalty_amount::text AS loyalty_amount FROM sales.invoice WHERE id = $1 FOR UPDATE`,
       [input.invoiceId],
     )
   ).rows[0];
@@ -285,6 +286,28 @@ export async function createSalesReturn(
   const total = add(add(taxable, tax), roundOff);
   if (total < 0n) throw new DomainError('VALIDATION_FAILED', 'the return has no value');
 
+  // UC-135: the part of this return that the customer paid with points goes back as points, never as cash (the last return of the invoice takes the remainder, so the shares add up exactly)
+  let loyaltyShare = 0n;
+  let loyaltyBack = 0;
+  if (inv.loyalty_points > 0 && inv.customer_id) {
+    const prior = (
+      await tx.query<{ a: string; p: string }>(
+        `SELECT coalesce(sum(loyalty_amount),0)::text AS a, coalesce(sum(loyalty_points),0)::text AS p FROM sales.sales_return WHERE invoice_id = $1`,
+        [input.invoiceId],
+      )
+    ).rows[0]!;
+    if (thisQty === dec(left)) {
+      loyaltyShare = sub(dec(inv.loyalty_amount), dec(prior.a));
+      loyaltyBack = inv.loyalty_points - Number(prior.p);
+    } else if (dec(inv.inv_total) > 0n) {
+      const raw = (dec(inv.loyalty_amount) * total) / dec(inv.inv_total);
+      loyaltyShare = raw - (raw % dec('0.01'));
+      loyaltyBack = Math.floor((inv.loyalty_points * Number(loyaltyShare / dec('0.01'))) / Number(dec(inv.loyalty_amount) / dec('0.01')));
+    }
+    if (loyaltyShare > total) loyaltyShare = total;
+  }
+  const cashBack = sub(total, loyaltyShare);
+
   // refund rules
   let refundLedger: string | null = null;
   if (input.refundMode === 'CREDIT_TO_ACCOUNT') {
@@ -293,7 +316,7 @@ export async function createSalesReturn(
     refundLedger = (await requireEnabledPaymentMode(tx, input.refundMode)).ledgerAccountId;
     if (input.refundMode === 'CASH' && !access.refundUnlimited) {
       const limit = await deps.limit(tx, tx.ctx.actorId, 'cash_refund_amount');
-      if (limit !== null && total > dec(limit))
+      if (limit !== null && cashBack > dec(limit))
         throw new DomainError('REFUND_LIMIT_EXCEEDED', `a cash refund above ${limit} needs the sales.return.refund.unlimited permission`, { limit });
     }
   }
@@ -301,8 +324,8 @@ export async function createSalesReturn(
   const cost = rows.reduce((a, r) => add(a, r.cost), 0n);
   const shiftId = await openShiftOf(tx, tx.ctx.actorId, inv.branch_id);
   await tx.query(
-    `INSERT INTO sales.sales_return (tenant_id, id, number, invoice_id, branch_id, customer_id, return_date, reason, refund_mode, refund_reference, taxable, cgst, sgst, igst, round_off, total, stock_cost, shift_id, created_by)
-     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10::numeric,$11::numeric,$12::numeric,$13::numeric,$14::numeric,$15::numeric,$16::numeric,$17,$18)`,
+    `INSERT INTO sales.sales_return (tenant_id, id, number, invoice_id, branch_id, customer_id, return_date, reason, refund_mode, refund_reference, taxable, cgst, sgst, igst, round_off, total, stock_cost, shift_id, created_by, loyalty_points, loyalty_amount)
+     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10::numeric,$11::numeric,$12::numeric,$13::numeric,$14::numeric,$15::numeric,$16::numeric,$17,$18,$19,$20::numeric)`,
     [
       id,
       number,
@@ -322,6 +345,8 @@ export async function createSalesReturn(
       toFixed(cost, 4),
       shiftId,
       tx.ctx.actorId,
+      loyaltyBack,
+      money(loyaltyShare),
     ],
   );
   for (const r of rows) {
@@ -347,10 +372,11 @@ export async function createSalesReturn(
   if (tax > 0n) lines.push({ accountCode: '2200', debit: money(tax), branchId: inv.branch_id });
   if (roundOff > 0n) lines.push({ accountCode: '6900', debit: money(roundOff), branchId: inv.branch_id });
   if (roundOff < 0n) lines.push({ accountCode: '6900', credit: money(-roundOff), branchId: inv.branch_id });
-  if (total > 0n) {
+  if (loyaltyShare > 0n) lines.push({ accountCode: '4030', credit: money(loyaltyShare), branchId: inv.branch_id });
+  if (cashBack > 0n) {
     if (input.refundMode === 'CREDIT_TO_ACCOUNT')
-      lines.push({ accountCode: '1100', credit: money(total), branchId: inv.branch_id, partyType: 'CUSTOMER', partyId: inv.customer_id });
-    else lines.push({ accountId: refundLedger!, credit: money(total), branchId: inv.branch_id });
+      lines.push({ accountCode: '1100', credit: money(cashBack), branchId: inv.branch_id, partyType: 'CUSTOMER', partyId: inv.customer_id });
+    else lines.push({ accountId: refundLedger!, credit: money(cashBack), branchId: inv.branch_id });
   }
   if (lines.length >= 2) await postJournal(tx, { journalDate: input.returnDate, sourceType: 'sales.return', sourceId: id, purpose: 'SALE_RETURN', lines });
   if (cost > 0n)
@@ -364,8 +390,9 @@ export async function createSalesReturn(
         { accountCode: '5010', credit: toFixed(cost, 4), branchId: inv.branch_id },
       ],
     });
-  if (input.refundMode === 'CREDIT_TO_ACCOUNT')
-    await settleReceivable(tx, { docId: input.invoiceId, kind: 'CREDIT_NOTE', amount: money(total), refId: id, date: input.returnDate });
+  if (input.refundMode === 'CREDIT_TO_ACCOUNT' && cashBack > 0n)
+    await settleReceivable(tx, { docId: input.invoiceId, kind: 'CREDIT_NOTE', amount: money(cashBack), refId: id, date: input.returnDate });
+  if (loyaltyBack > 0) await restorePoints(tx, inv.customer_id, loyaltyBack, 'Points returned with goods', `RETURN:${id}`);
   await writeAudit(tx, {
     action: 'sales.return.create',
     targetType: 'sales.sales_return',
@@ -406,6 +433,9 @@ export async function cancelInvoice(
   if (inv.status === 'CANCELLED') throw new DomainError('INVOICE_CANCELLED', 'the invoice is already cancelled');
   if ((await tx.query(`SELECT 1 FROM sales.sales_return WHERE invoice_id = $1`, [invoiceId])).rowCount)
     throw new DomainError('RETURNS_EXIST', 'a return was already made against this invoice; it cannot be cancelled');
+  const loy = (
+    await tx.query<{ p: number; c: string | null }>(`SELECT loyalty_points AS p, customer_id::text AS c FROM sales.invoice WHERE id = $1`, [invoiceId])
+  ).rows[0]!;
   const rec = await receivableOf(tx, 'INVOICE', invoiceId, true);
   if (rec && dec(rec.received) > 0n)
     throw new DomainError('RECEIPTS_ALLOCATED', 'receipts are allocated to this invoice; unallocate them first, or issue a credit note');
@@ -443,6 +473,7 @@ export async function cancelInvoice(
   await reverseJournal(tx, { sourceType: 'sales.invoice', sourceId: invoiceId, purpose: 'SALE', reversePurpose: 'SALE_CANCEL', journalDate: date });
   await reverseJournal(tx, { sourceType: 'sales.invoice', sourceId: invoiceId, purpose: 'COGS', reversePurpose: 'COGS_CANCEL', journalDate: date });
   if (rec && dec(rec.outstanding) > 0n) await settleReceivable(tx, { docId: invoiceId, kind: 'CANCEL', amount: rec.outstanding, refId: invoiceId, date });
+  if (loy.p > 0 && loy.c) await restorePoints(tx, loy.c, loy.p, 'Invoice cancelled: points returned', `CANCEL:${invoiceId}`);
   await tx.query(`UPDATE sales.invoice SET status = 'CANCELLED', cancelled_at = now(), cancel_reason = $2, cancelled_by = $3 WHERE id = $1`, [
     invoiceId,
     reason,

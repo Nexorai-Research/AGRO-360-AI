@@ -60,13 +60,13 @@ export async function gstInwardData(tx: Tx, f: { from: string; to: string; scope
     `SELECT b.id::text, b.number, b.supplier_invoice_no, to_char(b.invoice_date,'YYYY-MM-DD') AS d, b.branch_id::text, b.supplier_id::text, s.name, s.gstin, s.pan, s.tds_applicable, b.intra_state,
             b.subtotal::text AS taxable, b.cgst::text, b.sgst::text, b.igst::text, b.total::text
        FROM procurement.purchase_bill b JOIN procurement.supplier s ON s.tenant_id = b.tenant_id AND s.id = b.supplier_id
-      WHERE b.status = 'POSTED' AND b.kind <> 'OPENING' AND b.invoice_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR b.branch_id = ANY($3::uuid[])) ORDER BY b.invoice_date, b.number`,
+      WHERE b.status = 'POSTED' AND b.kind NOT IN ('OPENING','ADJUSTMENT') AND b.invoice_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR b.branch_id = ANY($3::uuid[])) ORDER BY b.invoice_date, b.number`,
     [f.from, f.to, sc],
   );
   const lines = await tx.query(
     `SELECT l.bill_id::text, l.sku_id::text, k.category_id::text, l.taxable::text, l.tax_pct::text, l.tax_amount::text
        FROM procurement.purchase_bill_line l JOIN procurement.purchase_bill b ON b.tenant_id = l.tenant_id AND b.id = l.bill_id JOIN catalogue.sku k ON k.tenant_id = l.tenant_id AND k.id = l.sku_id
-      WHERE b.status = 'POSTED' AND b.kind <> 'OPENING' AND b.invoice_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR b.branch_id = ANY($3::uuid[])) ORDER BY l.bill_id, l.line_no`,
+      WHERE b.status = 'POSTED' AND b.kind NOT IN ('OPENING','ADJUSTMENT') AND b.invoice_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR b.branch_id = ANY($3::uuid[])) ORDER BY l.bill_id, l.line_no`,
     [f.from, f.to, sc],
   );
   const byBill = new Map<string, InwardLine[]>();

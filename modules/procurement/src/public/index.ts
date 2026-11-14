@@ -3,6 +3,7 @@ export * from '../application/suppliers.ts';
 export * from '../application/orders.ts';
 export * from '../application/receipts.ts';
 export * from '../application/bills.ts';
+export * from '../application/adjustments.ts';
 export * from '../application/returns.ts';
 export * from '../application/return-drafts.ts';
 export * from '../application/payments.ts';

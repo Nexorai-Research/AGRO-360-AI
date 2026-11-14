@@ -16,7 +16,7 @@ import { issueForSale } from '#inventory';
 import type { Allocation } from '#inventory';
 import { postJournal } from '#finance';
 import type { PostingLine } from '#finance';
-import { accruePurchasePoints, getCustomer } from '#customer';
+import { accruePurchasePoints, getCustomer, redeemPoints } from '#customer';
 import type { CustomerView } from '#customer';
 import { checkCredit, dueDateOn, registerReceivable } from '#credit';
 import { assertSaleCompliance, assertSeedLotValid, computeTaxDocument, isValidGstin, placeOfSupply, taxForSkus } from '#compliance';
@@ -70,6 +70,10 @@ export interface FinalizeInvoiceCommand {
   vehicleNo?: string;
   transporter?: string;
   creditOverrideReason?: string;
+  /** UC-117: the second, explicit confirmation a permitted user gives to sell on credit to a customer with overdue dues */
+  confirmOverdue?: boolean;
+  /** UC-135: loyalty points the customer pays with (whole points; needs a registered customer and the franchise setting sales.loyalty_redeem_enabled) */
+  redeemPoints?: number;
   licenceOverrideReason?: string;
   sourceType?: string;
   sourceId?: string;
@@ -126,6 +130,8 @@ function validate(cmd: FinalizeInvoiceCommand): void {
   for (const [i, t] of (cmd.tenders ?? []).entries()) {
     if (!t.mode || dec(t.amount) <= 0n) throw bad(`tenders[${i}].amount`, 'must be greater than 0');
   }
+  if (cmd.redeemPoints !== undefined && (!Number.isInteger(cmd.redeemPoints) || cmd.redeemPoints < 1 || cmd.redeemPoints > 1_000_000_000))
+    throw bad('redeemPoints', 'must be a whole number of points, at least 1');
   if (cmd.farmerRef !== undefined && (typeof cmd.farmerRef !== 'string' || cmd.farmerRef.trim().length > 100))
     throw new DomainError('VALIDATION_FAILED', 'farmerRef must be text of at most 100 characters');
   for (const k of ['customerId', 'customerCategoryId'] as const)
@@ -514,6 +520,29 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
   const tendersIn: TenderInput[] = cmd.tenders ?? (cmd.tenderMode ? [{ mode: TENDER_MODE[cmd.tenderMode], amount: d.doc.total }] : []);
   const applied: { mode: string; amount: bigint; tendered: bigint; reference: string | null; ledger: string }[] = [];
   let paid = 0n;
+  // UC-135: points are a tender of their own. The value is points x the franchise point value (M03), never more than the franchise's share of the bill; the spend is a locked, append-only ledger row
+  let loyaltyPoints = 0;
+  let loyaltyValue = 0n;
+  if (cmd.redeemPoints !== undefined) {
+    if (!customer) throw new DomainError('CREDIT_NEEDS_CUSTOMER', 'points belong to a registered customer; pick the customer first');
+    if (!(await getSetting<boolean>(tx, 'sales.loyalty_redeem_enabled')))
+      throw new DomainError('REDEMPTION_DISABLED', 'this franchise has not switched on loyalty redemption (sales.loyalty_redeem_enabled)');
+    const paise = await getSetting<number>(tx, 'sales.loyalty_point_value_paise');
+    const maxPct = await getSetting<number>(tx, 'sales.loyalty_max_redeem_pct');
+    const cents = cmd.redeemPoints * paise; // paise, an exact integer
+    loyaltyValue = dec(`${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`);
+    const capScaled = (total * BigInt(maxPct)) / 100n;
+    const cap = capScaled - (capScaled % dec('0.01'));
+    if (loyaltyValue > cap)
+      throw new DomainError(
+        'REDEEM_EXCEEDS_LIMIT',
+        `points can pay at most ${maxPct}% of the bill (${toFixed(cap, 2)}); ${cmd.redeemPoints} points are worth ${toFixed(loyaltyValue, 2)}`,
+        { maxValue: toFixed(cap, 2), requestedValue: toFixed(loyaltyValue, 2), maxPoints: Math.floor((Number(cap / dec('0.01')) * 100) / paise) },
+      );
+    loyaltyPoints = cmd.redeemPoints;
+    await redeemPoints(tx, customer.id, loyaltyPoints, invoiceId);
+    paid = loyaltyValue;
+  }
   for (const t of tendersIn.filter((x) => x.mode !== 'CASH')) {
     if (t.mode === 'CREDIT') throw bad('tenders', 'credit is the unpaid rest of the bill, not a tender', 'NOT_SUPPORTED');
     const m = await requireEnabledPaymentMode(tx, t.mode);
@@ -540,11 +569,11 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
     await checkCredit(tx, {
       customerId: customer.id,
       amount: toFixed(credit, 4),
-      override: { allowed: access.creditOverride, reason: cmd.creditOverrideReason },
+      override: { allowed: access.creditOverride, reason: cmd.creditOverrideReason, confirmed: cmd.confirmOverdue === true },
       onDate: cmd.invoiceDate,
     });
     dueDate = await dueDateOn(tx, customer.id, cmd.invoiceDate);
-  } else if (tendersIn.length === 0) throw new DomainError('PAYMENT_REQUIRED', 'send the payment: tenders, or tenderMode');
+  } else if (tendersIn.length === 0 && loyaltyPoints === 0) throw new DomainError('PAYMENT_REQUIRED', 'send the payment: tenders, or tenderMode');
 
   const number = await allocateNumber(tx, { branchId: cmd.branchId, docType: d.docType, fy: period.fyLabel });
   const allocations: Allocation[] = await issueForSale(tx, {
@@ -609,8 +638,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
   await tx.query(
     `INSERT INTO sales.invoice (tenant_id, id, branch_id, number, doc_type, invoice_date, subtotal, tax_total, total, tender_mode, idempotency_key, finalized_by, farmer_ref,
         customer_id, customer_name, customer_gstin, place_of_supply, is_b2b, shift_id, gross_total, discount_total, cgst_total, sgst_total, igst_total, round_off, credit_amount, due_date,
-        prices_include_tax, vehicle_no, transporter, source_type, source_id)
-     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5::date,$6::numeric,$7::numeric,$8::numeric,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::numeric,$20::numeric,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26::date,$27,$28,$29,$30,$31)`,
+        prices_include_tax, vehicle_no, transporter, source_type, source_id, loyalty_points, loyalty_amount)
+     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5::date,$6::numeric,$7::numeric,$8::numeric,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::numeric,$20::numeric,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26::date,$27,$28,$29,$30,$31,$32,$33::numeric)`,
     [
       invoiceId,
       cmd.branchId,
@@ -643,6 +672,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
       cmd.transporter ?? null,
       cmd.sourceType ?? null,
       cmd.sourceId ?? null,
+      loyaltyPoints,
+      money(loyaltyValue),
     ],
   );
   for (const r of rows) {
@@ -711,6 +742,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
   // revenue before discount, the discount as a contra, output tax, rounding; the debit side is what was paid, the credit portion (customer as party) and the discount
   const lines: PostingLine[] = [];
   for (const t of applied) lines.push({ accountId: t.ledger, debit: money(t.amount), branchId: cmd.branchId });
+  // UC-135 accounting (owner-approved): points redeemed are a reduction of revenue (contra 4030), recognised when they are used
+  if (loyaltyValue > 0n) lines.push({ accountCode: '4030', debit: money(loyaltyValue), branchId: cmd.branchId });
   if (credit > 0n) lines.push({ accountCode: '1100', debit: money(credit), branchId: cmd.branchId, partyType: 'CUSTOMER', partyId: customer!.id });
   if (dec(doc.discount) > 0n && dec(doc.taxableBeforeDiscount) !== dec(doc.taxable))
     lines.push({ accountCode: '4030', debit: money(sub(dec(doc.taxableBeforeDiscount), dec(doc.taxable))), branchId: cmd.branchId });

@@ -283,3 +283,24 @@ export async function tierMigration(tx: Tx, f: { from?: string; to?: string }): 
   );
   return r.rows.map((x) => ({ from: x.from_name, to: x.to_name, customers: x.n }));
 }
+
+/**
+ * UC-135: spends `points` of a customer (append-only negative ledger row). The account row is locked first, so two parallel redemptions cannot both spend the same points.
+ * `ref` ties the spend to the document (the invoice id). The caller owns the transaction: a failure later in the sale rolls the spend back with it.
+ */
+export async function redeemPoints(tx: Tx, customerId: string, points: number, ref: string): Promise<void> {
+  if (!Number.isInteger(points) || points <= 0) throw new DomainError('VALIDATION_FAILED', 'points: must be a positive whole number');
+  await getCustomer(tx, customerId);
+  const bal = Number(
+    (await tx.query<{ p: string | null }>(`SELECT points::text AS p FROM customer.loyalty_account WHERE customer_id = $1 FOR UPDATE`, [customerId])).rows[0]
+      ?.p ?? 0,
+  );
+  if (bal < points)
+    throw new DomainError('INSUFFICIENT_POINTS', `the customer has ${bal} points; ${points} cannot be redeemed`, { balance: bal, requested: points });
+  await creditPoints(tx, customerId, -points, 'Redeemed at the counter', `REDEEM:${ref}`);
+}
+/** UC-135: gives points back when a redemption is undone (cancelled invoice, returned goods): a new positive row, the spend row stays. */
+export async function restorePoints(tx: Tx, customerId: string, points: number, reason: string, ref: string): Promise<void> {
+  if (!Number.isInteger(points) || points <= 0) return;
+  await creditPoints(tx, customerId, points, reason, ref);
+}

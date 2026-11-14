@@ -205,6 +205,8 @@ export const ROLE_PERMISSIONS: Readonly<Record<string, readonly Permission[]>> =
     'credit.hold.override',
     'credit.writeoff',
     'credit.writeoff.approve',
+    'credit.adjustment',
+    'purchase.supplier.adjustment',
     'credit.guarantor',
     'credit.settlement',
     'credit.settlement.unlimited',

@@ -3,7 +3,7 @@ import type { Tx } from '#kernel';
 import { accountBalancesByBranch } from '#finance';
 import { isIsoDate } from '../domain/procurement.ts';
 import { businessToday, fieldError, scopeClause } from './common.ts';
-import { outstandingSql } from './bills.ts';
+import { outstandingSql } from './payables-sql.ts';
 import { payablesAging } from './reports.ts';
 
 // D2708 section 7 / D2713 EX-02: the payables sub-ledger must equal the accounts-payable control account (2010) and the list of unbilled receipts must equal the GRNI accrual (2100).

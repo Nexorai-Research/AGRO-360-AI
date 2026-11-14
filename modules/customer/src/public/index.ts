@@ -184,6 +184,8 @@ export {
   getLoyalty,
   adjustPoints,
   creditPoints,
+  redeemPoints,
+  restorePoints,
   accruePurchasePoints,
   SPEND_PER_POINT,
   pointsLedger,

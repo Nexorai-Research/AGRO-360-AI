@@ -8,6 +8,9 @@ import { assertNoRestrictedIngredient, authorisationWarnings, tdsDueForBills } f
 import { XLSX_MIME, toCsv, toXlsx } from '#reporting';
 import type { Pool } from '#db';
 import {
+  createSupplierAdjustment,
+  getSupplierAdjustment,
+  listSupplierAdjustments,
   leadTimeHistory,
   supplierPerformance,
   approveRequisition,
@@ -653,6 +656,25 @@ export class ProcurementController {
     return this.read(req, async (tx) => ({
       items: await listBills(tx, { ...rest, ...(open === 'true' ? { open: true } : {}), ...(limit ? { limit: Number(limit) } : {}), scope: this.scope(req) }),
     }));
+  }
+  // ---- UC-356 supplier credit / debit adjustments --------------------------------------------------------------------------------------------------------
+  @Get('supplier-adjustments') @RequirePermission('purchase.supplier.ledger.view') supplierAdjustments(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const supplierId = typeof (q as { supplierId?: unknown })?.supplierId === 'string' ? (q as { supplierId: string }).supplierId : undefined;
+    return this.read(req, (tx) => listSupplierAdjustments(tx, { ...(supplierId ? { supplierId } : {}), scope: this.scope(req) }));
+  }
+  @Get('supplier-adjustments/:id') @RequirePermission('purchase.supplier.ledger.view') supplierAdjustment(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getSupplierAdjustment(tx, id, this.scope(req)));
+  }
+  @Post('supplier-adjustments') @RequirePermission('purchase.supplier.adjustment') postSupplierAdjustment(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    res.status(201);
+    // the Idempotency-Key header is the key the domain stores; a client cannot choose another in the body
+    const { idempotencyKey: _ignored, ...rest } = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const key = readIdempotencyKey(req.headers);
+    return this.write(req, res, 'procurement.adjustment.create', (tx) => createSupplierAdjustment(tx, { ...rest, idempotencyKey: key }, this.scope(req)));
   }
   @Post('purchase-bills') @RequirePermission('purchase.bill.create') postBillRoute(
     @Req() req: AuthedRequest,

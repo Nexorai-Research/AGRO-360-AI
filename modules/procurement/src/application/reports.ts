@@ -6,7 +6,7 @@ import { AGING_BUCKETS, agingBucket, csvCell, isIsoDate, parseSettings, splitGst
 import type { AgingBucket } from '../domain/procurement.ts';
 import { assertId, businessToday, fieldError, loadSettings, notFound, scopeClause, staleVersion } from './common.ts';
 import { audit } from './common.ts';
-import { outstandingSql } from './bills.ts';
+import { outstandingSql } from './payables-sql.ts';
 
 // UC-105 supplier ledger and ageing, UC-108 purchase price history, UC-110 purchase register, and the franchise's procurement settings. Reports are queries over the documents and the
 // journals; the ledger comes from M10's party sub-ledger so it can never disagree with the books.
@@ -46,6 +46,11 @@ export async function supplierLedger(
     `SELECT id::text, number, reference FROM procurement.supplier_payment WHERE id = ANY($1::uuid[])`,
     [ids('procurement.payment')],
   );
+  const adjs = await tx.query<{ id: string; number: string; supplier_doc_no: string | null }>(
+    `SELECT id::text, number, supplier_doc_no FROM procurement.supplier_adjustment WHERE id = ANY($1::uuid[])`,
+    [ids('procurement.adjustment')],
+  );
+  const am = new Map(adjs.rows.map((a) => [a.id, { number: a.number, reference: a.supplier_doc_no }]));
   const bm = new Map(bills.rows.map((b) => [b.id, b]));
   const rm = new Map(rets.rows.map((r) => [r.id, r]));
   const pm = new Map(pays.rows.map((p) => [p.id, p]));
@@ -58,6 +63,8 @@ export async function supplierLedger(
         reference: b?.kind === 'OPENING' ? null : (b?.supplier_invoice_no ?? null),
       };
     }
+    if (e.sourceType === 'procurement.adjustment')
+      return { ...e, document: am.get(e.sourceId)?.number ?? null, reference: am.get(e.sourceId)?.reference ?? null };
     if (e.sourceType === 'procurement.return') return { ...e, document: rm.get(e.sourceId)?.number ?? null, reference: null };
     if (e.sourceType === 'procurement.payment') return { ...e, document: pm.get(e.sourceId)?.number ?? null, reference: pm.get(e.sourceId)?.reference ?? null };
     return { ...e, document: null, reference: null };
@@ -151,7 +158,7 @@ export interface PriceHistory {
 export async function priceHistory(tx: Tx, skuId: string, f: { supplierId?: string; limit?: number; scope?: readonly string[] } = {}): Promise<PriceHistory> {
   assertId(skuId, 'product');
   const p: unknown[] = [skuId];
-  let where = `WHERE l.sku_id = $1 AND b.status = 'POSTED' AND b.kind <> 'OPENING'` + scopeClause(f.scope, 'b.branch_id', p);
+  let where = `WHERE l.sku_id = $1 AND b.status = 'POSTED' AND b.kind NOT IN ('OPENING','ADJUSTMENT')` + scopeClause(f.scope, 'b.branch_id', p);
   if (f.supplierId) {
     p.push(f.supplierId);
     where += ` AND b.supplier_id = $${p.length}`;
@@ -207,7 +214,7 @@ export async function purchaseRegister(
 ): Promise<{ rows: RegisterRow[]; totals: { taxable: string; cgst: string; sgst: string; igst: string; total: string } }> {
   for (const k of ['from', 'to'] as const) if (f[k] !== undefined && !isIsoDate(f[k])) throw fieldError(k, 'must be a date (YYYY-MM-DD)');
   const p: unknown[] = [];
-  let bw = `WHERE b.status = 'POSTED' AND b.kind <> 'OPENING'` + scopeClause(f.scope, 'b.branch_id', p);
+  let bw = `WHERE b.status = 'POSTED' AND b.kind NOT IN ('OPENING','ADJUSTMENT')` + scopeClause(f.scope, 'b.branch_id', p);
   const add2 = (cond: string, v: unknown): void => {
     p.push(v);
     bw += ` AND ${cond.replace('$$', `$${p.length}`)}`;

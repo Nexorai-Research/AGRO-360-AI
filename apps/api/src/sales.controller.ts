@@ -519,6 +519,7 @@ const CMD_KEYS = [
   'vehicleNo',
   'transporter',
   'creditOverrideReason',
+  'confirmOverdue',
   'licenceOverrideReason',
   'lines',
 ] as const;

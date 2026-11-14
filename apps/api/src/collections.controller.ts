@@ -4,8 +4,11 @@
 import { Body, Controller, StreamableFile, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError } from '#kernel';
 import type { Pool } from '#db';
+import { readIdempotencyKey } from './idempotency.ts';
 import {
   addGuarantor,
+  createAdjustment,
+  listAdjustments,
   approveSettlement,
   approveWriteOff,
   bounceCheque,
@@ -341,6 +344,22 @@ export class CollectionsController extends CrmBase {
   ) {
     res.status(201);
     return this.write(req, res, 'credit.writeoff.propose', (tx) => proposeWriteOff(tx, body, this.scope(req)));
+  }
+  // ---- UC-356 customer credit / debit adjustments --------------------------------------------------------------------------------------------------------
+  @Get('credit/adjustments') @RequirePermission('reports.receivables') adjustments(@Req() req: AuthedRequest, @Query() q: unknown) {
+    const f = singleValued<{ customerId?: string }>(q, ['customerId']);
+    return this.read(req, (tx) => listAdjustments(tx, f.customerId ? { customerId: f.customerId } : {}));
+  }
+  @Post('credit/adjustments') @RequirePermission('credit.adjustment') postAdjustment(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    res.status(201);
+    // the Idempotency-Key header is the key the domain stores; a client cannot choose a different one in the body
+    const { idempotencyKey: _ignored, ...rest } = obj(body);
+    const key = readIdempotencyKey(req.headers);
+    return this.write(req, res, 'credit.adjustment.create', (tx) => createAdjustment(tx, { ...rest, idempotencyKey: key }, this.scope(req)));
   }
   @Get('credit/write-offs/:id') @RequirePermission('reports.receivables') writeOff(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getWriteOff(tx, id, this.scope(req)));

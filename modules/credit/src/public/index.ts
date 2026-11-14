@@ -1,5 +1,7 @@
 // Public surface of M09 Credit & Collections (#credit). Built: limit (with role limit and season limit), terms, hold (manual, automatic rules, history), receivables, receipts with allocation
 // and unallocation, ledger, statement, ageing (UC-161..167, 172), promise to pay, follow-up tasks, reminders, cheques, interest runs, write-off, settlement discount, guarantors (UC-163, 168..175).
+export { createAdjustment, getAdjustment, listAdjustments, CREDIT_ACCOUNTS, DEBIT_ACCOUNTS } from '../application/adjustments.ts';
+export type { AdjustmentView } from '../application/adjustments.ts';
 export {
   listTerms,
   createTerm,
@@ -10,6 +12,7 @@ export {
   holdHistory,
   holdRuleBreach,
   checkCredit,
+  overdueSummary,
   seasonOutstanding,
   dueDateOn,
   registerReceivable,
