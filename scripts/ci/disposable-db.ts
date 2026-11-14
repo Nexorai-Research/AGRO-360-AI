@@ -10,7 +10,7 @@ import { CONFIRM_ENV, CONFIRM_VALUE, DEFAULT_TEST_ADMIN_URL, MARKER_DB, TOKEN_EN
 
 export const CONTAINER = 'agro360-pgtest';
 export const HOST_PORT = 55433;
-export const LABEL_KEY = 'agro360.disposable';
+export const LABEL_NAME = 'agro360.disposable';
 export const IMAGE = 'postgres:16';
 
 /** The exact arguments of `docker run`: loopback-only publish, tmpfs data directory, a label that `down` insists on. */
@@ -21,7 +21,7 @@ export function runArgs(): string[] {
     '--name',
     CONTAINER,
     '--label',
-    `${LABEL_KEY}=true`,
+    `${LABEL_NAME}=true`,
     '--tmpfs',
     '/var/lib/postgresql/data',
     '-e',
@@ -68,8 +68,8 @@ function down(): void {
     console.log(`no container named ${CONTAINER}; nothing to remove`);
     return;
   }
-  const label = docker(['inspect', '-f', `{{index .Config.Labels "${LABEL_KEY}"}}`, CONTAINER]);
-  if (!mayRemove(found, label)) throw new Error(`refusing to remove "${found}": it does not carry the ${LABEL_KEY}=true label`);
+  const label = docker(['inspect', '-f', `{{index .Config.Labels "${LABEL_NAME}"}}`, CONTAINER]);
+  if (!mayRemove(found, label)) throw new Error(`refusing to remove "${found}": it does not carry the ${LABEL_NAME}=true label`);
   docker(['rm', '-f', CONTAINER]);
   console.log(`${CONTAINER} removed`);
 }
