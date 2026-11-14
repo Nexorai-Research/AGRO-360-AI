@@ -98,6 +98,6 @@ VS Code: open **this folder** (`agro360-ai`). Recommended extensions are listed 
 
 - **Doctor says Docker is not running:** start Docker Desktop, then `npm run env:setup`.
 - **Docker commands hang / "no space left on device":** free disk space; Docker's data disk is a single `docker_data.vhdx`. On the primary development machine it was moved to `D:\Docker\wsl\disk` (a directory junction at `%LOCALAPPDATA%\Docker\wsl\disk`), so do not delete that junction.
-- **Integration tests cannot connect:** `npm run db:up` (the tests create and drop their own databases on the dev PostgreSQL server).
+- **Integration tests cannot connect / say `REFUSED`:** they no longer run on the dev PostgreSQL (port 5433, database `agro360`): the safety guard refuses it. Start the disposable test cluster with `npm run db:test:up` and follow `docs/qa/disposable-test-database.md`.
 - **Keycloak not ready:** the first start takes ~40 s; `env:setup` waits for it.
 - **S3 check slow once:** S3Mock initialises lazily on the first request.

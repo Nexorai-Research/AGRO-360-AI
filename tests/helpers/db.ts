@@ -5,10 +5,10 @@ import { Pool, migrate } from '#db';
 import { ZERO_UUID, uuidv7 } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { assertThrowawayDbName } from '../../scripts/ci/db-names.ts';
+import { getAdminOps } from '../../scripts/ci/disposable-cluster.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = join(here, '..', '..', 'database', 'migrations');
-const ADMIN_URL = process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/postgres';
 
 export interface TestDb {
   admin: Pool;
@@ -21,12 +21,6 @@ export interface TestDb {
   drop(): Promise<void>;
 }
 
-const ensureAppRole = (maint: Pool): Promise<unknown> =>
-  maint.query(`DO $$ BEGIN
-      IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'agro_app') THEN
-        CREATE ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS;
-      ELSE ALTER ROLE agro_app LOGIN PASSWORD 'agro_app_dev' NOSUPERUSER NOBYPASSRLS; END IF; END $$`);
-
 /**
  * Creates (or recreates) a throw-away database with every migration applied. Used for the CI TEMPLATE database (scripts/ci/template-db.ts: with PG_TEMPLATE_DB
  * set, createTestDb clones it - a file copy, milliseconds - instead of replaying all migrations for every test file) and for the migrations smoke test.
@@ -34,21 +28,15 @@ const ensureAppRole = (maint: Pool): Promise<unknown> =>
  */
 export async function createMigratedDb(templateName: string): Promise<void> {
   assertThrowawayDbName(templateName, 'template database');
-  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
+  // WP-01: every privileged statement goes through the typed operations of the central guard; the preflight (P1-P10) runs before the first of them
+  const ops = await getAdminOps();
+  await ops.ensureAppRole();
+  await ops.recreateTemplate(templateName);
+  const admin = new Pool({ connectionString: ops.urlFor(templateName), max: 2 });
   try {
-    await ensureAppRole(maint);
-    await maint.query(`DROP DATABASE IF EXISTS ${templateName} WITH (FORCE)`);
-    await maint.query(`CREATE DATABASE ${templateName}`);
-    const u = new URL(ADMIN_URL);
-    u.pathname = `/${templateName}`;
-    const admin = new Pool({ connectionString: u.toString(), max: 2 });
-    try {
-      await migrate(admin, MIGRATIONS_DIR);
-    } finally {
-      await admin.end();
-    }
+    await migrate(admin, MIGRATIONS_DIR);
   } finally {
-    await maint.end();
+    await admin.end();
   }
 }
 
@@ -56,14 +44,12 @@ export async function createMigratedDb(templateName: string): Promise<void> {
 export async function createTestDb(): Promise<TestDb> {
   // validated first: a bad PG_TEMPLATE_DB must fail before any connection is opened
   const template = process.env.PG_TEMPLATE_DB ? assertThrowawayDbName(process.env.PG_TEMPLATE_DB, 'PG_TEMPLATE_DB') : undefined;
-  const url = new URL(ADMIN_URL);
-  const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
-  await ensureAppRole(maint);
+  const ops = await getAdminOps(); // WP-01 preflight: refuses unless the target is a verified disposable cluster
+  const { host, port } = ops.hostPort();
+  await ops.ensureAppRole();
   const name = `agro_test_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  await maint.query(template ? `CREATE DATABASE ${name} TEMPLATE ${template}` : `CREATE DATABASE ${name}`);
-  const adminDbUrl = new URL(ADMIN_URL);
-  adminDbUrl.pathname = `/${name}`;
-  const admin = new Pool({ connectionString: adminDbUrl.toString(), max: 4 });
+  await ops.createDatabase(name, template);
+  const admin = new Pool({ connectionString: ops.urlFor(name), max: 4 });
   if (!template) await migrate(admin, MIGRATIONS_DIR);
   else {
     // A template made from an older checkout would silently give every test file the OLD schema; compare it with the migrations on disk.
@@ -72,25 +58,17 @@ export async function createTestDb(): Promise<TestDb> {
     const missing = want.filter((f) => !have.has(f));
     if (missing.length || have.size !== want.length) {
       await admin.end();
-      await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await maint.end();
+      await ops.dropOwnDatabase(name);
       throw new Error(
-        `template database "${template}" is stale (it lacks ${missing.join(', ') || 'nothing but has extra migrations'}); recreate it: node --import ./scripts/dev/register.mjs scripts/ci/template-db.ts ${template}`,
+        `template database "${template}" is stale (it lacks ${missing.join(', ') || 'nothing but has extra migrations'}); create a fresh one under a NEW name (node --import ./scripts/dev/register.mjs scripts/ci/template-db.ts <new agro_ci_ name>, then PG_TEMPLATE_DB=<new name>) or recreate the disposable cluster; an existing template of another process is never dropped`,
       );
     }
   }
-  const app = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
-  await maint.query(`ALTER ROLE agro_relay LOGIN PASSWORD 'agro_relay_dev'`);
-  const relay = new Pool({ host: url.hostname, port: Number(url.port || 5432), user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });
-  await maint.query(`ALTER ROLE agro_platform LOGIN PASSWORD 'agro_platform_dev'`);
-  const platform = new Pool({
-    host: url.hostname,
-    port: Number(url.port || 5432),
-    user: 'agro_platform',
-    password: 'agro_platform_dev',
-    database: name,
-    max: 6,
-  });
+  const app = new Pool({ host, port, user: 'agro_app', password: 'agro_app_dev', database: name, max: 14 });
+  await ops.enableRelayLogin();
+  const relay = new Pool({ host, port, user: 'agro_relay', password: 'agro_relay_dev', database: name, max: 4 });
+  await ops.enablePlatformLogin();
+  const platform = new Pool({ host, port, user: 'agro_platform', password: 'agro_platform_dev', database: name, max: 6 });
   return {
     admin,
     app,
@@ -104,13 +82,8 @@ export async function createTestDb(): Promise<TestDb> {
       await admin.end();
       // pool.end() only asks clients to close; the server-side sessions can outlive it for a moment. Dropping with FORCE in that window
       // kills a session whose client no longer has an error listener -> uncaughtException (flaky on fast Linux CI). Wait until they are gone.
-      for (let i = 0; i < 200; i++) {
-        const r = await maint.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [name]);
-        if (r.rows[0]?.n === 0) break;
-        await new Promise((res) => setTimeout(res, 25));
-      }
-      await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-      await maint.end();
+      await ops.waitUntilUnused(name);
+      await ops.dropOwnDatabase(name); // only a database this process created can be dropped
     },
   };
 }
