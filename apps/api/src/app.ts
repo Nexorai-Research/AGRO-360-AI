@@ -64,6 +64,9 @@ import { PlatformOpsController } from './platform-ops.controller.ts';
 import { PlatformReleaseController, SyncController } from './sync.controller.ts';
 import { ConnectorCertificationController, InboundController, IntegrationExtController } from './integration-ext.controller.ts';
 import { observeRequest } from './metrics.ts';
+import { ObservabilityController, PlatformObservabilityController } from './observability.controller.ts';
+import { startTelemetry } from './telemetry.ts';
+import type { Telemetry } from './telemetry.ts';
 import type { IntegrationRuntime } from './scheduler.ts';
 import { ComplianceAgriController } from './compliance-agri.controller.ts';
 import { AgriController } from './agri.controller.ts';
@@ -102,6 +105,7 @@ import {
   TENANT_GATE,
   INTEGRATION_RUNTIME,
   METRICS_TOKEN,
+  TELEMETRY,
 } from './tokens.ts';
 
 @Controller('health')
@@ -198,6 +202,8 @@ export interface AppDeps {
   integration?: IntegrationRuntime;
   /** Bearer token for GET /ops/metrics (UC-278). Absent => that route answers 404. */
   metricsToken?: string;
+  /** Application observability recorder. Default: started with the app; `false` switches it off (tests that must not write usage rows). */
+  telemetry?: Telemetry | false;
   /** Development only: the portal returns the sign-in code in its answer. Never set in production. */
   portalDevOtp?: boolean;
 }
@@ -252,6 +258,8 @@ export function buildAppModule(deps: AppDeps) {
       IntegrationExtController,
       InboundController,
       ConnectorCertificationController,
+      ObservabilityController,
+      PlatformObservabilityController,
     ],
     providers: [
       { provide: PG_POOL, useValue: deps.pool },
@@ -307,6 +315,7 @@ export function buildAppModule(deps: AppDeps) {
       { provide: MESSAGE_SENDER, useValue: deps.messageSender ?? null },
       { provide: INTEGRATION_RUNTIME, useValue: deps.integration ?? null },
       { provide: METRICS_TOKEN, useValue: deps.metricsToken ?? null },
+      { provide: TELEMETRY, useValue: deps.telemetry || null },
       { provide: PORTAL_DEV_OTP, useValue: deps.portalDevOtp ?? false },
       { provide: TOKEN_ROLE_FALLBACK, useValue: deps.tokenRoleFallback ?? true },
       { provide: ENFORCE_MFA, useValue: deps.enforceMfa ?? false },
@@ -331,7 +340,18 @@ export function buildAppModule(deps: AppDeps) {
 
 /** Creates (but does not listen) the HTTP app. Used by main.ts and by integration tests. */
 export async function createApp(deps: AppDeps) {
-  const app = await NestFactory.create<NestExpressApplication>(buildAppModule(deps), { logger: ['error', 'warn'], rawBody: true });
+  const telemetry = deps.telemetry === false ? null : (deps.telemetry ?? startTelemetry(deps.pool, deps.platformPool));
+  const app = await NestFactory.create<NestExpressApplication>(buildAppModule({ ...deps, telemetry: telemetry ?? false }), {
+    logger: ['error', 'warn'],
+    rawBody: true,
+  });
+  if (telemetry && !deps.telemetry) {
+    const close = app.close.bind(app);
+    app.close = async (...a: Parameters<typeof close>) => {
+      await telemetry.stop();
+      return close(...a);
+    };
+  }
   // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
   app.useBodyParser('json', { limit: '6mb' });
   app.setGlobalPrefix('api/v1'); // ADR-C1
@@ -345,11 +365,21 @@ export async function createApp(deps: AppDeps) {
     });
   }
   app.disable('x-powered-by'); // do not announce the framework on every response
-  app.use((req: { method: string }, res: { statusCode: number; on(e: 'finish', f: () => void): void }, next: () => void) => {
-    const t0 = process.hrtime.bigint();
-    res.on('finish', () => observeRequest(req.method, res.statusCode, Number(process.hrtime.bigint() - t0) / 1e9));
-    next();
-  });
+  app.use(
+    (req: Parameters<NonNullable<typeof telemetry>['request']>[0], res: { statusCode: number; on(e: 'finish', f: () => void): void }, next: () => void) => {
+      const t0 = process.hrtime.bigint();
+      res.on('finish', () => {
+        const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+        observeRequest(req.method, res.statusCode, ms / 1e3);
+        try {
+          telemetry?.request(req, res.statusCode, ms); // by now the guard has set req.subject; a recording problem never reaches the caller
+        } catch {
+          /* best effort */
+        }
+      });
+      next();
+    },
+  );
   app.use((_req: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => {
     // sent over plain HTTP too (browsers ignore HSTS there); the public entry point (Caddy) sets the same headers
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

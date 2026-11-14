@@ -41,6 +41,7 @@
     "env:keycloak": "node scripts/env/keycloak-bootstrap.ts",
     "env:prod-check": "node scripts/env/prod-check.ts",
     "env:seed": "node scripts/env/seed-dev.ts",
+    "env:seed-observability": "node --import ./scripts/dev/register.mjs scripts/env/seed-observability.ts",
     "env:seed-demo": "node --import ./scripts/dev/register.mjs scripts/env/seed-demo.ts",
     "env:doctor": "node scripts/env/doctor.ts",
     "db:up": "docker compose -f infra/docker/compose.yml up -d db",
@@ -69,7 +70,8 @@
     "ci:audit": "node scripts/ci/audit.ts",
     "e2e:live": "node e2e/run.mjs",
     "docs:progress": "node scripts/docs/progress.ts",
-    "docs:check": "node scripts/docs/progress.ts --check"
+    "docs:check": "node scripts/docs/progress.ts --check",
+    "web:vendor": "node scripts/dev/vendor-three.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^12.3.2",
@@ -95,10 +97,12 @@
     "@swc/core": "^1.16.21",
     "@types/node": "^24.0.0",
     "@types/pg": "^8.11.10",
+    "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
     "js-yaml": "^5.5.0",
     "prettier": "^3.9.10",
+    "three": "^0.187.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.72.1"
   }

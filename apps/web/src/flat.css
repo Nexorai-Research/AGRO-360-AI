@@ -1,0 +1,363 @@
+/* AGRO 360 AI - flat design layer. Loaded after styles.css and landing.css, so it wins without touching them.
+   Rules: solid colour fills only (no gradients, no blur, no drop shadows), 1px outlines for structure, generous radius kept from the base system,
+   and the same tokens as before so every screen follows the light and dark themes automatically. The three.js scene (src/scene.js) paints flat shapes
+   on a fixed canvas behind the page; surfaces stay solid so text always sits on a plain colour (contrast is unchanged from the base system).
+   Focus is never removed: it uses an outline, not a shadow. */
+
+:root {
+  --bg: #e4efe8;
+  --glass: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-solid: #ffffff;
+  --glass-border: rgba(16, 38, 26, 0.16);
+  --field: #ffffff;
+  --shadow: none;
+  --shadow-lg: none;
+  --inner: none;
+  --blur: none;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --flat-accent: #e0a22a;
+}
+:root[data-theme='dark'] {
+  --bg: #0c1812;
+  --glass: #14231b;
+  --glass-strong: #14231b;
+  --glass-solid: #14231b;
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --field: #0c1812;
+  --shadow: none;
+  --shadow-lg: none;
+  --inner: none;
+  --blur: none;
+  --flat-accent: #f0c070;
+}
+
+/* no blur, no shadow, no glow anywhere (focus uses outlines, below) */
+*,
+*::before,
+*::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+/* the page background is one flat colour; the three.js canvas draws the shapes on top of it */
+body::before {
+  background: var(--bg);
+}
+.flat-scene {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: -1;
+  pointer-events: none;
+  display: block;
+}
+@media print {
+  .flat-scene {
+    display: none;
+  }
+}
+
+/* surfaces: solid fill + 1px outline */
+.card,
+.signin,
+dialog.modal,
+.toast,
+aside,
+.tabs,
+.tile,
+.pd-kpi,
+.pd-card,
+.pd-panel {
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+}
+.card {
+  border-radius: var(--radius-lg);
+}
+
+/* buttons, tabs and badges: solid colour instead of gradients */
+.btn.primary,
+.btn.primary:hover:not(:disabled),
+.tab.on,
+.tabs .btn.primary,
+.brand,
+nav a[aria-current='page'],
+.theme-switch button[aria-pressed='true'],
+.signin h1,
+.ai-fab,
+.ai-head {
+  background-image: none;
+  background-color: var(--brand);
+  color: var(--brand-ink);
+}
+.btn.primary:hover:not(:disabled) {
+  background-color: var(--brand-2);
+}
+.btn.primary,
+.tab.on {
+  border-color: var(--brand);
+}
+.dash-banner {
+  background-image: none;
+  background-color: var(--info);
+}
+.pd-hero {
+  background-image: none;
+  background-color: var(--brand);
+  position: relative;
+  overflow: hidden;
+}
+/* a flat decoration for the hero: two solid shapes, no gradient */
+.pd-hero::before,
+.pd-hero::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+}
+.pd-hero::before {
+  width: 260px;
+  height: 260px;
+  right: -60px;
+  top: -110px;
+}
+.pd-hero::after {
+  width: 150px;
+  height: 150px;
+  right: 120px;
+  bottom: -90px;
+  background: rgba(240, 192, 112, 0.28);
+}
+.pd-hero > * {
+  position: relative;
+  z-index: 1;
+}
+.pd-kpi-ico {
+  background-image: none;
+  background-color: var(--t, var(--brand));
+}
+.pd-bar i,
+.pd-bar.warm i {
+  background-image: none;
+  background-color: var(--brand);
+}
+.pd-bar.warm i {
+  background-color: var(--flat-accent);
+}
+
+/* keyboard focus: a plain outline */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--brand-2);
+  outline-offset: 2px;
+}
+
+/* a screen takes programmatic focus after it loads; that must not draw a box around the whole page */
+main:focus,
+main:focus-visible {
+  outline: none;
+}
+.empty {
+  background: var(--glass);
+}
+
+/* ---- User Application Observability ------------------------------------------------------------------------------------------------------------- */
+.obs-toolbar {
+  align-items: center;
+}
+.obs-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.obs-tile.bad {
+  border-color: var(--danger);
+}
+.obs-tile.warn {
+  border-color: var(--warn);
+}
+.obs-tile.bad .tile-value {
+  color: var(--danger);
+}
+.obs-tile.warn .tile-value {
+  color: var(--warn);
+}
+.obs-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.obs-hero {
+  overflow: hidden;
+}
+.obs-skyline {
+  position: relative;
+  min-height: 190px;
+  border-radius: var(--radius);
+  background: var(--brand-soft);
+  padding: 8px;
+}
+.obs-skyline-canvas {
+  display: block;
+  width: 100%;
+  height: 230px;
+}
+.obs-columns {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 260px;
+}
+.obs-col {
+  fill: var(--brand);
+}
+.obs-col.err {
+  fill: var(--danger);
+}
+.obs-axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.obs-lbl {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.obs-details {
+  margin-top: 12px;
+}
+.obs-details summary {
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 600;
+}
+.obs-surfaces {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+.obs-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--brand);
+  border-radius: var(--radius);
+  background: var(--glass);
+}
+.obs-surface:nth-child(2) {
+  border-left-color: var(--info);
+}
+.obs-surface:nth-child(3) {
+  border-left-color: var(--flat-accent);
+}
+.obs-surface:nth-child(4) {
+  border-left-color: var(--brand-2);
+}
+.obs-surface.idle {
+  opacity: 0.7;
+}
+.obs-big {
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.obs-list {
+  margin: 0 0 12px;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 8px;
+}
+.obs-brief {
+  margin-top: 12px;
+}
+.obs-ai {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.obs-ai .ico {
+  width: 16px;
+  height: 16px;
+}
+.obs-para {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+}
+.obs-visit {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--glass);
+}
+.obs-visit summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.obs-steps {
+  list-style: none;
+  margin: 12px 0 2px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--line-strong);
+  display: grid;
+  gap: 8px;
+}
+.obs-step {
+  display: grid;
+  grid-template-columns: 56px 10px 1fr;
+  gap: 8px;
+  align-items: baseline;
+}
+.obs-time {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.obs-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  align-self: center;
+}
+.obs-step.ok .obs-dot {
+  background: var(--ok);
+}
+.obs-step.warn .obs-dot {
+  background: var(--warn);
+}
+.obs-step.bad .obs-dot {
+  background: var(--danger);
+}
+.obs-what {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .obs-step {
+    grid-template-columns: 48px 12px 1fr;
+  }
+}
+@media (forced-colors: active) {
+  .obs-col {
+    fill: Highlight;
+  }
+  .obs-col.err {
+    fill: Mark;
+  }
+}

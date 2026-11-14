@@ -40,6 +40,7 @@ const ICONS = {
   roles: 'shield',
   security: 'lock',
   'audit-log': 'file',
+  observability: 'activity',
   documents: 'file',
   products: 'package',
   inventory: 'building',
@@ -145,12 +146,37 @@ export function renderNav(nav, routes, current) {
     const dd = h('div', { class: 'dd' }, btn, menu);
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (dd.dataset.hover === '1') {
+        delete dd.dataset.hover; // the pointer already opened it by resting here: a click then keeps it open instead of closing it again
+        return;
+      }
       const wasOpen = dd.classList.contains('open');
       closeAll();
       if (!wasOpen) {
         dd.classList.add('open');
         btn.setAttribute('aria-expanded', 'true');
       }
+    });
+    // Hover menu: with a mouse the dropdown opens when the pointer rests on the group and closes shortly after it leaves (the delay lets the pointer cross the gap to the
+    // list). Touch and pen keep the tap behaviour above, and the keyboard (Enter/Space, Esc) works as before; clicking still toggles it.
+    let leaveTimer = 0;
+    const openHover = () => {
+      clearTimeout(leaveTimer);
+      if (dd.classList.contains('open')) return;
+      closeAll();
+      dd.classList.add('open');
+      dd.dataset.hover = '1';
+      btn.setAttribute('aria-expanded', 'true');
+    };
+    dd.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && openHover());
+    dd.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      clearTimeout(leaveTimer);
+      leaveTimer = setTimeout(() => {
+        delete dd.dataset.hover;
+        dd.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
+      }, 220);
     });
     items.push(dd);
   }
