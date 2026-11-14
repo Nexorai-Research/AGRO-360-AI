@@ -42,3 +42,35 @@ export type { AuditPage, AuditQuery } from '../application/audit-query.ts';
 export { recordUsage, assertWithinLimit, recordUsageGauges } from '../application/usage.ts';
 export type { UsageResult } from '../application/usage.ts';
 export * from '../application/extras.ts';
+
+// Application observability (usage, issues and journeys of the people using the application).
+export {
+  recordAppEvents,
+  purgeAppEvents,
+  observabilityDays,
+  totals as observabilityTotals,
+  bySurface as observabilityBySurface,
+  daily as observabilityDaily,
+  userUsage as observabilityUserUsage,
+  topIssues as observabilityTopIssues,
+  topPages as observabilityTopPages,
+  franchiseUsage as observabilityFranchiseUsage,
+  userJourney as observabilityUserJourney,
+} from '../application/observability.ts';
+export type {
+  Scope as ObservabilityScope,
+  UserRow as ObservabilityUserRow,
+  IssueRow as ObservabilityIssueRow,
+  Totals as ObservabilityTotals,
+  Visit as ObservabilityVisit,
+} from '../application/observability.ts';
+export {
+  parseClientEvents,
+  normaliseRoute,
+  classifyRequest,
+  userProfile,
+  ADOPTION_LABEL,
+  RETENTION_DAYS as OBSERVABILITY_RETENTION_DAYS,
+  SLOW_MS,
+} from '../domain/observability.ts';
+export type { AppEventInput, UserUsage, Profile as ObservabilityProfile, Adoption, Surface } from '../domain/observability.ts';

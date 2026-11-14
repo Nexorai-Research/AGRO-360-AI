@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { createWebServer } from '../../scripts/dev/web-serve.ts';
 
 const root = join(import.meta.dirname, '..', '..', 'apps', 'web');
@@ -50,7 +50,8 @@ test('serves modules and styles; unknown files are 404; routes fall back to the 
 
 test('source files are valid JavaScript and none can inject markup or run dynamic code', () => {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...a: string[]) => unknown;
-  for (const f of files(join(root, 'src')).filter((x) => x.endsWith('.js'))) {
+  for (const f of files(join(root, 'src')).filter((x) => x.endsWith('.js') && !x.includes(`${sep}vendor${sep}`))) {
+    // vendor/ holds the third-party three.js bundle (built by npm run web:vendor), which is not our source
     const src = readFileSync(f, 'utf8');
     assert.doesNotMatch(src, /\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML|document\.write|\beval\(|new Function\(/, `${f}: unsafe DOM/code API`);
     const body = src.replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?$/gm, '').replace(/^export\s+(async\s+function|function|const|class)/gm, '$1');

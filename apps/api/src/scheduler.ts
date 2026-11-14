@@ -17,6 +17,7 @@ import { runAiPass, runWeatherScan, runWeeklyInsights } from './ai-jobs.ts';
 import type { WeatherProvider } from '#ai';
 import { verifyBackup, deliverDue, fanOut, purgeExpired, runBackup, runIntegrityChecks, runTenantJob, healthPass } from '#integration';
 import type { BackupDeps, IntegrityCheck, WebhookDeps } from '#integration';
+import { recordJob } from './telemetry.ts';
 
 /** What the M16 jobs need from the process: the webhook sender and secret, the backup store. Absent = those jobs are not run (nothing is faked). */
 export interface IntegrationRuntime {
@@ -42,10 +43,13 @@ export async function runCrmPass(
     try {
       // M16 (UC-278): the runner re-checks the franchise status (a franchise suspended since the list was read is skipped, CR-022), honours the franchise's own "switch this job off" and writes the
       // run to the history. The franchise timer already paces this pass, so it is not skipped as "not due".
+      const t0 = Date.now();
       const r = await runTenantJob(pool, t.id, 'crm.pass', 'SCHEDULE', async () => crmTenantPass(pool, t.id, sender, weather), null, new Date(), {
         ignoreInterval: true,
       });
       inc('agro360_job_runs_total', { job: 'crm.pass', status: r.status });
+      if (r.status !== 'SKIPPED')
+        recordJob(t.id, 'crm.pass', r.status === 'OK', Date.now() - t0, r.status === 'FAILED' ? String(r.error ?? 'job failed') : undefined);
       if (r.status === 'FAILED') log('error', 'crm scheduled pass failed', { tenantId: t.id, error: r.error });
       else if (r.status === 'OK') ok++;
       if (r.status !== 'SKIPPED' && integration) await integrationJobs(pool, t.id, integration);

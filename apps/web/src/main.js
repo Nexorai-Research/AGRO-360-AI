@@ -33,6 +33,9 @@ import { compliancePage } from './pages/compliance.js';
 import { hrPage } from './pages/hr.js';
 import { platformDashboardPage, reportsPage } from './pages/reports.js';
 import { aiPage } from './pages/ai.js';
+import { OBSERVABILITY_NAME, observabilityPage, platformObservabilityPage } from './pages/observability.js';
+import { mountScene } from './scene.js';
+import { startTelemetry, trackScreen } from './telemetry.js';
 
 const app = document.getElementById('app');
 
@@ -42,6 +45,7 @@ const TENANT_ROUTES = [
   { group: 'Administration', path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
   { group: 'Administration', path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
   { group: 'Administration', path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
+  { group: 'Administration', path: 'observability', label: OBSERVABILITY_NAME, page: observabilityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'audit-log', label: 'Audit trail', page: franchiseAuditPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'documents', label: 'Documents', page: documentsPage, need: 'org.document.view' },
   { group: 'Operations', path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
@@ -90,6 +94,7 @@ const PLATFORM_ROUTES = [
   { group: 'Platform', path: 'dashboard', label: 'Dashboard', page: platformDashboardPage, need: null },
   { group: 'Platform', path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
   { group: 'Platform', path: 'plans', label: 'Plans', page: plansPage, need: null },
+  { group: 'Platform', path: 'observability', label: OBSERVABILITY_NAME, page: platformObservabilityPage, need: null },
   { group: 'Platform', path: 'audit', label: 'Audit trail', page: auditPage, need: null },
 ];
 
@@ -121,6 +126,7 @@ export function applyTheme(theme) {
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => paint(document.documentElement.dataset.themeChoice));
 paint(stored() ?? 'system');
+mountScene().catch(() => {}); // the flat three.js background; without WebGL the plain flat page stays
 
 function signInScreen(message) {
   clear(app);
@@ -282,7 +288,7 @@ async function start() {
     const home = routes[0];
     const known = allRoutes.find((x) => x.path === key);
     // an address that is no screen (or extra path parts on a screen that takes none) is "not found", not Home under the wrong URL
-    if (routes.length && (!known || (rest.length && key !== 'customers'))) {
+    if (routes.length && (!known || (rest.length && key !== 'customers' && key !== 'observability'))) {
       renderNav(nav, routes, null);
       crumbs.replaceChildren(h('span', {}, t('Page not found')));
       return main.replaceChildren(notFound(home));
@@ -294,14 +300,19 @@ async function start() {
     crumbs.replaceChildren(breadcrumbs(r, home));
     if (denied) return main.replaceChildren(accessDenied(r, home));
     main.replaceChildren(h('p', { class: 'muted' }, t('Loading')));
+    const opened = performance.now();
+    let failed = false;
     try {
       await r.page(ctx);
     } catch (e) {
+      failed = true;
       main.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, e.message));
       toast(e.message, 'err');
     }
+    if (!isPlatform) trackScreen(location.hash, performance.now() - opened, failed); // application observability: which screen, how long it took
     main.focus({ preventScroll: true });
   }
+  if (!isPlatform) startTelemetry();
   window.addEventListener('hashchange', route);
   paint(document.documentElement.dataset.themeChoice);
   await route();

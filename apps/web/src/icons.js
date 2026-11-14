@@ -44,6 +44,7 @@ const SHAPES = {
   volume: [P('M11 5 6 9H3v6h3l5 4z'), P('M15.5 8.5a5 5 0 0 1 0 7'), P('M18.5 5.5a9 9 0 0 1 0 13')],
   'volume-off': [P('M11 5 6 9H3v6h3l5 4z'), P('M22 9l-6 6'), P('M16 9l6 6')],
   x: [P('M18 6 6 18'), P('M6 6l12 12')],
+  activity: [P('M3 12h4l3-8 4 16 3-8h4')],
 };
 
 /** An inline SVG icon by name; an unknown name gives an empty icon, never an error. */
