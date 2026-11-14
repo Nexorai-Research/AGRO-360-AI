@@ -30,6 +30,13 @@ export interface PlatformTx {
   query<R extends QueryResultRow = QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
 }
 
+/** The database ended the session (restart, failover, an administrator, the network): SQLSTATE class 08 (connection), 57P01 to 57P03 (shutdown), or the driver's own message. */
+function lostConnection(e: unknown): boolean {
+  const code = (e as { code?: unknown })?.code;
+  if (typeof code === 'string' && (code.startsWith('08') || ['57P01', '57P02', '57P03'].includes(code))) return true;
+  return e instanceof Error && /connection terminated|connection ended|server closed the connection/i.test(e.message);
+}
+
 /**
  * Unit of work for platform-scope commands/queries (SAD §7.1 "platform_admin audited path"). The pool MUST be connected as the dedicated
  * `agro_platform` role (NOBYPASSRLS, privileges only on platform.*): the privilege boundary is the database role, not this function.
@@ -37,6 +44,13 @@ export interface PlatformTx {
  */
 export async function withPlatform<T>(pool: Pool, ctx: PlatformContext, fn: (tx: PlatformTx) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let drop: Error | undefined;
+  // While this unit of work holds the connection the pool is not listening to it. If the database ends the session now (restart, failover, an administrator, the network), node-postgres emits
+  // an 'error' event on the client; with no listener that is an uncaught exception and ends the process. So listen here, and destroy the connection when the unit of work is over.
+  const onClientError = (e: Error) => {
+    drop = e;
+  };
+  client.on('error', onClientError);
   try {
     await client.query('BEGIN');
     const tx: PlatformTx = { ctx, query: (text, values) => client.query(text, values as unknown[]) };
@@ -46,12 +60,14 @@ export async function withPlatform<T>(pool: Pool, ctx: PlatformContext, fn: (tx:
   } catch (e) {
     try {
       await client.query('ROLLBACK');
-    } catch {
-      /* connection already broken */
+    } catch (r) {
+      drop = r instanceof Error ? r : new Error(String(r)); // the connection is already broken: it must not go back into the pool
     }
+    if (lostConnection(e)) drop ??= e as Error;
     throw mapDbError(e);
   } finally {
-    client.release();
+    client.removeListener('error', onClientError);
+    client.release(drop); // an argument destroys the connection instead of returning it to the pool, so the next request is not handed a dead one
   }
 }
 
@@ -61,6 +77,13 @@ export async function withPlatform<T>(pool: Pool, ctx: PlatformContext, fn: (tx:
  */
 export async function withTenant<T>(pool: Pool, ctx: RequestContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let drop: Error | undefined;
+  // While this unit of work holds the connection the pool is not listening to it. If the database ends the session now (restart, failover, an administrator, the network), node-postgres emits
+  // an 'error' event on the client; with no listener that is an uncaught exception and ends the process. So listen here, and destroy the connection when the unit of work is over.
+  const onClientError = (e: Error) => {
+    drop = e;
+  };
+  client.on('error', onClientError);
   try {
     await client.query('BEGIN');
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [ctx.tenantId]);
@@ -71,11 +94,13 @@ export async function withTenant<T>(pool: Pool, ctx: RequestContext, fn: (tx: Tx
   } catch (e) {
     try {
       await client.query('ROLLBACK');
-    } catch {
-      /* connection already broken */
+    } catch (r) {
+      drop = r instanceof Error ? r : new Error(String(r)); // the connection is already broken: it must not go back into the pool
     }
+    if (lostConnection(e)) drop ??= e as Error;
     throw mapDbError(e);
   } finally {
-    client.release();
+    client.removeListener('error', onClientError);
+    client.release(drop); // an argument destroys the connection instead of returning it to the pool, so the next request is not handed a dead one
   }
 }

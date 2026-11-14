@@ -17,9 +17,13 @@ export async function renderCreditNotePdf(tx: Tx, returnId: string, scope?: read
   const br = await getBranch(tx, r.branchId);
   const names = new Map(
     (
-      await tx.query<{ id: string; code: string; name: string }>(`SELECT id, code, name FROM catalogue.sku WHERE id = ANY($1::uuid[])`, [
-        r.lines.map((l) => l.skuId),
-      ])
+      await tx.query<{ id: string; code: string; name: string }>(
+        // the name and code the goods were sold under (kept on the invoice line); the catalogue only for a line that predates that
+        `SELECT k.id, coalesce(l.sku_code, k.code) AS code, coalesce(l.sku_name, k.name) AS name
+           FROM catalogue.sku k LEFT JOIN sales.invoice_line l ON l.tenant_id = k.tenant_id AND l.sku_id = k.id AND l.invoice_id = $2
+          WHERE k.id = ANY($1::uuid[])`,
+        [r.lines.map((l) => l.skuId), r.invoiceId],
+      )
     ).rows.map((x) => [x.id, `${x.name} (${x.code})`]),
   );
   const d = new PdfDoc();

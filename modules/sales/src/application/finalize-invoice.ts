@@ -74,6 +74,8 @@ export interface FinalizeInvoiceCommand {
   confirmOverdue?: boolean;
   /** UC-135: loyalty points the customer pays with (whole points; needs a registered customer and the franchise setting sales.loyalty_redeem_enabled) */
   redeemPoints?: number;
+  /** Sell against stock held for this customer (M05 reservation): the hold is given back inside this transaction, so this bill can take it; it must be active, unexpired and for a product and warehouse on the bill. */
+  reservationId?: string;
   licenceOverrideReason?: string;
   sourceType?: string;
   sourceId?: string;
@@ -134,7 +136,7 @@ function validate(cmd: FinalizeInvoiceCommand): void {
     throw bad('redeemPoints', 'must be a whole number of points, at least 1');
   if (cmd.farmerRef !== undefined && (typeof cmd.farmerRef !== 'string' || cmd.farmerRef.trim().length > 100))
     throw new DomainError('VALIDATION_FAILED', 'farmerRef must be text of at most 100 characters');
-  for (const k of ['customerId', 'customerCategoryId'] as const)
+  for (const k of ['customerId', 'customerCategoryId', 'reservationId'] as const)
     if (cmd[k] !== undefined && !UUID_RE.test(cmd[k]!)) throw new DomainError('VALIDATION_FAILED', `${k} must be a uuid`);
 }
 
@@ -589,6 +591,7 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
     sourceType: 'sales.invoice',
     sourceId: invoiceId,
     asOf: cmd.invoiceDate,
+    ...(cmd.reservationId ? { reservationId: cmd.reservationId } : {}),
   });
   // UC-210: a seed lot past its validity is blocked like an expired batch
   await assertSeedLotValid(
@@ -679,8 +682,8 @@ async function run(tx: Tx, cmd: FinalizeInvoiceCommand, access: SalesAccess, dep
   for (const r of rows) {
     await tx.query(
       `INSERT INTO sales.invoice_line (tenant_id, id, invoice_id, line_no, sku_id, warehouse_id, batch_id, qty_base, unit_price, unit_cost, line_total, price_list_id, price_list_code, price_list_revision,
-          gross_amount, discount_pct, discount_amount, taxable_value, tax_code, tax_kind, hsn_code, tax_rate_pct, cgst, sgst, igst, mrp, price_overridden, override_note, crop, target_pest, dose, bundle_sku_id)
-       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11,$12,$13,$14::numeric,$15::numeric,$16::numeric,$17::numeric,$18,$19,$20,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26,$27,$28,$29,$30,$31)`,
+          gross_amount, discount_pct, discount_amount, taxable_value, tax_code, tax_kind, hsn_code, tax_rate_pct, cgst, sgst, igst, mrp, price_overridden, override_note, crop, target_pest, dose, bundle_sku_id, sku_code, sku_name)
+       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7::numeric,$8::numeric,$9::numeric,$10::numeric,$11,$12,$13,$14::numeric,$15::numeric,$16::numeric,$17::numeric,$18,$19,$20,$21::numeric,$22::numeric,$23::numeric,$24::numeric,$25::numeric,$26,$27,$28,$29,$30,$31,(SELECT code FROM catalogue.sku WHERE id = $4),(SELECT name FROM catalogue.sku WHERE id = $4))`,
       [
         r.a.allocationId,
         invoiceId,

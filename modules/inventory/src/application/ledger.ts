@@ -165,20 +165,21 @@ export async function ledger(tx: Tx, access: StockAccess, f: LedgerFilter): Prom
     p.push(v);
     return `$${p.length}`;
   };
-  const base: string[] = [];
-  const outer: string[] = [];
+  const base: string[] = []; // what defines the history whose running balance is shown (product, warehouse, branch, batch, the user's branch scope)
+  const outer: { column: string; op: string; ph: string }[] = []; // what only chooses the rows to list (type, dates): it never changes a running balance
   const sku = uuidOrFail('skuId', f.skuId);
-  if (sku) base.push(`m.sku_id = ${bind(sku)}`);
+  if (sku) base.push(`t.sku_id = ${bind(sku)}`);
   const wh = uuidOrFail('warehouseId', f.warehouseId);
-  if (wh) base.push(`m.warehouse_id = ${bind(wh)}`);
+  if (wh) base.push(`t.warehouse_id = ${bind(wh)}`);
   const br = uuidOrFail('branchId', f.branchId);
   if (br) base.push(`w.branch_id = ${bind(br)}`);
   const ba = uuidOrFail('batchId', f.batchId);
-  if (ba) base.push(`m.batch_id = ${bind(ba)}`);
+  if (ba) base.push(`t.batch_id = ${bind(ba)}`);
   if (access.scope.length > 0) base.push(`w.branch_id = ANY(${bind([...access.scope])}::uuid[])`);
+  const nBase = p.length; // the parameters that belong to the history itself; the type and date filters are bound after them
   if (f.type !== undefined) {
     if (!(MOVEMENT_TYPES as readonly string[]).includes(f.type)) errs.push({ field: 'type', message: `must be one of ${MOVEMENT_TYPES.join(', ')}` });
-    else outer.push(`t.movement_type = ${bind(f.type)}`);
+    else outer.push({ column: 'movement_type', op: '=', ph: bind(f.type) });
   }
   for (const [k, v, op] of [
     ['from', f.from, '>='],
@@ -186,29 +187,68 @@ export async function ledger(tx: Tx, access: StockAccess, f: LedgerFilter): Prom
   ] as const) {
     if (v === undefined) continue;
     if (!DATE_RE.test(v)) errs.push({ field: k, message: 'must be a date like 2026-04-01' });
-    else outer.push(`t.business_date ${op} ${bind(v)}::date`);
+    else outer.push({ column: 'business_date', op, ph: `${bind(v)}::date` });
   }
   if (errs.length) throw invalid(errs);
-  const BW = base.length ? `WHERE ${base.join(' AND ')}` : '';
-  const OW = outer.length ? `WHERE ${outer.join(' AND ')}` : '';
-  // The running balance is computed over the whole scoped history first, so filtering by date or type never distorts it.
-  const CORE = `(SELECT m.*, w.branch_id, w.code AS wh_code,
-                        sum(m.qty_base) OVER (PARTITION BY m.sku_id ORDER BY m.posted_at, m.id) AS running
-                   FROM inventory.stock_movement m JOIN org.warehouse w ON w.tenant_id = m.tenant_id AND w.id = m.warehouse_id ${BW}) t`;
-  const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${CORE} ${OW}`, p)).rows[0]!.n);
+  const where = (alias: string, withOuter: boolean, ...extra: string[]): string => {
+    const parts = [...base, ...(withOuter ? outer.map((o) => `${alias}.${o.column} ${o.op} ${o.ph}`) : []), ...extra];
+    return parts.length ? `WHERE ${parts.join(' AND ')}` : '';
+  };
+  // the warehouse is joined only when a filter needs it (branch, scope) or a row is listed; counting and totalling a product read the ledger index alone
+  const needW = Boolean(br) || access.scope.length > 0;
+  const FROMW = 'JOIN org.warehouse w ON w.tenant_id = t.tenant_id AND w.id = t.warehouse_id';
+  const SCAN = `inventory.stock_movement t ${needW ? FROMW : ''}`;
+
+  // The running balance of a row is the sum of its product's scoped history up to and including that row, whatever date or type filter is applied.
+  // It is worked out without a window over the whole history: running(row) = total(product) - sum(rows newer than it) = total - cumulativeNewestFirst + own quantity. Only the rows from the newest
+  // down to the oldest listed row are windowed, so a first page costs the size of the page plus one index-only aggregate, instead of a window over the whole ledger.
+  // One product (the usual case): its row count and its total come from ONE scan of its ledger index entries. Several products: the count here and the per-product totals in the page query.
+  let total: number;
+  let skuTotal: string | null = null;
+  if (sku) {
+    const agg = (
+      await tx.query<{ n: string; s: string }>(
+        `SELECT count(*)::text AS n, coalesce(sum(t.qty_base), 0)::text AS s FROM ${SCAN} ${where('t', false)}`,
+        p.slice(0, nBase), // only the parameters of the history: the type and date filters are not in this statement
+      )
+    ).rows[0]!;
+    skuTotal = agg.s;
+    total = outer.length ? Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${SCAN} ${where('t', true)}`, p)).rows[0]!.n) : Number(agg.n);
+  } else total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${SCAN} ${where('t', true)}`, p)).rows[0]!.n);
   const pg = page(f.limit, f.offset);
-  const r = await tx.query(
-    `SELECT t.id, t.posted_at, to_char(t.business_date, 'YYYY-MM-DD') AS business_date, t.movement_type, t.sku_id, s.code AS sku_code, s.name AS sku_name, t.branch_id, t.warehouse_id,
-            t.wh_code, t.batch_id, b.batch_no, t.qty_base::text, t.unit_cost::text, round(t.qty_base * coalesce(t.unit_cost, 0), 4)::text AS value, t.source_type, t.source_id,
-            t.reason_code, t.memo, t.posted_by, t.reversal_of_id, t.running::text AS running
-       FROM ${CORE}
-       JOIN catalogue.sku s ON s.tenant_id = t.tenant_id AND s.id = t.sku_id
-       LEFT JOIN inventory.batch b ON b.tenant_id = t.tenant_id AND b.id = t.batch_id
-       ${OW}
-      ORDER BY t.posted_at DESC, t.id DESC
-      LIMIT ${pg.limit} OFFSET ${pg.offset}`,
-    p,
-  );
+  let rows: Record<string, any>[] = [];
+  if (total > pg.offset) {
+    // the oldest row that will be listed: the (offset + limit)-th newest, or the oldest of all when the list ends before that
+    const last = Math.min(pg.offset + pg.limit, total) - 1;
+    const edge = (
+      await tx.query<{ pa: string; id: string }>(
+        `SELECT t.posted_at::text AS pa, t.id::text AS id FROM ${SCAN} ${where('t', true)} ORDER BY t.posted_at DESC, t.id DESC OFFSET ${last} LIMIT 1`,
+        p,
+      )
+    ).rows[0]!;
+    const q: unknown[] = [...p, edge.pa, edge.id];
+    if (skuTotal !== null) q.push(skuTotal);
+    const pa = `$${p.length + 1}`;
+    const eid = `$${p.length + 2}`;
+    rows = (
+      await tx.query(
+        `${skuTotal === null ? `WITH tot AS MATERIALIZED (SELECT t.sku_id, sum(t.qty_base) AS total FROM ${SCAN} ${where('t', false)} GROUP BY t.sku_id) -- computed once, not once per listed row` : ''}
+         SELECT t.id, t.posted_at, to_char(t.business_date, 'YYYY-MM-DD') AS business_date, t.movement_type, t.sku_id, s.code AS sku_code, s.name AS sku_name, t.branch_id, t.warehouse_id,
+                t.wh_code, t.batch_id, b.batch_no, t.qty_base::text, t.unit_cost::text, round(t.qty_base * coalesce(t.unit_cost, 0), 4)::text AS value, t.source_type, t.source_id,
+                t.reason_code, t.memo, t.posted_by, t.reversal_of_id, (${skuTotal === null ? 'tot.total' : `$${p.length + 3}::numeric`} - t.cum_desc + t.qty_base)::text AS running
+           FROM (SELECT t.*, w.branch_id, w.code AS wh_code, sum(t.qty_base) OVER (PARTITION BY t.sku_id ORDER BY t.posted_at DESC, t.id DESC) AS cum_desc
+                   FROM inventory.stock_movement t ${FROMW} ${where('t', false, `(t.posted_at, t.id) >= (${pa}::timestamptz, ${eid}::uuid)`)}) t
+           ${skuTotal === null ? 'JOIN tot ON tot.sku_id = t.sku_id' : ''}
+           JOIN catalogue.sku s ON s.tenant_id = t.tenant_id AND s.id = t.sku_id
+           LEFT JOIN inventory.batch b ON b.tenant_id = t.tenant_id AND b.id = t.batch_id
+           ${outer.length ? `WHERE ${outer.map((o) => `t.${o.column} ${o.op} ${o.ph}`).join(' AND ')}` : ''}
+          ORDER BY t.posted_at DESC, t.id DESC
+          LIMIT ${pg.limit} OFFSET ${pg.offset}`,
+        q,
+      )
+    ).rows;
+  }
+  const r = { rows };
   let currentBalance: string | null = null;
   if (sku) {
     const bp: unknown[] = [sku];

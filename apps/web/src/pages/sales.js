@@ -15,6 +15,15 @@ const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: l
 
 let tab = 'counter';
 
+/** "Rs 1,050.00 is overdue, the oldest for 30 days." from the error details; the server's own sentence only when the details are missing. */
+const overdueText = (e) => {
+  const a = e.body?.amount;
+  const d = e.body?.days;
+  return a !== undefined && d !== undefined
+    ? `This customer has Rs ${money(a)} overdue, the oldest for ${d} day${Number(d) === 1 ? '' : 's'}.`
+    : `${e.message}.`;
+};
+
 /** The print page needs the bearer token, which a plain link cannot send: fetch it and open the HTML as a blob. */
 async function openPrint(invoiceId) {
   const r = await fetch(`${config.apiBase}/sales/invoices/${invoiceId}/print`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
@@ -66,7 +75,7 @@ export async function salesPage(ctx) {
   const nav = h('div', { class: 'actions' });
 
   // ---- counter (UC-111 / 112 / 114 / 116 / 117 / 121) ----------------------------------------------------------------------------------------
-  const cart = { branchId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '' };
+  const cart = { branchId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null }; // reservation: stock held for this customer that this bill takes (UC-082)
   const counter = async () => {
     if (!lookups.products) await lookup();
     cart.branchId ||= lookups.branches[0]?.id ?? '';
@@ -118,6 +127,7 @@ export async function salesPage(ctx) {
         })),
       };
       if (withKey) body.tenders = cart.tenders.map((t) => ({ mode: t.mode, amount: t.amount, ...(t.reference ? { reference: t.reference } : {}) }));
+      if (withKey && cart.reservation) body.reservationId = cart.reservation.id; // the server checks that it is active, unexpired and for a product and warehouse on this bill
       return body;
     };
     const drawLines = () => {
@@ -165,7 +175,11 @@ export async function salesPage(ctx) {
             {
               title: '',
               render: (l) =>
-                h('button', { class: 'btn small', onClick: () => ((cart.lines = cart.lines.filter((x) => x !== l)), drawLines(), preview()) }, 'Remove'),
+                h(
+                  'button',
+                  { class: 'btn small', onClick: () => ((cart.lines = cart.lines.filter((x) => x !== l)), dropReservationIfGone(), drawLines(), preview()) },
+                  'Remove',
+                ),
             },
           ],
           cart.lines,
@@ -186,6 +200,54 @@ export async function salesPage(ctx) {
       preview();
     });
     const custLabel = h('span');
+    // UC-082: sell from stock reserved for this customer. The held product goes on the bill with the reserved quantity; the reservation is given back and consumed in the same transaction as the invoice.
+    const resLabel = h('span');
+    const showReservation = () =>
+      resLabel.replaceChildren(
+        cart.reservation
+          ? h(
+              'span',
+              {},
+              badge(`Using reservation ${cart.reservation.number}`, 'ok'),
+              ' ',
+              h('button', { class: 'btn small', onClick: () => ((cart.reservation = null), (cart.key = null), showReservation()) }, 'Do not use it'),
+            )
+          : '',
+      );
+    const dropReservationIfGone = () => {
+      const r = cart.reservation;
+      if (r && !cart.lines.some((l) => l.skuId === r.skuId && l.warehouseId === r.warehouseId)) {
+        cart.reservation = null; // the bill no longer has the held product, so the reservation can not be used for it
+        showReservation();
+      }
+    };
+    const useReservation = async () => {
+      const r = await api('GET', `/inventory/reservations${qs({ status: 'ACTIVE', limit: 200 })}`);
+      const mine = (Array.isArray(r) ? r : (r.items ?? [])).filter((x) => x.branchId === cart.branchId && new Date(x.expiresAt).getTime() > Date.now());
+      if (!mine.length) throw new Error('No active reservation for this branch.');
+      const label = (x) => {
+        const p = lookups.products.find((q) => q.id === x.skuId);
+        return `${x.number} - ${p ? p.name : (x.skuCode ?? 'product')} x ${Number(x.qty)} - until ${new Date(x.expiresAt).toLocaleString()}${x.note ? ` - ${x.note}` : ''}`;
+      };
+      const v = await formDialog({
+        title: 'Sell from reserved stock',
+        intro:
+          'The reserved product and quantity are put on the bill (you can change the quantity). The reservation is used up when the bill is finalized, and the rest of the stock it held goes back to available.',
+        fields: [{ name: 'id', label: 'Reservation', type: 'select', required: true, options: mine.map((x) => ({ value: x.id, label: label(x) })) }],
+        submitLabel: 'Use this reservation',
+        submit: async () => {},
+      });
+      if (v === null) return;
+      const x = mine.find((q) => q.id === v.id);
+      const p = lookups.products.find((q) => q.id === x.skuId);
+      cart.reservation = { id: x.id, number: x.number, skuId: x.skuId, warehouseId: x.warehouseId };
+      if (!cart.lines.some((l) => l.skuId === x.skuId && l.warehouseId === x.warehouseId))
+        cart.lines.push({ skuId: x.skuId, name: p ? `${p.code} ${p.name}` : (x.skuCode ?? x.skuId), warehouseId: x.warehouseId, qty: String(Number(x.qty)) });
+      cart.key = null;
+      showReservation();
+      drawLines();
+      preview();
+    };
     // UC-172: the hold badge in the counter - credit sales are refused for this customer, cash sales are not
     const showCustomer = () =>
       custLabel.replaceChildren(
@@ -193,6 +255,7 @@ export async function salesPage(ctx) {
         cart.customer?.creditHold ? badge('CREDIT HOLD - cash only', 'bad') : '',
       );
     showCustomer();
+    showReservation();
     const pickCustomer = async () => {
       const v = await formDialog({
         title: 'Customer',
@@ -231,24 +294,78 @@ export async function salesPage(ctx) {
       if (!cart.lines.length) throw new Error('The cart is empty.');
       await preview();
       const modeFields = lookups.modes.map((m) => ({ name: m.code, label: `${m.code} amount`, type: 'number' }));
+      // UC-135: a registered customer may pay part of the bill with loyalty points. The server checks that redemption is switched on, the balance and the cap, and never trusts this screen.
+      const loyalty = cart.customer ? await api('GET', `/customers/${cart.customer.id}/loyalty`).catch(() => null) : null;
+      const pointFields =
+        loyalty && loyalty.points > 0
+          ? [
+              {
+                name: 'redeemPoints',
+                label: 'Redeem loyalty points',
+                type: 'number',
+                step: '1',
+                attrs: { min: '0', max: String(loyalty.points) },
+                hint: `Balance ${loyalty.points} points. Points are worth what the franchise has set, and pay at most the franchise's share of the bill.`,
+              },
+            ]
+          : [];
       const v = await formDialog({
         title: `Payment - total ${money(cart.total)}`,
         intro: cart.customer
           ? 'Anything not paid goes to the customer on credit (within the limit).'
           : 'A walk-in sale must be paid in full. Cash above the total is returned as change.',
-        fields: [...modeFields, { name: 'ref', label: 'UPI / card reference' }],
+        fields: [...pointFields, ...modeFields, { name: 'ref', label: 'UPI / card reference' }],
         submitLabel: 'Finalize bill',
         submit: async (x) => {
           cart.tenders = lookups.modes
             .filter((m) => x[m.code])
             .map((m) => ({ mode: m.code, amount: x[m.code], ...(m.code !== 'CASH' && x.ref ? { reference: x.ref } : {}) }));
           cart.key ||= crypto.randomUUID(); // a retry of this bill reuses the key: never two invoices
-          const r = await api('POST', '/sales/invoices', { body: command(true), headers: { 'Idempotency-Key': cart.key } });
+          const body = command(true);
+          const points = Math.trunc(Number(x.redeemPoints));
+          if (x.redeemPoints) {
+            if (!Number.isInteger(Number(x.redeemPoints)) || points < 1) throw new Error('Points must be a whole number, at least 1.');
+            body.redeemPoints = points;
+          }
+          const send = () => api('POST', '/sales/invoices', { body, headers: { 'Idempotency-Key': cart.key } });
+          let r;
+          try {
+            r = await send();
+          } catch (e) {
+            // UC-117: new credit for a customer with an overdue item needs the override right, a reason, and one explicit confirmation. The same key is reused, so nothing posts twice.
+            const code = e.body?.code ?? e.body?.title;
+            if (code === 'CREDIT_OVERDUE' && can('sales.credit.override')) {
+              const why = await formDialog({
+                title: 'Customer has overdue dues',
+                intro: `${overdueText(e)} Selling more on credit needs the credit override right and a reason.`,
+                fields: [{ name: 'reason', label: 'Reason', required: true, attrs: { minlength: '3', maxlength: '500' } }],
+                submitLabel: 'Continue',
+                submit: async () => {},
+              });
+              if (why === null) throw e;
+              body.creditOverrideReason = why.reason;
+              try {
+                r = await send();
+              } catch (e2) {
+                if ((e2.body?.code ?? e2.body?.title) !== 'CREDIT_OVERDUE_CONFIRM_REQUIRED') throw e2;
+                if (
+                  !(await confirmDialog(
+                    'Sell on credit to an overdue customer?',
+                    `${overdueText(e2)} Confirm to sell on credit anyway. This is recorded with your reason.`,
+                    'Yes, sell on credit',
+                  ))
+                )
+                  throw e2;
+                body.confirmOverdue = true;
+                r = await send();
+              }
+            } else throw e;
+          }
           toast(
-            `Invoice ${r.number} - total ${money(r.total)}${Number(r.changeDue) ? `, change ${money(r.changeDue)}` : ''}${Number(r.creditAmount) ? `, on credit ${money(r.creditAmount)}` : ''}`,
+            `Invoice ${r.number} - total ${money(r.total)}${body.redeemPoints ? `, ${body.redeemPoints} points redeemed` : ''}${Number(r.changeDue) ? `, change ${money(r.changeDue)}` : ''}${Number(r.creditAmount) ? `, on credit ${money(r.creditAmount)}` : ''}`,
           );
           if (can('sales.invoice.print')) await openPrint(r.invoiceId).catch((e) => toast(e.message, 'err'));
-          Object.assign(cart, { customer: null, lines: [], tenders: [], key: null, billDiscountPct: '' });
+          Object.assign(cart, { customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null });
         },
       });
       if (v !== null) await show();
@@ -260,7 +377,7 @@ export async function salesPage(ctx) {
         submit: async (x) => api('POST', '/sales/held', { body: { branchId: cart.branchId, label: x.label, cart: command(false) } }),
       });
       if (v !== null) {
-        Object.assign(cart, { customer: null, lines: [], key: null, billDiscountPct: '' }); // the next sale must not inherit this bill's discount
+        Object.assign(cart, { customer: null, lines: [], key: null, billDiscountPct: '', reservation: null }); // the next sale must not inherit this bill's discount
         await show();
       }
     };
@@ -275,11 +392,13 @@ export async function salesPage(ctx) {
         { class: 'actions' },
         h(
           'select',
-          { onChange: (e) => (cart.branchId = e.target.value) },
+          { onChange: (e) => ((cart.branchId = e.target.value), (cart.reservation = null), showReservation()) },
           opt(lookups.branches, 'id', (b) => b.name).map((o) => h('option', { value: o.value, selected: o.value === cart.branchId || null }, o.label)),
         ),
         custLabel,
         h('button', { class: 'btn small', onClick: pickCustomer }, 'Customer (F4)'),
+        can('inventory.view') ? action('Reserved stock', useReservation) : null,
+        resLabel,
       ),
       productPick,
       linesHost,

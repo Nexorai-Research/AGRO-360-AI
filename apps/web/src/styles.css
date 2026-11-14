@@ -588,6 +588,7 @@ td[hidden] {
 }
 .table-tools {
   display: flex;
+  flex-wrap: wrap; /* search box plus the column and download buttons are wider than a 360 px screen; wrap instead of being pushed off its left edge */
   justify-content: flex-end;
   gap: 8px;
   margin-bottom: 8px;
@@ -720,6 +721,7 @@ dialog::backdrop {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap; /* a row with more buttons than the screen is wide wraps; without this the left-hand ones were pushed off the screen on a phone, out of reach */
   justify-content: flex-end;
   gap: 10px;
   margin-top: 18px;
