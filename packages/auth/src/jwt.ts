@@ -15,12 +15,16 @@ export interface AuthConfig {
   jwksUri?: string;
   keyResolver?: JWTVerifyGetKey | CryptoKey | Uint8Array;
   clockToleranceSeconds?: number;
+  /** Longest accepted lifetime (exp - iat) of an access token. Default 24 h: far above the identity provider's own 5-15 minute tokens, far below 'never'. */
+  maxLifetimeSeconds?: number;
 }
 
 export interface AuthenticatedPrincipal {
   subject: Subject;
   claims: JWTPayload;
 }
+
+const DEFAULT_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
 
 export class JwtVerifier {
   private readonly cfg: AuthConfig;
@@ -41,9 +45,15 @@ export class JwtVerifier {
         issuer: this.cfg.issuer,
         audience: this.cfg.audience,
         algorithms: ['RS256', 'ES256', 'PS256'],
+        // a validly signed token without an expiry would never expire; the identity provider always sets both, so their absence is refused (defence in depth)
+        requiredClaims: ['exp', 'sub'],
         clockTolerance: this.cfg.clockToleranceSeconds ?? 5,
       });
       payload = res.payload;
+      // a signed token whose expiry lies absurdly far ahead is as good as unlimited: refuse it (lifetime counted from iat, or from now when iat is absent)
+      const issued = typeof payload.iat === 'number' ? payload.iat : Math.floor(Date.now() / 1000);
+      if (typeof payload.exp !== 'number' || payload.exp - issued > (this.cfg.maxLifetimeSeconds ?? DEFAULT_MAX_LIFETIME_SECONDS))
+        throw new Error('token lifetime too long');
     } catch {
       // Never reveal why (signature, expiry, audience...) to the caller.
       throw new DomainError('UNAUTHENTICATED', 'invalid or expired token');

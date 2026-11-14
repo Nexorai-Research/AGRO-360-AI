@@ -1,7 +1,7 @@
 import type { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPair, SignJWT } from 'jose';
+import { exportSPKI, generateKeyPair, SignJWT } from 'jose';
 import { JwtVerifier, toPlatformContext, toRequestContext } from '#auth';
 
 type CryptoKey = webcrypto.CryptoKey;
@@ -87,4 +87,50 @@ test('platform context: only a tenant-less platform operator with a UUID subject
   assert.throws(() => toPlatformContext(anonymous, 'corr-12345678'), /FORBIDDEN/);
   const tenantUser = (await verifier.verify(`Bearer ${await signAs(good, OP)}`)).subject;
   assert.throws(() => toPlatformContext(tenantUser, 'corr-12345678'), /FORBIDDEN/);
+});
+
+test('rejects a validly signed token that has no expiry, a token that is not valid yet, and an HMAC token signed with the public key', async () => {
+  const pair = await generateKeyPair('RS256');
+  const verifier = new JwtVerifier({ issuer: ISS, audience: AUD, keyResolver: pair.publicKey });
+  const base = () => new SignJWT(good).setProtectedHeader({ alg: 'RS256' }).setIssuer(ISS).setAudience(AUD).setSubject('user-1');
+  // control: the same builder with an expiry is accepted
+  assert.equal((await verifier.verify(`Bearer ${await base().setIssuedAt().setExpirationTime('5m').sign(pair.privateKey)}`)).subject.tenantId, TID);
+  // no `exp`: a signed token that would never expire
+  await assert.rejects(verifier.verify(`Bearer ${await base().setIssuedAt().sign(pair.privateKey)}`), /UNAUTHENTICATED/);
+  await assert.rejects(verifier.verify(`Bearer ${await base().sign(pair.privateKey)}`), /UNAUTHENTICATED/);
+  // `nbf` in the future
+  await assert.rejects(
+    verifier.verify(`Bearer ${await base().setIssuedAt().setNotBefore('1h').setExpirationTime('2h').sign(pair.privateKey)}`),
+    /UNAUTHENTICATED/,
+  );
+  // algorithm confusion: HS256 with the public key as the shared secret
+  const pem = await exportSPKI(pair.publicKey);
+  const hs = await new SignJWT(good)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer(ISS)
+    .setAudience(AUD)
+    .setSubject('user-1')
+    .setExpirationTime('5m')
+    .sign(new TextEncoder().encode(pem));
+  await assert.rejects(verifier.verify(`Bearer ${hs}`), /UNAUTHENTICATED/);
+});
+
+test('a token whose lifetime exceeds the maximum is refused (default 24 h, configurable); normal identity-provider lifetimes are accepted', async () => {
+  const pair = await generateKeyPair('RS256');
+  const mint = (exp: string | number, iat?: number) => {
+    const j = new SignJWT(good).setProtectedHeader({ alg: 'RS256' }).setIssuer(ISS).setAudience(AUD).setSubject('user-1');
+    if (iat !== undefined) j.setIssuedAt(iat);
+    else j.setIssuedAt();
+    return j.setExpirationTime(exp).sign(pair.privateKey);
+  };
+  const standard = new JwtVerifier({ issuer: ISS, audience: AUD, keyResolver: pair.publicKey });
+  for (const ok of ['5m', '15m', '24h']) assert.equal((await standard.verify(`Bearer ${await mint(ok)}`)).subject.tenantId, TID, ok);
+  for (const bad of ['25h', '7d', 4102444800]) await assert.rejects(standard.verify(`Bearer ${await mint(bad)}`), /UNAUTHENTICATED/, String(bad));
+  // lifetime is counted from iat: an old token with a far expiry measured from ITS issue time is refused, one that is only recent is fine
+  const now = Math.floor(Date.now() / 1000);
+  await assert.rejects(standard.verify(`Bearer ${await mint(now + 60, now - 3 * 86_400)}`), /UNAUTHENTICATED/);
+  // configurable: a stricter deployment can shorten it
+  const strict = new JwtVerifier({ issuer: ISS, audience: AUD, keyResolver: pair.publicKey, maxLifetimeSeconds: 600 });
+  assert.equal((await strict.verify(`Bearer ${await mint('5m')}`)).subject.tenantId, TID);
+  await assert.rejects(strict.verify(`Bearer ${await mint('15m')}`), /UNAUTHENTICATED/);
 });

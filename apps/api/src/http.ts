@@ -475,6 +475,20 @@ export class ProblemFilter implements ExceptionFilter {
       code = status === 404 ? 'NOT_FOUND' : status === 400 ? 'VALIDATION' : 'HTTP_ERROR';
       detail = status >= 500 ? 'internal error' : err.message;
     }
+    // Security monitoring: every authentication failure, authorization denial and rate-limit refusal leaves one structured line (who, where, what code, correlation id). It carries no
+    // header, token, body or query string (those can hold secrets or personal data), and never says WHY a token was refused. Identity fields are present only when verified.
+    if (status === 401 || status === 403 || status === 429)
+      log('warn', status === 429 ? 'security.rate_limited' : 'security.denied', {
+        status,
+        code,
+        method: req.method,
+        route: String(req.url ?? '')
+          .split('?')[0]!
+          .slice(0, 200),
+        tenantId: req.subject?.tenantId ?? null,
+        userId: req.subject?.userId ?? null,
+        correlationId: req.correlationId,
+      });
     if (status >= 500)
       reportError({ status, code, method: req.method, url: req.url, correlationId: req.correlationId, franchiseId: req.subject?.tenantId ?? null });
     if (status >= 500) log('error', 'unhandled error', { path: req.url, correlationId: req.correlationId, error: String((err as Error)?.message ?? err) });
