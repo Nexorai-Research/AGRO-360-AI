@@ -5,17 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool, migrate } from '#db';
 import { MIGRATIONS_DIR } from '../helpers/db.ts';
+import { getAdminOps } from '../../scripts/ci/disposable-cluster.ts';
 
 // Upgrade path: migration 0008 must apply to a database that already holds franchises created under 0001-0007 (dev seed uses codes such as "demo-a",
 // and a franchise may already be SUSPENDED although the reason column did not exist). Fresh-database tests cannot catch this.
 test('0008 upgrades a database with pre-existing franchises: backfills ids, keeps legacy rows valid, continues the sequence', async () => {
-  const ADMIN = process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/postgres';
-  const maint = new Pool({ connectionString: ADMIN, max: 1 });
+  const ops = await getAdminOps(); // WP-01: the preflight must pass before this test creates anything; the URL comes from the verified cluster only
   const name = `agro_upg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
-  await maint.query(`CREATE DATABASE ${name}`);
-  const u = new URL(ADMIN);
-  u.pathname = `/${name}`;
-  const pool = new Pool({ connectionString: u.toString(), max: 2 });
+  await ops.createDatabase(name);
+  const pool = new Pool({ connectionString: ops.urlFor(name), max: 2 });
   try {
     const dir = mkdtempSync(join(tmpdir(), 'agro-mig-'));
     for (const f of readdirSync(MIGRATIONS_DIR).filter((f) => f < '0008')) copyFileSync(join(MIGRATIONS_DIR, f), join(dir, f));
@@ -53,12 +51,7 @@ test('0008 upgrades a database with pre-existing franchises: backfills ids, keep
     await pool.end();
     // pool.end() only asks clients to close; dropping with FORCE while the server-side sessions linger kills one whose client has no error
     // listener -> uncaughtException (flaky on fast CI). Same wait as tests/helpers/db.ts.
-    for (let i = 0; i < 200; i++) {
-      const r = await maint.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [name]);
-      if (r.rows[0]?.n === 0) break;
-      await new Promise((res) => setTimeout(res, 25));
-    }
-    await maint.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-    await maint.end();
+    await ops.waitUntilUnused(name);
+    await ops.dropOwnDatabase(name);
   }
 });

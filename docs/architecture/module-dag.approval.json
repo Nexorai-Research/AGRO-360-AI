@@ -1,0 +1,9 @@
+{
+  "schema": "agro360.dag-decision/1",
+  "decisionRef": "SAD V3.0 §6.3, ADR-C3",
+  "hashScope": ["directories", "allowedImports", "consumersNeverCalledByCore"],
+  "dagSha256": "973f46bd32b42eb29c7743328b760cba40e7d7083b8d69892e6a8e94db24a0cf",
+  "approvalStatus": "UNRESOLVED",
+  "approvers": [],
+  "note": "The hash pins the DAG that the decision named in decisionRef describes (the same reference is stated in module-dag.json). A change to the DAG fails tests/architecture/dag-change-control.test.ts until this record is updated in the same change. approvers is intentionally empty: reviewer identities are an owner decision (H-03) and none is invented. Until they exist the status stays UNRESOLVED and WP-16 is not approved. CODEOWNERS (also pending) is what makes a change to this file require review."
+}

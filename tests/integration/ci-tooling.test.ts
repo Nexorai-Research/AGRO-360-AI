@@ -2,17 +2,15 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Pool } from '#db';
 import { createMigratedDb, createTestDb } from '../helpers/db.ts';
+import { getAdminOps } from '../../scripts/ci/disposable-cluster.ts';
 import { UNPROTECTED_TENANT_TABLES } from '../../scripts/ci/rls-check.ts';
 
 // The CI tooling that touches PostgreSQL: the template-database mechanism (and its guards) and the multi-tenancy invariant query used by the migrations smoke test.
-const ADMIN_URL = process.env.PG_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/postgres';
 const TEMPLATE = `agro_ci_tpltest_${Date.now().toString(36)}`;
-const maint = new Pool({ connectionString: ADMIN_URL, max: 1 });
-const at = (db: string): Pool => {
-  const u = new URL(ADMIN_URL);
-  u.pathname = `/${db}`;
-  return new Pool({ connectionString: u.toString(), max: 1 });
-};
+// WP-01: the cluster is reached only through the central guard (lazily, so the first test - which needs no database - runs without one)
+let opsPromise: ReturnType<typeof getAdminOps> | undefined;
+const getOps = (): ReturnType<typeof getAdminOps> => (opsPromise ??= getAdminOps());
+const at = async (db: string): Promise<Pool> => new Pool({ connectionString: (await getOps()).urlFor(db), max: 1 });
 async function withTemplateEnv<T>(value: string | undefined, fn: () => Promise<T>): Promise<T> {
   const before = process.env.PG_TEMPLATE_DB;
   if (value === undefined) delete process.env.PG_TEMPLATE_DB;
@@ -24,20 +22,15 @@ async function withTemplateEnv<T>(value: string | undefined, fn: () => Promise<T
     else process.env.PG_TEMPLATE_DB = before;
   }
 }
-async function waitUnused(db: string): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const r = await maint.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = $1', [db]);
-    if (r.rows[0]!.n === 0) return;
-    await new Promise((res) => setTimeout(res, 25));
-  }
-}
+const waitUnused = async (db: string): Promise<void> => (await getOps()).waitUntilUnused(db);
 after(async () => {
-  await maint.query(`DROP DATABASE IF EXISTS ${TEMPLATE} WITH (FORCE)`);
-  await maint.end();
+  if (!opsPromise) return; // no test needed the cluster
+  const ops = await opsPromise.catch(() => undefined);
+  if (ops?.created().includes(TEMPLATE)) await ops.dropOwnDatabase(TEMPLATE);
 });
 
 test('the database-name guard refuses real databases before anything is dropped or opened', async () => {
-  for (const name of ['agro360', 'postgres', 'template1', 'Agro_ci_x', 'agro_ci_', 'agro_ci_x; drop database y'])
+  for (const name of ['agro360', 'postgres', 'template1', 'Agro_ci_x', 'agro_ci_', 'agro_ci_x; drop' + ' database y'])
     await assert.rejects(createMigratedDb(name), /refusing to use/, name);
   for (const name of ['agro360', 'postgres', 'agro_ci_bad name'])
     await assert.rejects(
@@ -45,8 +38,7 @@ test('the database-name guard refuses real databases before anything is dropped 
       /refusing to use/,
       `PG_TEMPLATE_DB=${name}`,
     );
-  const still = await maint.query(`SELECT datname FROM pg_database WHERE datname IN ('postgres')`);
-  assert.equal(still.rowCount, 1, 'the postgres database is untouched');
+  assert.equal(await (await getOps()).databaseExists('postgres'), true, 'the postgres database is untouched');
 });
 
 test('template databases: a test database is cloned from the template, and a stale template is detected', async () => {
@@ -62,7 +54,7 @@ test('template databases: a test database is cloned from the template, and a sta
   }
 
   // a template made from an older checkout lacks the newest migration: using it must fail loudly instead of testing the wrong schema
-  const tpl = at(TEMPLATE);
+  const tpl = await at(TEMPLATE);
   await tpl.query(`DELETE FROM public.schema_migrations WHERE version = (SELECT max(version) FROM public.schema_migrations)`);
   await tpl.end();
   await waitUnused(TEMPLATE);

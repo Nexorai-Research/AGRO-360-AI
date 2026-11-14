@@ -11,3 +11,6 @@
 9eaef96e9ccd7661c7a03996edd2480398e4302a:tests/integration/m16-connectors.test.ts:generic-api-key:124
 # the first wording of the comment above quoted one of those test values
 515844551c1c5a362c701d7e40cb59a304884b78:.gitleaksignore:generic-api-key:7
+
+# scripts/ci/disposable-db.ts (first version): the name of a Docker container label was read as an API key because the constant was called LABEL_KEY; it is a plain label name, not a credential. The constant is renamed in the following commit.
+8d86687bf555c3d4ba3ff65a0ad12f41e2e94209:scripts/ci/disposable-db.ts:generic-api-key:13

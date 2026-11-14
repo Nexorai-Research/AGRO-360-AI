@@ -39,6 +39,9 @@ jobs:
     env:
       PG_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
       PG_TEMPLATE_DB: agro_ci_template
+      # The approved confirmation sentence, as a LITERAL (never from github.event, inputs or any other value an outsider controls). The guard in
+      # scripts/ci/disposable-cluster.ts requires it plus the marker database and the per-job token that the bootstrap step creates; see docs/qa/disposable-test-database.md.
+      AGRO_TEST_DB_CONFIRM: disposable-cluster-roles-may-be-reset
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -46,6 +49,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Bootstrap the disposable database (marker + masked per-job token; fails closed, nothing below runs if it fails)
+        run: node --import ./scripts/dev/register.mjs scripts/ci/disposable-bootstrap.ts
       - name: Create the template database (migrations applied once)
         run: node --import ./scripts/dev/register.mjs scripts/ci/template-db.ts "$PG_TEMPLATE_DB"
       - name: Integration tests (this shard)

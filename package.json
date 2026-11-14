@@ -47,6 +47,8 @@
     "db:down": "docker compose -f infra/docker/compose.yml stop db",
     "db:migrate": "node scripts/migrate.ts",
     "db:psql": "docker exec -it agro360-db psql -U postgres -d agro360",
+    "db:test:up": "node scripts/ci/disposable-db.ts up",
+    "db:test:down": "node scripts/ci/disposable-db.ts down",
     "typecheck": "tsc --noEmit && tsc --noEmit -p apps/api/tsconfig.json",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
