@@ -5,7 +5,7 @@ import type { Tx } from '#kernel';
 import type { Pool } from '#db';
 import { log } from '#observability';
 import { inc } from './metrics.ts';
-import { dispatchQueued, processCrmEvents, runGreetingJob } from '#comms';
+import { dispatchReliable, processCrmEvents, recoverStaleClaims, runGreetingJob } from '#comms';
 import type { MessageSender } from '#comms';
 import { dispatchQueuedPoSends } from '#procurement';
 import { escalateBreachedComplaints } from '#customer';
@@ -138,16 +138,21 @@ export async function crmTenantPass(pool: Pool, tenantId: string, sender: Messag
   } catch (e) {
     log('error', 'ai weekly insights failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
   }
-  await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, async (tx) => {
+  const ctx = { tenantId: t.id, actorId: null, correlationId: 'scheduler' };
+  await withTenant(pool, ctx, async (tx) => {
     await escalateBreachedComplaints(tx);
     await processCrmEvents(tx);
     await runGreetingJob(tx);
-    await dispatchQueued(tx, sender); // sends what is due, including the reminders queued just above
+    await recoverStaleClaims(tx); // a message claimed by a worker that died becomes UNKNOWN (never sent twice by itself)
     await dispatchQueuedPoSends(
       tx,
-      sender ? (m) => sender.send({ id: m.subject, channel: m.channel, recipient: m.recipient, body: m.body, language: 'en' }) : null,
+      sender
+        ? (m) => sender.send({ id: m.subject, channel: m.channel, recipient: m.recipient, body: m.body, language: 'en', idempotencyKey: m.subject })
+        : null,
     );
   });
+  // sends what is due, including the reminders queued just above; the provider is called with no database transaction open
+  if (sender) await dispatchReliable((fn) => withTenant(pool, ctx, fn), sender);
 }
 
 /** Returns a stop function. */

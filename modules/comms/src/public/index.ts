@@ -3,6 +3,12 @@
 export {
   enqueueMessage,
   dispatchQueued,
+  dispatchReliable,
+  recoverStaleClaims,
+  resolveUnknown,
+  cancelMessage,
+  listAttempts,
+  ProviderError,
   listMessages,
   deliverySummary,
   isStopKeyword,
@@ -15,7 +21,10 @@ export {
   recordUnstoredDelivery,
   messagesByIds,
 } from '../application/outbox.ts';
-export type { Channel, MessageSender, EnqueueInput, MessageView } from '../application/outbox.ts';
+export type { Channel, MessageSender, EnqueueInput, MessageView, InTx, DeliveryAttemptView } from '../application/outbox.ts';
+export { createTemplate, publishTemplateVersion, retireTemplate, listTemplates } from '../application/templates.ts';
+export type { TemplateInput, TemplateView } from '../application/templates.ts';
+export type { TemplateVariable } from '../domain/template.ts';
 export { createMockSender, messageSenderFromEnv } from '../application/mock-sender.ts';
 export type { MockSender, MockSentRecord } from '../application/mock-sender.ts';
 export { createMessageDraft, getMessageDraft, listMessageDrafts, queueMessageDraft, discardMessageDraft } from '../application/message-drafts.ts';

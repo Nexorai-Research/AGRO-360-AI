@@ -1,3 +1,4 @@
+import { ProviderError } from '../domain/delivery.ts';
 import type { Channel, MessageSender } from './outbox.ts';
 
 // The MOCK provider (owner decision: a real SMS / WhatsApp gateway is swapped in later by implementing MessageSender and selecting it with MESSAGE_PROVIDER).
@@ -16,17 +17,27 @@ export interface MockSentRecord {
   providerRef: string;
 }
 export type MockSender = MessageSender & { readonly sent: MockSentRecord[] };
+/** Recipients ending 8881 are refused for good (PERMANENT), 8882 fail temporarily (TRANSIENT), 8883 leave the outcome unknown (UNKNOWN); 0000 stays a plain failure as before. */
 
 export function createMockSender(): MockSender {
   const sent: MockSentRecord[] = [];
   let n = 0;
+  const seen = new Map<string, { providerRef: string; delivery: 'DELIVERED' | 'UNDELIVERED' }>();
   return {
     sent,
+    name: 'mock',
     async send(m) {
+      const again = seen.get(m.idempotencyKey); // like a real gateway: the same idempotency key is answered with the first result, nothing goes out twice
+      if (again) return again;
+      if (m.recipient.endsWith('8881')) throw new ProviderError('PERMANENT', 'mock gateway: number is blocked');
+      if (m.recipient.endsWith('8882')) throw new ProviderError('TRANSIENT', 'mock gateway: temporarily unavailable');
+      if (m.recipient.endsWith('8883')) throw new ProviderError('UNKNOWN', 'mock gateway: connection lost after the request was sent');
       if (m.recipient.endsWith('0000')) throw new Error('mock gateway: number rejected');
       const providerRef = `mock-${++n}-${m.id.slice(-8)}`;
-      sent.push({ ...m, providerRef });
-      return { providerRef, delivery: m.recipient.endsWith('9999') ? 'UNDELIVERED' : 'DELIVERED' };
+      sent.push({ id: m.id, channel: m.channel, recipient: m.recipient, body: m.body, language: m.language, providerRef });
+      const r = { providerRef, delivery: m.recipient.endsWith('9999') ? ('UNDELIVERED' as const) : ('DELIVERED' as const) };
+      seen.set(m.idempotencyKey, r);
+      return r;
     },
   };
 }

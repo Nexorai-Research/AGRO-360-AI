@@ -1825,3 +1825,52 @@ test('loyalty accrual and cohorts: one point per 100 rupees once, never twice; c
   assert.equal((await call('GET', '/customer-segments/cohorts?months=99', A.manager)).status, 400);
   assert.equal((await call('GET', '/customer-segments/cohorts', A.cashier)).status, 403);
 });
+
+test('message templates and operator actions: versioned templates, a message cancelled while queued, UNKNOWN settled with a note, the cashier is refused', async () => {
+  const c = await mkCustomer(A);
+  const tpl = {
+    key: 'api.test.notice',
+    channel: 'SMS',
+    purpose: 'TRANSACTIONAL',
+    bodies: { en: 'Notice {{ref}}' },
+    variables: [{ name: 'ref', required: true }],
+  };
+  assert.equal((await call('POST', '/crm/comms/templates', A.cashier, tpl, key())).status, 403);
+  assert.equal(
+    (await call('POST', '/crm/comms/templates', A.admin, { ...tpl, bodies: { en: 'Notice {{other}}' } }, key())).status,
+    400,
+    'an undeclared variable is refused',
+  );
+  const made = await call('POST', '/crm/comms/templates', A.admin, tpl, key());
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const v2 = await call(
+    'POST',
+    `/crm/comms/templates/${made.body.id}/versions`,
+    A.admin,
+    { bodies: { en: 'Notice again {{ref}}' }, variables: tpl.variables },
+    key(),
+  );
+  assert.equal(v2.status, 201, JSON.stringify(v2.body));
+  assert.equal(v2.body.version, 2);
+  const list = await call('GET', '/crm/comms/templates', A.admin);
+  assert.equal(list.body.items.find((t: { key: string }) => t.key === 'api.test.notice').activeVersion, 2);
+
+  // a queued message can be cancelled; the cancel is refused once it is no longer queued
+  const m = await db.admin.query(
+    `INSERT INTO comms.message (tenant_id, id, customer_id, channel, purpose, template_key, language, recipient, body, status)
+     SELECT tenant_id, gen_random_uuid(), id, 'SMS', 'TRANSACTIONAL', 'x', 'en', mobile, 'hello', 'QUEUED' FROM customer.customer WHERE id = $1 RETURNING id`,
+    [c.id],
+  );
+  const id = m.rows[0].id as string;
+  assert.equal((await call('POST', `/crm/comms/messages/${id}/cancel`, A.cashier, undefined, key())).status, 403);
+  assert.equal((await call('POST', `/crm/comms/messages/${id}/cancel`, A.admin, undefined, key())).status, 200);
+  assert.equal((await call('POST', `/crm/comms/messages/${id}/cancel`, A.admin, undefined, key())).status >= 400, true);
+
+  // an UNKNOWN message needs an action and a note
+  await db.admin.query(`UPDATE comms.message SET status = 'UNKNOWN' WHERE id = $1`, [id]);
+  assert.equal((await call('POST', `/crm/comms/messages/${id}/resolve`, A.admin, { action: 'FAIL' }, key())).status, 400);
+  assert.equal((await call('POST', `/crm/comms/messages/${id}/resolve`, A.admin, { action: 'DELETE', note: 'x y z' }, key())).status, 400);
+  const ok = await call('POST', `/crm/comms/messages/${id}/resolve`, A.admin, { action: 'FAIL', note: 'gateway report says not received' }, key());
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal((await call('GET', `/crm/comms/messages/${id}/attempts`, A.admin)).status, 200);
+});
