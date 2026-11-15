@@ -83,7 +83,14 @@ export class PortalController {
     if (this.sender) {
       // sent directly: the code is never written to the message table
       try {
-        await this.sender.send({ id: issued.customerId, channel: 'SMS', recipient: String(b.mobile), body: text, language: 'en' });
+        await this.sender.send({
+          id: issued.customerId,
+          channel: 'SMS',
+          recipient: String(b.mobile),
+          body: text,
+          language: 'en',
+          idempotencyKey: globalThis.crypto.randomUUID(),
+        });
         delivered = true;
       } catch {
         delivered = false;

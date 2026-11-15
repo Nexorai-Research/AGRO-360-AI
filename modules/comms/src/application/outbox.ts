@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DomainError, uuidv7, writeAudit } from '#kernel';
 import type { Tx } from '#kernel';
 import { consentState, dueGreetings, getPreference, inQuietHours, setConsents } from '#customer';
+import { ProviderError, classify, decideAfterFailure, STALE_CLAIM_SECONDS } from '../domain/delivery.ts';
+import { renderActiveTemplate } from './templates.ts';
 
 // M14 Communications, the slice M08 needs: a message outbox that applies consent and communication preferences BEFORE anything is sent and again AT send time, opt-out by reply keyword or
 // link, the delivery log, and the consumers that turn M08 events (complaint resolved, booking confirmed) and the greeting job into messages. The actual provider (SMS / WhatsApp / e-mail
@@ -9,21 +11,34 @@ import { consentState, dueGreetings, getPreference, inQuietHours, setConsents } 
 
 export type Channel = 'SMS' | 'WHATSAPP' | 'EMAIL' | 'CALL';
 export interface MessageSender {
-  /** Sends one message; returns the provider's reference. Throwing marks the attempt as failed (retried, then FAILED). */
+  /** Short provider name kept on every delivery attempt ("mock", later the real gateway). */
+  readonly name?: string;
+  /**
+   * Sends one message; returns the provider's reference. Throwing marks the attempt as failed. Throw a `ProviderError` to say how it failed: PERMANENT (never retried),
+   * TRANSIENT (retried with backoff) or UNKNOWN (the provider may have it; not retried, an operator decides). Any other error counts as TRANSIENT.
+   * `idempotencyKey` is the same for every attempt of one message: an adapter whose provider supports idempotent sends must pass it on, so a retry cannot send twice.
+   */
   send(m: {
     id: string;
     channel: Channel;
     recipient: string;
     body: string;
     language: string;
+    idempotencyKey: string;
   }): Promise<{ providerRef: string | null; delivery?: 'DELIVERED' | 'UNDELIVERED' | 'PENDING' }>;
 }
+export { ProviderError };
 export interface EnqueueInput {
   customerId: string;
   purpose: string;
   channel: Channel;
   templateKey: string;
-  bodies: { en: string; hi?: string | null; mr?: string | null };
+  /** Inline texts (the original way). Not used when `templateVars` is given. */
+  bodies?: { en: string; hi?: string | null; mr?: string | null };
+  /** Render the ACTIVE version of the template `templateKey` with these values; the message records which version it used. A missing required variable fails before anything is queued. */
+  templateVars?: Record<string, string | number>;
+  /** a message still unsent at this time becomes EXPIRED instead of going out late */
+  expiresAt?: Date;
   sourceType?: string;
   sourceId?: string;
   /** a message with the same key is created once; repeating the call (a job run twice) returns the first one */
@@ -97,8 +112,22 @@ export async function enqueueMessage(
   let reason: string | null = null;
   let notBefore = m.notBefore ?? new Date();
   const lang = c.language;
-  const body = (lang === 'hi' ? m.bodies.hi : lang === 'mr' ? m.bodies.mr : null) ?? m.bodies.en;
-  const usedLang = body === m.bodies.en ? 'en' : lang;
+  let body: string;
+  let usedLang: string;
+  let templateVersionId: string | null = null;
+  if (m.templateVars) {
+    const r = await renderActiveTemplate(tx, { key: m.templateKey, channel: m.channel, purpose: m.purpose, language: lang, values: m.templateVars });
+    body = r.body;
+    usedLang = r.language;
+    templateVersionId = r.versionId;
+  } else {
+    if (!m.bodies)
+      throw new DomainError('VALIDATION_FAILED', 'bodies: give the texts or templateVars', {
+        errors: [{ field: 'bodies', message: 'is required without templateVars' }],
+      });
+    body = (lang === 'hi' ? m.bodies.hi : lang === 'mr' ? m.bodies.mr : null) ?? m.bodies.en;
+    usedLang = body === m.bodies.en ? 'en' : lang;
+  }
   if (c.status !== 'ACTIVE') reason = 'CUSTOMER_NOT_ACTIVE';
   else if (m.channel !== 'EMAIL' && !c.mobile) reason = 'NO_RECIPIENT';
   else if (m.channel === 'EMAIL') reason = 'NO_EMAIL_ADDRESS'; // customers have no e-mail address yet
@@ -114,7 +143,7 @@ export async function enqueueMessage(
       const sent = Number(
         (
           await tx.query<{ n: string }>(
-            `SELECT count(*)::text AS n FROM comms.message WHERE customer_id = $1 AND status IN ('QUEUED','SENT') AND purpose = $2 AND created_at > now() - interval '7 days'`,
+            `SELECT count(*)::text AS n FROM comms.message WHERE customer_id = $1 AND status IN ('QUEUED','PROCESSING','SENT','UNKNOWN') AND purpose = $2 AND created_at > now() - interval '7 days'`,
             [c.id, m.purpose],
           )
         ).rows[0]!.n,
@@ -125,8 +154,8 @@ export async function enqueueMessage(
   }
   const id = uuidv7();
   await tx.query(
-    `INSERT INTO comms.message (tenant_id, id, customer_id, channel, purpose, template_key, language, recipient, body, status, suppress_reason, source_type, source_id, dedupe_key, not_before)
-     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    `INSERT INTO comms.message (tenant_id, id, customer_id, channel, purpose, template_key, language, recipient, body, status, suppress_reason, source_type, source_id, dedupe_key, not_before, expires_at, template_version_id)
+     VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
     [
       id,
       c.id,
@@ -142,14 +171,123 @@ export async function enqueueMessage(
       m.sourceId ?? null,
       m.dedupeKey ?? null,
       notBefore,
+      m.expiresAt ?? null,
+      templateVersionId,
     ],
   );
   return { id, status: reason ? 'SUPPRESSED' : 'QUEUED', reason, duplicate: false };
 }
 
+// ---- dispatch: claim -> send -> record ----------------------------------------------------------------------------------------------------------------------------------------
+// A message moves QUEUED -> PROCESSING when ONE worker claims it, then to SENT / back to QUEUED (retry) / FAILED / UNKNOWN. The claim is committed BEFORE the provider is called, so
+// two workers never send the same message, and a worker that dies mid-send leaves a PROCESSING row that `recoverStaleClaims` turns into UNKNOWN (never a blind second send).
+// Delivery is at least once by design; exactly once is not claimed. The provider gets the message id as an idempotency key on every attempt.
+interface Due {
+  id: string;
+  customer_id: string;
+  channel: Channel;
+  purpose: string;
+  recipient: string | null;
+  body: string;
+  language: string;
+  attempts: number;
+}
+export type InTx = <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
+export const SEND_TIMEOUT_MS = 15_000;
+const redact = (s: string): string => s.replace(/\d{8,}/g, '[number]').slice(0, 300); // an error text must never carry a phone number
+
+/** Takes the due messages: expired ones become EXPIRED, ones whose consent is gone become SUPPRESSED (checked again here), the rest become PROCESSING. */
+async function claimDue(tx: Tx, limit: number): Promise<{ claimed: Due[]; suppressed: number; expired: number }> {
+  const rows = (
+    await tx.query<Due & { is_expired: boolean }>(
+      `SELECT id, customer_id, channel, purpose, recipient, body, language, attempts, (expires_at IS NOT NULL AND expires_at <= clock_timestamp()) AS is_expired
+         FROM comms.message WHERE status = 'QUEUED' AND not_before <= clock_timestamp() ORDER BY not_before, id LIMIT $1 FOR UPDATE SKIP LOCKED`,
+      [limit],
+    )
+  ).rows;
+  const out = { claimed: [] as Due[], suppressed: 0, expired: 0 };
+  for (const m of rows) {
+    if (m.is_expired) {
+      await tx.query(`UPDATE comms.message SET status = 'EXPIRED', status_changed_at = now() WHERE id = $1`, [m.id]);
+      out.expired++;
+      continue;
+    }
+    const purpose = (
+      await tx.query<{ required_for_service: boolean }>(`SELECT required_for_service FROM customer.consent_purpose WHERE code = $1`, [m.purpose])
+    ).rows[0];
+    const state = await consentState(tx, m.customer_id, m.purpose, m.channel);
+    if (state === 'WITHDRAWN' || (state === 'NONE' && !purpose?.required_for_service) || !m.recipient) {
+      await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = $2, status_changed_at = now() WHERE id = $1`, [
+        m.id,
+        state === 'WITHDRAWN' ? 'CONSENT_WITHDRAWN' : !m.recipient ? 'NO_RECIPIENT' : 'NO_CONSENT',
+      ]);
+      out.suppressed++;
+      continue;
+    }
+    await tx.query(`UPDATE comms.message SET status = 'PROCESSING', claimed_at = now(), status_changed_at = now() WHERE id = $1`, [m.id]);
+    out.claimed.push(m);
+  }
+  return out;
+}
+
+type ProviderResult = { ok: true; providerRef: string | null; delivery: string | null; ms: number } | { ok: false; error: unknown; ms: number };
+/** The provider call. No answer within the timeout is an UNKNOWN outcome (the provider may have accepted it), not a plain failure. */
+async function callProvider(sender: MessageSender, m: Due, timeoutMs: number): Promise<ProviderResult> {
+  const t0 = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const r = await Promise.race([
+      sender.send({ id: m.id, channel: m.channel, recipient: m.recipient as string, body: m.body, language: m.language, idempotencyKey: m.id }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ProviderError('UNKNOWN', `provider did not answer within ${Math.round(timeoutMs / 1000)}s; the outcome is unknown`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+    return { ok: true, providerRef: r.providerRef, delivery: r.delivery ?? null, ms: Date.now() - t0 };
+  } catch (error) {
+    return { ok: false, error, ms: Date.now() - t0 };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Writes the attempt row and moves the message to its next state. */
+async function recordOutcome(tx: Tx, m: Due, provider: string, res: ProviderResult): Promise<'SENT' | 'QUEUED' | 'FAILED' | 'UNKNOWN'> {
+  const attemptNo = m.attempts + 1;
+  const attempt = (outcome: string, errorClass: string | null, error: string | null, ref: string | null) =>
+    tx.query(
+      `INSERT INTO comms.delivery_attempt (tenant_id, id, message_id, attempt_no, provider, outcome, error_class, error, provider_ref, latency_ms)
+       VALUES (shared.current_tenant(), $1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [uuidv7(), m.id, attemptNo, provider, outcome, errorClass, error, ref, res.ms],
+    );
+  if (res.ok) {
+    await attempt('ACCEPTED', null, null, res.providerRef);
+    await tx.query(
+      `UPDATE comms.message SET status = 'SENT', sent_at = now(), provider_ref = $2, attempts = attempts + 1, error = NULL, failure_class = NULL, claimed_at = NULL, status_changed_at = now(),
+                                delivery_status = $3, delivered_at = CASE WHEN $3 = 'DELIVERED' THEN now() END WHERE id = $1`,
+      [m.id, res.providerRef, res.delivery],
+    );
+    return 'SENT';
+  }
+  const kind = classify(res.error);
+  const hint = res.error instanceof ProviderError ? res.error.retryAfterSeconds : undefined;
+  const d = decideAfterFailure(kind, attemptNo, hint);
+  const text = redact(String((res.error as Error)?.message ?? res.error));
+  await attempt(kind === 'PERMANENT' ? 'REJECTED' : kind === 'UNKNOWN' ? 'UNKNOWN' : 'TRANSIENT_FAILURE', kind, text, null);
+  await tx.query(
+    `UPDATE comms.message SET status = $2, attempts = attempts + 1, error = $3, failure_class = $4, claimed_at = NULL, status_changed_at = now(),
+                              not_before = CASE WHEN $5::int IS NULL THEN not_before ELSE now() + ($5::int * interval '1 second') END WHERE id = $1`,
+    [m.id, d.status, text, d.failureClass, d.delaySeconds],
+  );
+  return d.status;
+}
+
 /**
- * Sends what is due. Consent is checked AGAIN here, so a withdrawal made after the message was queued stops it (UC-147: withdrawal stops promotional messages - at once, well inside 24 hours).
- * A failure is retried up to 3 times, 10 minutes apart, then the message is FAILED and the error is kept for the delivery log (UC-155: failed sends are logged).
+ * Sends what is due inside the caller's transaction (the original entry point, kept for the API and the tests). Consent is checked AGAIN here, so a withdrawal made after the message
+ * was queued stops it (UC-147). A failure is classified (see domain/delivery.ts): permanent = FAILED at once, transient = retried with growing waits and FAILED after the last attempt,
+ * unknown = UNKNOWN for an operator. For the worker use `dispatchReliable`, which does not hold the transaction open while the provider is called.
  */
 export async function dispatchQueued(
   tx: Tx,
@@ -157,57 +295,115 @@ export async function dispatchQueued(
   limit = 50,
 ): Promise<{ sent: number; failed: number; suppressed: number; waiting: number }> {
   const out = { sent: 0, failed: 0, suppressed: 0, waiting: 0 };
-  const rows = (
-    await tx.query<{
-      id: string;
-      customer_id: string;
-      channel: Channel;
-      purpose: string;
-      recipient: string | null;
-      body: string;
-      language: string;
-      attempts: number;
-    }>(
-      `SELECT id, customer_id, channel, purpose, recipient, body, language, attempts FROM comms.message WHERE status = 'QUEUED' AND not_before <= clock_timestamp() ORDER BY not_before, id LIMIT $1 FOR UPDATE SKIP LOCKED`,
-      [limit],
-    )
-  ).rows;
   if (!sender) {
-    out.waiting = rows.length;
+    out.waiting = Number(
+      (
+        await tx.query<{ n: string }>(
+          `SELECT count(*)::text AS n FROM (SELECT 1 FROM comms.message WHERE status = 'QUEUED' AND not_before <= clock_timestamp() LIMIT $1) q`,
+          [limit],
+        )
+      ).rows[0]!.n,
+    );
     return out;
   }
-  for (const m of rows) {
-    const purpose = (
-      await tx.query<{ required_for_service: boolean }>(`SELECT required_for_service FROM customer.consent_purpose WHERE code = $1`, [m.purpose])
-    ).rows[0];
-    const state = await consentState(tx, m.customer_id, m.purpose, m.channel);
-    if (state === 'WITHDRAWN' || (state === 'NONE' && !purpose?.required_for_service) || !m.recipient) {
-      await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = $2 WHERE id = $1`, [
-        m.id,
-        state === 'WITHDRAWN' ? 'CONSENT_WITHDRAWN' : !m.recipient ? 'NO_RECIPIENT' : 'NO_CONSENT',
-      ]);
-      out.suppressed++;
-      continue;
-    }
-    try {
-      const r = await sender.send({ id: m.id, channel: m.channel, recipient: m.recipient, body: m.body, language: m.language });
-      await tx.query(
-        `UPDATE comms.message SET status = 'SENT', sent_at = now(), provider_ref = $2, attempts = attempts + 1, error = NULL, delivery_status = $3,
-                                  delivered_at = CASE WHEN $3 = 'DELIVERED' THEN now() END WHERE id = $1`,
-        [m.id, r.providerRef, r.delivery ?? null],
-      );
-      out.sent++;
-    } catch (e) {
-      const last = m.attempts + 1 >= 3;
-      await tx.query(`UPDATE comms.message SET status = $2, attempts = attempts + 1, error = $3, not_before = now() + interval '10 minutes' WHERE id = $1`, [
-        m.id,
-        last ? 'FAILED' : 'QUEUED',
-        String((e as Error).message ?? e).slice(0, 300),
-      ]);
-      out.failed++;
-    }
+  const c = await claimDue(tx, limit);
+  out.suppressed = c.suppressed;
+  for (const m of c.claimed) {
+    const res = await callProvider(sender, m, SEND_TIMEOUT_MS);
+    const next = await recordOutcome(tx, m, sender.name ?? 'unknown', res);
+    if (next === 'SENT') out.sent++;
+    else out.failed++;
   }
   return out;
+}
+
+/** The worker's dispatch: claim in one short transaction, call the provider with no transaction open, record the result in another. Safe to run in several workers at once. */
+export async function dispatchReliable(
+  inTx: InTx,
+  sender: MessageSender,
+  opts: { limit?: number; timeoutMs?: number } = {},
+): Promise<{ sent: number; failed: number; unknown: number; suppressed: number; expired: number }> {
+  const c = await inTx((tx) => claimDue(tx, opts.limit ?? 50));
+  const out = { sent: 0, failed: 0, unknown: 0, suppressed: c.suppressed, expired: c.expired };
+  for (const m of c.claimed) {
+    const res = await callProvider(sender, m, opts.timeoutMs ?? SEND_TIMEOUT_MS);
+    const next = await inTx((tx) => recordOutcome(tx, m, sender.name ?? 'unknown', res));
+    if (next === 'SENT') out.sent++;
+    else if (next === 'UNKNOWN') out.unknown++;
+    else out.failed++;
+  }
+  return out;
+}
+
+/** Messages claimed long ago by a worker that never reported back. The provider may or may not have them, so they become UNKNOWN; nothing is sent again by this call. */
+export async function recoverStaleClaims(tx: Tx, olderThanSeconds = STALE_CLAIM_SECONDS): Promise<number> {
+  const rows = (
+    await tx.query<{ id: string; attempts: number }>(
+      `SELECT id, attempts FROM comms.message WHERE status = 'PROCESSING' AND claimed_at < clock_timestamp() - ($1::int * interval '1 second') ORDER BY claimed_at FOR UPDATE SKIP LOCKED`,
+      [olderThanSeconds],
+    )
+  ).rows;
+  for (const m of rows) {
+    await tx.query(
+      `INSERT INTO comms.delivery_attempt (tenant_id, id, message_id, attempt_no, provider, outcome, error_class, error)
+       VALUES (shared.current_tenant(), $1,$2,$3,'unknown','UNKNOWN','UNKNOWN','worker stopped while sending; outcome unknown')`,
+      [uuidv7(), m.id, m.attempts + 1],
+    );
+    await tx.query(
+      `UPDATE comms.message SET status = 'UNKNOWN', failure_class = 'UNKNOWN', attempts = attempts + 1, claimed_at = NULL, status_changed_at = now(), error = 'worker stopped while sending; outcome unknown' WHERE id = $1`,
+      [m.id],
+    );
+  }
+  if (rows.length) await writeAudit(tx, { action: 'comms.message.stale_recovered', targetType: 'comms.message', detail: { count: rows.length } });
+  return rows.length;
+}
+
+/** An operator settles an UNKNOWN message. RETRY accepts the risk of a duplicate message; MARK_SENT says the provider did get it; FAIL gives up. A note is required and audited. */
+export async function resolveUnknown(tx: Tx, id: string, action: 'RETRY' | 'MARK_SENT' | 'FAIL', note: string): Promise<void> {
+  if (note.trim().length < 3) throw new DomainError('VALIDATION_FAILED', 'note: explain the decision', { errors: [{ field: 'note', message: 'is required' }] });
+  const to = action === 'RETRY' ? 'QUEUED' : action === 'MARK_SENT' ? 'SENT' : 'FAILED';
+  const r = await tx.query(
+    `UPDATE comms.message SET status = $2, status_changed_at = now(), not_before = CASE WHEN $2 = 'QUEUED' THEN now() ELSE not_before END,
+                              sent_at = CASE WHEN $2 = 'SENT' THEN now() ELSE sent_at END, failure_class = CASE WHEN $2 = 'QUEUED' THEN NULL ELSE failure_class END
+      WHERE id = $1 AND status = 'UNKNOWN' RETURNING id`,
+    [id, to],
+  );
+  if (r.rows.length === 0) throw new DomainError('INVALID_TRANSITION', 'only a message in the UNKNOWN state can be resolved');
+  await writeAudit(tx, { action: 'comms.message.resolve_unknown', targetType: 'comms.message', targetId: id, detail: { action, note: note.slice(0, 200) } });
+}
+
+/** Stops a message that has not been picked up yet. A message already PROCESSING or SENT cannot be taken back. */
+export async function cancelMessage(tx: Tx, id: string): Promise<void> {
+  const r = await tx.query(`UPDATE comms.message SET status = 'CANCELLED', status_changed_at = now() WHERE id = $1 AND status = 'QUEUED' RETURNING id`, [id]);
+  if (r.rows.length === 0) throw new DomainError('INVALID_TRANSITION', 'only a queued message can be cancelled');
+  await writeAudit(tx, { action: 'comms.message.cancel', targetType: 'comms.message', targetId: id });
+}
+
+export interface DeliveryAttemptView {
+  attemptNo: number;
+  provider: string;
+  outcome: string;
+  errorClass: string | null;
+  error: string | null;
+  providerRef: string | null;
+  latencyMs: number | null;
+  at: string;
+}
+export async function listAttempts(tx: Tx, messageId: string): Promise<DeliveryAttemptView[]> {
+  const r = await tx.query(
+    `SELECT attempt_no, provider, outcome, error_class, error, provider_ref, latency_ms, created_at FROM comms.delivery_attempt WHERE message_id = $1 ORDER BY attempt_no`,
+    [messageId],
+  );
+  return r.rows.map((x) => ({
+    attemptNo: x.attempt_no,
+    provider: x.provider,
+    outcome: x.outcome,
+    errorClass: x.error_class ?? null,
+    error: x.error ?? null,
+    providerRef: x.provider_ref ?? null,
+    latencyMs: x.latency_ms ?? null,
+    at: new Date(x.created_at).toISOString(),
+  }));
 }
 
 export async function listMessages(tx: Tx, f: { customerId?: string; status?: string; purpose?: string; limit?: number } = {}): Promise<MessageView[]> {

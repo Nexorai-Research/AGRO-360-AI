@@ -67,19 +67,27 @@ import {
 } from '#customer';
 import type { SegmentFacts } from '#customer';
 import {
+  cancelMessage,
   createMessageDraft,
+  createTemplate,
   deliverySummary,
   discardMessageDraft,
   dispatchQueued,
   getMessageDraft,
   handleInboundReply,
+  listAttempts,
   listMessageDrafts,
   listMessages,
+  listTemplates,
   optOutToken,
   processCrmEvents,
+  publishTemplateVersion,
   queueMessageDraft,
+  resolveUnknown,
+  retireTemplate,
   runGreetingJob,
 } from '#comms';
+import type { TemplateVariable } from '#comms';
 import type { MessageSender } from '#comms';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
@@ -93,6 +101,20 @@ interface Res {
 const obj = (b: unknown): Record<string, unknown> => (typeof b === 'object' && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : {});
 type TxOf = Parameters<Parameters<CrmBase['read']>[1]>[0];
 const bad = (field: string, message: string): DomainError => new DomainError('VALIDATION_FAILED', `${field}: ${message}`, { errors: [{ field, message }] });
+function templateBodies(v: unknown): { en: string; hi?: string | null; mr?: string | null } {
+  const b = obj(v);
+  if (typeof b.en !== 'string') throw bad('bodies.en', 'the English text is required');
+  for (const k of ['hi', 'mr'] as const) if (b[k] !== undefined && b[k] !== null && typeof b[k] !== 'string') throw bad(`bodies.${k}`, 'must be text');
+  return { en: b.en, ...(b.hi !== undefined ? { hi: b.hi as string | null } : {}), ...(b.mr !== undefined ? { mr: b.mr as string | null } : {}) };
+}
+function templateVariables(v: unknown): TemplateVariable[] {
+  if (!Array.isArray(v)) throw bad('variables', 'must be a list');
+  return v.map((x) => {
+    const o = obj(x);
+    if (typeof o.name !== 'string' || typeof o.required !== 'boolean') throw bad('variables', 'each variable needs a name and required true/false');
+    return { name: o.name, required: o.required };
+  });
+}
 const todayOf = async (tx: TxOf): Promise<string> =>
   (await tx.query<{ d: string }>(`SELECT to_char((now() AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS d`)).rows[0]!.d;
 
@@ -299,6 +321,80 @@ export class CrmAdminController extends CrmBase {
       dispatch: await dispatchQueued(tx, this.sender),
       providerConfigured: this.sender !== null,
     }));
+  }
+  // ---- delivery attempts, operator actions on a message, and versioned templates (Prompt 11) ---------------------------------------------------------------------------
+  @Get('crm/comms/messages/:id/attempts') @RequirePermission('crm.greeting.manage') messageAttempts(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, async (tx) => ({ items: await listAttempts(tx, id) }));
+  }
+  /** Stops a message that is still QUEUED. */
+  @Post('crm/comms/messages/:id/cancel') @HttpCode(200) @RequirePermission('crm.greeting.manage') messageCancel(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'comms.message.cancel', async (tx) => {
+      await cancelMessage(tx, id);
+      return { id, status: 'CANCELLED' };
+    });
+  }
+  /** Settles a message whose outcome is UNKNOWN: RETRY (accepts the risk of a duplicate), MARK_SENT or FAIL, with a note. */
+  @Post('crm/comms/messages/:id/resolve') @HttpCode(200) @RequirePermission('crm.greeting.manage') messageResolve(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const b = obj(body);
+    if (b.action !== 'RETRY' && b.action !== 'MARK_SENT' && b.action !== 'FAIL') throw bad('action', 'must be RETRY, MARK_SENT or FAIL');
+    if (typeof b.note !== 'string') throw bad('note', 'is required');
+    const action = b.action;
+    const note = b.note;
+    return this.write(req, res, 'comms.message.resolve', async (tx) => {
+      await resolveUnknown(tx, id, action, note);
+      return { id, action };
+    });
+  }
+  @Get('crm/comms/templates') @RequirePermission('crm.greeting.manage') templates(@Req() req: AuthedRequest) {
+    return this.read(req, async (tx) => ({ items: await listTemplates(tx) }));
+  }
+  @Post('crm/comms/templates') @RequirePermission('crm.greeting.manage') templateNew(
+    @Req() req: AuthedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const b = obj(body);
+    const ch = b.channel;
+    if (ch !== 'SMS' && ch !== 'WHATSAPP' && ch !== 'EMAIL' && ch !== 'CALL') throw bad('channel', 'must be SMS, WHATSAPP, EMAIL or CALL');
+    if (typeof b.key !== 'string') throw bad('key', 'is required');
+    if (typeof b.purpose !== 'string') throw bad('purpose', 'is required');
+    const key = b.key;
+    const purpose = b.purpose;
+    const bodies = templateBodies(b.bodies);
+    const variables = templateVariables(b.variables);
+    res.status(201);
+    return this.write(req, res, 'comms.template.create', (tx) => createTemplate(tx, { key, channel: ch, purpose, bodies, variables }));
+  }
+  @Post('crm/comms/templates/:id/versions') @RequirePermission('crm.greeting.manage') templatePublish(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const b = obj(body);
+    const bodies = templateBodies(b.bodies);
+    const variables = templateVariables(b.variables);
+    res.status(201);
+    return this.write(req, res, 'comms.template.publish', (tx) => publishTemplateVersion(tx, id, { bodies, variables }));
+  }
+  @Post('crm/comms/templates/:id/retire') @HttpCode(200) @RequirePermission('crm.greeting.manage') templateRetire(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'comms.template.retire', async (tx) => {
+      await retireTemplate(tx, id);
+      return { id, status: 'RETIRED' };
+    });
   }
   // ---- UC-267 / UC-269 message DRAFTS: nothing is queued by making one; a different person queues it and consent is checked per customer then ----------------------------------
   @Get('crm/comms/drafts') @RequirePermission('customer.view') messageDrafts(@Req() req: AuthedRequest, @Query() q: unknown) {
