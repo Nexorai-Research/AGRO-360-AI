@@ -39,6 +39,7 @@ import { AiInsightsController } from './ai-insights.controller.ts';
 import { AiOpsController } from './ai-ops.controller.ts';
 import { AiWeatherController } from './ai-weather.controller.ts';
 import { AiSearchController } from './ai-search.controller.ts';
+import { ContextController } from './context.controller.ts';
 import { AiMarketingController } from './ai-marketing.controller.ts';
 import { AiStaffController } from './ai-staff.controller.ts';
 import type { ShelfVision } from './shelf-vision.ts';
@@ -226,6 +227,7 @@ export function buildAppModule(deps: AppDeps) {
       AiOpsController,
       AiWeatherController,
       AiSearchController,
+      ContextController,
       AiMarketingController,
       AiStaffController,
       AiAnalyticsController,

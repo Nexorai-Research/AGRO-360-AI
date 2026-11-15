@@ -12,6 +12,45 @@ export { DATASETS, OPERATORS, validateView } from '../domain/views.ts';
 export type { ViewDefinition, DatasetDef } from '../domain/views.ts';
 export { makeTile, allowedTiles } from '../domain/tiles.ts';
 export type { Tile, TileInput, TileState } from '../domain/tiles.ts';
+export {
+  PROJECTION_VERSION,
+  POLICIES,
+  classifyFreshness,
+  elementOf,
+  absentElement,
+  completenessOf,
+  resolveEntity,
+  isUuid,
+  boundedLimit,
+  limitRows,
+  cacheKey,
+  toAiView,
+  MAX_LIST,
+  PROJECTED_KINDS,
+  isProjected,
+  MAX_PROJECTION_FAILURES,
+  MIN_REFRESH_SECONDS,
+  refreshAfterSeconds,
+  refreshDecision,
+  afterFailure,
+  elementFromProjection,
+} from '../domain/context.ts';
+export type {
+  ContextKind,
+  ContextElement,
+  ValueKind,
+  Classification,
+  FreshnessClass,
+  FreshnessPolicy,
+  ElementStatus,
+  Provenance,
+  Completeness,
+  Candidate,
+  Resolution,
+  AiView,
+  ProjectionRow,
+  ProjectionStatus,
+} from '../domain/context.ts';
 export * from '../application/common.ts';
 export * from '../application/sales.ts';
 export * from '../application/stock.ts';
