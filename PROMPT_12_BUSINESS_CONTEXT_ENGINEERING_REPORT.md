@@ -75,7 +75,8 @@ Run on the disposable cluster `agro360-pgtest` (127.0.0.1:55433); the developmen
 - `apps/api/test/context-api.test.ts`: 9 of 9 pass.
 - `apps/api/test/context-projection.test.ts`: 5 of 5 pass.
 - `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run docs:check`, `node scripts/ci/standards.ts`: pass.
-- Full `npm test` on the final tree (including the migration `0077`, the architecture tests and every earlier module suite): **1454 of 1454 pass, 0 fail**.
+- Full `npm test` on the final merged tree (`main` with Prompt 11 merged in, migrations `0076` and `0077`, the architecture tests and every earlier module suite): **1471 of 1471 pass, 0 fail**. An earlier run before the merge passed 1454 of 1454.
+- CI Security check (gitleaks on the pull-request commits, dependency audit): reproduced locally; one reviewed false positive (a made-up test fixture) is recorded by fingerprint in `.gitleaksignore`; no leaks found, no high or critical advisories.
 
 ## 17. Architecture conformance
 
