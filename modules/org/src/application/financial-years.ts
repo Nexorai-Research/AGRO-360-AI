@@ -185,9 +185,11 @@ export interface PostingPeriod {
 export async function assertPostingDateOpen(tx: Tx, isoDate: string): Promise<PostingPeriod> {
   const r = await tx.query<{ fy_id: string; label: string; period_id: string; status: string; start_date: string; end_date: string }>(
     `SELECT p.fy_id, f.label, p.id AS period_id, p.status, to_char(p.start_date, 'YYYY-MM-DD') AS start_date, to_char(p.end_date, 'YYYY-MM-DD') AS end_date FROM org.accounting_period p JOIN org.financial_year f ON f.tenant_id = p.tenant_id AND f.id = p.fy_id
-      WHERE $1::date BETWEEN p.start_date AND p.end_date`,
+      WHERE $1::date BETWEEN p.start_date AND p.end_date FOR SHARE OF p`,
     [isoDate],
   );
+  // FOR SHARE (Prompt 10, WP-10-10): the period row stays share-locked until this posting transaction ends. Postings do not block each other, but lockPeriod (an UPDATE of that row) waits for
+  // every posting already in flight, and a posting that starts after the lock re-reads the row and is refused. Without it a journal could commit into a period that has just been closed.
   const row = r.rows[0];
   if (!row) throw new DomainError('NO_FINANCIAL_YEAR', `no financial year covers ${isoDate}`);
   if (row.status === 'LOCKED') throw new DomainError('PERIOD_LOCKED', `the accounting period containing ${isoDate} is locked`);

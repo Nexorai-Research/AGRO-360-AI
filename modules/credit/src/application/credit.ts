@@ -742,9 +742,23 @@ export async function receivablesAging(
       WHERE p.receipt_date <= $1::date AND NOT ${receiptVoidSql('p', '$1')} GROUP BY coalesce(c.merged_into, p.customer_id)`,
     [asOn],
   );
+  // A customer who has paid more than the dues has no open item, but the advance is real money on the account (it is in control account 1100): list that customer too, or the receivables
+  // reconciliation shows a variance that is not there. Only for an unfiltered view or a named customer: the other filters (village, category, officer, territory, branch) select on open items.
+  const unfiltered = !f.village && !f.categoryId && !f.officerId && !f.territoryId && !(f.branchScope && f.branchScope.length);
+  const wanted = f.customerId ? new Set(await customerAliases(tx, f.customerId)) : null;
+  const orphan: { id: string; adv: bigint }[] = [];
   for (const a of adv.rows) {
     const row = by.get(a.customer_id);
     if (row && dec(a.adv) > 0n) row.onAccount = toFixed(dec(a.adv), 4);
+    else if (!row && unfiltered && dec(a.adv) > 0n && (!wanted || wanted.has(a.customer_id))) orphan.push({ id: a.customer_id, adv: dec(a.adv) });
+  }
+  if (orphan.length) {
+    const names = await tx.query<{ id: string; name: string }>(`SELECT id::text, name FROM customer.customer WHERE id = ANY($1::uuid[]) ORDER BY name`, [
+      orphan.map((o) => o.id),
+    ]);
+    const nm = new Map(names.rows.map((x) => [x.id, x.name]));
+    for (const o of orphan)
+      by.set(o.id, { customerId: o.id, customerName: nm.get(o.id) ?? '', buckets: zero(), total: '0.0000', onAccount: toFixed(o.adv, 4) });
   }
   return { asOn, rows: [...by.values()], totals: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, toFixed(v, 4)])) };
 }

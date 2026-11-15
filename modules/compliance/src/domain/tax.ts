@@ -39,7 +39,7 @@ const HUNDRED = dec('100');
 const money = (v: Dec): string => toFixed(v, 2);
 const effectiveRate = (l: Pick<TaxLineInput, 'ratePct' | 'kind'>): Dec => (l.kind === 'GST' ? dec(l.ratePct) : 0n);
 
-/** Intra-state tax is split in two equal halves; the odd paisa goes to SGST (the same rule M06 uses). Inter-state is all IGST. */
+/** Intra-state tax is split in two equal halves; the odd paisa stays with CGST (half rounds up; M06 rounds the same way; pinned by tests/unit/gst-engine.test.ts). Inter-state is all IGST. */
 export function splitGst(tax: string, intraState: boolean): { cgst: string; sgst: string; igst: string } {
   if (!intraState) return { cgst: '0.00', sgst: '0.00', igst: money(dec(tax)) };
   const cgst = toFixed(mul(dec(tax), dec('0.5')), 2);

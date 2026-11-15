@@ -123,11 +123,17 @@ export async function payablesAging(
     e.b[k] = add(e.b[k], dec(x.out));
     by.set(x.supplier_id, e);
   }
+  const ap: unknown[] = [asOf];
+  let advWhere = 'WHERE p.payment_date <= $1::date' + scopeClause(f.scope, 'p.branch_id', ap);
+  if (f.supplierId) {
+    ap.push(f.supplierId);
+    advWhere += ` AND p.supplier_id = $${ap.length}`;
+  }
   const adv = await tx.query<{ supplier_id: string; v: string }>(
     `SELECT p.supplier_id::text, sum(p.amount - coalesce((SELECT sum(a.amount) FROM procurement.payment_allocation a JOIN procurement.purchase_bill ab ON ab.tenant_id = a.tenant_id AND ab.id = a.bill_id
          WHERE a.tenant_id = p.tenant_id AND a.payment_id = p.id AND ab.invoice_date <= $1::date), 0))::text AS v
-       FROM procurement.supplier_payment p WHERE p.payment_date <= $1::date GROUP BY p.supplier_id`,
-    [asOf],
+       FROM procurement.supplier_payment p ${advWhere} GROUP BY p.supplier_id`,
+    ap,
   );
   const advBy = new Map(adv.rows.map((x) => [x.supplier_id, x.v]));
   const totals = zero();
@@ -141,6 +147,19 @@ export async function payablesAging(
       totals[k] = add(totals[k], e.b[k]);
     }
     rows.push({ supplierId, supplierName: e.name, buckets, total: toFixed(total, 4), unallocatedAdvance: advBy.get(supplierId) ?? '0.0000' });
+  }
+  // A supplier that is paid up but holds an unallocated advance has no open bill, yet the advance is real money on the supplier's account (it is in the control account): list it, or the
+  // payables reconciliation reports a variance that is not there.
+  const orphan = adv.rows.filter((x) => !by.has(x.supplier_id) && dec(x.v) !== 0n);
+  if (orphan.length) {
+    const names = await tx.query<{ id: string; name: string }>(`SELECT id::text, name FROM procurement.supplier WHERE id = ANY($1::uuid[])`, [
+      orphan.map((x) => x.supplier_id),
+    ]);
+    const nm = new Map(names.rows.map((x) => [x.id, x.name]));
+    const none = {} as Record<AgingBucket, string>;
+    for (const k of AGING_BUCKETS) none[k] = toFixed(0n, 4);
+    for (const x of orphan)
+      rows.push({ supplierId: x.supplier_id, supplierName: nm.get(x.supplier_id) ?? '', buckets: { ...none }, total: toFixed(0n, 4), unallocatedAdvance: x.v });
   }
   const grand = AGING_BUCKETS.reduce((s, k) => add(s, totals[k]), 0n);
   return {
