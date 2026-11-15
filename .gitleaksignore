@@ -14,3 +14,6 @@
 
 # scripts/ci/disposable-db.ts (first version): the name of a Docker container label was read as an API key because the constant was called LABEL_KEY; it is a plain label name, not a credential. The constant is renamed in the following commit.
 8d86687bf555c3d4ba3ff65a0ad12f41e2e94209:scripts/ci/disposable-db.ts:generic-api-key:13
+
+# apps/api/test/context-api.test.ts: the made-up comms secret passed to createApp in the test setup (same fixture as apps/api/test/crm-api.test.ts); it is not a credential of any system.
+16326f92925f1e53cd47d3a3c14499fc45797d8f:apps/api/test/context-api.test.ts:generic-api-key:115

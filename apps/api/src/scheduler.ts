@@ -8,6 +8,7 @@ import { inc } from './metrics.ts';
 import { dispatchReliable, processCrmEvents, recoverStaleClaims, runGreetingJob } from '#comms';
 import type { MessageSender } from '#comms';
 import { dispatchQueuedPoSends } from '#procurement';
+import { refreshProjections } from './context-projection.ts';
 import { escalateBreachedComplaints } from '#customer';
 import { runExpiryAlerts } from '#compliance';
 import { runStockJobs } from '#inventory';
@@ -100,6 +101,12 @@ export async function crmTenantPass(pool: Pool, tenantId: string, sender: Messag
     await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => collectionsPass(tx));
   } catch (e) {
     log('error', 'collections scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
+  }
+  // M13: keep the Business Context projections current (derived data; each read is recomputed from the owners, so repeating is safe; a failing one is retried and then quarantined)
+  try {
+    await withTenant(pool, { tenantId: t.id, actorId: null, correlationId: 'scheduler' }, (tx) => refreshProjections(tx));
+  } catch (e) {
+    log('error', 'context projection refresh failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
   }
   // M05: expire batches and reservations, open/close low-stock and near-expiry alerts (UC-076/077/312). Idempotent, so every pass is safe.
   try {
