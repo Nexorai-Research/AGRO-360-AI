@@ -6,11 +6,11 @@ M09 (credit), M10 (accounting) and M11 (tax) were already built and heavily test
 
 The tests found **three real defects, all fixed** (each has a test that fails without the fix):
 
-| #   | Defect                                                                                                                                                                                                                                                                                                                      | Fix                                                                                                                                                                                  | Proof                                          |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| 1   | A journal could be committed into an accounting period that was being closed at that moment. The posting check read the period without locking it, and the database trigger reads a mirror row that is always `OPEN`, so it never fired.                                                                                      | `assertPostingDateOpen` (M03) takes a shared row lock on the period for the length of the posting transaction. Postings do not block each other; a close waits for postings in flight. | `p10-period-close`                             |
-| 2   | The payables ageing listed only suppliers with an open bill. A supplier paid in full who holds an unallocated advance vanished from the report, so the payables reconciliation showed a false variance (open bills 0, advances 0, control account 42,000).                                                                  | `payablesAging` (M06) also lists suppliers whose only balance is an unallocated advance; the advance query now honours branch scope and the supplier filter.                         | `p10-payables` (first test)                    |
-| 3   | The same blind spot on the customer side: a customer who paid more than the dues (an on-account advance, no open item) was missing from the receivables ageing, and the receivables reconciliation showed a variance.                                                                                                      | `receivablesAging` (M09) lists such customers for an unfiltered view or a named customer.                                                                                           | `p10-receivables`                              |
+| #   | Defect                                                                                                                                                                                                                                                     | Fix                                                                                                                                                                                    | Proof                       |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| 1   | A journal could be committed into an accounting period that was being closed at that moment. The posting check read the period without locking it, and the database trigger reads a mirror row that is always `OPEN`, so it never fired.                   | `assertPostingDateOpen` (M03) takes a shared row lock on the period for the length of the posting transaction. Postings do not block each other; a close waits for postings in flight. | `p10-period-close`          |
+| 2   | The payables ageing listed only suppliers with an open bill. A supplier paid in full who holds an unallocated advance vanished from the report, so the payables reconciliation showed a false variance (open bills 0, advances 0, control account 42,000). | `payablesAging` (M06) also lists suppliers whose only balance is an unallocated advance; the advance query now honours branch scope and the supplier filter.                           | `p10-payables` (first test) |
+| 3   | The same blind spot on the customer side: a customer who paid more than the dues (an on-account advance, no open item) was missing from the receivables ageing, and the receivables reconciliation showed a variance.                                      | `receivablesAging` (M09) lists such customers for an unfiltered view or a named customer.                                                                                              | `p10-receivables`           |
 
 One misleading comment was corrected (no behaviour change): `modules/compliance/src/domain/tax.ts` said the odd paisa of a GST split goes to SGST; the code, and the existing unit test `gst-engine.test.ts`, give it to CGST.
 
@@ -22,14 +22,14 @@ Branch `86-finance-credit-compliance-engineering`, HEAD `ef3d023`. Working tree 
 
 ## 3. Approved scope and change budget (as executed)
 
-| Work package                                                | Class                      | Files                                                                                                                  |
-| ----------------------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| WP-10-02 journal engine; WP-10-12 audit; retention checks   | C1 additive                | `p10-journal-integrity`, `p10-audit` (integration tests)                                                              |
-| WP-10-06 interest, statement, events                        | C1 additive                | `p10-interest`                                                                                                         |
-| WP-10-10 period close race, closed-period reports           | C2 in-scope logic change   | `modules/org/src/application/financial-years.ts` (one clause), `p10-period-close`                                     |
-| WP-10-04 payables, WP-10-03 receivables                     | C2 in-scope logic change   | `modules/procurement/src/application/reports.ts`, `modules/credit/src/application/credit.ts`, `p10-payables`, `p10-receivables` |
-| WP-10-08 bank reconciliation, WP-10-11 payroll, WP-10-09 tax | C1 additive (+ one comment) | `p10-bank`, `p10-payroll`, `p10-tax`, comment in `modules/compliance/src/domain/tax.ts`                               |
-| Section 19 isolation and authorisation                      | C1 additive                | `p10-finance-isolation`, `apps/api/test/p10-authorization-api.test.ts`                                                |
+| Work package                                                 | Class                       | Files                                                                                                                           |
+| ------------------------------------------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| WP-10-02 journal engine; WP-10-12 audit; retention checks    | C1 additive                 | `p10-journal-integrity`, `p10-audit` (integration tests)                                                                        |
+| WP-10-06 interest, statement, events                         | C1 additive                 | `p10-interest`                                                                                                                  |
+| WP-10-10 period close race, closed-period reports            | C2 in-scope logic change    | `modules/org/src/application/financial-years.ts` (one clause), `p10-period-close`                                               |
+| WP-10-04 payables, WP-10-03 receivables                      | C2 in-scope logic change    | `modules/procurement/src/application/reports.ts`, `modules/credit/src/application/credit.ts`, `p10-payables`, `p10-receivables` |
+| WP-10-08 bank reconciliation, WP-10-11 payroll, WP-10-09 tax | C1 additive (+ one comment) | `p10-bank`, `p10-payroll`, `p10-tax`, comment in `modules/compliance/src/domain/tax.ts`                                         |
+| Section 19 isolation and authorisation                       | C1 additive                 | `p10-finance-isolation`, `apps/api/test/p10-authorization-api.test.ts`                                                          |
 
 No migration, no API or event-contract change, no dependency change, no deletion. No C3 or C4 operation was needed or done.
 
@@ -111,14 +111,14 @@ Isolation (`p10-finance-isolation`): another franchise sees no journal lines, pa
 
 All run against the disposable cluster with the guard's three environment variables.
 
-| Command                                                                                                                     | Result                              |
-| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| baseline: `m09-credit`, `m10-*`, `m11-*`, `m12-payroll`, `p08-*`, `p09-receivables-asof` (before changes)                   | 86 of 86 passed                     |
-| the 11 new files (35 tests), each run after its last edit                                                                   | all passed                          |
-| supplier and credit regression after fixes 2 and 3: `p10-payables`, `p08-supplier-adjustments`, `p09-procurement-returns`, `procurement`; `p10-receivables`, `m09-credit`, `p09-receivables-asof`, `p08-workflows` | 25 of 25 and 19 of 19 passed        |
-| `npm run typecheck`                                                                                                         | exit 0                              |
-| `eslint --max-warnings 0` and `prettier --check` on every new and changed file                                              | clean                               |
-| full `npm test` after all changes                                                                                           | NOT COMPLETED: the run was stopped by low system memory; the last complete run (1408 of 1408) was before defects 2 and 3 were fixed                    |
+| Command                                                                                                                                                                                                            | Result                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| baseline: `m09-credit`, `m10-*`, `m11-*`, `m12-payroll`, `p08-*`, `p09-receivables-asof` (before changes)                                                                                                          | 86 of 86 passed                                                                                                                     |
+| the 11 new files (35 tests), each run after its last edit                                                                                                                                                          | all passed                                                                                                                          |
+| supplier and credit regression after fixes 2 and 3: `p10-payables`, `p08-supplier-adjustments`, `p09-procurement-returns`, `procurement`; `p10-receivables`, `m09-credit`, `p09-receivables-asof`, `p08-workflows` | 25 of 25 and 19 of 19 passed                                                                                                        |
+| `npm run typecheck`                                                                                                                                                                                                | exit 0                                                                                                                              |
+| `eslint --max-warnings 0` and `prettier --check` on every new and changed file                                                                                                                                     | clean                                                                                                                               |
+| full `npm test` after all changes                                                                                                                                                                                  | NOT COMPLETED: the run was stopped by low system memory; the last complete run (1408 of 1408) was before defects 2 and 3 were fixed |
 
 ## 19. Full regression
 
@@ -152,14 +152,14 @@ Not tested: customer debit/credit note edge cases beyond `p08-workflows`; cash-f
 
 ## Safety gates
 
-| Gate                              | Result                                                                                                   |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| G0 repository integrity           | pass: pre-existing untracked file untouched                                                               |
-| G1 scope and change budget        | pass: three small query changes, one comment, 11 test files                                               |
-| G2 architecture and ownership     | pass                                                                                                      |
-| G3 financial and tenant integrity | pass for what was tested                                                                                  |
-| G4 security and authorisation     | pass for the 14 sensitive actions and isolation; see observation on interest approval                     |
-| G5 external side effects          | pass: no gateway, bank, tax filing or payroll system contacted                                            |
+| Gate                              | Result                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| G0 repository integrity           | pass: pre-existing untracked file untouched                                                                   |
+| G1 scope and change budget        | pass: three small query changes, one comment, 11 test files                                                   |
+| G2 architecture and ownership     | pass                                                                                                          |
+| G3 financial and tenant integrity | pass for what was tested                                                                                      |
+| G4 security and authorisation     | pass for the 14 sensitive actions and isolation; see observation on interest approval                         |
+| G5 external side effects          | pass: no gateway, bank, tax filing or payroll system contacted                                                |
 | G6 database safety                | pass: disposable cluster for all tests; one read-only catalog query on the development database; no migration |
-| G7 validation and testing         | see sections 18 and 19                                                                                    |
-| G8 final diff                     | `git status` shows only the files in section 4; nothing committed                                         |
+| G7 validation and testing         | see sections 18 and 19                                                                                        |
+| G8 final diff                     | `git status` shows only the files in section 4; nothing committed                                             |
