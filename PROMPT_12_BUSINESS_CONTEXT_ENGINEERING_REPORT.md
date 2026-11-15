@@ -11,16 +11,16 @@ Correction to the earlier version of this report: it said no read port existed f
 ## 2. Repository baseline
 
 - Branch `90-business-context-engineering`, created from `main` (`981e1c7`) by the owner. Prompt 11 is on its own branch and is not in this one.
-- Migration numbering: this branch adds `0076`. Prompt 11's branch also adds `0076`. Whichever pull request merges second must renumber its migration (the standards check requires contiguous numbers).
+- Migration numbering: Prompt 11 (PR #89) merged into `main` with `0076_m14_notification_core.sql` while this branch also used `0076`; the CI standards check (STD-001) then failed on the merged tree. `main` was merged into this branch and this branch's migration was renumbered to `0077_m13_context_projection.sql`.
 - Pre-existing untracked `docs/USE_CASE_CHECKLIST.md` was not touched.
 
 ## 3. Approved scope and change budget
 
-Approved first: WP-12-01/03/04/05, on-demand parts of 12-06/07/10, search by id and code, cache-key rules, the T0 AI view. Added at the owner's request: context for credit, payables, tax, compliance, payroll and communications, and projections (a C3 schema change: migration `0076`, one table). Still not done: stored historical snapshots, Redis cache, fuzzy search, M13 metric versions.
+Approved first: WP-12-01/03/04/05, on-demand parts of 12-06/07/10, search by id and code, cache-key rules, the T0 AI view. Added at the owner's request: context for credit, payables, tax, compliance, payroll and communications, and projections (a C3 schema change: migration `0077`, one table). Still not done: stored historical snapshots, Redis cache, fuzzy search, M13 metric versions.
 
 ## 4. Files
 
-Created: `modules/reporting/src/domain/context.ts`, `apps/api/src/context-data.ts`, `apps/api/src/context-projection.ts`, `apps/api/src/context.controller.ts`, `database/migrations/0076_m13_context_projection.sql`, `tests/unit/context-engine.test.ts`, `apps/api/test/context-api.test.ts`, `apps/api/test/context-projection.test.ts`, `docs/architecture/context-ownership.md`, this report.
+Created: `modules/reporting/src/domain/context.ts`, `apps/api/src/context-data.ts`, `apps/api/src/context-projection.ts`, `apps/api/src/context.controller.ts`, `database/migrations/0077_m13_context_projection.sql`, `tests/unit/context-engine.test.ts`, `apps/api/test/context-api.test.ts`, `apps/api/test/context-projection.test.ts`, `docs/architecture/context-ownership.md`, this report.
 Modified: `modules/reporting/src/public/index.ts`, `apps/api/src/app.ts`, `apps/api/src/scheduler.ts` (per-franchise projection refresh). Deleted: none.
 
 ## 5. Context domain model
@@ -75,7 +75,7 @@ Run on the disposable cluster `agro360-pgtest` (127.0.0.1:55433); the developmen
 - `apps/api/test/context-api.test.ts`: 9 of 9 pass.
 - `apps/api/test/context-projection.test.ts`: 5 of 5 pass.
 - `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm run docs:check`, `node scripts/ci/standards.ts`: pass.
-- Full `npm test` on the final tree (including the migration `0076`, the architecture tests and every earlier module suite): **1454 of 1454 pass, 0 fail**.
+- Full `npm test` on the final tree (including the migration `0077`, the architecture tests and every earlier module suite): **1454 of 1454 pass, 0 fail**.
 
 ## 17. Architecture conformance
 
@@ -87,7 +87,7 @@ G0 pass; G1 pass (approved budget); G2 pass; G3 pass; G4 pass for the tested cas
 
 ## 19. Unresolved dependencies
 
-Read ports for purchase-order and goods-receipt status; a decision on stored historical snapshots and their reproducibility rules; a finer event-to-kind mapping if lag precision matters; renumbering of one of the two `0076` migrations when both pull requests are open.
+Read ports for purchase-order and goods-receipt status; a decision on stored historical snapshots and their reproducibility rules; a finer event-to-kind mapping if lag precision matters.
 
 ## 20. Residual risks
 
@@ -103,4 +103,4 @@ Stored historical snapshots, Redis cache, fuzzy and cross-entity search, purchas
 
 ## 22. Final acceptance recommendation
 
-**CONDITIONALLY ACCEPTED** for the delivered scope (live context for fourteen kinds, projections with lag, quarantine and rebuild, T0 AI view). Conditions: the deferred items in section 21 are scheduled, and the duplicate `0076` migration number is resolved when the Prompt 11 and Prompt 12 pull requests are both open.
+**CONDITIONALLY ACCEPTED** for the delivered scope (live context for fourteen kinds, projections with lag, quarantine and rebuild, T0 AI view). Conditions: the deferred items in section 21 are scheduled,.

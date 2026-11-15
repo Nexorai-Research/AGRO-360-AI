@@ -1,4 +1,4 @@
--- 0076 M13 business context projection (Prompt 12): the current-state read model behind the Business Context Engine.
+-- 0077 M13 business context projection (Prompt 12): the current-state read model behind the Business Context Engine.
 -- One row per franchise and context kind holds the last aggregate the OWNING module's read port returned, so a context read does not recompute it and its real age and lag can be shown.
 -- It is derived data, never a source of truth: it is rebuilt from the owners' records, it can be thrown away, and nothing reads it for a consequential action.
 --   projected_at       when the aggregate was read from the owner (what the data reflects)
