@@ -75,6 +75,10 @@ import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
 import { CrmAdminController } from './crm-admin.controller.ts';
 import { AssistantController } from './assistant.controller.ts';
+import { AssistantConversationsController } from './assistant-conversations.controller.ts';
+import { AssistantProposalsController } from './assistant-proposals.controller.ts';
+import { AssistantVoiceController } from './assistant-voice.controller.ts';
+import type { VoiceConfig } from './voice-config.ts';
 import { PortalController } from './portal.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import {
@@ -96,6 +100,7 @@ import {
   COMMS_SECRET,
   AI_SECRET,
   ASSISTANT_CONFIG,
+  VOICE_CONFIG,
   WEATHER_PROVIDER,
   VISION_PROVIDER,
   SHELF_VISION,
@@ -189,6 +194,8 @@ export interface AppDeps {
   aiSecret?: string;
   /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
   assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string };
+  /** Optional self-hosted speech service (VOICE_SERVICE_URL). Absent => POST /assistant/stt and /assistant/tts answer 404 VOICE_DISABLED. */
+  voice?: VoiceConfig;
   /** The forecast service for weather alerts (UC-257). Absent => no forecast is fetched and the weather answers say so. */
   weather?: WeatherProvider;
   /** The photo reader for shelf stock estimation (UC-G16). Absent => POST /ai/shelf-check answers 503 SHELF_VISION_NOT_CONFIGURED. */
@@ -242,6 +249,9 @@ export function buildAppModule(deps: AppDeps) {
       CrmController,
       CrmAdminController,
       AssistantController,
+      AssistantConversationsController,
+      AssistantProposalsController,
+      AssistantVoiceController,
       PortalController,
       CustomerController,
       SalesController,
@@ -307,6 +317,7 @@ export function buildAppModule(deps: AppDeps) {
       { provide: COMMS_SECRET, useValue: deps.commsSecret ?? null },
       { provide: AI_SECRET, useValue: deps.aiSecret ?? null },
       { provide: ASSISTANT_CONFIG, useValue: deps.assistant ?? null },
+      { provide: VOICE_CONFIG, useValue: deps.voice ?? null },
       { provide: WEATHER_PROVIDER, useValue: deps.weather ?? null },
       { provide: VISION_PROVIDER, useValue: deps.vision ?? null },
       { provide: SHELF_VISION, useValue: deps.shelfVision ?? null },

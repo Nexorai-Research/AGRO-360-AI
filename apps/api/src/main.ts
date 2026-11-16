@@ -49,6 +49,7 @@ const app = await createApp({
   ...(cfg.commsSecret ? { commsSecret: cfg.commsSecret } : {}),
   ...(cfg.aiSecret ? { aiSecret: cfg.aiSecret } : {}),
   ...(cfg.assistant ? { assistant: cfg.assistant } : {}),
+  ...(cfg.voice ? { voice: cfg.voice } : {}),
   ...(weatherProvider ? { weather: weatherProvider } : {}),
   ...(shelfVision ? { shelfVision } : {}),
   ...(cfg.vision ? { vision: anthropicVisionProvider(cfg.vision) } : {}),

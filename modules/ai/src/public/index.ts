@@ -139,3 +139,59 @@ export * from '../application/shelf.ts';
 export * from '../domain/search.ts';
 export * from '../application/search.ts';
 export * from '../domain/marketing.ts';
+// Prompt 13: unified assistant domain (pure). Intent routing, injection and tool guards, answer validation, languages, context window, provider and usage controls.
+export { classifyIntent, routeIntent } from '../domain/assistant-intent.ts';
+export type { Intent, IntentResult, RouteDecision } from '../domain/assistant-intent.ts';
+export {
+  detectInjection,
+  wrapUntrusted,
+  redactSecrets,
+  minimizeToolResult,
+  ToolBudget,
+  assistantToolPolicy,
+  assertGetPathAllowed,
+} from '../domain/assistant-guard.ts';
+export type { AssistantToolPolicy } from '../domain/assistant-guard.ts';
+export { validateAnswer, sanitizeFragment, FragmentStreamer, labelClaim, provenanceLine } from '../domain/assistant-response.ts';
+export type { Issue as AnswerIssue, ClaimKind } from '../domain/assistant-response.ts';
+export {
+  APPROVED_LANGUAGES,
+  isLang as isAssistantLang,
+  detectLanguage,
+  resolveLanguage,
+  formatInr,
+  formatDate,
+  preserveIdentifiers,
+  languageInstruction,
+  fallbackMessage,
+} from '../domain/assistant-language.ts';
+export type { Lang as AssistantLang, FallbackKind } from '../domain/assistant-language.ts';
+export { buildWindow, summariseOlder, admitMemory, isStale } from '../domain/assistant-memory.ts';
+export type { MemoryRecord, MemoryContext } from '../domain/assistant-memory.ts';
+export {
+  normalizeProviderError,
+  parseProviderResponse,
+  retryDelayMs,
+  mayRetry,
+  MAX_RETRIES,
+  CircuitBreaker,
+  selectModel,
+} from '../domain/assistant-provider.ts';
+export type { LlmProvider, LlmRequest, LlmResponse, ProviderErrorCategory } from '../domain/assistant-provider.ts';
+export { costOf, estimateTokens, assertRequestSize, UsageMeter } from '../domain/assistant-usage.ts';
+export * from '../application/assistant-conversations.ts';
+// Prompt 13: assistant proposals (server-side approval record) and preferences memory.
+export * from '../domain/assistant-proposal.ts';
+export * from '../application/assistant-proposals.ts';
+export {
+  getAssistantPreferences,
+  listMemory,
+  setMemory,
+  forgetMemory,
+  forgetAllMemory,
+  MEMORY_VALUES,
+  MEMORY_KEYS,
+} from '../application/assistant-memory-store.ts';
+export type { MemoryItem, MemoryKey, AssistantPreferences } from '../application/assistant-memory-store.ts';
+export { argsGroundedInPersonText } from '../domain/assistant-provenance.ts';
+export { datamark, undatamark } from '../domain/assistant-datamark.ts';

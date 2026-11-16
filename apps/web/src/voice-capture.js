@@ -24,6 +24,7 @@ export const speechError = (code) =>
 export function captureSpeech(lang, on) {
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
   if (!Recognition) return null;
+  window.dispatchEvent(new Event('agro360:mic-request')); // only one recogniser may run on a page: the assistant hands the microphone over
   const rec = new Recognition();
   rec.lang = SPEECH_TAG[lang] ?? 'en-IN';
   rec.interimResults = true;

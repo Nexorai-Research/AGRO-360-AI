@@ -16,6 +16,14 @@ export async function voiceTab() {
   const out = h('div');
   const status = h('p', { class: 'muted small', 'aria-live': 'polite' });
   const text = h('input', { type: 'text', class: 'ai-input', placeholder: 'e.g. do bag urea, ek DAP, Ramesh Patil ko', 'aria-label': 'What was said' });
+  try {
+    // a one-shot hand-over from the AI assistant (open_voice_cart): read once, cleared, never parsed or billed without the person
+    const said = sessionStorage.getItem('agro360.voiceCart.prefill');
+    sessionStorage.removeItem('agro360.voiceCart.prefill');
+    if (said) text.value = said.slice(0, 500);
+  } catch {
+    /* storage blocked: the person types it */
+  }
   const supported = speechSupported();
   const mic = h(
     'button',

@@ -167,6 +167,28 @@ export function normalize(text) {
     .trim();
 }
 
+const BRIEFING_PHRASES = [
+  'good morning',
+  'daily briefing',
+  'morning briefing',
+  'brief me',
+  'what happened today',
+  'summary of today',
+  'today summary',
+  'daily summary',
+  'aaj ka summary',
+  'aaj ka saransh',
+  'aaj ki jaankari',
+  'subah ki jaankari',
+  'subah ka summary',
+  'suprabhat',
+  'सुप्रभात',
+  'आज का सारांश',
+  'आज का समरी',
+  'आज का समरि',
+  'सुबह की जानकारी',
+  'आजचा सारांश',
+];
 const has = (words, list) => list.some((w) => (w.includes(' ') ? words.join(' ').includes(w) : words.includes(w)));
 const FILLER = new Set(
   (
@@ -222,7 +244,7 @@ function leftover(words, drop = []) {
 const cap = (s) => s.replace(/(^|\s)(\p{L})/gu, (_, a, b) => a + b.toUpperCase());
 
 /**
- * Turns a sentence into { intent, ...details }. Intents: help, greet, navigate, sales, stock, low_stock, expiring, dues, customer_dues, find_customer,
+ * Turns a sentence into { intent, ...details }. Intents: help, greet, briefing, navigate, sales, stock, low_stock, expiring, dues, customer_dues, find_customer,
  * add_customer, receive_payment, theme, language, logout, hide_header, show_header, confirm, cancel, unknown.
  * `screens` is the list of routes the person may open ({ path, label }) so a custom menu name also works.
  */
@@ -264,6 +286,13 @@ export function parseCommand(text, screens = []) {
     return { intent: 'cancel', text: raw };
 
   if (has(words, ['help', 'madad', 'kya kar sakte', 'what can you do', 'मदद']) || t === '?') return { intent: 'help', text: raw };
+  // The daily briefing: greetings of the day and "summary of today" in English, Hinglish, Hindi, Marathi and Japanese ("hello" alone stays a greeting).
+  if (
+    (words.length <= 6 && BRIEFING_PHRASES.some((ph) => joined.includes(` ${ph} `))) ||
+    (has(words, ['briefing', 'brief']) && words.length <= 5 && !has(words, ['customer', 'product', 'invoice'])) ||
+    ['今日のまとめ', '今日のサマリー', 'おはよう', 'おはようございます'].some((ph) => raw.includes(ph))
+  )
+    return { intent: 'briefing', text: raw };
   if (words.length <= 3 && has(words, ['hi', 'hello', 'hey', 'namaste', 'namaskar', 'नमस्ते', 'हेलो'])) return { intent: 'greet', text: raw };
 
   if (has(words, ['logout', 'signout', 'sign out', 'log out', 'लॉगआउट']) || joined.includes(' sign out ') || joined.includes(' log out '))

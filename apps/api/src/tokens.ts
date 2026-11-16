@@ -18,6 +18,7 @@ export const KYC_CIPHER = 'KYC_CIPHER';
 export const COMMS_SECRET = 'COMMS_SECRET';
 export const AI_SECRET = 'AI_SECRET';
 export const ASSISTANT_CONFIG = 'ASSISTANT_CONFIG';
+export const VOICE_CONFIG = 'VOICE_CONFIG';
 export const WEATHER_PROVIDER = 'WEATHER_PROVIDER'; // the forecast service of UC-257 (a WeatherProvider, or null when none is configured)
 export const MESSAGE_SENDER = 'MESSAGE_SENDER';
 export const PORTAL_DEV_OTP = 'PORTAL_DEV_OTP';

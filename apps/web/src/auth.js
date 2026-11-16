@@ -8,6 +8,42 @@ const VERIFIER = 'agro360.pkce';
 let tokens = null;
 let refreshing = null;
 
+/** True only inside the Capacitor native shell. Looked up at call time with no dependency on Capacitor, so a plain browser is never affected. */
+export function isNative() {
+  try {
+    return globalThis.Capacitor?.isNativePlatform?.() === true;
+  } catch {
+    return false;
+  }
+}
+const NATIVE_REDIRECT = 'com.medhavya.agro360://callback';
+const nativeRedirect = () => config.nativeRedirectUri ?? NATIVE_REDIRECT;
+// The PKCE verifier and state: sessionStorage in a browser (as always); localStorage in the native shell, because Android may kill the web view while the system browser is in front.
+const pkceStore = () => (isNative() ? globalThis.localStorage : globalThis.sessionStorage);
+const pkce = {
+  get: (k) => {
+    try {
+      return pkceStore().getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k, v) => {
+    try {
+      pkceStore().setItem(k, v);
+    } catch {
+      /* storage blocked */
+    }
+  },
+  del: (k) => {
+    try {
+      pkceStore().removeItem(k);
+    } catch {
+      /* ignore */
+    }
+  },
+};
+
 const store = {
   get(k) {
     try {
@@ -68,11 +104,12 @@ function keep(t) {
 export async function login({ fresh = false } = {}) {
   const verifier = random();
   const state = random();
-  store.set(VERIFIER, JSON.stringify({ verifier, state }));
+  const native = isNative();
+  pkce.set(VERIFIER, JSON.stringify({ verifier, state }));
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   const q = new URLSearchParams({
     client_id: config.clientId,
-    redirect_uri: config.redirectUri,
+    redirect_uri: native ? nativeRedirect() : config.redirectUri,
     response_type: 'code',
     scope: 'openid',
     state,
@@ -80,7 +117,45 @@ export async function login({ fresh = false } = {}) {
     code_challenge_method: 'S256',
   });
   if (fresh) q.set('prompt', 'login'); // sensitive action: Keycloak must ask for the password again
-  location.assign(`${config.issuer}/protocol/openid-connect/auth?${q}`);
+  const url = `${config.issuer}/protocol/openid-connect/auth?${q}`;
+  if (native) {
+    const browser = globalThis.Capacitor?.Plugins?.Browser;
+    if (browser?.open) {
+      await browser.open({ url }); // system browser (Keycloak refuses embedded web views); the result arrives through completeNativeLogin
+      return;
+    }
+  }
+  location.assign(url);
+}
+
+/** Native shell only: finishes a login when the system browser hands back `<scheme>://callback?code=..&state=..`. Same state and PKCE checks as init(). Returns true when signed in, false when the URL is not the login callback. */
+export async function completeNativeLogin(url) {
+  let u;
+  try {
+    u = new URL(String(url));
+  } catch {
+    return false;
+  }
+  const expected = new URL(nativeRedirect());
+  if (u.protocol !== expected.protocol || (u.hostname || u.pathname.replace(/^\/+/, '')) !== (expected.hostname || expected.pathname.replace(/^\/+/, '')))
+    return false;
+  let saved;
+  try {
+    saved = JSON.parse(pkce.get(VERIFIER) ?? 'null');
+  } catch {
+    saved = null;
+  }
+  pkce.del(VERIFIER);
+  try {
+    await globalThis.Capacitor?.Plugins?.Browser?.close?.();
+  } catch {
+    /* already closed */
+  }
+  const code = u.searchParams.get('code');
+  if (!code || !u.searchParams.has('state')) throw new Error('login was not completed');
+  if (!saved || saved.state !== u.searchParams.get('state')) throw new Error('login response did not match this device session');
+  keep(await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: nativeRedirect(), code_verifier: saved.verifier }));
+  return true;
 }
 
 /** Call once at start: completes a login redirect if present, otherwise restores the stored session. Returns true when signed in. */

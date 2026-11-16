@@ -59,6 +59,21 @@ function respond(mode: string, rs: ServerResponse): void {
     rs.end(); // no message_stop: half an answer must never be returned as an answer
     return;
   }
+  if (mode.includes('MODE:splitsecret')) {
+    rs.write(
+      head +
+        sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }) +
+        delta(0, 'My key is sk-ant-abc') +
+        delta(0, 'def123456789 and <scr') +
+        delta(0, 'ipt>alert(1)</scr') +
+        delta(0, 'ipt> fine. Done soon.') +
+        sse('content_block_stop', { type: 'content_block_stop', index: 0 }) +
+        sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' } }) +
+        sse('message_stop', { type: 'message_stop' }),
+    );
+    rs.end();
+    return;
+  }
   const events =
     head +
     sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }) +
@@ -169,15 +184,13 @@ test('the words arrive as text events and the done event is the whole answer: te
   assert.match(r.contentType, /^text\/event-stream/);
   assert.deepEqual(upstream, [{ stream: true, model: 'test-model' }], 'the model was asked to stream');
   const names = r.events.map((e) => e.event);
-  assert.deepEqual(names, ['text', 'text', 'text', 'done']);
-  assert.equal(
-    r.events
-      .slice(0, 3)
-      .map((e) => e.data.text)
-      .join(''),
-    'Stock of Urea looks low. Reorder soon.',
+  // the preview is released a sentence at a time (the model sent three pieces): two sentences, then the authoritative done event
+  assert.deepEqual(names, ['text', 'text', 'done']);
+  assert.deepEqual(
+    r.events.slice(0, 2).map((e) => e.data.text),
+    ['Stock of Urea looks low. ', 'Reorder soon.'],
   );
-  const done = r.events[3]!.data;
+  const done = r.events[2]!.data;
   assert.equal(done.stopReason, 'tool_use');
   assert.deepEqual(done.content, [
     { type: 'text', text: 'Stock of Urea looks low. Reorder soon.' },
@@ -257,4 +270,18 @@ test('streaming is under the same controls: the quota stops it before the model 
   assert.equal(upstream.length, 0);
   await put({ enabled: true }, off.version);
   assert.equal((await stream(cashierTok, ask('hello again'))).status, 200);
+});
+
+test('a secret or a script split across two model pieces never reaches the browser, in a text event or in done', async () => {
+  const r = await stream(cashierTok, ask('MODE:splitsecret'));
+  assert.equal(r.status, 200, r.raw);
+  assert.equal(r.events[r.events.length - 1]!.event, 'done');
+  assert.doesNotMatch(r.raw, /sk-ant-|abcdef123456789|def123456789|<script|alert\(1\)/);
+  assert.match(
+    r.events
+      .filter((e) => e.event === 'text')
+      .map((e) => e.data.text)
+      .join(''),
+    /\[removed\]/,
+  );
 });

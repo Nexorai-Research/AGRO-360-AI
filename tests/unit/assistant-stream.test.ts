@@ -75,6 +75,7 @@ test('the assembler hands out each piece of text as it comes and returns text an
       { type: 'tool_use', id: 'toolu_b', name: 'navigate', input: {} },
     ],
     stopReason: 'tool_use',
+    usage: { inputTokens: 0, outputTokens: 0 },
   });
 });
 
@@ -92,7 +93,7 @@ test('the assembler drops an empty or blank text block and ignores pings, thinki
     ...stop('end_turn'),
   ])
     a.push(e);
-  assert.deepEqual(a.result(), { content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn' });
+  assert.deepEqual(a.result(), { content: [{ type: 'text', text: 'Done.' }], stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } });
 });
 
 test('half an answer is never returned as an answer: an error event, a stream that ends early, unreadable data and unreadable tool JSON are all refused', () => {

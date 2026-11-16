@@ -7,7 +7,8 @@ import { applyFieldRules, clear, h, setDatePrefs, toast } from './ui.js';
 import { ico } from './icons.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
 import { useLanguage } from './i18n-dom.js';
-import { mountAssistant } from './assistant.js';
+import { captureLink } from './voice-link.js';
+import { initNativeLinks } from './native-links.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
@@ -99,6 +100,8 @@ const PLATFORM_ROUTES = [
 ];
 
 const IDLE_MS = 30 * 60 * 1000;
+let assistantPaint = 0; // counts repaints, so a slow assistant import never mounts into a stale one
+let assistantMount = null; // the mounted assistant ({ open, dispose }), so a repaint can remove its listeners
 const THEME_KEY = 'agro360.theme';
 const stored = () => {
   try {
@@ -129,6 +132,7 @@ paint(stored() ?? 'system');
 mountScene().catch(() => {}); // the flat three.js background; without WebGL the plain flat page stays
 
 function signInScreen(message) {
+  assistantPaint++; // an assistant still loading must not mount over the sign-in screen
   clear(app);
   app.append(landing({ message, onSignIn: () => login() }));
 }
@@ -250,28 +254,35 @@ async function start() {
   clear(app);
   app.append(shell);
   // Validation by field name on every box the screens and dialogs draw (mobile, e-mail, PIN, GSTIN, amounts, percentages, no future dates for past events).
-  document.querySelectorAll('.ai-fab, .ai-panel').forEach((n) => n.remove()); // a repaint (language change) mounts a fresh assistant
+  assistantMount?.dispose(); // a repaint (language change) mounts a fresh assistant: the old one removes its listeners and stops listening first
+  document.querySelectorAll('.ai-fab, .ai-panel').forEach((n) => n.remove());
+  assistantMount = null;
+  const paintId = ++assistantPaint;
   if (!isPlatform)
-    mountAssistant({
-      routes,
-      perms,
-      who,
-      go,
-      applyTheme,
-      setLanguage: (l) => {
-        setLang(l);
-        api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
-        useLanguage(l)
-          .then(() => start())
-          .catch((e) => signInScreen(e.message));
-      },
-      toggleHeader: (hidden) => {
-        if (shell.classList.contains('header-hidden') !== hidden) hide.click();
-      },
-      openCustomer: (id) => {
-        location.hash = `#/customers/${id}`;
-      },
-      logout: () => logout(),
+    // the assistant (and its voice code) loads only here, on the signed-in path, never for the sign-in screen
+    import('./assistant.js').then(({ mountAssistant }) => {
+      if (paintId !== assistantPaint) return; // a newer repaint (or sign-out) superseded this one while the module loaded
+      assistantMount = mountAssistant({
+        routes,
+        perms,
+        who,
+        go,
+        applyTheme,
+        setLanguage: (l) => {
+          setLang(l);
+          api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
+          useLanguage(l)
+            .then(() => start())
+            .catch((e) => signInScreen(e.message));
+        },
+        toggleHeader: (hidden) => {
+          if (shell.classList.contains('header-hidden') !== hidden) hide.click();
+        },
+        openCustomer: (id) => {
+          location.hash = `#/customers/${id}`;
+        },
+        logout: () => logout(),
+      });
     });
   applyFieldRules(document.body);
   new MutationObserver(() => applyFieldRules(document.body)).observe(document.body, { childList: true, subtree: true });
@@ -321,4 +332,6 @@ async function start() {
 // UC-275: the app shell is cached so the installed app opens without a network. Failure to register is harmless: the app then works online only.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
+captureLink(location, sessionStorage, history); // a phone-assistant shortcut (?ask=, ?listen=1): kept for the assistant, removed from the address bar
+initNativeLinks(); // inside the Android shell only: system-browser sign-in callback and agro360:// links (no-op in a browser)
 start().catch((e) => signInScreen(e.message));

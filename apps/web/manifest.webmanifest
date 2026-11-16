@@ -7,5 +7,56 @@
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#1b5e20",
-  "icons": [{ "src": "/src/assets/tile-leaf.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+  "icons": [
+    {
+      "src": "/src/assets/tile-leaf.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ask the assistant",
+      "short_name": "Ask AI",
+      "description": "Open the assistant and start listening",
+      "url": "/?listen=1&source=shortcut",
+      "icons": [
+        {
+          "src": "/src/assets/tile-leaf.svg",
+          "sizes": "any",
+          "type": "image/svg+xml",
+          "purpose": "any"
+        }
+      ]
+    },
+    {
+      "name": "Today's sales",
+      "short_name": "Sales",
+      "description": "Ask for the sales of today",
+      "url": "/?ask=Today%27s%20sales&source=shortcut",
+      "icons": [
+        {
+          "src": "/src/assets/tile-leaf.svg",
+          "sizes": "any",
+          "type": "image/svg+xml",
+          "purpose": "any"
+        }
+      ]
+    },
+    {
+      "name": "Low stock",
+      "short_name": "Low stock",
+      "description": "Ask which products are low",
+      "url": "/?ask=Low%20stock&source=shortcut",
+      "icons": [
+        {
+          "src": "/src/assets/tile-leaf.svg",
+          "sizes": "any",
+          "type": "image/svg+xml",
+          "purpose": "any"
+        }
+      ]
+    }
+  ]
 }

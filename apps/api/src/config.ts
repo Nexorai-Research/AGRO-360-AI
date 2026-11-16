@@ -1,3 +1,6 @@
+import { voiceConfigFromEnv } from './voice-config.ts';
+import type { VoiceConfig } from './voice-config.ts';
+
 export interface ApiConfig {
   /** MESSAGE_PROVIDER: `mock` (development / demo only) or empty (messages stay QUEUED). */
   messageProvider: string;
@@ -31,6 +34,8 @@ export interface ApiConfig {
   metricsToken: string | null;
   /** Development only (WEBHOOK_ALLOW_INTERNAL=true): webhooks may go to http:// and private addresses. */
   webhookAllowInternal: boolean;
+  /** Optional self-hosted speech service (VOICE_SERVICE_URL, localhost or private network only); null = POST /assistant/stt and /assistant/tts answer 404. */
+  voice: VoiceConfig | null;
   portalDevOtp: boolean;
   tokenRoleFallback: boolean;
   enforceMfa: boolean;
@@ -76,6 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     metricsToken: env.METRICS_TOKEN && env.METRICS_TOKEN.length >= 24 ? env.METRICS_TOKEN : null,
     backupDir: env.BACKUP_DIR && env.BACKUP_DIR.trim() ? env.BACKUP_DIR.trim() : null,
     webhookAllowInternal: env.WEBHOOK_ALLOW_INTERNAL === 'true' && env.NODE_ENV !== 'production',
+    voice: voiceConfigFromEnv(env),
     // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
     assistant:
       env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'

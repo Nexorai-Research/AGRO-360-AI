@@ -20,6 +20,7 @@ export const TOOLS = [
       '/inventory/batches?expiringWithinDays=60&limit=100, /alerts?status=OPEN&limit=50, /reports/receivables/aging?asOn=YYYY-MM-DD, /customers?q=NAME&limit=10, /customers/{id}/360, ' +
       '/customers/{id}/ledger, /products?q=NAME&limit=20, /complaints?limit=20, /crm/tasks?limit=20, /receipts?limit=20, /procurement/reports/payables-aging, ' +
       '/procurement/purchase-orders?limit=20, /branches, /warehouses, /users, /inventory/valuation. Lists answer { items, total }. ' +
+      'For a question about the business as a whole (sales, stock, expiry, money position, tax, alerts) read /context/ai first: it gives the position as facts with the source, how old each figure is (freshness) and what is missing or denied; say how old the data is and never present a missing or denied part as zero. Narrower reads: /context/business, /context/sales, /context/inventory, /context/finance. ' +
       'AI advice (read only, needs product and branch ids unless noted): /ai/forecast/explain?product=ID&branch=ID, /ai/forecast/accuracy?product=ID&branch=ID, /ai/data-quality?product=ID&branch=ID, ' +
       '/ai/planning/seasonal?product=ID&branch=ID&startInWeeks=0&weeks=8, /ai/stock/expiry-risk (branch=ID optional), /ai/customers/collection-priority, /ai/customers/churn, /ai/customers/credit-risk, /ai/recommendations?status=PRESENTED. ' +
       'Invoice search (by invoice number, customer name and/or dates; at least one): /ai/invoices/search?number=INV-0001&customer=NAME&from=YYYY-MM-DD&to=YYYY-MM-DD&limit=20. ' +
@@ -66,6 +67,41 @@ export const TOOLS = [
     },
   },
   {
+    name: 'create_reminder',
+    description:
+      'Set a follow-up reminder for the person about ONE customer (a follow-up task on that customer, due on a date). Only when the person asks to be reminded. The person is asked to confirm before it runs. ' +
+      'Needs the customer id (find it first) and a due date (YYYY-MM-DD, today or later, within a year); ask for either if missing.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'What to do, up to 120 characters' },
+        customerId: { type: 'string' },
+        dueDate: { type: 'string', description: 'YYYY-MM-DD' },
+        note: { type: 'string', description: 'Optional detail, up to 300 characters' },
+      },
+      required: ['title', 'customerId', 'dueDate'],
+    },
+  },
+  {
+    name: 'draft_customer_message',
+    description:
+      'Prepare a message to ONE customer as a DRAFT. It is never sent: a different staff member must approve and queue it later. The person is asked to confirm before the draft is saved. Find the customer id first.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        customerId: { type: 'string' },
+        channel: { type: 'string', enum: ['WHATSAPP', 'SMS'] },
+        text: { type: 'string', description: 'The message, up to 500 characters' },
+        purpose: {
+          type: 'string',
+          enum: ['TRANSACTIONAL', 'PROMOTIONAL'],
+          description: 'TRANSACTIONAL for a dues reminder, PROMOTIONAL for a greeting or offer (default)',
+        },
+      },
+      required: ['customerId', 'channel', 'text'],
+    },
+  },
+  {
     name: 'set_theme',
     description: 'Switch the screens between light and dark.',
     input_schema: { type: 'object', properties: { mode: { type: 'string', enum: ['light', 'dark'] } }, required: ['mode'] },
@@ -79,6 +115,17 @@ export const TOOLS = [
     name: 'toggle_header',
     description: 'Hide or show the top menu bar.',
     input_schema: { type: 'object', properties: { hidden: { type: 'boolean' } }, required: ['hidden'] },
+  },
+  {
+    name: 'open_voice_cart',
+    description:
+      'Open the Voice cart screen with the spoken order text filled in, so the person can read it, build the cart and confirm every line there. It does not create or bill anything. ' +
+      'Use when the person wants to order or bill by voice; pass their words about the products, quantities and customer as text (up to 500 characters).',
+    input_schema: {
+      type: 'object',
+      properties: { text: { type: 'string', description: 'What was said, e.g. "do bag urea, ek DAP, Ramesh Patil ko"' } },
+      required: ['text'],
+    },
   },
   {
     name: 'sign_out',
@@ -252,6 +299,8 @@ export class SseParser {
 export interface StreamResult {
   content: Block[];
   stopReason: string;
+  /** Tokens the provider reported (0 when it reported none). */
+  usage: { inputTokens: number; outputTokens: number };
 }
 /**
  * Puts the events of the model's message stream back together: text arrives in pieces (each piece is handed to `onText` as it comes) and a tool call arrives as pieces of JSON that are
@@ -261,6 +310,8 @@ export interface StreamResult {
 export class StreamAssembler {
   private blocks = new Map<number, { type: 'text' | 'tool_use'; text: string; id: string; name: string; json: string }>();
   private stop: string | null = null;
+  private inTok = 0;
+  private outTok = 0;
   private done = false;
   private readonly onText: (piece: string) => void;
   constructor(onText: (piece: string) => void = () => undefined) {
@@ -277,7 +328,10 @@ export class StreamAssembler {
     }
     const type = String(d.type ?? e.event);
     if (type === 'error') throw new DomainError('ASSISTANT_UNAVAILABLE', 'the AI service stopped the answer');
-    if (type === 'content_block_start') {
+    if (type === 'message_start') {
+      const n = Number(d.message?.usage?.input_tokens);
+      if (Number.isFinite(n) && n >= 0) this.inTok = n;
+    } else if (type === 'content_block_start') {
       const b = d.content_block ?? {};
       if (b.type === 'text') this.blocks.set(d.index, { type: 'text', text: typeof b.text === 'string' ? b.text : '', id: '', name: '', json: '' });
       else if (b.type === 'tool_use') this.blocks.set(d.index, { type: 'tool_use', text: '', id: String(b.id ?? ''), name: String(b.name ?? ''), json: '' });
@@ -293,6 +347,8 @@ export class StreamAssembler {
       }
     } else if (type === 'message_delta') {
       if (typeof d.delta?.stop_reason === 'string') this.stop = d.delta.stop_reason;
+      const o = Number(d.usage?.output_tokens);
+      if (Number.isFinite(o) && o >= 0) this.outTok = o;
     } else if (type === 'message_stop') {
       this.done = true;
     }
@@ -316,6 +372,6 @@ export class StreamAssembler {
         content.push({ type: 'tool_use', id: b.id, name: b.name, input });
       }
     }
-    return { content, stopReason: this.stop ?? 'end_turn' };
+    return { content, stopReason: this.stop ?? 'end_turn', usage: { inputTokens: this.inTok, outputTokens: this.outTok } };
   }
 }
