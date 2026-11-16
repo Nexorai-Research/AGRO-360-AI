@@ -3,7 +3,19 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['node_modules/**', 'apps/web/src/vendor/**', 'dist/**', 'coverage/**', 'docs/evidence/**', '.tmp-smoke/**', 'services/ai/.venv/**'] },
+  {
+    ignores: [
+      'node_modules/**',
+      'apps/web/src/vendor/**',
+      'dist/**',
+      'coverage/**',
+      'docs/evidence/**',
+      '.tmp-smoke/**',
+      'services/ai/.venv/**',
+      'apps/mobile/android/**',
+      'apps/mobile/node_modules/**',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

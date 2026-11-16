@@ -1,0 +1,28 @@
+<!-- Apply to android/app/src/main/AndroidManifest.xml AFTER `npx cap add android` (that file is generated). -->
+
+<!-- 1. Inside the existing MainActivity <activity>: link routing. -->
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="agro360" />            <!-- agro360://ask?q=...   agro360://listen -->
+</intent-filter>
+<intent-filter android:autoVerify="true">        <!-- App Links: needs https://HOST/.well-known/assetlinks.json (owner task) -->
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="https" android:host="app.agro360.example" />   <!-- PLACEHOLDER host -->
+</intent-filter>
+
+<!-- 2. Inside <manifest>: permissions (INTERNET is already generated). -->
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+<uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+<!-- 3. PLACEHOLDER, NOT IMPLEMENTED (step 3, wake word): foreground service that holds the microphone while listening.
+     Do not add until that step is designed (persistent notification, Play microphone foreground-service declaration).
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<service android:name=".WakeWordService" android:foregroundServiceType="microphone" android:exported="false" />
+-->

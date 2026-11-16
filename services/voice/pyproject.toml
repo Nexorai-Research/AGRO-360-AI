@@ -1,0 +1,8 @@
+# Tooling configuration only; dependencies are in requirements*.txt.
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,10 @@
+{
+  "sampleRate": 16000,
+  "chunkMs": 80,
+  "cooldownMs": 2500,
+  "numThreads": 1,
+  "maxActivePaths": 4,
+  "numTrailingBlanks": 1,
+  "keywordsScore": 1,
+  "keywordsThreshold": 0.25
+}

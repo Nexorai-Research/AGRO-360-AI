@@ -12,3 +12,5 @@ apps/web/src/i18n/
 apps/web/i18n/
 AGRO 360 AI/
 apps/web/src/vendor/
+apps/mobile/android/
+apps/mobile/node_modules/

@@ -1,0 +1,6 @@
+# Optional speech engines. Install only what you want; a missing engine answers 501 for its languages and nothing else changes.
+# faster-whisper: MIT. English and Japanese (and Hindi / Marathi when VOICE_STT_HI / VOICE_STT_MR is set to whisper).
+faster-whisper>=1.0
+# piper-tts: GPL-3.0-or-later (the 1.x package embeds espeak-ng). It runs here as its own separate process behind HTTP, never linked into the API.
+# Each voice has its own licence (see README).
+piper-tts>=1.3

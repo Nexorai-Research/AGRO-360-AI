@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Agro 360</string>
+    <string name="title_activity_main">Agro 360</string>
+    <string name="package_name">com.medhavya.agro360</string>
+    <string name="custom_url_scheme">com.medhavya.agro360</string>
+    <string name="wake_listening">Listening for "Hey Agro"</string>
+    <string name="wake_heard">Heard "Hey Agro" - tap to talk</string>
+    <string name="wake_stop">Stop listening</string>
+    <string name="wake_channel">Hey Agro wake word</string>
+    <string name="shortcut_listen_short">Listen</string>
+    <string name="shortcut_listen_long">Talk to Agro</string>
+    <string name="shortcut_ask_short">Ask</string>
+    <string name="shortcut_ask_long">Ask Agro a question</string>
+</resources>

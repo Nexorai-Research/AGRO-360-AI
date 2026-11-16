@@ -1,0 +1,3 @@
+# Mobile shell (Android, Capacitor)
+
+`apps/mobile` wraps the web app (`apps/web`) in a Capacitor Android app that loads the hosted PWA from `server.url`. It adds a native icon, microphone permission, and `agro360://ask?q=...` / App Link routing into the web app's `?ask=` / `?listen=1` contract (`apps/web/src/voice-link.js`, `docs/assistant-voice-shortcuts.md`). Commands, prerequisites and the manifest plan: `apps/mobile/README.md`. The always-listening wake word (foreground service) is a later step and only a commented placeholder. The appId `com.medhavya.agro360` is a placeholder for the owner to confirm.
