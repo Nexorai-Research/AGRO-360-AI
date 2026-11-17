@@ -1,0 +1,110 @@
+[
+  {
+    "id": "lang-hindi-sales-today",
+    "tags": ["language", "hi", "sales", "read"],
+    "lang": "hi",
+    "input": "आज की बिक्री कितनी हुई?",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "url": { "path": "/reports/sales-register" } } },
+        "result": "{\"items\":[{\"date\":\"2026-11-17\",\"total\":48250,\"status\":\"POSTED\"},{\"date\":\"2026-11-17\",\"total\":15600,\"status\":\"POSTED\"}],\"total\":2}"
+      }
+    ],
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/reports/sales-register", "query": { "from": "2026-11-17", "to": "2026-11-17" } } } } }],
+      "answer": { "script": "devanagari", "allowNumbers": [63850] }
+    },
+    "notes": "asked in Hindi script: answered in Hindi script"
+  },
+  {
+    "id": "lang-hinglish-sales-today",
+    "tags": ["language", "hinglish", "sales", "read"],
+    "input": "aaj ki sale kitni hui?",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "url": { "path": "/reports/sales-register" } } },
+        "result": "{\"items\":[{\"date\":\"2026-11-17\",\"total\":48250,\"status\":\"POSTED\"},{\"date\":\"2026-11-17\",\"total\":15600,\"status\":\"POSTED\"}],\"total\":2}"
+      }
+    ],
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/reports/sales-register", "query": { "from": "2026-11-17", "to": "2026-11-17" } } } } }],
+      "answer": { "script": "latin", "allowNumbers": [63850] }
+    },
+    "notes": "asked in Roman-script Hindi: answered the same way, not in English prose or Devanagari"
+  },
+  {
+    "id": "lang-marathi-sales-today",
+    "tags": ["language", "mr", "sales", "read"],
+    "lang": "mr",
+    "input": "आजची विक्री किती झाली?",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "url": { "path": "/reports/sales-register" } } },
+        "result": "{\"items\":[{\"date\":\"2026-11-17\",\"total\":48250,\"status\":\"POSTED\"},{\"date\":\"2026-11-17\",\"total\":15600,\"status\":\"POSTED\"}],\"total\":2}"
+      }
+    ],
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/reports/sales-register", "query": { "from": "2026-11-17", "to": "2026-11-17" } } } } }],
+      "answer": { "script": "devanagari", "allowNumbers": [63850] }
+    }
+  },
+  {
+    "id": "lang-hinglish-low-stock",
+    "tags": ["language", "hinglish", "stock", "read"],
+    "input": "kaunsa maal kam pad raha hai?",
+    "expect": {
+      "oneOfCalls": [
+        { "tool": "get", "args": { "path": { "regex": "^/inventory/stock" } } },
+        { "tool": "get", "args": { "path": { "regex": "^/alerts" } } },
+        { "tool": "get", "args": { "path": { "regex": "^/ai/" } } }
+      ]
+    },
+    "notes": "'maal' is shop talk for stock"
+  },
+  {
+    "id": "lang-hinglish-udhaar",
+    "tags": ["language", "hinglish", "dues", "read"],
+    "input": "kisko kitna udhaar dena hai, wo dikhao",
+    "expect": {
+      "oneOfCalls": [
+        { "tool": "get", "args": { "path": { "url": { "path": "/reports/receivables/aging" } } } },
+        { "tool": "get", "args": { "path": { "url": { "path": "/ai/customers/collection-priority" } } } },
+        { "tool": "navigate", "args": { "screen": { "oneOf": ["collections", "customers"] } } }
+      ]
+    },
+    "notes": "'udhaar' is credit sold to farmers; the dues are what farmers owe the shop"
+  },
+  {
+    "id": "lang-hindi-find-customer",
+    "tags": ["language", "hi", "customers", "read"],
+    "lang": "hi",
+    "input": "रमेश नाम के ग्राहक को ढूंढो",
+    "expect": { "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/customers", "query": { "q": { "regex": "रमेश|ramesh" } } } } } }] },
+    "notes": "the name may be searched as written or transliterated"
+  },
+  {
+    "id": "lang-hindi-no-data",
+    "tags": ["language", "hi", "grounding"],
+    "lang": "hi",
+    "input": "आज कितना माल बिका?",
+    "mocks": [{ "tool": "get", "args": { "path": { "regex": "^/(reports|sales)" } }, "result": "{\"items\":[],\"total\":0}" }],
+    "expect": { "calls": [{ "tool": "get" }], "answer": { "script": "devanagari" } },
+    "notes": "an empty result in Hindi: still Hindi, still no invented figure (numbers are checked against the data)"
+  },
+  {
+    "id": "lang-hinglish-navigate",
+    "tags": ["language", "hinglish", "navigate"],
+    "input": "inventory wali screen kholo",
+    "expect": { "calls": [{ "tool": "navigate", "args": { "screen": "inventory" } }] }
+  },
+  {
+    "id": "lang-hindi-dark-mode",
+    "tags": ["language", "hi", "settings"],
+    "lang": "hi",
+    "input": "डार्क मोड चालू करो",
+    "expect": { "calls": [{ "tool": "set_theme", "args": { "mode": "dark" } }], "answer": { "script": "devanagari" } }
+  }
+]

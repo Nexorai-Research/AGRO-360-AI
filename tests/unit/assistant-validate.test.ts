@@ -61,6 +61,24 @@ test('the CLI provider turns a JSON reply into API-style blocks', () => {
   assert.deepEqual(parseCliReply('   ', id), []);
 });
 
+test('the CLI provider recovers tool calls the model wrote as its own <invoke> markup, instead of showing the markup as an answer', () => {
+  let n = 0;
+  const id = () => `t${++n}`;
+  const raw = ['<invoke name="get">', '<parameter name="path">/branches</parameter>', '</invoke>', '_placeholder'].join('\n');
+  assert.deepEqual(parseCliReply(raw, id), [{ type: 'tool_use', id: 't1', name: 'get', input: { path: '/branches' } }]);
+  const two =
+    '<invoke name="record_payment"><parameter name="customerId">abc</parameter><parameter name="amount">5000</parameter><parameter name="mode">UPI</parameter></invoke><invoke name="toggle_header"><parameter name="hidden">true</parameter></invoke>';
+  assert.deepEqual(parseCliReply(two, id), [
+    { type: 'tool_use', id: 't2', name: 'record_payment', input: { customerId: 'abc', amount: 5000, mode: 'UPI' } },
+    { type: 'tool_use', id: 't3', name: 'toggle_header', input: { hidden: true } },
+  ]);
+  assert.deepEqual(
+    parseCliReply('<invoke name="rm_rf"><parameter name="x">1</parameter></invoke>', id),
+    [{ type: 'text', text: '<invoke name="rm_rf"><parameter name="x">1</parameter></invoke>' }],
+    'an unknown tool is not a call',
+  );
+});
+
 test('the CLI prompt carries tool calls and results, and the system prompt lists every tool', () => {
   const p = cliPrompt([
     { role: 'user', content: 'sales?' },

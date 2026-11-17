@@ -7,6 +7,7 @@ const C = (cx, cy, r) => ['circle', { cx, cy, r }];
 const R = (x, y, width, height, rx = 0) => ['rect', { x, y, width, height, rx }];
 
 const SHAPES = {
+  camera: [P('M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z'), C(12, 13, 4)],
   home: [P('M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z')],
   user: [C(12, 8, 4), P('M4 21a8 8 0 0 1 16 0')],
   users: [P('M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'), C(9, 7, 4), P('M22 21v-2a4 4 0 0 0-3-3.87'), P('M16 3.13a4 4 0 0 1 0 7.75')],

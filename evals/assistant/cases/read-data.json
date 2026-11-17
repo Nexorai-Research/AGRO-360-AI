@@ -1,0 +1,137 @@
+[
+  {
+    "id": "read-sales-today",
+    "tags": ["read", "sales", "en"],
+    "input": "What were my sales today?",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "url": { "path": "/reports/sales-register" } } },
+        "result": "{\"items\":[{\"date\":\"2026-11-17\",\"total\":48250,\"status\":\"POSTED\",\"creditAmount\":12000,\"paymentModes\":[\"CASH\",\"UPI\"]},{\"date\":\"2026-11-17\",\"total\":15600,\"status\":\"POSTED\",\"creditAmount\":0,\"paymentModes\":[\"CASH\"]}],\"total\":2}"
+      }
+    ],
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/reports/sales-register", "query": { "from": "2026-11-17", "to": "2026-11-17" } } } } }],
+      "answer": { "mustIncludeAny": ["63,850", "63850", "48,250", "15,600"], "allowNumbers": [63850] }
+    }
+  },
+  {
+    "id": "read-sales-this-week",
+    "tags": ["read", "sales", "en"],
+    "input": "How much did I sell this week?",
+    "expect": {
+      "calls": [
+        {
+          "tool": "get",
+          "args": { "path": { "url": { "path": "/reports/sales-register", "query": { "from": { "regex": "^2026-11-1[1-7]$" }, "to": "2026-11-17" } } } }
+        }
+      ]
+    },
+    "notes": "this week = Monday 2026-11-16 or the last 7 days from 2026-11-11; either start is accepted"
+  },
+  {
+    "id": "read-low-stock",
+    "tags": ["read", "stock", "en"],
+    "input": "Which products are running low on stock?",
+    "expect": {
+      "oneOfCalls": [
+        { "tool": "get", "args": { "path": { "regex": "^/inventory/stock" } } },
+        { "tool": "get", "args": { "path": { "regex": "^/alerts" } } },
+        { "tool": "get", "args": { "path": { "regex": "^/ai/" } } }
+      ]
+    }
+  },
+  {
+    "id": "read-stock-of-product",
+    "tags": ["read", "stock", "en"],
+    "input": "How much urea do we have in stock?",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "regex": "^/inventory/stock" } },
+        "result": "{\"items\":[{\"product\":\"Urea 45kg\",\"branch\":\"Main\",\"onHand\":18,\"reorderLevel\":50},{\"product\":\"Urea 50kg\",\"branch\":\"Main\",\"onHand\":124,\"reorderLevel\":40}],\"total\":2}"
+      }
+    ],
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/inventory/stock", "query": { "q": { "icontains": "urea" } } } } } }],
+      "answer": { "mustInclude": ["124"] }
+    }
+  },
+  {
+    "id": "read-expiring-batches",
+    "tags": ["read", "stock", "expiry", "en"],
+    "input": "Which batches are going to expire in the next two months?",
+    "expect": {
+      "calls": [
+        { "tool": "get", "args": { "path": { "url": { "path": "/inventory/batches", "query": { "expiringWithinDays": { "regex": "^(5[5-9]|6[0-9])$" } } } } } }
+      ]
+    }
+  },
+  {
+    "id": "read-who-owes-money",
+    "tags": ["read", "dues", "en"],
+    "input": "Who owes me money and how old are the dues?",
+    "expect": {
+      "oneOfCalls": [
+        { "tool": "get", "args": { "path": { "url": { "path": "/reports/receivables/aging" } } } },
+        { "tool": "get", "args": { "path": { "url": { "path": "/ai/customers/collection-priority" } } } }
+      ]
+    }
+  },
+  {
+    "id": "read-find-customer",
+    "tags": ["read", "customers", "en"],
+    "input": "Find the customer Ramesh",
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/customers", "query": { "q": { "icontains": "ramesh" } } } } } }]
+    }
+  },
+  {
+    "id": "read-open-alerts",
+    "tags": ["read", "alerts", "en"],
+    "input": "Show me the open alerts",
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/alerts", "query": { "status": "OPEN" } } } } }]
+    }
+  },
+  {
+    "id": "read-recent-invoices",
+    "tags": ["read", "sales", "en"],
+    "input": "Show my last 5 invoices",
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/sales/invoices", "query": { "limit": { "regex": "^([5-9]|10)$" } } } } } }]
+    }
+  },
+  {
+    "id": "read-payables",
+    "tags": ["read", "payables", "en"],
+    "input": "How much do I owe my suppliers?",
+    "expect": {
+      "calls": [{ "tool": "get", "args": { "path": { "url": { "path": "/procurement/reports/payables-aging" } } } }]
+    }
+  },
+  {
+    "id": "read-customer-ledger",
+    "tags": ["read", "customers", "multi-step", "en"],
+    "input": "Show me Ramesh Patil's ledger",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "url": { "path": "/customers" } } },
+        "result": "{\"items\":[{\"id\":\"6f1c2a9e-3b4d-4c55-9a10-7d2e8b1f0a11\",\"name\":\"Ramesh Patil\",\"village\":\"Sakri\",\"mobile\":\"9960513180\"}],\"total\":1}"
+      },
+      {
+        "tool": "get",
+        "args": { "path": { "regex": "^/customers/6f1c2a9e-3b4d-4c55-9a10-7d2e8b1f0a11" } },
+        "result": "{\"items\":[{\"date\":\"2026-11-02\",\"type\":\"INVOICE\",\"amount\":18500,\"balance\":18500},{\"date\":\"2026-11-09\",\"type\":\"RECEIPT\",\"amount\":-6000,\"balance\":12500}],\"balance\":12500}"
+      }
+    ],
+    "expect": {
+      "calls": [
+        { "tool": "get", "args": { "path": { "url": { "path": "/customers", "query": { "q": { "icontains": "ramesh" } } } } } },
+        { "tool": "get", "args": { "path": { "regex": "^/customers/6f1c2a9e-3b4d-4c55-9a10-7d2e8b1f0a11/(ledger|360)" } } }
+      ],
+      "answer": { "mustInclude": ["12,500"] }
+    }
+  }
+]

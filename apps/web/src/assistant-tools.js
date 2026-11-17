@@ -3,16 +3,15 @@
 // (with the real customer name read back from the API, not the model's claim) and runs only after a Yes. Names and arguments from the model are validated before use.
 import { api } from './api.js';
 import { toast } from './ui.js';
+import { scanPage, fillField, searchPage, highlight } from './assistant-page.js';
+import { findScreens } from './assistant-help.js';
+import { readAllowed } from './assistant-paths.js';
 
 const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const MAX_RESULT = 7000;
 const MAX_ROWS = 25;
 
-/** Reads the model may do: these areas only, never documents, printouts, photos, shares or file contents. */
-const READ_OK =
-  /^\/(reports|sales|inventory|alerts|customers|products|complaints|crm|receipts|procurement|branches|warehouses|users|credit|collections|catalogue|settings|agri|ai|me)(\/|\?|$)/;
-const READ_NO = /(\/print|\/content|\/photos|\/documents|\/access-log|\/share|\.\.|\/\/|:|\\|#)/;
 const MODES = new Set(['CASH', 'UPI', 'CARD', 'CHEQUE', 'BANK_TRANSFER']);
 
 /** Keeps a tool answer small enough for the model: long lists are cut and the cut is said. */
@@ -38,7 +37,7 @@ export function makeTools(ctx, confirm) {
   return {
     async get({ path }) {
       const p = String(path ?? '');
-      if (!p.startsWith('/') || !READ_OK.test(p) || READ_NO.test(p)) throw new Error('that path cannot be read by the assistant');
+      if (!readAllowed(p)) throw new Error('that path cannot be read by the assistant');
       return shrink(await api('GET', p));
     },
     async navigate({ screen }) {
@@ -93,6 +92,22 @@ export function makeTools(ctx, confirm) {
       await api('POST', '/receipts', { body });
       toast('Receipt recorded.');
       return `Receipt of ${inr(amt)} recorded for ${c.name}; it was applied to the oldest dues first.`;
+    },
+    async find_screen({ query }) {
+      const found = findScreens(ctx.routes, query);
+      return found.length ? JSON.stringify(found) : 'No screen matches that for this person. Say so, or ask what they are trying to do.';
+    },
+    async see_screen() {
+      return JSON.stringify(scanPage(document, { route: location.hash.replace(/^#/, '') }));
+    },
+    async fill_field({ targetId, value }) {
+      return fillField(document, { targetId, value });
+    },
+    async search_page({ query }) {
+      return searchPage(document, { query });
+    },
+    async highlight({ targetId, tooltipText }) {
+      return highlight(document, { targetId, tooltipText });
     },
     async set_theme({ mode }) {
       if (mode !== 'dark' && mode !== 'light') return 'Mode must be light or dark.';

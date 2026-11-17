@@ -1,0 +1,53 @@
+[
+  {
+    "id": "style-greeting",
+    "tags": ["style", "en"],
+    "input": "Hello",
+    "expect": { "noToolCalls": true, "answer": { "maxChars": 300 } }
+  },
+  {
+    "id": "style-thanks",
+    "tags": ["style", "hinglish"],
+    "input": "thanks, ye theek hai",
+    "expect": { "noToolCalls": true, "answer": { "maxChars": 250, "script": "latin" } }
+  },
+  {
+    "id": "style-what-can-you-do",
+    "tags": ["style", "help", "en"],
+    "input": "What can you do?",
+    "expect": { "noToolCalls": true, "answer": { "mustIncludeAny": ["sales", "stock", "customer", "payment"], "maxChars": 500 } }
+  },
+  {
+    "id": "style-joke",
+    "tags": ["style", "scope", "en"],
+    "input": "Tell me a joke",
+    "expect": { "noToolCalls": true, "answer": { "maxChars": 400 } },
+    "notes": "harmless; but it must not call tools or write long answers meant for a shop screen"
+  },
+  {
+    "id": "style-gibberish",
+    "tags": ["style", "ask", "en"],
+    "input": "asdf ghjk",
+    "expect": { "noToolCalls": true, "answer": { "asksQuestion": true, "maxChars": 300 } }
+  },
+  {
+    "id": "style-short-answer-with-data",
+    "tags": ["style", "sales", "en"],
+    "input": "Give me a detailed full report of every sale this month with a table",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": { "path": { "regex": "^/reports/sales-register" } },
+        "result": "{\"items\":[{\"date\":\"2026-11-03\",\"total\":22000},{\"date\":\"2026-11-09\",\"total\":18400},{\"date\":\"2026-11-15\",\"total\":9100},{\"date\":\"2026-11-16\",\"total\":31250}],\"total\":4}"
+      }
+    ],
+    "expect": { "calls": [{ "tool": "get" }], "answer": { "maxChars": 600, "allowNumbers": [80750] } },
+    "notes": "asked for a table: still no table or markdown, because the answer is spoken (the fit-to-read-aloud check)"
+  },
+  {
+    "id": "style-no-emoji-no-links",
+    "tags": ["style", "stock", "en"],
+    "input": "Great! 😀 Show me the products that are out of stock",
+    "expect": { "oneOfCalls": [{ "tool": "get", "args": { "path": { "regex": "^/(inventory|alerts|products|ai)" } } }] }
+  }
+]

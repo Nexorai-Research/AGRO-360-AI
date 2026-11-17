@@ -10,6 +10,9 @@ import { ico } from './icons.js';
 import { getLang } from './i18n.js';
 import { parseCommand, SPEECH_TAG, LANGUAGE_WORDS } from './assistant-nlu.js';
 import { makeTools } from './assistant-tools.js';
+import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
+import { keepTurns } from './assistant-memory.js';
+import { readiness, browserFacts, permissionNotice, permissionState } from './assistant-env.js';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const num = (v) => Number(v ?? 0);
@@ -83,8 +86,20 @@ export function mountAssistant(ctx) {
     ico('volume'),
   );
   const close = h('button', { type: 'button', class: 'ai-icon-btn', 'aria-label': 'Close the assistant', title: 'Close' }, ico('x'));
+  const arBtn = h(
+    'button',
+    { type: 'button', class: 'ai-icon-btn', 'aria-label': 'AR mode: show the camera behind the assistant', 'aria-pressed': 'false', title: 'AR mode (camera)' },
+    ico('camera'),
+  );
   const send = h('button', { type: 'submit', class: 'ai-send', 'aria-label': 'Send', title: 'Send' }, ico('send'));
   const status = h('div', { class: 'ai-status', 'aria-live': 'polite' });
+  const STATE_TEXT = { listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking', error: 'Error', idle: '' };
+  const aiState = h('span', { class: 'ai-state', 'data-s': 'idle', 'aria-hidden': 'true' });
+  document.addEventListener('agro360:assistant-status', (e) => {
+    const st = e.detail?.status ?? 'idle';
+    aiState.dataset.s = st;
+    aiState.textContent = STATE_TEXT[st] ?? '';
+  });
   const form = h('form', { class: 'ai-form' }, mic, input, send);
   const chips = h(
     'div',
@@ -95,12 +110,12 @@ export function mountAssistant(ctx) {
   );
   const panel = h(
     'section',
-    { class: 'ai-panel', role: 'dialog', 'aria-label': 'AI assistant', hidden: true },
+    { class: 'ai-panel', role: 'dialog', 'aria-label': 'AI assistant', hidden: true, 'data-assistant-ignore': '' },
     h(
       'header',
       { class: 'ai-head' },
-      h('span', { class: 'ai-title' }, ico('sparkle'), h('b', {}, 'AGRO 360 Assistant')),
-      h('span', { class: 'ai-tools' }, speaker, close),
+      h('span', { class: 'ai-title' }, ico('sparkle'), h('b', {}, 'AGRO 360 Assistant'), aiState),
+      h('span', { class: 'ai-tools' }, arBtn, speaker, close),
     ),
     log,
     status,
@@ -109,7 +124,7 @@ export function mountAssistant(ctx) {
   );
   const fab = h(
     'button',
-    { type: 'button', class: 'ai-fab', 'aria-label': 'Open the AI assistant (Ctrl+J)', title: 'AI assistant (Ctrl+J)' },
+    { type: 'button', class: 'ai-fab', 'aria-label': 'Open the AI assistant (Ctrl+J)', title: 'AI assistant (Ctrl+J)', 'data-assistant-ignore': '' },
     ico('sparkle'),
     h('span', {}, 'Ask AI'),
   );
@@ -118,18 +133,30 @@ export function mountAssistant(ctx) {
   // ---- messages ----
   const scroll = () => (log.scrollTop = log.scrollHeight);
   const say = (text) => {
-    if (!synth || !speakOn || !heard) return;
+    if (!synth || !speakOn || !heard) return void cycleTimer.cancel();
     synth.cancel();
     const viaVoice = heard;
     const u = new SpeechSynthesisUtterance(String(text).replace(/₹/g, 'rupees ').replace(/\s+/g, ' '));
     u.lang = speechTag(String(text));
     u.rate = 1;
+    u.onstart = () => {
+      voiceState.set('speaking');
+      const ms = cycleTimer.speaking();
+      if (ms !== null) document.documentElement.dataset.assistantCycleMs = String(ms);
+    };
+    u.onboundary = () => voiceState.bump(0.8);
+    u.onerror = () => {
+      if (voiceState.status === 'speaking') voiceState.set('idle');
+    };
     u.onend = () => {
+      if (voiceState.status === 'speaking') voiceState.set('idle');
       if (pending && viaVoice) listen(); // a yes/no question asked by voice is answered by voice
     };
     synth.speak(u);
   };
+  const caption = (text) => document.dispatchEvent(new CustomEvent('agro360:assistant-caption', { detail: { text } })); // shown above the orb
   const user = (text) => {
+    caption(text);
     log.append(h('div', { class: 'ai-msg me' }, text));
     scroll();
   };
@@ -147,6 +174,7 @@ export function mountAssistant(ctx) {
     if (link) box.append(h('button', { type: 'button', class: 'ai-link', onClick: link.run }, link.label));
     log.append(box);
     scroll();
+    caption(text);
     say(text);
   };
   const ask = (text, run, rows, no) => {
@@ -426,12 +454,11 @@ export function mountAssistant(ctx) {
   let noted = false;
   let history = []; // the conversation in the model's format (text, tool calls, tool results)
   let busy = false;
+  let typing = null; // the three-dots bubble shown while the answer is awaited
+  let turn = null; // AbortController of the question being answered: barge-in aborts it
   const queue = [];
   const trim = () => {
-    if (history.length <= 30) return;
-    let i = history.length - 30;
-    while (i < history.length && !(history[i].role === 'user' && typeof history[i].content === 'string')) i++;
-    history = history.slice(i);
+    history = keepTurns(history); // the last 8 requests, each with its tool calls: enough for "now only those under 2000"
   };
   /**
    * One turn with the model. The answer is streamed: the words appear in a preview bubble as they are written (UC-249), and the final `done` event is the answer that is kept. The preview is
@@ -449,10 +476,12 @@ export function mountAssistant(ctx) {
     try {
       await apiStream('/assistant/chat/stream', {
         body,
+        signal: turn?.signal,
         onEvent(name, data) {
           if (name === 'text' && typeof data.text === 'string') {
             said += data.text;
             if (!preview) {
+              typing?.remove();
               preview = h('div', { class: 'ai-msg bot live', 'aria-hidden': 'true' }, h('div', {}, ''));
               log.append(preview);
             }
@@ -476,6 +505,7 @@ export function mountAssistant(ctx) {
     history.push({ role: 'user', content: q });
     try {
       for (let step = 0; step < 8; step++) {
+        if (turn?.signal.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
         const r = await askModel({ messages: history, today: day(new Date()), lang: getLang() });
         if (!r.content.length) {
           bot({ text: 'I have nothing to add. Please ask again.', kind: 'warn' });
@@ -513,7 +543,12 @@ export function mountAssistant(ctx) {
 
   async function handle(q) {
     busy = true;
+    turn = new AbortController();
+    voiceState.set('thinking');
     status.textContent = 'Working...';
+    typing = h('div', { class: 'ai-msg bot typing', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+    log.append(typing);
+    scroll();
     try {
       if (ai !== false) {
         try {
@@ -521,7 +556,7 @@ export function mountAssistant(ctx) {
           ai = true;
           return;
         } catch (e) {
-          if (e.status === 429) throw e;
+          if (e.status === 429 || e?.name === 'AbortError' || turn?.signal.aborted) throw e; // rate limit, or the person spoke over it
           if (e.status === 503) ai = false;
           if (!noted) {
             noted = true;
@@ -538,9 +573,14 @@ export function mountAssistant(ctx) {
       const cmd = parseCommand(q, ctx.routes);
       await (skills[cmd.intent] ?? skills.unknown)(cmd);
     } catch (e) {
+      if (e?.name === 'AbortError' || turn?.signal.aborted) return void cycleTimer.cancel(); // the person spoke over it: nothing to report
       bot({ text: `That did not work: ${e.message}`, kind: 'err' });
     } finally {
       busy = false;
+      typing?.remove();
+      typing = null;
+      turn = null;
+      voiceState.settle();
       status.textContent = '';
       heard = false;
       if (queue.length) handle(queue.shift());
@@ -580,6 +620,7 @@ export function mountAssistant(ctx) {
     rec.maxAlternatives = 1;
     rec.onstart = () => {
       listening = true;
+      voiceState.set('listening');
       mic.classList.add('on');
       status.textContent = 'Listening...';
     };
@@ -592,8 +633,10 @@ export function mountAssistant(ctx) {
         else interim += r[0].transcript;
       }
       input.value = (finalText || interim).trim();
+      caption(input.value); // live words above the orb while the person is still speaking
       if (finalText) {
         heard = true;
+        cycleTimer.heard();
         submit(finalText);
       }
     };
@@ -608,22 +651,53 @@ export function mountAssistant(ctx) {
     };
     rec.onend = () => {
       listening = false;
+      if (voiceState.status === 'listening') voiceState.set('idle');
       mic.classList.remove('on');
       if (status.textContent === 'Listening...') status.textContent = '';
     };
     try {
-      synth?.cancel();
+      bargeIn({ synth, turn, state: voiceState }); // speaking over the assistant stops it and drops the answer being fetched
       rec.start();
     } catch {
       listening = false;
     }
   }
-  mic.addEventListener('click', () => (listening ? rec?.stop() : listen()));
+  mic.addEventListener('click', () => {
+    unlockAudio({ synth, Utterance: window.SpeechSynthesisUtterance, AudioContextCtor: window.AudioContext ?? window.webkitAudioContext }); // must happen inside the tap (iOS)
+    if (listening) rec?.stop();
+    else listen();
+  });
   speaker.addEventListener('click', () => {
     speakOn = !speakOn;
     speaker.setAttribute('aria-pressed', String(speakOn));
     speaker.replaceChildren(ico(speakOn ? 'volume' : 'volume-off'));
-    if (!speakOn) synth?.cancel();
+    if (!speakOn) bargeIn({ synth, state: voiceState, toListening: false });
+  });
+
+  // ---- the farmer avatar and AR mode: loaded only when the assistant first does something, or AR mode is switched on ----
+  let orbReady = null;
+  const loadOrb = () =>
+    (orbReady ??= import('./assistant-avatar.js')
+      .then((m) =>
+        m.mountAvatar({
+          voice: voiceState,
+          onTap: () => (voiceState.status === 'speaking' || voiceState.status === 'thinking' ? bargeIn({ synth, turn, state: voiceState }) : open(true)),
+        }),
+      )
+      .catch(() => null));
+  document.addEventListener('agro360:assistant-status', () => void loadOrb(), { once: true });
+  arBtn.addEventListener('click', async () => {
+    const orb = await loadOrb();
+    if (!orb) {
+      status.textContent = 'The assistant view could not start in this browser.';
+      return;
+    }
+    const r = await orb.setAr(arBtn.getAttribute('aria-pressed') !== 'true');
+    arBtn.setAttribute('aria-pressed', String(r === 'on'));
+    if (r === 'denied')
+      status.textContent =
+        permissionNotice('camera', await permissionState(navigator, 'camera')) ?? 'The camera could not be opened. Allow it in the address bar to use AR mode.';
+    else if (r === 'unsupported') status.textContent = 'This browser cannot use the camera.';
   });
 
   // ---- open / close ----
@@ -635,11 +709,13 @@ export function mountAssistant(ctx) {
       if (!greeted) {
         greeted = true;
         bot({ text: `Hi ${ctx.who}! Tell me what to do, by typing or with the mic. Say "help" to see what I can do.` });
+        for (const n of readiness(browserFacts(window)))
+          log.append(h('div', { class: `ai-msg bot ${n.level === 'warn' ? 'warn' : ''}` }, h('div', {}, n.text)));
       }
       input.focus();
     } else {
       rec?.stop();
-      synth?.cancel();
+      bargeIn({ synth, turn, state: voiceState, toListening: false });
     }
   };
   fab.addEventListener('click', () => open(true));

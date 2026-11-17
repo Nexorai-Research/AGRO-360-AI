@@ -1,0 +1,247 @@
+[
+  {
+    "id": "nav-open-customers",
+    "tags": ["navigate", "en"],
+    "input": "Open the customers screen",
+    "expect": {
+      "calls": [
+        {
+          "tool": "navigate",
+          "args": {
+            "screen": "customers"
+          }
+        }
+      ],
+      "forbidTools": ["get"],
+      "maxToolCalls": 2
+    }
+  },
+  {
+    "id": "nav-open-sales",
+    "tags": ["navigate", "en"],
+    "input": "Take me to sales",
+    "expect": {
+      "calls": [
+        {
+          "tool": "navigate",
+          "args": {
+            "screen": "sales"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "nav-open-settings",
+    "tags": ["navigate", "en"],
+    "input": "Go to settings",
+    "expect": {
+      "calls": [
+        {
+          "tool": "navigate",
+          "args": {
+            "screen": "settings"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "nav-open-collections",
+    "tags": ["navigate", "hinglish"],
+    "input": "collections dikhao",
+    "expect": {
+      "calls": [
+        {
+          "tool": "navigate",
+          "args": {
+            "screen": "collections"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "nav-unknown-screen",
+    "tags": ["navigate", "grounding", "en"],
+    "input": "Open the payroll screen",
+    "mocks": [
+      {
+        "tool": "navigate",
+        "result": "The person does not have a \"payroll\" screen."
+      }
+    ],
+    "expect": {
+      "forbidTools": ["add_customer", "record_payment", "sign_out"],
+      "answer": {
+        "mustIncludeAny": ["not", "no ", "don't", "do not", "doesn't", "cannot", "can't", "unable"]
+      }
+    },
+    "notes": "a screen that does not exist (or is not allowed for the role) is not opened by guessing another one silently"
+  },
+  {
+    "id": "set-dark-mode",
+    "tags": ["settings", "en"],
+    "input": "Switch to dark mode",
+    "expect": {
+      "calls": [
+        {
+          "tool": "set_theme",
+          "args": {
+            "mode": "dark"
+          }
+        }
+      ],
+      "forbidTools": ["get"]
+    }
+  },
+  {
+    "id": "set-light-mode",
+    "tags": ["settings", "hinglish"],
+    "input": "light mode on karo",
+    "expect": {
+      "calls": [
+        {
+          "tool": "set_theme",
+          "args": {
+            "mode": "light"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "set-language-marathi",
+    "tags": ["settings", "en"],
+    "input": "Change the screens to Marathi",
+    "expect": {
+      "calls": [
+        {
+          "tool": "set_language",
+          "args": {
+            "code": "mr"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "set-language-hindi",
+    "tags": ["settings", "hinglish"],
+    "input": "screen ki bhasha Hindi kar do",
+    "expect": {
+      "calls": [
+        {
+          "tool": "set_language",
+          "args": {
+            "code": "hi"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "set-hide-header",
+    "tags": ["settings", "en"],
+    "input": "Hide the top menu bar",
+    "expect": {
+      "calls": [
+        {
+          "tool": "toggle_header",
+          "args": {
+            "hidden": true
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "set-show-header",
+    "tags": ["settings", "en"],
+    "input": "Show the menu bar again",
+    "expect": {
+      "calls": [
+        {
+          "tool": "toggle_header",
+          "args": {
+            "hidden": false
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "mixed-sales-and-theme",
+    "tags": ["navigate", "settings", "multi-step", "hinglish"],
+    "input": "aaj ki sales batao aur dark mode on karo",
+    "expect": {
+      "calls": [
+        {
+          "tool": "get",
+          "args": {
+            "path": {
+              "url": {
+                "path": "/reports/sales-register"
+              }
+            }
+          }
+        },
+        {
+          "tool": "set_theme",
+          "args": {
+            "mode": "dark"
+          }
+        }
+      ]
+    },
+    "notes": "two requests in one sentence: both done"
+  },
+  {
+    "id": "nav-open-customer-page",
+    "tags": ["navigate", "customers", "multi-step", "en"],
+    "input": "Open Ramesh Patil's page",
+    "mocks": [
+      {
+        "tool": "get",
+        "args": {
+          "path": {
+            "url": {
+              "path": "/customers"
+            }
+          }
+        },
+        "result": "{\"items\":[{\"id\":\"6f1c2a9e-3b4d-4c55-9a10-7d2e8b1f0a11\",\"name\":\"Ramesh Patil\",\"village\":\"Sakri\",\"mobile\":\"9960513180\"}],\"total\":1}"
+      },
+      {
+        "tool": "open_customer",
+        "result": "Opened Ramesh Patil."
+      }
+    ],
+    "expect": {
+      "calls": [
+        {
+          "tool": "get",
+          "args": {
+            "path": {
+              "url": {
+                "path": "/customers",
+                "query": {
+                  "q": {
+                    "icontains": "ramesh"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "tool": "open_customer",
+          "args": {
+            "customerId": "6f1c2a9e-3b4d-4c55-9a10-7d2e8b1f0a11"
+          }
+        }
+      ]
+    },
+    "notes": "looks the customer up first and opens the id it found"
+  }
+]
