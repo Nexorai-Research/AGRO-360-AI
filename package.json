@@ -58,6 +58,8 @@
     "test": "node --import ./scripts/dev/register.mjs --test --test-concurrency=1 \"tests/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
     "test:unit": "node --import ./scripts/dev/register.mjs --test \"tests/unit/**/*.test.ts\" \"tests/architecture/**/*.test.ts\"",
     "test:integration": "node --import ./scripts/dev/register.mjs --test --test-concurrency=1 \"tests/integration/**/*.test.ts\" \"apps/*/test/**/*.test.ts\"",
+    "eval:assistant": "node --import ./scripts/dev/register.mjs scripts/evals/assistant-run.ts",
+    "eval:assistant:live": "node --import ./scripts/dev/register.mjs scripts/evals/assistant-run.ts --live",
     "test:ai": "node -e \"const {spawnSync}=require('child_process');const py=process.platform==='win32'?'services/ai/.venv/Scripts/python.exe':'services/ai/.venv/bin/python';process.exit(spawnSync(py,['-m','pytest','services/ai/tests','-q'],{stdio:'inherit'}).status??1)\"",
     "verify": "npm run typecheck && npm run lint && npm test",
     "evidence": "node scripts/evidence.ts",

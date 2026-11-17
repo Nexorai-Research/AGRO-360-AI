@@ -3,10 +3,6 @@
 // with the signed-in person's own token - so every permission check, row-level security rule and audit entry applies exactly as for a person using the screens.
 // Anything that changes data is confirmed by the person in the browser before it runs (the model cannot skip that step: it is not a server decision).
 // The API key stays on the server (ANTHROPIC_API_KEY); without it the endpoint answers 503 and the web app falls back to its built-in rules.
-import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Body, Controller, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import { toRequestContext } from '#auth';
@@ -14,46 +10,12 @@ import type { Pool } from '#db';
 import { assertAiAllowed, logInvocation, payloadHash } from '#ai';
 import { SYSTEM, SseParser, StreamAssembler, TOOLS, cliPrompt, cliSystem, parseCliReply, validateConversation } from './assistant-core.ts';
 import type { Block, Cfg } from './assistant-core.ts';
+import { askClaudeCli } from './assistant-cli.ts';
 import type { AuthedRequest } from './http.ts';
 import { RequirePermission } from './http.ts';
 import { ASSISTANT_CONFIG, PG_POOL } from './tokens.ts';
 
-/** Asks the Claude Code program (no tools, no project files, a fresh empty folder) and returns the text it printed. */
-export function askClaudeCli(cfg: Cfg, system: string, prompt: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const args = [
-      '-p',
-      '--output-format',
-      'json',
-      '--no-session-persistence',
-      '--tools',
-      '',
-      '--disable-slash-commands',
-      '--strict-mcp-config',
-      '--system-prompt',
-      system,
-    ];
-    if (cfg.model) args.push('--model', cfg.model);
-    const env = { ...process.env };
-    delete env.ANTHROPIC_API_KEY; // use the signed-in Claude Code account, not a key that may be in the environment
-    const child = spawn(cfg.cliPath, args, { cwd: mkdtempSync(join(tmpdir(), 'agro-assistant-')), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    let out = '';
-    const timer = setTimeout(() => child.kill(), 120_000);
-    child.stdout.on('data', (d: Buffer) => (out += d.toString('utf8')));
-    child.on('error', () => (clearTimeout(timer), reject(new Error('claude program not found'))));
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      try {
-        const j = JSON.parse(out) as { result?: unknown; is_error?: boolean };
-        if (code === 0 && !j.is_error && typeof j.result === 'string') return resolve(j.result);
-      } catch {
-        /* fall through */
-      }
-      reject(new Error(`claude program failed (${code})`));
-    });
-    child.stdin.end(prompt);
-  });
-}
+export { askClaudeCli };
 
 /** Which system prompt and tool list answered: a hash of both, so a change to either shows in the decision log (UC-390). */
 export const PROMPT_VERSION = payloadHash({ system: SYSTEM('', '', ''), tools: TOOLS }).slice(0, 16);
