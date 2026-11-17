@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "id": "GHSA-fc5q-39xc-vjpf",
+    "package": "picomatch",
+    "until": "2026-12-31",
+    "reason": "Dev-only transitive dependency (typescript-eslint > tinyglobby > fdir > picomatch) used only to match file globs when linting on developer and CI machines; it is not in the shipped web app or the API server, and the ReDoS needs an attacker-controlled glob pattern, which nothing here accepts. No patched release exists upstream (affected <=4.0.7, latest is 4.0.7) and the only npm suggestion is to downgrade typescript-eslint to 8.47.0. Renew or remove when picomatch publishes a fix."
+  }
+]
