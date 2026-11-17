@@ -3,7 +3,7 @@
 	# Browsers must use HTTPS from the first visit, and the page may only ask for the device features it needs.
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		Permissions-Policy "camera=(), microphone=(self), geolocation=(self), payment=(), usb=()"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "same-origin"
 		-Server
