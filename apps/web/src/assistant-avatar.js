@@ -143,7 +143,8 @@ export async function mountAvatar({ voice, onTap = () => {} }) {
   const capText = h('span', { class: 'agro-cap-text' });
   const cap = h('div', { class: 'agro-cap', 'aria-hidden': 'true' }, capLabel, capText);
   const mouth = h('i', { class: 'agro-mouth' });
-  const frontImg = h('img', { class: 'agro-front-img', src: new URL('./assets/farmer-front.png', import.meta.url).href, alt: '', draggable: 'false' });
+  // an absolute path, like the logo in main.js: the web source is checked as plain scripts, where import.meta is not allowed
+  const frontImg = h('img', { class: 'agro-front-img', src: '/src/assets/farmer-front.png', alt: '', draggable: 'false' });
   const front = h('div', { class: 'agro-front' }, frontImg, mouth); // facing you (hi-res): how he stands and talks
   const walker = h('div', { class: 'agro-walker' }); // side-on, the walk cycle from the reference video (a sprite sheet, see flat.css)
   const hit = h('button', { type: 'button', class: 'agro-orb-hit', 'aria-label': 'Assistant: tap to stop it talking, or to open it', onClick: () => onTap() });
