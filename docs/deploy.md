@@ -1,0 +1,69 @@
+# Deployment (EC2 test server): automatic and zero-downtime
+
+## What happens when a developer merges a PR
+
+```
+PR checks (ci.yml)  ->  merge to main  ->  post-merge-tests.yml  ->  deploy.yml  ->  infra/aws/deploy.sh on the server
+   must be green          (branch rule)      integration + e2e        that exact SHA     blue/green switch
+```
+
+- `deploy.yml` starts only when `post-merge-tests` finished **successfully** for a push to `main`. Red tests never deploy.
+- If a newer commit has already landed on `main`, the older run skips itself (the newer commit deploys on its own), so an old release can never overwrite a new one.
+- Only one deploy runs at a time (`concurrency: deploy`, plus a `flock` on the server).
+- Manual redeploy of the current `main`: Actions, `deploy`, Run workflow.
+
+## How the site stays up (blue/green on one host)
+
+The app (api + worker + web) runs in two slots, **blue** (api 4000, web 5173) and **green** (api 4100, web 5273). `db`, `redis` and `keycloak` are shared and never restarted.
+
+1. Build the new image and start it in the **idle** slot while the live slot keeps serving users.
+2. Run `seed-dev` / Keycloak bootstrap / `seed-directory` with the new code.
+3. Wait until the idle slot answers `/api/v1/health/ready` and the web server answers `/`; the worker must be running without restarts.
+4. Write `infra/aws/upstreams.caddy` for the new slot and run `caddy reload` (graceful, no dropped connections).
+5. Smoke-test through the real public URL.
+6. Stop the old slot (30 s grace, so in-flight requests finish). The live slot is remembered in `/opt/agro360/.active-slot`.
+
+**Rollback is automatic.** A failure in steps 1 to 5 leaves Caddy on the old slot, removes the half-started new slot, prints the container logs, and fails the workflow (red run = the old version is still live).
+
+The first run after this change migrates from the old single-slot layout ("legacy") without downtime; Caddy is recreated once on that run (about a second).
+
+## Rules for developers
+
+- **Migrations must be backward compatible with the previous release** (the old code keeps running against the new schema for a short time). Add columns/tables first; remove or rename in a _later_ release (expand, then contract).
+- During the overlap (about 1 to 2 minutes) two copies of the worker and the API's CRM scheduler run. The outbox relay is safe (`FOR UPDATE SKIP LOCKED`, idempotent job ids); keep scheduled jobs idempotent as well.
+- The server (t3.small) has 2 GB RAM plus 2 GB swap and about 5 GB free disk; both slots (and both images) exist only during the overlap. Watch `free -m` and `df -h /` if deploys get slow or fail.
+
+## One-time GitHub settings (repository admin)
+
+Settings, Branches, rule for `main`:
+
+- Require a pull request before merging; block direct pushes (this is what guarantees that only reviewed, CI-green code reaches `main`).
+- Require status checks: **Gate: unit tests** (the single required check, see `docs/ci.md`).
+- Optionally require 1 approval.
+
+Secrets used: `EC2_HOST`, `EC2_SSH_KEY`. Optional `SLACK_WEBHOOK_URL` (post-merge notification).
+
+## Limits
+
+Deploys are zero-downtime, but the server itself is a single EC2 instance: an instance crash or reboot still takes the site down. Removing that needs a second instance behind a load balancer.
+
+## Debugging on the server
+
+```bash
+cat /opt/agro360/.active-slot                      # blue | green
+docker compose --env-file /opt/agro360/.env -f /opt/agro360/infra/aws/compose.yml ps
+cat /opt/agro360/infra/aws/upstreams.caddy         # where Caddy sends traffic
+bash /opt/agro360/infra/aws/deploy.sh              # redeploy by hand
+```
+
+## Resilience (AWS, region ap-south-1, instance `i-087a5e68a4a003298`)
+
+| What                     | Setup                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Hardware failure         | CloudWatch alarm `agro360-test-auto-recover` recovers the instance (same IP, same disk)                            |
+| OS hang                  | CloudWatch alarm `agro360-test-auto-reboot` reboots the instance                                                   |
+| Alerts                   | SNS topic `agro360-alerts` (email subscribers must confirm the subscription once)                                  |
+| Backups                  | DLM policy `policy-0eb45edcd433625ad`: daily EBS snapshot at 21:00 UTC, keep 7 (volume tag `Backup=agro360-daily`) |
+| Site back after a reboot | Docker is enabled at boot and every container has `restart: unless-stopped`                                        |
+
+Expect a few minutes of downtime on a hardware failure or reboot (not zero). Restore: create a volume from the latest snapshot and attach it to a new instance. A real zero-downtime setup (two instances, a load balancer, a managed database) is a separate, more expensive step.
