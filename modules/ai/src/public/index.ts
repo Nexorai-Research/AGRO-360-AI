@@ -121,6 +121,7 @@ export type {
 export * from '../application/actions.ts';
 export * from '../application/approval-rules.ts';
 export * from '../domain/voice.ts';
+export * from '../domain/reasoning.ts';
 export * from '../domain/village-trend.ts';
 export * from '../domain/crop-map.ts';
 export * from '../domain/expansion.ts';
