@@ -1,6 +1,7 @@
 import type { Tx } from '#kernel';
 import { channelSecrets } from './channels.ts';
 import type { SecretCipher } from './common.ts';
+import { ProviderError } from './outbox.ts';
 import type { MessageSender } from './outbox.ts';
 
 // UC-242 / 243 / 244 provider adapters. `MessageSender` is the port the outbox sends through. Three adapters are built:
@@ -16,8 +17,33 @@ export type Fetch = (
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
 const TIMEOUT_MS = 10_000;
+/** The endpoint comes from the franchise's own settings and the credential is sent to it, so a loopback, private or link-local address (for example a cloud metadata service) is refused. */
+export function isInternalHost(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return true;
+  }
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+  return host.includes(':') && (host === '::1' || host === '::' || /^(fc|fd|fe[89ab])/.test(host) || host.startsWith('::ffff:'));
+}
 async function post(fetchFn: Fetch, url: string, headers: Record<string, string>, body: unknown): Promise<unknown> {
-  if (!/^https:\/\//i.test(url)) throw new Error('invalid endpoint: the provider endpoint must be https');
+  if (!/^https:\/\//i.test(url)) throw new ProviderError('PERMANENT', 'invalid endpoint: the provider endpoint must be https');
+  if (isInternalHost(url)) throw new ProviderError('PERMANENT', 'invalid endpoint: the provider endpoint must be a public host');
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   try {
@@ -28,14 +54,18 @@ async function post(fetchFn: Fetch, url: string, headers: Record<string, string>
       signal: ctl.signal,
     });
     const text = await res.text();
-    if (!res.ok) throw new Error(`provider answered ${res.status}: ${text.slice(0, 160)}`);
+    if (!res.ok) {
+      // a refusal (4xx) cannot be cured by sending again; throttling and server trouble can
+      const kind = res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408 ? 'PERMANENT' : 'TRANSIENT';
+      throw new ProviderError(kind, `provider answered ${res.status}: ${text.slice(0, 160)}`);
+    }
     try {
       return JSON.parse(text);
     } catch {
       return {};
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new Error('provider timeout', { cause: e });
+    if ((e as Error).name === 'AbortError') throw new ProviderError('UNKNOWN', 'provider timeout: the outcome is unknown', undefined);
     throw e;
   } finally {
     clearTimeout(timer);
@@ -52,10 +82,10 @@ const e164 = (mobile: string): string => (mobile.startsWith('+') ? mobile.slice(
 export function channelSender(tx: Tx, cipher: SecretCipher | null, fetchFn: Fetch): MessageSender {
   return {
     async send(m) {
-      if (m.channel === 'CALL') throw new Error('invalid channel: a call is a task for a person, not a message');
+      if (m.channel === 'CALL') throw new ProviderError('PERMANENT', 'invalid channel: a call is a task for a person, not a message');
       const cfg = await channelSecrets(tx, m.channel, cipher);
-      if (!cfg || !cfg.enabled) throw new Error(`blocked: ${m.channel} is not enabled for this franchise`);
-      if (!cfg.secret) throw new Error(`blocked: no credential stored for ${m.channel}`);
+      if (!cfg || !cfg.enabled) throw new ProviderError('PERMANENT', `blocked: ${m.channel} is not enabled for this franchise`);
+      if (!cfg.secret) throw new ProviderError('PERMANENT', `blocked: no credential stored for ${m.channel}`);
       const s = cfg.settings;
       if (m.channel === 'WHATSAPP') {
         const base = typeof s.apiBase === 'string' ? s.apiBase : 'https://graph.facebook.com/v20.0';
@@ -91,7 +121,7 @@ export function channelSender(tx: Tx, cipher: SecretCipher | null, fetchFn: Fetc
         return { providerRef: pick(r, typeof s.refField === 'string' ? s.refField : 'id') };
       }
       const endpoint = typeof s.apiEndpoint === 'string' ? s.apiEndpoint : '';
-      if (!endpoint) throw new Error('blocked: e-mail is set up for SMTP, which is not built; configure apiEndpoint');
+      if (!endpoint) throw new ProviderError('PERMANENT', 'blocked: e-mail is set up for SMTP, which is not built; configure apiEndpoint');
       const r = await post(
         fetchFn,
         endpoint,

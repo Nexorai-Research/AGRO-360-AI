@@ -162,7 +162,12 @@ export async function createCampaign(
 }
 
 /** A second person approves a large campaign (the creator cannot approve their own). */
+async function lockCampaign(tx: Tx, id: string): Promise<void> {
+  assertId(id, 'id');
+  await tx.query(`SELECT 1 FROM comms.campaign WHERE id = $1 FOR UPDATE`, [id]);
+}
 export async function approveCampaign(tx: Tx, id: string): Promise<CampaignView> {
+  await lockCampaign(tx, id);
   const c = await getCampaign(tx, id);
   if (c.status !== 'PENDING_APPROVAL')
     throw invalid([{ field: 'status', message: `only a campaign waiting for approval can be approved (this one is ${c.status})` }]);
@@ -176,6 +181,7 @@ export async function approveCampaign(tx: Tx, id: string): Promise<CampaignView>
   return getCampaign(tx, id);
 }
 export async function cancelCampaign(tx: Tx, id: string): Promise<CampaignView> {
+  await lockCampaign(tx, id);
   const c = await getCampaign(tx, id);
   if (['SENT', 'CANCELLED'].includes(c.status)) throw invalid([{ field: 'status', message: `a ${c.status} campaign cannot be cancelled` }]);
   await tx.query(`UPDATE comms.campaign SET status = 'CANCELLED', version = version + 1 WHERE id = $1`, [id]);
@@ -188,6 +194,8 @@ export async function cancelCampaign(tx: Tx, id: string): Promise<CampaignView> 
  * Returns how many are left; call it again (or let the job do it) until none are. A scheduled campaign waits for its time.
  */
 export async function sendCampaignBatch(tx: Tx, id: string): Promise<{ queued: number; suppressed: number; remaining: number; status: string }> {
+  // a batch and a cancel (or a second batch) of the same campaign take turns, so a cancelled campaign is never switched back to SENDING / SENT
+  await lockCampaign(tx, id);
   const c = await getCampaign(tx, id);
   if (!['APPROVED', 'SENDING'].includes(c.status))
     throw invalid([{ field: 'status', message: `a campaign must be approved before it is sent (this one is ${c.status})` }]);

@@ -382,7 +382,10 @@ export async function createApp(deps: AppDeps) {
   );
   app.useBodyParser('json', {
     limit: MAX_UPLOAD_JSON_BYTES,
-    verify: (req: { url?: string; rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+    verify: (req: { method?: string; url?: string; rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      // the Content-Length check above does not see a chunked body, so the 6 MB limit is enforced here on the bytes actually read
+      if (buf.length > MAX_JSON_BYTES && !isDocumentUpload(req.method, req.url))
+        throw Object.assign(new Error('the request is larger than 6 MB'), { status: 413, statusCode: 413, type: 'entity.too.large' });
       if (req.url?.includes('/webhooks/')) req.rawBody = buf;
     },
   });
