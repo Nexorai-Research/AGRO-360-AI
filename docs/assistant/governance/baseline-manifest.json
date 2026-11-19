@@ -1,0 +1,705 @@
+{
+  "baselineId": "AST-BL-001",
+  "version": "1.0.0",
+  "createdAt": "2026-11-18",
+  "files": 139,
+  "baselineDigest": "ddf49a773118a66c4143df63a9f659956d8d25640c6728e51a47d0a943b91f8a",
+  "note": "SHA-256 of each file at freeze time; digest is SHA-256 of the concatenated path and file hash in path order; governance/ records are not hashed here",
+  "files_": [
+    {
+      "path": "docs/assistant/01-repository-discovery-report.md",
+      "bytes": 10217,
+      "sha256": "79c613b4bed9fbf98ad9d7d0e501901759afef504e59a0844c89bcf5d7a3c3da"
+    },
+    {
+      "path": "docs/assistant/02-existing-architecture-map.md",
+      "bytes": 12513,
+      "sha256": "b0e8918032cee39716ace12794f62a13904d90e583962504ece487a433e9447b"
+    },
+    {
+      "path": "docs/assistant/03-product-requirements.md",
+      "bytes": 7420,
+      "sha256": "46ae86bd7d1b989edb968edfec49bdc3302e5e1c4f389c72c671604283e054fa"
+    },
+    {
+      "path": "docs/assistant/04-target-architecture.md",
+      "bytes": 8348,
+      "sha256": "9caa1c8297976329309f29b31ea993cf5736a8388b61e788c0176560acc60cca"
+    },
+    {
+      "path": "docs/assistant/05-module-integration-matrix.md",
+      "bytes": 11848,
+      "sha256": "62fd810d74ededc6413cd5ceeb557e53f4d8e1c29128bb348b13091f100ceaf4"
+    },
+    {
+      "path": "docs/assistant/06-api-and-data-contracts.md",
+      "bytes": 9196,
+      "sha256": "4a9a0eb4e54f08b5e96a457e044c4d0f7f8152e7e094780c12e4e3997f727370"
+    },
+    {
+      "path": "docs/assistant/07-ai-provider-architecture.md",
+      "bytes": 6470,
+      "sha256": "cff0b093e06a77812d89c93274c22dde7073607c1fc8f741895541bb860fbad6"
+    },
+    {
+      "path": "docs/assistant/08-voice-architecture.md",
+      "bytes": 6000,
+      "sha256": "da933b5534028bff47c1199b12bcd7adfdc645be9c0e3bdb29df2e7bb2ecb238"
+    },
+    {
+      "path": "docs/assistant/09-business-tool-execution.md",
+      "bytes": 5632,
+      "sha256": "f84b32838c63b5e4b35d489acb687348c67bfbcf4d1abecfb20f1532b8d52150"
+    },
+    {
+      "path": "docs/assistant/10-security-and-governance.md",
+      "bytes": 9718,
+      "sha256": "eacb9e8c739d9ad6ab97e11dafe17114a3069cb0530ab3632ffcfede75890c88"
+    },
+    {
+      "path": "docs/assistant/11-testing-strategy.md",
+      "bytes": 7765,
+      "sha256": "414dbbd329bd58b4d05469c230f4a4e8231855f42ffccaf05614adef828ffdce"
+    },
+    {
+      "path": "docs/assistant/12-phase-dependency-graph.md",
+      "bytes": 5452,
+      "sha256": "56156904d28231dbb14b1ff4d3a40f85ab9e4ea614733e6fe92f940add63bed2"
+    },
+    {
+      "path": "docs/assistant/13-change-budget-and-safety-gates.md",
+      "bytes": 8004,
+      "sha256": "bd18eebc4223bd1ef458f5f902038511b1ceaeef40d51a0d4cba23f5491391e3"
+    },
+    {
+      "path": "docs/assistant/14-risk-register.md",
+      "bytes": 12955,
+      "sha256": "780d378e87c0f247bb4999c093cde14ba3935f95338a85f3e2e3fce739e8882f"
+    },
+    {
+      "path": "docs/assistant/15-architecture-decision-records.md",
+      "bytes": 4442,
+      "sha256": "163a9ca9df1105f25b81808a932c2618740af12a23f054956c56cf90eb8c2990"
+    },
+    {
+      "path": "docs/assistant/16-phase-acceptance-criteria.md",
+      "bytes": 7697,
+      "sha256": "fa66f2d638e09e2c583162e36f2a0eeb2831c564893eec8e62ec12d9d9ba69d4"
+    },
+    {
+      "path": "docs/assistant/README.md",
+      "bytes": 5726,
+      "sha256": "b69b43829f46e981d68ba201f13fe58e4c91c45105ab0df88d0caa9ff76193d9"
+    },
+    {
+      "path": "docs/assistant/arch/01-intelligent-assistant-system-architecture.md",
+      "bytes": 49051,
+      "sha256": "d0b95006695e971a12237ee50626234e5c9b331abd3634db57a0a5ae0b96cb31"
+    },
+    {
+      "path": "docs/assistant/arch/02-logical-architecture.md",
+      "bytes": 10316,
+      "sha256": "5a1ce29408c8d7fa12ad84f12a0c9e036c8a00c1664baa6f5c1262a20f9b85e5"
+    },
+    {
+      "path": "docs/assistant/arch/03-component-architecture.md",
+      "bytes": 91975,
+      "sha256": "d544e269795036d9a084955bd16f1e402a5169a03f180ce981104753148d6392"
+    },
+    {
+      "path": "docs/assistant/arch/04-component-responsibility-matrix.md",
+      "bytes": 15221,
+      "sha256": "49bfc8e5b2be35772f86bb92ec7632222906e66232812fba3498b858970e2ef3"
+    },
+    {
+      "path": "docs/assistant/arch/05-assistant-orchestration-architecture.md",
+      "bytes": 7689,
+      "sha256": "eafcc5ce17b02a5649e7cce0a46fdf177d1c0a1fef4e018c280b09eeadefbdd9"
+    },
+    {
+      "path": "docs/assistant/arch/06-business-tool-execution-architecture.md",
+      "bytes": 6994,
+      "sha256": "eac64c8e6459b4d69570f664e8b26304aa0a5b142d5d58695f2dc10a494603ff"
+    },
+    {
+      "path": "docs/assistant/arch/07-business-integration-architecture.md",
+      "bytes": 8177,
+      "sha256": "1ec8ddd4ed9495cab7f3562be02a675002c432d4849419e81beb9b0b7611947a"
+    },
+    {
+      "path": "docs/assistant/arch/08-security-and-trust-boundary-architecture.md",
+      "bytes": 8574,
+      "sha256": "d09c027a40ae193bd967246e2c52fbbb411a42f19c5a56a22dfa7bf96a215790"
+    },
+    {
+      "path": "docs/assistant/arch/09-data-ownership-and-state-architecture.md",
+      "bytes": 9224,
+      "sha256": "dcc4fdd67fe5c9a989048ff7a026b9ad026885d60dd45127123850a62a96a7c5"
+    },
+    {
+      "path": "docs/assistant/arch/10-voice-and-multimodal-architecture.md",
+      "bytes": 5957,
+      "sha256": "458b53da4bf5cb68892f65da10abab69b359ac36aacd543515b40ac41164eefd"
+    },
+    {
+      "path": "docs/assistant/arch/11-knowledge-and-memory-architecture.md",
+      "bytes": 6227,
+      "sha256": "d2bc8a69b49fdb9e04a5ec596265b9aa6e4dc434ac4f0f1f016e94369c626e61"
+    },
+    {
+      "path": "docs/assistant/arch/12-event-and-proactive-intelligence-architecture.md",
+      "bytes": 6155,
+      "sha256": "6943ec6d49f0ddc99ece218c1df9fccb326dde472a298bf492f5674abf52557a"
+    },
+    {
+      "path": "docs/assistant/arch/13-reliability-and-failure-architecture.md",
+      "bytes": 5466,
+      "sha256": "62420fc2ba9050d0ffca109cc6c7becd128efff1d5516384311c66c33b0d9017"
+    },
+    {
+      "path": "docs/assistant/arch/14-architecture-decision-records.md",
+      "bytes": 33024,
+      "sha256": "4aabcfcb64e70ad2a27f19245bb7dad5cb3e343350f4b888a51950a0550bd525"
+    },
+    {
+      "path": "docs/assistant/arch/15-architecture-risk-register.md",
+      "bytes": 4995,
+      "sha256": "8f8f6bb10fe1a5953dd4ef1fbf2faad533f1befbc38ae916ae336269cdc6af59"
+    },
+    {
+      "path": "docs/assistant/arch/16-architectural-traceability-matrix.md",
+      "bytes": 22829,
+      "sha256": "8a7dfdada7588de9a94bc4d3e43b8ee87ebaa86fca69e5e0d46a184fb777c9fa"
+    },
+    {
+      "path": "docs/assistant/arch/17-architecture-verification-plan.md",
+      "bytes": 11410,
+      "sha256": "e2a2a93d46280a81d963b2f0eadf146a61f19501db3bc9c468a815c6b4c85ac6"
+    },
+    {
+      "path": "docs/assistant/arch/README.md",
+      "bytes": 4680,
+      "sha256": "9e2a6f2fe1c9382c984eedcccc226e630b2f30bd80d49153bb88aa9c896128b8"
+    },
+    {
+      "path": "docs/assistant/baseline/01-discovery-and-architecture.md",
+      "bytes": 10790,
+      "sha256": "e9b70e017f60b6a2d251df55632ca438ece22f8eae6b6e8d6dc4fd9c9d51eb46"
+    },
+    {
+      "path": "docs/assistant/baseline/02-module-inventory-and-integration.md",
+      "bytes": 14703,
+      "sha256": "4cf812bbcf9e6466349021f87bf5fa114ee4efef56f93cb048fe3c04c2414812"
+    },
+    {
+      "path": "docs/assistant/baseline/03-requirements-and-capabilities.md",
+      "bytes": 15204,
+      "sha256": "41313d56c7a8639de2e4315f01a28fcdb62dd25024f5ee5c9126c78cc8b2ec9f"
+    },
+    {
+      "path": "docs/assistant/baseline/04-security-and-data-access.md",
+      "bytes": 16983,
+      "sha256": "e194e5266ce45156979ea95c096a016fddd8752d53f569636075ecb57e30f472"
+    },
+    {
+      "path": "docs/assistant/baseline/05-gap-dependency-risk.md",
+      "bytes": 14528,
+      "sha256": "ca9efc7915b493246f55a2d325f7c1a7f4e538db8ec5c328b888334ed72d18bf"
+    },
+    {
+      "path": "docs/assistant/baseline/06-plan-budget-acceptance.md",
+      "bytes": 12875,
+      "sha256": "2f814b2d1c0789b20221cfdb011d79920303845c2e0a00648fb34e11f92f9e79"
+    },
+    {
+      "path": "docs/assistant/baseline/README.md",
+      "bytes": 6321,
+      "sha256": "5e569eddfbefae1788c83490db910c438797f714c129e6df00f32893df19e3c6"
+    },
+    {
+      "path": "docs/assistant/contracts/01-assistant-data-architecture-specification.md",
+      "bytes": 8598,
+      "sha256": "ba2cf8d530f910e0f72164ad849428376fefa0b12513400385bb21a1e2bc9643"
+    },
+    {
+      "path": "docs/assistant/contracts/02-assistant-data-ownership-matrix.md",
+      "bytes": 9848,
+      "sha256": "99cbc330895004587c06e6ceaa02bfc1e24b7a718c3d611757b3efe15bf1994e"
+    },
+    {
+      "path": "docs/assistant/contracts/03-assistant-data-contract-catalogue.md",
+      "bytes": 35059,
+      "sha256": "b47435824fc3b44bef64d46a69d2a8159f7e4d99f76cc248274ed67cd3ad49b2"
+    },
+    {
+      "path": "docs/assistant/contracts/04-api-architecture-specification.md",
+      "bytes": 5213,
+      "sha256": "c557c44d535101c84c6a7e42a7e430a74aa7b2348b9839cdb31c87a0ce2a5f31"
+    },
+    {
+      "path": "docs/assistant/contracts/05-api-contract-catalogue.md",
+      "bytes": 82653,
+      "sha256": "9797e0f1b9dbe22a8e3a84dc0df5b5f087aa481df8fed27324a775b60e94609c"
+    },
+    {
+      "path": "docs/assistant/contracts/06-business-api-integration-matrix.md",
+      "bytes": 15146,
+      "sha256": "9664b198142be6b493a74edebcf462bdb967e668961f81f8527bff7e000ad10c"
+    },
+    {
+      "path": "docs/assistant/contracts/07-event-architecture-specification.md",
+      "bytes": 5427,
+      "sha256": "f2e9900ed4674f68271df8ba3b01b4cd487f9c33bb5d248b0d07cd45d268c66f"
+    },
+    {
+      "path": "docs/assistant/contracts/08-event-contract-catalogue.md",
+      "bytes": 40702,
+      "sha256": "9f8b26988c5ca8d14b5fb1ad7222c52f5abd7e12877fe8c509377c259d02e96e"
+    },
+    {
+      "path": "docs/assistant/contracts/09-producer-consumer-matrix.md",
+      "bytes": 6724,
+      "sha256": "f887dc66b3f92b2b01c524921ff7d137b21398f5db52ff7546615d18c92bd462"
+    },
+    {
+      "path": "docs/assistant/contracts/10-asynchronous-workflow-contracts.md",
+      "bytes": 6586,
+      "sha256": "fa1ff51b04301f54e95956b7336727cd80172a92b938e2a548d528928c17ef79"
+    },
+    {
+      "path": "docs/assistant/contracts/11-transaction-integrity-specification.md",
+      "bytes": 6721,
+      "sha256": "af100e97763eb4e8722d290e024e70c720ce9009eb70a8b9216de265e2d6049c"
+    },
+    {
+      "path": "docs/assistant/contracts/12-idempotency-and-duplicate-prevention-specification.md",
+      "bytes": 6866,
+      "sha256": "254fcdeefbd458af59e6df779933ea8000f19017fc45c4040c76a9876b50cc6f"
+    },
+    {
+      "path": "docs/assistant/contracts/13-api-and-event-security-contracts.md",
+      "bytes": 4807,
+      "sha256": "2142db8caad80c40d5a00ee6aa21bd4ae6f1665a1e299867c8d7aa08705f9163"
+    },
+    {
+      "path": "docs/assistant/contracts/14-module-dependency-validation-report.md",
+      "bytes": 7865,
+      "sha256": "c8ad8adcf46837b06ce10426555ae7837d9a08a564c5abcdfb6b76bfe4733c86"
+    },
+    {
+      "path": "docs/assistant/contracts/15-data-ownership-conflict-report.md",
+      "bytes": 4403,
+      "sha256": "865e9509bff5b5e1103911dd83439b15e9aa6f8be6e7cef96c689a3374f0c318"
+    },
+    {
+      "path": "docs/assistant/contracts/16-contract-versioning-and-compatibility-policy.md",
+      "bytes": 4154,
+      "sha256": "c4ff45f78f3142aa45876c25f9ae92e9c3c64c2ea455488c288e2e4125f3501a"
+    },
+    {
+      "path": "docs/assistant/contracts/17-contract-failure-and-recovery-specification.md",
+      "bytes": 5254,
+      "sha256": "982f4137d417f610f30a6802efd8141c70df42071641bbda0f1db3671d066280"
+    },
+    {
+      "path": "docs/assistant/contracts/18-contract-testing-strategy.md",
+      "bytes": 5597,
+      "sha256": "0058c2570c254dfd00363c69220dcd897472c987012d6ca417950eae4e0b741d"
+    },
+    {
+      "path": "docs/assistant/contracts/19-requirements-to-contract-traceability-matrix.md",
+      "bytes": 19924,
+      "sha256": "a142069aa396e127152d5ef0de0f5579fc36163fac67046f0e08837e92dd9c83"
+    },
+    {
+      "path": "docs/assistant/contracts/20-integration-risk-register.md",
+      "bytes": 16912,
+      "sha256": "58eeb6de59a00c441d8c527a82156f0fff9833ebed3d144b685cae61b2162f2f"
+    },
+    {
+      "path": "docs/assistant/contracts/README.md",
+      "bytes": 5248,
+      "sha256": "c1235c9893d7c4382c7cd500d4ba7923ae43ff24bac63bf1d669d7d9e9f29a66"
+    },
+    {
+      "path": "docs/assistant/decisions/README.md",
+      "bytes": 7177,
+      "sha256": "f073cd0ec9a1d6689255c20a9814f5ca38233b3d15a2431abbe61774e79508c2"
+    },
+    {
+      "path": "docs/assistant/modules/01-module-decomposition-specification.md",
+      "bytes": 16212,
+      "sha256": "d004abe95fb7c04f5676c4df40393d2de72f2dc8dd91a763afff62c66113cf3b"
+    },
+    {
+      "path": "docs/assistant/modules/02-module-catalogue.md",
+      "bytes": 115020,
+      "sha256": "4fb024c3f37e4eaddf2d725b659802613bae8b37fbf90f92e8a65d7ad1744c00"
+    },
+    {
+      "path": "docs/assistant/modules/03-module-responsibility-matrix.md",
+      "bytes": 24471,
+      "sha256": "0af4a5be0ac17b9fef2108b31efa875b11575bc12f5953cb2c044419d69de271"
+    },
+    {
+      "path": "docs/assistant/modules/04-module-ownership-matrix.md",
+      "bytes": 8093,
+      "sha256": "6751350e3662df8025b81c465283fd3684950a0f53dd2ab7ac191e1baf322b26"
+    },
+    {
+      "path": "docs/assistant/modules/05-module-interface-contracts.md",
+      "bytes": 12422,
+      "sha256": "ed2d90458ceda3baa68d2f034de82ccaa881ccc3b2c1b6af8b7f19912b5bfe60"
+    },
+    {
+      "path": "docs/assistant/modules/06-module-to-module-integration-matrix.md",
+      "bytes": 54981,
+      "sha256": "de974ea091d25aede8460066398a9d272e649ec3bf07e048bc80c0dd78709764"
+    },
+    {
+      "path": "docs/assistant/modules/07-business-module-integration-matrix.md",
+      "bytes": 7902,
+      "sha256": "a1453bfc9c3cb828a06143dc9bc561dc51b0636fdc3f915afe80f8477a73acd6"
+    },
+    {
+      "path": "docs/assistant/modules/08-dependency-graph.md",
+      "bytes": 7542,
+      "sha256": "300b6c11ca5edad94595bb36cc09aceb6877944ae09920fec7e5d0e9d02f34e7"
+    },
+    {
+      "path": "docs/assistant/modules/09-circular-dependency-analysis.md",
+      "bytes": 3705,
+      "sha256": "9ef6ba3cd02bc030e1a92126d55757b576f9f1a97f4ceea7e9496bba3fc1b996"
+    },
+    {
+      "path": "docs/assistant/modules/10-module-level-security-requirements.md",
+      "bytes": 10231,
+      "sha256": "a8ff8f7cd7d399de95cb4e3c88975f8276f1cf544163ed139b3cd477c45fb712"
+    },
+    {
+      "path": "docs/assistant/modules/11-module-data-ownership-matrix.md",
+      "bytes": 7112,
+      "sha256": "4ed070a428c202c4dc7b18d2a2e5db96c1f742f687640f2331917fac5cf8cc61"
+    },
+    {
+      "path": "docs/assistant/modules/12-independent-testing-strategy.md",
+      "bytes": 12407,
+      "sha256": "602f13128f2ab9f0a041cca2a739980939c25c424b753a961c4287dbee566655"
+    },
+    {
+      "path": "docs/assistant/modules/13-integration-testing-strategy.md",
+      "bytes": 5416,
+      "sha256": "b331ffeee2af33942dd4ad4b27515bb19478e2f83a4460edace5e9e3a9bdf1a1"
+    },
+    {
+      "path": "docs/assistant/modules/14-module-acceptance-criteria.md",
+      "bytes": 6664,
+      "sha256": "712636f8077693b3b12499b2278f14f98233fbbb97f1af6d3a3e224a2d1fe4dc"
+    },
+    {
+      "path": "docs/assistant/modules/15-module-change-control-specification.md",
+      "bytes": 3674,
+      "sha256": "0de16973beb4b0ef9bf11a41b41a8ca4e0dcaf85911750d838fbae7e0badab03"
+    },
+    {
+      "path": "docs/assistant/modules/16-module-implementation-sequence.md",
+      "bytes": 8392,
+      "sha256": "cba2f7deda1bd1fd916f5b5f79265c1acc8fb70307eb04f3937c8b4d8c487a76"
+    },
+    {
+      "path": "docs/assistant/modules/17-module-risk-register.md",
+      "bytes": 8043,
+      "sha256": "f179258d9d880092e142d506a69e23dddc1df3a8e0a7e09d0984d0017120a96c"
+    },
+    {
+      "path": "docs/assistant/modules/18-requirements-to-module-traceability-matrix.md",
+      "bytes": 20856,
+      "sha256": "b099769d8527df6a920c48b3074d50e142d5fadecf353a77e0fb05fa4f496fff"
+    },
+    {
+      "path": "docs/assistant/modules/README.md",
+      "bytes": 7777,
+      "sha256": "9e4ec7142664f12b7bc5290685bbcf8242bcdfdeacee6143e6612b6324110ae4"
+    },
+    {
+      "path": "docs/assistant/prs/01-product-vision.md",
+      "bytes": 4272,
+      "sha256": "1532acbccab25df95d4b6c6fc33e8ae4717fad78fafac831b947f7f23f8ff71b"
+    },
+    {
+      "path": "docs/assistant/prs/02-product-requirements-specification.md",
+      "bytes": 11914,
+      "sha256": "774a2bb556f9588f5961bca235c2f92cdc70d1861e1815ca628feb2566a5eb24"
+    },
+    {
+      "path": "docs/assistant/prs/03-user-persona-catalogue.md",
+      "bytes": 24477,
+      "sha256": "ba5ad66ca33f39ec389d3cb1d647498075f420fa593cabd52c2593935c3964df"
+    },
+    {
+      "path": "docs/assistant/prs/04-functional-requirements-catalogue.md",
+      "bytes": 52676,
+      "sha256": "486b11f603167474ea0951412b58cab81ee2897f0fd50d0709f4eed6c34f616e"
+    },
+    {
+      "path": "docs/assistant/prs/05-non-functional-requirements-catalogue.md",
+      "bytes": 10198,
+      "sha256": "e7678624121e25b36e85feac28647023fa449c5f50fb28b00a983c061bcfbb95"
+    },
+    {
+      "path": "docs/assistant/prs/06-interaction-and-ux-requirements.md",
+      "bytes": 19585,
+      "sha256": "23795d4a511138ccb27cac79f720c35ce3776d86737f18fad4992535518863ca"
+    },
+    {
+      "path": "docs/assistant/prs/07-business-intelligence-requirements.md",
+      "bytes": 33301,
+      "sha256": "c3c6049ac322fa13e8b08da5247c5f76f5e4509b581734743bc8c02bfed9128d"
+    },
+    {
+      "path": "docs/assistant/prs/08-business-action-requirements.md",
+      "bytes": 15982,
+      "sha256": "0aab80fac10a4c9006d519f70bad0666bebb39839b06296a6cda55cdddfab13d"
+    },
+    {
+      "path": "docs/assistant/prs/09-conversational-intelligence-requirements.md",
+      "bytes": 10451,
+      "sha256": "119c4684e3ad86d48eaae522adb16dd3aad8b161a95e4ae901f25d71192442fc"
+    },
+    {
+      "path": "docs/assistant/prs/10-business-context-requirements.md",
+      "bytes": 7157,
+      "sha256": "ffb20a64c565aaf529be582f3d7127b04c54a93a7b5977360189b7e0e164ad5d"
+    },
+    {
+      "path": "docs/assistant/prs/11-memory-and-privacy-requirements.md",
+      "bytes": 5326,
+      "sha256": "11c8848207c6d1b1e39cfd5b759e18562be960cce2d3b1a4c4b9206ec1a34226"
+    },
+    {
+      "path": "docs/assistant/prs/12-proactive-intelligence-requirements.md",
+      "bytes": 7535,
+      "sha256": "28c9ee91cbd456d57eac09107a7b255100ea603716058df11a8f36bc88bd4b1c"
+    },
+    {
+      "path": "docs/assistant/prs/13-multilingual-requirements.md",
+      "bytes": 4608,
+      "sha256": "f2e6b74d5751708855563ef1409ab8804b25b4139fef62cd1f5957e563ae9352"
+    },
+    {
+      "path": "docs/assistant/prs/14-use-case-catalogue.md",
+      "bytes": 49625,
+      "sha256": "1c32ddd1cf0dc241e966e7a67868f4ad73654bbc89d875d45e1bea3d781215e4"
+    },
+    {
+      "path": "docs/assistant/prs/15-mvp-scope-definition.md",
+      "bytes": 37962,
+      "sha256": "e05d4912b0eda0dfdd5d20ec4d2e33b7629c540d5eb405346abc58c77ac51d0e"
+    },
+    {
+      "path": "docs/assistant/prs/16-release-roadmap.md",
+      "bytes": 3775,
+      "sha256": "f3d5b0b2a4814b3288ecdb0b9dc210da19ba37df93391a9af894444595234231"
+    },
+    {
+      "path": "docs/assistant/prs/17-requirements-traceability-matrix.md",
+      "bytes": 23560,
+      "sha256": "dd2b5faf576743a3475b74966ac0e18fc196ca8648b0b5fb999c9928e41ceb0d"
+    },
+    {
+      "path": "docs/assistant/prs/18-product-acceptance-criteria.md",
+      "bytes": 6610,
+      "sha256": "c9030f380e8d2bbea81950df36320fa0bf710f46a9563790b24fb7f587e14bef"
+    },
+    {
+      "path": "docs/assistant/prs/README.md",
+      "bytes": 6320,
+      "sha256": "022e64342c1526a469e9877473e8355ed2bbcaa9e23e1915abca4209a8601344"
+    },
+    {
+      "path": "docs/assistant/security/01-security-architecture-specification.md",
+      "bytes": 40514,
+      "sha256": "7f0bc3c5836cf45e5b036a34e8bc460fe3823795992eb113669d05b41ec79cd9"
+    },
+    {
+      "path": "docs/assistant/security/02-authentication-and-identity-security.md",
+      "bytes": 8555,
+      "sha256": "22005f7b0ec302bc12c6d42dd649091610e3fa11519e36b4e00d43eac9d62f3e"
+    },
+    {
+      "path": "docs/assistant/security/03-authorization-and-rbac-specification.md",
+      "bytes": 14656,
+      "sha256": "45c91b505137d690ea16c603977a433294074c983ec85be99c06b88426883564"
+    },
+    {
+      "path": "docs/assistant/security/04-tenant-isolation-security-specification.md",
+      "bytes": 5732,
+      "sha256": "6c7849ef26087c9197219a00c691584961e9fc406f63925acafb27cd319dd7b5"
+    },
+    {
+      "path": "docs/assistant/security/05-ai-security-and-prompt-injection-defense.md",
+      "bytes": 8542,
+      "sha256": "29c83d620a13a6a2f5f4b653bf99b069b6b16d3a59a6242b8d72c4e68b00212b"
+    },
+    {
+      "path": "docs/assistant/security/06-business-action-security-specification.md",
+      "bytes": 6800,
+      "sha256": "196cd774ae2b396e9d1c993bb410d6c3a9b425acafffcc37a3c303083d141cc1"
+    },
+    {
+      "path": "docs/assistant/security/07-human-approval-governance.md",
+      "bytes": 6881,
+      "sha256": "5bf0974983c6a987db4e62b21cc90e8b298bac324da39167d24aa2d536ebbe87"
+    },
+    {
+      "path": "docs/assistant/security/08-data-protection-and-privacy-specification.md",
+      "bytes": 10348,
+      "sha256": "e0a73e3dc64c0297d8f5839d0f14493e39a26ccceb9b16b9de38726cbc225809"
+    },
+    {
+      "path": "docs/assistant/security/09-memory-and-knowledge-security.md",
+      "bytes": 5266,
+      "sha256": "6de822815043f3ead279e1fae47d14501d44a2c153f2578d318c701be7b0dbdf"
+    },
+    {
+      "path": "docs/assistant/security/10-api-and-tool-security-specification.md",
+      "bytes": 8745,
+      "sha256": "64ad7496a490d45fc008d912e57fc7b25a2869c9ea164d47e694aab808bfad09"
+    },
+    {
+      "path": "docs/assistant/security/11-audit-and-accountability-specification.md",
+      "bytes": 5610,
+      "sha256": "bd3fd43c85788f0f07db88d88515143c8b52a9b52f6f8e1dae604ef58879f727"
+    },
+    {
+      "path": "docs/assistant/security/12-threat-model-and-attack-surface-analysis.md",
+      "bytes": 95784,
+      "sha256": "8cdd18743716c3551a40c54404bdef201015cc2a32a7ba245b657bf301066d0b"
+    },
+    {
+      "path": "docs/assistant/security/13-security-risk-register.md",
+      "bytes": 17846,
+      "sha256": "bc3bf4f4b0e4f3755e10030192da86ff9b4dd71953da5081f69cb3d015dfee19"
+    },
+    {
+      "path": "docs/assistant/security/14-security-testing-strategy.md",
+      "bytes": 15336,
+      "sha256": "72f36bef44a0b66e9aac7f8e34a803b3005c9fa1b81750cca881802e1b058c57"
+    },
+    {
+      "path": "docs/assistant/security/15-incident-response-and-recovery-plan.md",
+      "bytes": 8829,
+      "sha256": "74c78a74bed3b9b3457976c313cade08131834be31e9dd4ec94bf002ca116d07"
+    },
+    {
+      "path": "docs/assistant/security/16-security-requirements-traceability-matrix.md",
+      "bytes": 12691,
+      "sha256": "bd9cab33d4b9545f8f45b3a228ed0616dbe9950e0a985363fe24c36c40787e89"
+    },
+    {
+      "path": "docs/assistant/security/17-security-acceptance-criteria.md",
+      "bytes": 4676,
+      "sha256": "bd6f5ba93f59b8d3d776c4d151390e5eb02713b4fc2f65cdd74e9ae6e6dd4fbb"
+    },
+    {
+      "path": "docs/assistant/security/README.md",
+      "bytes": 4198,
+      "sha256": "85afb502c51d920150bc514ca2fbb7d72718a704a2c5f871ac1ae9a7aa05e7bf"
+    },
+    {
+      "path": "docs/assistant/validation/01-enterprise-architecture-validation-report.md",
+      "bytes": 4710,
+      "sha256": "fa24b83e50cef2e6c71edea6a491922caba7e4306d0c398cfe7f6b7b5619decc"
+    },
+    {
+      "path": "docs/assistant/validation/02-approved-baseline-inventory.md",
+      "bytes": 50692,
+      "sha256": "3ee2f1acd2e965642962083cb87073d0da29a9e9022cd1296fbd314e43195ef6"
+    },
+    {
+      "path": "docs/assistant/validation/03-requirements-traceability-validation.md",
+      "bytes": 38493,
+      "sha256": "0ae83807d5887a4157aec81263f8f7eb4b98ff1c3ff78f6b0dfa79b8a8b4d345"
+    },
+    {
+      "path": "docs/assistant/validation/04-system-architecture-consistency-report.md",
+      "bytes": 5878,
+      "sha256": "52b76007e7dcbc58a5ec950c17c81d2e9ab3b35b58ed6a49b0f5358d2a20c5aa"
+    },
+    {
+      "path": "docs/assistant/validation/05-module-dependency-validation.md",
+      "bytes": 7426,
+      "sha256": "e314d61268a00bc9ae813b92ff1c481f9d6ebbc1ddc7f2b354cc4f87d497fd61"
+    },
+    {
+      "path": "docs/assistant/validation/06-circular-dependency-analysis.md",
+      "bytes": 2659,
+      "sha256": "9ed8857c85bc2fd09720c9b463dd790e826209ab643499f5240e4064c6bd3368"
+    },
+    {
+      "path": "docs/assistant/validation/07-data-ownership-validation.md",
+      "bytes": 4969,
+      "sha256": "cb3e341f93f302824f9df884c9280dd026ad0581b4252f9c63770777c95b86f5"
+    },
+    {
+      "path": "docs/assistant/validation/08-api-contract-validation.md",
+      "bytes": 7990,
+      "sha256": "b2b7db039a6be406407166bf1cc275a26affb087e6da29f0e3d3989c1618c3e1"
+    },
+    {
+      "path": "docs/assistant/validation/09-event-contract-validation.md",
+      "bytes": 8935,
+      "sha256": "47db359440b46d6434c3f16bec68cf187cec863a31f6dead73fd5a4eb4a415f7"
+    },
+    {
+      "path": "docs/assistant/validation/10-business-transaction-integrity-assessment.md",
+      "bytes": 6861,
+      "sha256": "3f46e88df7b64507491af4f847d5816e2e7fd6965b2dac4b3d5a7ffdebee5a8f"
+    },
+    {
+      "path": "docs/assistant/validation/11-security-and-governance-consistency-report.md",
+      "bytes": 3877,
+      "sha256": "33052507044a49b8261eb22e4e508caffd40e1e0be949b3d953c59b7b0841843"
+    },
+    {
+      "path": "docs/assistant/validation/12-failure-and-recovery-validation.md",
+      "bytes": 8107,
+      "sha256": "aea56a344d25d820551dd14af9984544ce469ae5d03cfb78d073d83957c25c48"
+    },
+    {
+      "path": "docs/assistant/validation/13-testing-coverage-and-traceability-report.md",
+      "bytes": 4475,
+      "sha256": "d7e9586f26678c95b9179f5c7c6090ca85cb7caec8b8cac2530f122b41384259"
+    },
+    {
+      "path": "docs/assistant/validation/14-engineering-feasibility-assessment.md",
+      "bytes": 5189,
+      "sha256": "cb956b9daccccf783e355c09dc81344a9adbed2b206473c023ec32227a7b1889"
+    },
+    {
+      "path": "docs/assistant/validation/15-consolidated-architecture-risk-register.md",
+      "bytes": 4733,
+      "sha256": "61b94cce21940ef9680bca6dd0a8da394105a68bf8369ed5c6f22f1da2b97d59"
+    },
+    {
+      "path": "docs/assistant/validation/16-prioritized-remediation-register.md",
+      "bytes": 89894,
+      "sha256": "782cc6c3411d44560be79a92a7bd807c60a1c7ba18c6c150812af443cd2a9a69"
+    },
+    {
+      "path": "docs/assistant/validation/17-architecture-approval-checklist.md",
+      "bytes": 2630,
+      "sha256": "8a43496a84d605dde591abb458b192dfc961b063f9bd289246b4f1b3c58b573a"
+    },
+    {
+      "path": "docs/assistant/validation/18-implementation-readiness-assessment.md",
+      "bytes": 4468,
+      "sha256": "df084c796a5488613c3fb4c6a0f61cea696ca63cf236e5cd93f971ac30123a23"
+    },
+    {
+      "path": "docs/assistant/validation/README.md",
+      "bytes": 4173,
+      "sha256": "61fa69c2e83c76caf3b12d36dd7c912da5d18708afc9a1c5f5735393173281a9"
+    }
+  ]
+}

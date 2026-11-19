@@ -1,0 +1,23 @@
+# Blocked Work Package Reassessment
+
+Sources: `implementation/IMPLEMENTATION_WORK_PACKAGE_CATALOG.md` (fields 1, 8, 12) and `implementation/CHANGE_BUDGET_AND_SAFETY_GATES.md`. Scope of each package is unchanged. No package is started in this phase. Done upstream by Prompt 09: WP-T2b, T3a, T3d, F3, T10a (and F4 built, not wired).
+
+| WP     | Original name                                                 | Change class and budget                                                            | Dependencies (original)                               | Dependency state                                                                                        | Status                                          |
+| ------ | ------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| WP-T3b | Proposal, approval and governed execution for class C actions | C3; 3 files (`assistant.controller.ts`, `approval.ts`, `ai-actions.controller.ts`) | WP-T3a, T3d, F3, T10a; VF-01, VF-02, VF-04            | Packages done. VF-01, VF-02, VF-04 open (pending owner approval).                                       | BLOCKED BY OWNER DECISION                       |
+| WP-T4  | Conversation history and memory                               | C3; 0 files verified (to be confirmed)                                             | WP-T2b, T10a, WP-F4; ADR-AR-09, SI-03                 | Packages done; F4 built but its lifecycle is not approved; ADR-AR-09 and SI-03 open.                    | BLOCKED BY OWNER DECISION                       |
+| WP-T5  | Knowledge retrieval                                           | C3; 0 files verified (to be confirmed)                                             | WP-T1c, T2b; ADR-AR-10, PD-14                         | T1c not done; ADR-AR-10 and PD-14 open.                                                                 | BLOCKED BY OWNER DECISION (also depends on T1c) |
+| WP-T9  | Contract correction pack (documentation)                      | C1; 0 files; code changes are out of scope                                         | none; VF-05, VF-06, VF-07, VF-09, VF-23, KC-03, KC-08 | No package dependency. The listed items are corrections the package itself prepares as change requests. | READY WITH CONDITIONS                           |
+| WP-T1c | Connect the context service with sources and freshness        | C2; 1 file (`assistant-core.ts`)                                                   | WP-T2b; PD-12 (latency target)                        | T2b done; PD-12 open.                                                                                   | BLOCKED BY OWNER DECISION                       |
+
+## Notes per package
+
+- **WP-T3b.** Out of scope stays: posting, supplier payments, payroll, tax filing, price changes, POS billing. Detailed planning of its activities was deferred in the catalogue until the enforcement point and approval record are decided. If VF-02 needs a migration, that is outside the C3 budget and needs its own approval. Remaining approvals: VF-01, VF-04, VF-02 (data design), owner instruction to start, owner approval before change (C3).
+- **WP-T4.** Storage is out of scope for the package and is not selected here. Retention defaults are already decided (history off by default, 30 days if enabled; memory 180 days). Remaining: the lifecycle decision for WP-F4, ADR-AR-09, SI-03, owner approval (C3).
+- **WP-T5.** Retrieval mechanism and sources are out of scope. The engineering dependency (T1c) would also have to finish first, so the exact status chosen is the owner-decision block; the engineering dependency is recorded.
+- **WP-T9.** Documentation only; code changes out of scope. It may start on the owner's instruction: preparing change requests is within its scope. Conditions: each correction is approved by its contract owner and applied through the change-control policy as a minor baseline version; VF-05, 07, 09, 23, KC-03 and KC-08 were not re-examined in this phase and their statuses are taken as open. VF-06 is among them (see the register).
+- **WP-T1c.** PD-12 is a latency target, which is a number the owner sets; none is invented. Personal data in prompts and M13 changes stay out of scope.
+
+## What can be started now
+
+Only WP-T9, and only after an explicit owner instruction (every package in the catalogue needs one). Nothing else is ready. This phase starts nothing.
