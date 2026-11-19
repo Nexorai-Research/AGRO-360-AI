@@ -78,6 +78,7 @@ import { CrmAdminController } from './crm-admin.controller.ts';
 import { AssistantController } from './assistant.controller.ts';
 import { PortalController } from './portal.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
+import { MAX_JSON_BYTES, MAX_UPLOAD_JSON_BYTES, isDocumentUpload } from './body-limits.ts';
 import {
   ACCESS_RESOLVER,
   BRANCH_DIRECTORY,
@@ -358,8 +359,29 @@ export async function createApp(deps: AppDeps) {
   }
   // Product import (UC-061) posts up to 10,000 CSV rows in one JSON body; everything else is small. Auth and rate limiting still run before any handler.
   // Provider webhooks (M14) are signed over the exact bytes they send, so those routes keep the raw body next to the parsed one.
+  // A customer document upload (KYC, guarantor paper) carries a file of up to 10 MB as base64 (about 13.4 MB), so the parser accepts 15 MB; every other route keeps the 6 MB limit,
+  // refused up front from Content-Length before a single byte is read.
+  app.use(
+    (
+      req: { method?: string; url?: string; headers: Record<string, string | string[] | undefined> },
+      res: NodeJS.WritableStream & { status(n: number): { type(t: string): { send(b: unknown): void } } },
+      next: () => void,
+    ) => {
+      const declared = Number(req.headers['content-length'] ?? 0);
+      if (declared > MAX_JSON_BYTES && !isDocumentUpload(req.method, req.url)) {
+        res.status(413).type('application/problem+json').send({
+          type: 'urn:agro360:error:PAYLOAD_TOO_LARGE',
+          title: 'PAYLOAD_TOO_LARGE',
+          status: 413,
+          detail: 'the request is larger than 6 MB',
+        });
+        return;
+      }
+      next();
+    },
+  );
   app.useBodyParser('json', {
-    limit: '6mb',
+    limit: MAX_UPLOAD_JSON_BYTES,
     verify: (req: { url?: string; rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
       if (req.url?.includes('/webhooks/')) req.rawBody = buf;
     },

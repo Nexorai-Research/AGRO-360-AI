@@ -609,6 +609,16 @@ export async function updatePurchasePlan(tx: Tx, customerId: string, id: string,
   await audit(tx, 'customer.purchase_plan.update', 'customer.purchase_plan', id, { fields: Object.keys(i) });
   return getPurchasePlan(tx, customerId, id);
 }
+/** A draft plan is non-binding and can be removed outright (a confirmed one is closed instead, so the farmer's commitment stays on record). */
+export async function deletePurchasePlan(tx: Tx, customerId: string, id: string): Promise<{ id: string }> {
+  const cur = await getPurchasePlan(tx, customerId, id);
+  await tx.query(`SELECT 1 FROM customer.purchase_plan WHERE id = $1 FOR UPDATE`, [id]);
+  if (cur.status !== 'DRAFT') throw new DomainError('INVALID_TRANSITION', 'only a draft plan can be deleted; close a confirmed plan instead');
+  await tx.query(`DELETE FROM customer.purchase_plan_line WHERE plan_id = $1`, [id]);
+  await tx.query(`DELETE FROM customer.purchase_plan WHERE id = $1`, [id]);
+  await audit(tx, 'customer.purchase_plan.delete', 'customer.purchase_plan', id, { customerId });
+  return { id };
+}
 /** The farmer confirms the items and timing (UC-341 step 3). The plan stays non-binding: nothing is reserved or ordered. */
 export async function setPurchasePlanStatus(tx: Tx, customerId: string, id: string, status: unknown): Promise<PurchasePlanView> {
   if (status !== 'CONFIRMED' && status !== 'CLOSED') throw fieldError('status', 'must be CONFIRMED or CLOSED');

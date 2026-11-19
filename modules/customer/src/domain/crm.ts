@@ -202,7 +202,7 @@ export function parseSlaPolicy(body: unknown): Record<(typeof SEVERITIES)[number
 
 // ---- UC-146 KYC -----------------------------------------------------------------------------------------------------------------------------------------------------------
 export const KYC_TYPES = ['AADHAAR', 'PAN', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT', 'LAND_RECORD', 'BANK_PASSBOOK', 'OTHER'] as const;
-export const MAX_KYC_BYTES = 2 * 1024 * 1024;
+export const MAX_KYC_BYTES = 10 * 1024 * 1024;
 export interface KycInput {
   docType: (typeof KYC_TYPES)[number];
   numberMasked: string | null;
@@ -217,12 +217,12 @@ export function parseKyc(body: unknown, mask: (s: string) => string): KycInput {
   const number = r.str('number', { min: 1, max: 40, nullable: true });
   const expiresOn = r.date('expiresOn', { nullable: true });
   const filename = r.str('filename', { min: 1, max: 200, required: true });
-  const b64 = r.str('contentBase64', { min: 1, max: 3_000_000, pattern: /^[A-Za-z0-9+/]*={0,2}$/, msg: 'must be the file as base64', required: true });
+  const b64 = r.str('contentBase64', { min: 1, max: 14_000_000, pattern: /^[A-Za-z0-9+/]*={0,2}$/, msg: 'must be the file as base64', required: true });
   r.done();
   if (filename!.includes('/') || filename!.includes(String.fromCharCode(92)) || filename!.includes(String.fromCharCode(0)))
     throw badField('filename', 'must not contain a folder path');
   const bytes = new Uint8Array(Buffer.from(b64!, 'base64'));
-  if (bytes.length === 0 || bytes.length > MAX_KYC_BYTES) throw badField('contentBase64', 'the file must be between 1 byte and 2 MB');
+  if (bytes.length === 0 || bytes.length > MAX_KYC_BYTES) throw badField('contentBase64', 'the file must be between 1 byte and 10 MB');
   let contentType: KycInput['contentType'];
   if (starts(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) contentType = 'application/pdf';
   else if (starts(bytes, [0xff, 0xd8, 0xff])) contentType = 'image/jpeg';

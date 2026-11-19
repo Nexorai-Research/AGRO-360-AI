@@ -56,6 +56,7 @@ export {
   listReminderRules,
   saveReminderRules,
   runReminders,
+  runPromiseReminders,
   reminderLog,
 } from '../application/collections.ts';
 export type { PromiseView, TaskView, EfficiencyRow, ReminderRuleView, ReminderEnqueue, ReminderLogRow } from '../application/collections.ts';

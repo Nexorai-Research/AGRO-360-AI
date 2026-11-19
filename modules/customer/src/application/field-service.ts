@@ -170,9 +170,11 @@ export interface CaseView {
   agronomistUserId: string | null;
   createdAt: string;
   version: number;
+  voided: boolean;
+  voidReason: string | null;
   photos: AttachmentView[];
 }
-const SCOLS = `id, case_no, customer_id, kind, query_text, advice_text, advice_source, advice_reference, outcome, crop_plan_id, status, to_char(follow_up_on,'YYYY-MM-DD') AS follow_up_on, agronomist_user_id, created_at, version`;
+const SCOLS = `id, case_no, customer_id, kind, query_text, advice_text, advice_source, advice_reference, outcome, crop_plan_id, status, to_char(follow_up_on,'YYYY-MM-DD') AS follow_up_on, agronomist_user_id, created_at, version, voided_at IS NOT NULL AS voided, void_reason`;
 async function sviews(tx: Tx, rows: Record<string, unknown>[]): Promise<CaseView[]> {
   const photos = await listAttachments(
     tx,
@@ -195,6 +197,8 @@ async function sviews(tx: Tx, rows: Record<string, unknown>[]): Promise<CaseView
     agronomistUserId: r.agronomist_user_id as string | null,
     createdAt: new Date(r.created_at as string).toISOString(),
     version: r.version as number,
+    voided: Boolean(r.voided),
+    voidReason: (r.void_reason as string | null) ?? null,
     photos: photos.get(r.id as string) ?? [],
   }));
 }
@@ -269,6 +273,7 @@ export async function updateCase(tx: Tx, customerId: string, id: string, body: u
   const cur = await getCase(tx, customerId, id);
   await tx.query(`SELECT 1 FROM customer.service_case WHERE id = $1 FOR UPDATE`, [id]);
   if (cur.version !== expectedVersion) throw staleVersion(cur.version);
+  if (cur.voided) throw new DomainError('INVALID_TRANSITION', 'this case was deleted (made in error) and can no longer be changed');
   for (const k of Object.keys(b)) if (!['outcome', 'status'].includes(k)) throw fieldError(k, 'is not an accepted field');
   const status = b.status === undefined ? cur.status : String(b.status);
   if (!['OPEN', 'FOLLOW_UP', 'CLOSED'].includes(status)) throw fieldError('status', 'must be OPEN, FOLLOW_UP or CLOSED');
@@ -277,6 +282,24 @@ export async function updateCase(tx: Tx, customerId: string, id: string, body: u
   if (status === 'CLOSED' && !outcome) throw fieldError('outcome', 'record the outcome to close the case');
   await tx.query(`UPDATE customer.service_case SET status = $2, outcome = $3, version = version + 1, updated_at = now() WHERE id = $1`, [id, status, outcome]);
   await audit(tx, 'customer.service_case.update', 'customer.service_case', id, { status });
+  return getCase(tx, customerId, id);
+}
+
+/** "Delete" a case: marks it as made in error with a reason. The case stays on record (advice given to a farmer is never erased); its open follow-up task is cancelled. */
+export async function voidCase(tx: Tx, customerId: string, id: string, body: unknown, expectedVersion: number): Promise<CaseView> {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const cur = await getCase(tx, customerId, id);
+  await tx.query(`SELECT 1 FROM customer.service_case WHERE id = $1 FOR UPDATE`, [id]);
+  if (cur.voided) throw new DomainError('INVALID_TRANSITION', 'this case is already deleted');
+  if (cur.version !== expectedVersion) throw staleVersion(cur.version);
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+  if (reason.length < 3 || reason.length > 300) throw fieldError('reason', 'give a reason of 3 to 300 characters');
+  await tx.query(`UPDATE customer.service_case SET voided_at = now(), void_reason = $2, version = version + 1, updated_at = now() WHERE id = $1`, [id, reason]);
+  await tx.query(
+    `UPDATE customer.follow_up_task SET status = 'CANCELLED', version = version + 1 WHERE source_type = 'SERVICE_CASE' AND source_id = $1 AND status = 'OPEN'`,
+    [id],
+  );
+  await audit(tx, 'customer.service_case.void', 'customer.service_case', id, { customerId, reason });
   return getCase(tx, customerId, id);
 }
 

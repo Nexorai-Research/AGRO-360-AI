@@ -798,6 +798,7 @@ export async function engagementPage(ctx) {
               [
                 { title: 'Code', render: (x) => x.code },
                 { title: 'Name', render: (x) => x.name },
+                { title: 'Status', render: (x) => (x.status === 'ACTIVE' ? 'Active' : 'Retired') },
                 {
                   title: 'Wording',
                   render: (x) =>
@@ -807,20 +808,46 @@ export async function engagementPage(ctx) {
                   title: '',
                   render: (x) =>
                     can('privacy.consent.manage')
-                      ? action('New wording', () =>
-                          formDialog({
-                            title: `Wording for ${x.name}`,
-                            intro: 'Customers who agree later are recorded against this version.',
-                            fields: [
-                              { name: 'en', label: 'English', type: 'textarea', value: x.wording?.en ?? '', required: true },
-                              { name: 'hi', label: 'Hindi', type: 'textarea', value: x.wording?.hi ?? '' },
-                              { name: 'mr', label: 'Marathi', type: 'textarea', value: x.wording?.mr ?? '' },
-                            ],
-                            submit: async (y) =>
-                              api('POST', `/crm/consent/purposes/${x.code}/wording`, {
-                                body: Object.fromEntries(Object.entries(y).filter(([, z]) => z !== '')),
-                              }),
-                          }).then((y) => y && show()),
+                      ? h(
+                          'span',
+                          { class: 'row-actions' },
+                          // a purpose that is not wanted any more (for example one made while testing) is retired here: it leaves every customer's consent list, the history stays
+                          ['TRANSACTIONAL', 'PROMOTIONAL', 'DATA_ADVISORY'].includes(x.code)
+                            ? ''
+                            : action(
+                                x.status === 'ACTIVE' ? 'Retire' : 'Reactivate',
+                                async () => {
+                                  if (
+                                    x.status === 'ACTIVE' &&
+                                    !(await confirmDialog(
+                                      'Retire this purpose?',
+                                      `${x.name} will no longer be asked for or shown on customers. Consents already given stay in the history.`,
+                                      'Retire',
+                                    ))
+                                  )
+                                    return;
+                                  await api('POST', `/crm/consent/purposes/${x.code}/status`, {
+                                    body: { status: x.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' },
+                                  });
+                                  await show();
+                                },
+                                { cls: 'btn small secondary' },
+                              ),
+                          action('New wording', () =>
+                            formDialog({
+                              title: `Wording for ${x.name}`,
+                              intro: 'Customers who agree later are recorded against this version.',
+                              fields: [
+                                { name: 'en', label: 'English', type: 'textarea', value: x.wording?.en ?? '', required: true },
+                                { name: 'hi', label: 'Hindi', type: 'textarea', value: x.wording?.hi ?? '' },
+                                { name: 'mr', label: 'Marathi', type: 'textarea', value: x.wording?.mr ?? '' },
+                              ],
+                              submit: async (y) =>
+                                api('POST', `/crm/consent/purposes/${x.code}/wording`, {
+                                  body: Object.fromEntries(Object.entries(y).filter(([, z]) => z !== '')),
+                                }),
+                            }).then((y) => y && show()),
+                          ),
                         )
                       : '',
                 },

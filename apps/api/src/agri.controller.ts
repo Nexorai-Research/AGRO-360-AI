@@ -1,7 +1,7 @@
 // Franchise-scope M08 API for villages and territories, farms and plots, the crop master, crop plans / cycles and purchase plans (UC-142, 143, 157, 158, 337..339, 341).
 // Thin adapters over #customer: the tenant comes ONLY from the verified token, every route declares a permission, every mutation requires an Idempotency-Key and runs in one tenant
 // transaction, and reads of a customer's data answer 404 for a customer of another franchise.
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, dec, toFixed, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
@@ -42,6 +42,7 @@ import {
   updatePlan,
   updatePlot,
   updatePurchasePlan,
+  deletePurchasePlan,
   updateTerritory,
   updateVillage,
   upcomingNeeds,
@@ -392,6 +393,14 @@ export class AgriController extends CrmBase {
     const b = obj(body);
     const v = this.version(req, b);
     return this.write(req, res, 'customer.purchase_plan.update', (tx) => updatePurchasePlan(tx, id, planId, this.clean(b), v), { id, planId, v });
+  }
+  @Delete('customers/:id/purchase-plans/:planId') @HttpCode(200) @RequirePermission('crm.plan.manage') removePurchasePlan(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('planId') planId: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.purchase_plan.delete', (tx) => deletePurchasePlan(tx, id, planId), { id, planId });
   }
   @Post('customers/:id/purchase-plans/:planId/status') @HttpCode(200) @RequirePermission('crm.plan.manage') purchasePlanStatus(
     @Req() req: AuthedRequest,

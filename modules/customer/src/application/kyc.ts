@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { DomainError, uuidv7 } from '#kernel';
+import { DomainError, Reader, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
 import { KYC_TYPES, parseKyc } from '../domain/crm.ts';
 import { maskIdentifier } from '../domain/agri.ts';
@@ -66,7 +66,7 @@ export async function logKycAccess(
   tx: Tx,
   customerId: string,
   documentId: string | null,
-  action: 'LIST' | 'VIEW' | 'DOWNLOAD' | 'UPLOAD' | 'DENIED' | 'REMOVE',
+  action: 'LIST' | 'VIEW' | 'DOWNLOAD' | 'UPLOAD' | 'DENIED' | 'REMOVE' | 'UPDATE',
 ): Promise<void> {
   await tx.query(
     `INSERT INTO customer.kyc_access_log (tenant_id, id, customer_id, document_id, actor_id, action) VALUES (shared.current_tenant(), $1,$2,$3,$4,$5)`,
@@ -135,6 +135,30 @@ export async function removeKyc(tx: Tx, customerId: string, id: string): Promise
   if (!r.rows[0]) throw notFound('document');
   await logKycAccess(tx, customerId, id, 'REMOVE');
   await audit(tx, 'customer.kyc.remove', 'customer.kyc_document', id, { customerId });
+}
+/** Changes what is written about a stored document (its type, number and expiry date); the file itself is never touched. Any expiry date is accepted, past or future. */
+export async function updateKyc(tx: Tx, customerId: string, id: string, body: unknown): Promise<KycView> {
+  assertId(id, 'document');
+  const r = new Reader(body, ['docType', 'number', 'expiresOn']);
+  const docType = r.oneOf('docType', KYC_TYPES);
+  const number = r.str('number', { min: 1, max: 40, nullable: true });
+  const expiresOn = r.date('expiresOn', { nullable: true });
+  r.done();
+  const cur = await tx.query(
+    `SELECT doc_type, number_masked, to_char(expires_on,'YYYY-MM-DD') AS expires_on FROM customer.kyc_document WHERE id = $1 AND customer_id = $2 AND status = 'ACTIVE'`,
+    [id, customerId],
+  );
+  if (!cur.rows[0]) throw notFound('document');
+  const row = cur.rows[0] as { doc_type: string; number_masked: string | null; expires_on: string | null };
+  await tx.query(`UPDATE customer.kyc_document SET doc_type = $2, number_masked = $3, expires_on = $4::date WHERE id = $1`, [
+    id,
+    docType ?? row.doc_type,
+    number === undefined ? row.number_masked : number === null ? null : maskIdentifier(number),
+    expiresOn === undefined ? row.expires_on : expiresOn,
+  ]);
+  await logKycAccess(tx, customerId, id, 'UPDATE');
+  await audit(tx, 'customer.kyc.update', 'customer.kyc_document', id, { customerId, fields: Object.keys(r.body).filter((k) => k !== 'expectedVersion') });
+  return (await listKyc(tx, customerId, false)).find((d) => d.id === id)!;
 }
 export interface KycAccessView {
   id: string;
