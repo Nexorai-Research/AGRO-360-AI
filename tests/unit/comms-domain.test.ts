@@ -191,3 +191,19 @@ test('campaign plan: only consented, addressable, not-opted-out customers; count
     batches: 0,
   });
 });
+
+test('provider endpoints that point inside the network are refused', async () => {
+  const { isInternalHost } = await import('../../modules/comms/src/application/providers.ts');
+  for (const u of [
+    'https://localhost/x',
+    'https://127.0.0.1/x',
+    'https://169.254.169.254/latest',
+    'https://10.0.0.5/x',
+    'https://192.168.1.1/x',
+    'https://172.20.0.1/x',
+    'https://[::1]/x',
+    'https://db.internal/x',
+  ])
+    assert.equal(isInternalHost(u), true, u);
+  for (const u of ['https://graph.facebook.com/v20.0', 'https://sms.example.com/send', 'https://172.32.0.1/x']) assert.equal(isInternalHost(u), false, u);
+});

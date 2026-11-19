@@ -145,6 +145,11 @@ async function ownInteraction(tx: Tx, customerId: string, interactionId: string)
   ]);
   if (!r.rowCount) throw notFound('interaction');
 }
+/** An entry made in error stays struck out: a later correction would silently bring it back, so neither a second void nor an edit is accepted. */
+async function assertNotVoided(tx: Tx, interactionId: string): Promise<void> {
+  const r = await tx.query(`SELECT 1 FROM customer.interaction_correction WHERE interaction_id = $1 AND action = 'VOID' LIMIT 1`, [interactionId]);
+  if (r.rowCount) throw new DomainError('INVALID_TRANSITION', 'this entry was marked as made in error and can no longer be changed');
+}
 function reasonOf(body: Record<string, unknown>): string {
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (reason.length < 3 || reason.length > 300) throw fieldError('reason', 'say why in 3 to 300 characters');
@@ -161,6 +166,7 @@ export async function correctInteraction(
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   await getCustomer(tx, customerId);
   await ownInteraction(tx, customerId, interactionId);
+  await assertNotVoided(tx, interactionId);
   const notes = typeof b.notes === 'string' ? b.notes.trim() : '';
   if (!notes || notes.length > 2000) throw fieldError('notes', 'is required (up to 2000 characters)');
   const cropIssue = typeof b.cropIssue === 'string' && b.cropIssue.trim() ? b.cropIssue.trim().slice(0, 500) : null;
@@ -186,6 +192,7 @@ export async function voidInteraction(
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   await getCustomer(tx, customerId);
   await ownInteraction(tx, customerId, interactionId);
+  await assertNotVoided(tx, interactionId);
   const reason = reasonOf(b);
   await tx.query(
     `INSERT INTO customer.interaction_correction (tenant_id, id, customer_id, interaction_id, action, reason, created_by) VALUES (shared.current_tenant(), $1,$2,$3,'VOID',$4,$5)`,
