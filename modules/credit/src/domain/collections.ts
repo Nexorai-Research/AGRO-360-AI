@@ -56,14 +56,36 @@ export interface PromiseInput {
   amount: string;
   promiseDate: string;
   note: string | null;
+  /** A schedule instead of one lump sum: amounts add up to `amount`, dates rise, the last date is `promiseDate`. */
+  installments: { amount: string; promiseDate: string }[] | null;
+  remindDaysBefore: number | null;
 }
 export function parsePromise(body: unknown): PromiseInput {
-  const r = new Reader(body, ['amount', 'promiseDate', 'note']);
+  const r = new Reader(body, ['amount', 'promiseDate', 'note', 'installments', 'remindDaysBefore']);
   const amount = r.decimal('amount', { dp: 2, positive: true, required: true, max: '999999999999' });
   const promiseDate = r.date('promiseDate', { required: true });
   const note = r.str('note', { max: 500, nullable: true });
+  const remindDaysBefore = r.int('remindDaysBefore', 0, 30, { nullable: true });
+  let installments: PromiseInput['installments'] = null;
+  const list = r.arr('installments', 12, { min: 2 });
+  if (list) {
+    installments = list.map((x, i) => {
+      const ir = new Reader(x, ['amount', 'promiseDate'], `installments[${i}]`);
+      const a = ir.decimal('amount', { dp: 2, positive: true, required: true, max: '999999999999' });
+      const d = ir.date('promiseDate', { required: true });
+      ir.done();
+      return { amount: a!, promiseDate: d! };
+    });
+    let sum = 0n;
+    for (const [i, x] of installments.entries()) {
+      sum += dec(x.amount);
+      if (i > 0 && x.promiseDate <= installments[i - 1]!.promiseDate) r.fail('installments', 'dates must be in rising order');
+    }
+    if (amount && sum !== dec(amount)) r.fail('installments', 'the instalments must add up to the amount promised');
+    if (promiseDate && installments.at(-1)!.promiseDate !== promiseDate) r.fail('installments', 'the promised date must be the last instalment date');
+  }
   r.done();
-  return { amount: amount!, promiseDate: promiseDate!, note: note ?? null };
+  return { amount: amount!, promiseDate: promiseDate!, note: note ?? null, installments, remindDaysBefore: remindDaysBefore ?? null };
 }
 /** Where a promise stands: kept as soon as enough came in; once its date has passed it is partly kept or broken. Compared as whole amounts (4 decimals). */
 export function promiseState(promised: string, received: string, promiseDate: string, asOn: string): 'PENDING' | 'KEPT' | 'PARTIAL' | 'BROKEN' {

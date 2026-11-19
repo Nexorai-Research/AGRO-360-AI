@@ -72,9 +72,12 @@ export interface PromiseView {
   note: string | null;
   taskId: string | null;
   createdBy: string | null;
+  installmentNo: number | null;
+  installmentOf: number | null;
+  remindDaysBefore: number | null;
 }
 const PCOLS = `p.id::text, p.customer_id::text, c.name AS customer_name, p.promised_amount::text, to_char(p.promise_date,'YYYY-MM-DD') AS promise_date,
-  to_char(p.made_on,'YYYY-MM-DD') AS made_on, p.status, p.received_amount::text, p.note, p.task_id::text, p.created_by::text`;
+  to_char(p.made_on,'YYYY-MM-DD') AS made_on, p.status, p.received_amount::text, p.note, p.task_id::text, p.created_by::text, p.installment_no, p.installment_of, p.remind_days_before`;
 const pview = (x: Record<string, any>): PromiseView => ({
   id: x.id,
   customerId: x.customer_id,
@@ -87,6 +90,9 @@ const pview = (x: Record<string, any>): PromiseView => ({
   note: x.note,
   taskId: x.task_id,
   createdBy: x.created_by,
+  installmentNo: x.installment_no ?? null,
+  installmentOf: x.installment_of ?? null,
+  remindDaysBefore: x.remind_days_before ?? null,
 });
 /** UC-170: a promised amount and date (the date must be in the future). A new promise replaces the customer's earlier pending one, so there is one commitment to chase. */
 export async function createPromise(tx: Tx, customerId: string, body: unknown, taskId: string | null = null, onDate?: string): Promise<PromiseView> {
@@ -96,14 +102,38 @@ export async function createPromise(tx: Tx, customerId: string, body: unknown, t
   const now = onDate ?? (await today(tx));
   if (p.promiseDate <= now)
     throw new DomainError('VALIDATION_FAILED', 'promiseDate: must be a future date', { errors: [{ field: 'promiseDate', message: 'must be a future date' }] });
+  if (p.installments?.some((x) => x.promiseDate <= now))
+    throw new DomainError('VALIDATION_FAILED', 'installments: every date must be a future date', {
+      errors: [{ field: 'installments', message: 'every date must be a future date' }],
+    });
   await tx.query(`UPDATE credit.payment_promise SET status = 'CANCELLED', evaluated_at = now() WHERE customer_id = $1 AND status = 'PENDING'`, [customerId]);
-  const id = uuidv7();
-  await tx.query(
-    `INSERT INTO credit.payment_promise (tenant_id, id, customer_id, promised_amount, promise_date, made_on, note, task_id, created_by)
-     VALUES (shared.current_tenant(), $1,$2,$3::numeric,$4::date,$5::date,$6,$7,$8)`,
-    [id, customerId, p.amount, p.promiseDate, now, p.note, taskId, tx.ctx.actorId],
-  );
-  await audit(tx, 'credit.promise.create', 'credit.promise', id, { customerId, amount: p.amount, date: p.promiseDate });
+  // one row per instalment (a lump sum is one row); the instalments of a schedule share a schedule id and each is judged on its own date
+  const parts = p.installments ?? [{ amount: p.amount, promiseDate: p.promiseDate }];
+  const scheduleId = p.installments ? uuidv7() : null;
+  let id = '';
+  for (const [i, part] of parts.entries()) {
+    const rowId = uuidv7();
+    if (i === 0) id = rowId;
+    await tx.query(
+      `INSERT INTO credit.payment_promise (tenant_id, id, customer_id, promised_amount, promise_date, made_on, note, task_id, created_by, schedule_id, installment_no, installment_of, remind_days_before)
+       VALUES (shared.current_tenant(), $1,$2,$3::numeric,$4::date,$5::date,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        rowId,
+        customerId,
+        part.amount,
+        part.promiseDate,
+        now,
+        p.note,
+        taskId,
+        tx.ctx.actorId,
+        scheduleId,
+        p.installments ? i + 1 : null,
+        p.installments ? parts.length : null,
+        p.remindDaysBefore,
+      ],
+    );
+  }
+  await audit(tx, 'credit.promise.create', 'credit.promise', id, { customerId, amount: p.amount, date: p.promiseDate, installments: parts.length });
   await writeOutbox(tx, { aggregateType: 'Customer', aggregateId: customerId, eventType: 'PromiseRecorded', payload: { promiseId: id, customerId } });
   return getPromise(tx, id);
 }
@@ -508,6 +538,44 @@ export async function saveReminderRules(tx: Tx, body: unknown): Promise<Reminder
   await tx.query(`UPDATE credit.reminder_rule SET active = false, updated_at = now() WHERE NOT (id = ANY($1::uuid[])) AND active`, [[...keep]]);
   await audit(tx, 'credit.reminders.save', 'credit.reminder_rule', undefined, { rules: rules.length });
   return listReminderRules(tx);
+}
+/**
+ * Task 9: a promise made with "remind the customer" gets one SMS this many days before its date (a lump sum or each instalment). The row is marked so a second run sends nothing.
+ */
+export async function runPromiseReminders(tx: Tx, enqueue: ReminderEnqueue, now: Date = new Date()): Promise<{ queued: number; suppressed: number }> {
+  const day = new Date(now.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  const out = { queued: 0, suppressed: 0 };
+  const rows = (
+    await tx.query<Record<string, any>>(
+      `SELECT p.id::text, coalesce(c.merged_into, p.customer_id)::text AS customer_id, p.promised_amount::text AS amount, to_char(p.promise_date,'DD-MM-YYYY') AS due, coalesce(s.name, c.name) AS name
+         FROM credit.payment_promise p JOIN customer.customer c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+         LEFT JOIN customer.customer s ON s.tenant_id = c.tenant_id AND s.id = c.merged_into
+        WHERE p.status = 'PENDING' AND p.remind_days_before IS NOT NULL AND p.reminded_at IS NULL AND p.promise_date >= $1::date
+          AND (p.promise_date - p.remind_days_before) <= $1::date
+        ORDER BY p.promise_date, p.id`,
+      [day],
+    )
+  ).rows;
+  for (const x of rows) {
+    const amount = `Rs. ${toFixed(dec(x.amount), 2)}`;
+    const res = await enqueue({
+      customerId: x.customer_id,
+      channel: 'SMS',
+      templateKey: 'credit.promise.reminder',
+      bodies: {
+        en: `Dear ${x.name}, a gentle reminder: you promised to pay ${amount} on ${x.due}. Thank you.`,
+        hi: `${x.name} जी, याद दिलाना चाहते हैं: आपने ${x.due} को ${amount} देने का वादा किया है। धन्यवाद।`,
+        mr: `${x.name}, आठवण: तुम्ही ${x.due} रोजी ${amount} भरण्याचे कबूल केले आहे. धन्यवाद.`,
+      },
+      sourceId: x.id,
+      dedupeKey: `credit.promise.reminder:${x.id}`,
+      notBefore: afterQuietHours(now),
+    });
+    await tx.query(`UPDATE credit.payment_promise SET reminded_at = now() WHERE id = $1`, [x.id]);
+    if (res.status === 'QUEUED') out.queued++;
+    else out.suppressed++;
+  }
+  return out;
 }
 /** What the job hands to M14: one message per rule and open item. Returns how it went (QUEUED or SUPPRESSED with the reason). */
 export type ReminderEnqueue = (m: {

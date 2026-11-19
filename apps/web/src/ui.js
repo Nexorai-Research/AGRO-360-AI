@@ -202,7 +202,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
   const wrap = h('div', { class: 'table-wrap' }, grid);
   // Search + pages for every list: the box appears from 6 rows, the pager from 11. Search looks at everything written in the row.
   const SIZES = [10, 25, 50, 100];
-  let size = 25;
+  let size = SIZES.includes(opts.pageSize) ? opts.pageSize : 25;
   let pageNo = 0;
   let needle = '';
   const rowText = new WeakMap();
@@ -215,7 +215,15 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     { class: 'tool-select', 'aria-label': 'Rows per page', onChange: (e) => ((size = Number(e.target.value)), (pageNo = 0), view()) },
     SIZES.map((n) => h('option', { value: n, selected: n === size || null }, `${n} / page`)),
   );
-  const pager = h('div', { class: 'pager', hidden: rows.length <= SIZES[0] || null }, info, h('span', { class: 'pager-gap' }), sizeSel, prev, next);
+  const pager = h(
+    'div',
+    { class: 'pager', hidden: (!opts.pager && rows.length <= SIZES[0]) || null },
+    info,
+    h('span', { class: 'pager-gap' }),
+    sizeSel,
+    prev,
+    next,
+  );
   view = () => {
     const all = [...grid.tBodies[0].rows];
     const q = needle.trim().toLowerCase();
@@ -235,15 +243,15 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     info.textContent = match.length ? `${first + 1}\u2013${first + visible.size} of ${match.length}` : 'No matching rows';
     prev.disabled = pageNo === 0;
     next.disabled = pageNo >= pages - 1;
-    pager.hidden = !q && rows.length <= SIZES[0];
+    pager.hidden = !q && !opts.pager && rows.length <= SIZES[0];
   };
   const search =
-    rows.length >= 6
+    (opts.search ?? rows.length >= 6)
       ? h('input', {
           type: 'search',
           class: 'table-search',
-          placeholder: 'Search in this list\u2026',
-          'aria-label': 'Search in this list',
+          placeholder: opts.searchPlaceholder ?? 'Search in this list\u2026',
+          'aria-label': opts.searchPlaceholder ?? 'Search in this list',
           autocomplete: 'off',
           maxlength: 80,
           onInput: (e) => ((needle = e.target.value), (pageNo = 0), view()),
@@ -449,11 +457,257 @@ export function applyFieldRules(root = document) {
 }
 
 /**
+ * View / Edit / Delete buttons for one table row. Pass only the handlers the person may use. `remove` asks first (confirmDialog) and runs `after` on success;
+ * `removeLabel` names the real effect ("Archive", "Void"), `what` is the sentence the confirmation shows.
+ */
+export function rowActions({ view, edit, remove, after, removeLabel = 'Delete', what }) {
+  const run = (fn) => async () => {
+    try {
+      await fn();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  };
+  const btn = (label, fn, cls = 'btn small') => h('button', { type: 'button', class: cls, 'aria-label': label, onClick: run(fn) }, label);
+  return h(
+    'span',
+    { class: 'row-actions' },
+    view ? btn('View', view) : null,
+    edit
+      ? btn('Edit', async () => {
+          await edit();
+          if (after) await after();
+        })
+      : null,
+    remove
+      ? btn(
+          removeLabel,
+          async () => {
+            if (!(await confirmDialog(`${removeLabel}?`, what ?? 'This cannot be undone from here.', removeLabel))) return;
+            await remove();
+            if (after) await after();
+          },
+          'btn small danger',
+        )
+      : null,
+  );
+}
+
+/** Pure: the slice of `items` on page `page` (0-based) with `size` rows per page, and the numbers the pager prints. */
+export function pageSlice(items, page, size) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const at = Math.max(0, Math.min(page, pages - 1));
+  const first = at * size;
+  const rows = items.slice(first, first + size);
+  return { rows, page: at, pages, from: items.length ? first + 1 : 0, to: first + rows.length, total: items.length };
+}
+
+/** Pure: keeps digits only, at most 10, and drops leading digits that cannot start an Indian mobile number (must begin 6-9). */
+export function maskMobile(raw) {
+  const d = String(raw ?? '').replace(/\D/g, '');
+  return d.replace(/^[0-5]+/, '').slice(0, 10);
+}
+/** Pure: null when `v` is a complete Indian mobile number, otherwise a sentence that says what is wrong. Empty is valid unless `required`. */
+export function mobileProblem(v, required = false) {
+  const d = String(v ?? '');
+  if (!d) return required ? 'Enter a 10-digit mobile number' : null;
+  if (!/^[6-9]/.test(d)) return 'A mobile number starts with 6, 7, 8 or 9';
+  if (d.length < 10) return `${10 - d.length} more digit${10 - d.length === 1 ? '' : 's'} needed (10 digits)`;
+  return null;
+}
+
+/** Number input with - / + buttons beside it. Arrow keys work too. Returns { box, input }. */
+export function stepperInput(input, step = 1) {
+  const num = (x) => (x !== '' && Number.isFinite(Number(x)) ? Number(x) : 0);
+  const bump = (dir) => {
+    const min = input.min === '' ? -Infinity : Number(input.min);
+    const max = input.max === '' ? Infinity : Number(input.max);
+    const next = Math.min(max, Math.max(min, Math.round((num(input.value) + dir * step) * 10000) / 10000));
+    input.value = String(next);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const mk = (label, sign, dir) =>
+    h('button', { type: 'button', class: 'stepper-btn', tabIndex: -1, 'aria-label': `${label} ${input.name || 'value'}`, onClick: () => bump(dir) }, sign);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      bump(e.key === 'ArrowUp' ? 1 : -1);
+    }
+  });
+  return { box: h('div', { class: 'stepper' }, mk('Decrease', '\u2212', -1), input, mk('Increase', '+', 1)), input };
+}
+
+/**
+ * A searchable list for a long <select> (villages, products): a text box with a list that opens BELOW it, inside the dialog, with its own scrollbar,
+ * so a list of hundreds of entries never spills out of the box the way the browser's own drop-down does. The real <select> stays in the DOM (hidden)
+ * as the value holder, so reading and validating the form work unchanged; setting select.value then firing `change` updates the text box.
+ */
+const FILE_TYPES = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
+const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+/**
+ * A file picker that checks the file the moment it is chosen (type from `accept`, size from `maxMb`) and, once a good file is attached, shows its name and size with
+ * Review (opens it in a new tab), Replace (pick another) and Remove (clear it). A bad file is refused with a message and not kept.
+ */
+export function fileControl(input, { maxMb } = {}) {
+  const allowed = String(input.accept || '')
+    .split(',')
+    .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
+    .filter(Boolean)
+    .map((x) => FILE_TYPES[x] ?? x);
+  const msg = h('small', { class: 'file-msg', role: 'alert' });
+  const name = h('span', { class: 'file-name' });
+  const review = h('button', { type: 'button', class: 'btn small' }, 'Review');
+  const replace = h('button', { type: 'button', class: 'btn small' }, 'Replace');
+  const remove = h('button', { type: 'button', class: 'btn small danger' }, 'Remove');
+  const chip = h('div', { class: 'file-chip', hidden: true }, name, h('span', { class: 'file-actions' }, review, replace, remove));
+  const box = h('div', { class: 'file-pick' }, input, chip, msg);
+  const show = (on) => {
+    chip.hidden = !on;
+    input.hidden = on;
+  };
+  const clear = () => {
+    input.value = '';
+    show(false);
+  };
+  input.addEventListener('change', () => {
+    const f = input.files?.[0];
+    msg.textContent = '';
+    if (!f) return show(false);
+    let bad = null;
+    if (allowed.length && !allowed.includes(f.type)) bad = 'This file type is not allowed. Choose a PDF, JPEG or PNG file.';
+    else if (maxMb && f.size > maxMb * 1048576) bad = `This file is ${fileSize(f.size)}. The limit is ${maxMb} MB.`;
+    else if (f.size === 0) bad = 'This file is empty.';
+    if (bad) {
+      clear();
+      msg.textContent = bad;
+      input.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    input.removeAttribute('aria-invalid');
+    name.textContent = `${f.name} (${fileSize(f.size)})`;
+    show(true);
+  });
+  review.addEventListener('click', () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+  replace.addEventListener('click', () => input.click());
+  remove.addEventListener('click', () => {
+    clear();
+    msg.textContent = '';
+  });
+  return box;
+}
+
+export function searchableSelect(select, { placeholder = 'Type to search' } = {}) {
+  const opts = () => [...select.options];
+  const labelOf = () => select.selectedOptions[0]?.textContent ?? '';
+  const first = select.options[0];
+  const text = h('input', {
+    type: 'text',
+    class: 'combo-input',
+    role: 'combobox',
+    autocomplete: 'off',
+    'aria-expanded': 'false',
+    placeholder: first && first.value === '' ? first.textContent : placeholder,
+    'aria-label': select.getAttribute('aria-label') ?? select.name,
+  });
+  const list = h('ul', { class: 'combo-list', role: 'listbox', hidden: true });
+  const box = h('div', { class: 'combo' }, text, list, select);
+  select.classList.add('combo-value');
+  select.tabIndex = -1;
+  const MAX = 100;
+  let active = -1;
+  const sync = () => (text.value = select.value === '' ? '' : labelOf());
+  const items = () => [...list.children].filter((li) => li.dataset.value !== undefined);
+  const mark = (i) => {
+    const all = items();
+    active = Math.max(0, Math.min(i, all.length - 1));
+    all.forEach((li, n) => li.classList.toggle('active', n === active));
+    all[active]?.scrollIntoView({ block: 'nearest' });
+  };
+  const close = () => {
+    list.hidden = true;
+    text.setAttribute('aria-expanded', 'false');
+    sync();
+  };
+  const pick = (value) => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    close();
+  };
+  const render = (q) => {
+    const needle = q.trim().toLowerCase();
+    const found = opts().filter((o) => o.value !== '' && (!needle || o.textContent.toLowerCase().includes(needle)));
+    list.replaceChildren(
+      ...found.slice(0, MAX).map((o) =>
+        h(
+          'li',
+          {
+            role: 'option',
+            'data-value': o.value,
+            class: o.value === select.value ? 'selected' : '',
+            onMousedown: (e) => (e.preventDefault(), pick(o.value)),
+          },
+          o.textContent,
+        ),
+      ),
+      ...(found.length > MAX ? [h('li', { class: 'combo-note' }, `${found.length - MAX} more: keep typing to narrow the list`)] : []),
+      ...(!found.length ? [h('li', { class: 'combo-note' }, 'Nothing matches')] : []),
+    );
+    mark(0);
+  };
+  const open = () => {
+    if (!list.hidden) return;
+    render('');
+    list.hidden = false;
+    text.setAttribute('aria-expanded', 'true');
+    // bring the box to the top of the scrolling form so the list has room below it
+    requestAnimationFrame(() => box.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  text.addEventListener('focus', () => (text.select(), open()));
+  text.addEventListener('click', open);
+  text.addEventListener('input', () => {
+    if (list.hidden) open();
+    render(text.value);
+  });
+  text.addEventListener('blur', close);
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (list.hidden) open();
+      else mark(active + 1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      mark(active - 1);
+    } else if (e.key === 'Enter' && !list.hidden) {
+      e.preventDefault();
+      const li = items()[active];
+      if (li) pick(li.dataset.value);
+    } else if (e.key === 'Escape' && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if ((e.key === 'Backspace' || e.key === 'Delete') && text.value === '' && select.value !== '') {
+      pick('');
+    }
+  });
+  select.addEventListener('change', sync);
+  sync();
+  return { box, text };
+}
+
+/**
  * `warn(values)` may return a sentence (or a promise of one) when the entry is allowed but unusual; the person must confirm it before `submit` runs.
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
  * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn }) {
+export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary }) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
@@ -492,11 +746,36 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       }
       if (UPPER.test(String(f.name)) && input.tagName === 'INPUT') input.addEventListener('input', () => (input.value = input.value.toUpperCase()));
       inputs[f.name] = input;
+      let control = input;
+      if (f.type === 'file') control = fileControl(input, { maxMb: f.maxMb });
+      let live = null;
+      // a long list (villages, products) gets a search box with a list that stays inside the dialog; pass `searchable: false` to keep the browser's own drop-down
+      if (f.type === 'select' && !f.multiple && f.searchable !== false && (f.searchable === true || (f.options ?? []).length > 15))
+        control = searchableSelect(input).box;
+      if (f.type === 'number' && f.stepper !== false) control = stepperInput(input, Number(f.stepBy ?? f.step) > 0 ? Number(f.stepBy ?? f.step) : 1).box;
+      // Indian mobile numbers: digits only, 10 of them, first digit 6-9, with a live message under the box
+      if (input.tagName === 'INPUT' && /(^|[a-z])mobile$/i.test(String(f.name)) && f.mask !== false) {
+        live = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+        input.addEventListener('input', () => {
+          const m = maskMobile(input.value);
+          if (m !== input.value) input.value = m;
+          const bad = mobileProblem(m, false);
+          live.textContent = bad ?? '';
+          live.className = bad ? 'live-hint bad' : 'live-hint';
+          input.setAttribute('aria-invalid', bad && m ? 'true' : 'false');
+        });
+      }
+      // The browser draws select lists and calendars itself, below the control when there is room. Bring the control to the top of the scrolling form
+      // when it is focused so the list always has room below it and is not clipped by the dialog edge.
+      if (input.tagName === 'SELECT' || input.type === 'date') {
+        input.addEventListener('focus', () => requestAnimationFrame(() => input.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' })));
+      }
       return h(
         'label',
-        { class: f.type === 'checkbox' ? 'check' : 'field' },
+        { class: f.type === 'checkbox' ? 'check' : 'field', 'data-field': f.name, hidden: f.hidden ? true : null },
         h('span', {}, f.label, f.required ? h('span', { class: 'req-mark', 'aria-hidden': 'true' }, ' *') : null),
-        input,
+        control,
+        live,
         f.hint ? h('small', {}, f.hint) : null,
       );
     });
@@ -517,16 +796,42 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       resolve(val);
     };
     const save = h('button', { type: 'submit', class: 'btn primary' }, submitLabel);
+    // `secondary: { label, submit(values) }` adds a button that skips validation of the form's own required fields and runs `submit` instead ("Skip for now")
+    let skipFlag = false;
+    const skip = secondary
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn',
+            onClick: () => {
+              skipFlag = true;
+              form.noValidate = true;
+              form.requestSubmit();
+              form.noValidate = false;
+            },
+          },
+          secondary.label,
+        )
+      : null;
     const form = h(
       'form',
       {
         method: 'dialog',
         onSubmit: async (e) => {
           e.preventDefault();
+          const skipping = skipFlag;
+          skipFlag = false;
           save.disabled = true;
+          if (skip) skip.disabled = true;
           err.textContent = '';
           try {
             const v = read();
+            if (skipping) {
+              await secondary.submit(v);
+              close(v);
+              return;
+            }
             // `required` passes for spaces; the values are trimmed, so catch the empty ones here with the field's own label
             const blank = fields.find((f) => f.required && !f.multiple && !['checkbox', 'file', 'select'].includes(f.type) && v[f.name] === '');
             if (blank) {
@@ -537,6 +842,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             const warning = warn ? await warn(v) : null;
             if (warning && !(await confirmDialog('Please check', warning, 'Yes, continue'))) {
               save.disabled = false;
+              if (skip) skip.disabled = false;
               return;
             }
             if (submit) await submit(v);
@@ -544,20 +850,21 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           } catch (x) {
             err.textContent = friendlyFieldErrors(x.message, fields, inputs);
             save.disabled = false;
+            if (skip) skip.disabled = false;
           }
         },
       },
       h('h2', {}, title),
-      intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null,
-      rows,
-      err,
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),
+      h('div', { class: 'form-body' }, intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null, rows, err),
+      h('div', { class: 'actions sticky' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), skip, save),
     );
+    form.classList.add('modal-form');
     dlg.append(form);
     dlg.addEventListener('cancel', () => close(null));
     document.body.append(dlg);
     dlg.showModal();
-    form.querySelector('input,select,textarea')?.focus();
+    if (onOpen) onOpen({ form, inputs, rows: Object.fromEntries(fields.map((f, i) => [f.name, rows[i]])) });
+    form.querySelector('input:not([type=hidden]),select,textarea')?.focus();
   });
 }
 

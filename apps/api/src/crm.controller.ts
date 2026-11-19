@@ -28,6 +28,8 @@ import {
   createGroup,
   createHousehold,
   createInteraction,
+  correctInteraction,
+  voidInteraction,
   createServiceType,
   customerAliases,
   createSlots,
@@ -64,10 +66,12 @@ import {
   removeContact,
   removeFromHousehold,
   removeKyc,
+  updateKyc,
   rescheduleBooking,
   setSlaPolicy,
   transitionComplaint,
   updateCase,
+  voidCase,
   updateGroup,
   updateHousehold,
   updateServiceType,
@@ -125,6 +129,24 @@ export class CrmController extends CrmBase {
   ) {
     res.status(201);
     return this.write(req, res, 'customer.interaction.create', (tx) => createInteraction(tx, id, body, this.who(req)), { id });
+  }
+  @Patch('customers/:id/interactions/:iid') @RequirePermission('customer.interaction') patchInteraction(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('iid') iid: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.interaction.correct', (tx) => correctInteraction(tx, id, iid, body, this.who(req)), { id, iid });
+  }
+  @Post('customers/:id/interactions/:iid/void') @HttpCode(200) @RequirePermission('customer.interaction') voidInteractionRoute(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('iid') iid: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.interaction.void', (tx) => voidInteraction(tx, id, iid, body, this.who(req)), { id, iid });
   }
   @Get('customers/:id/interactions/:iid/photos/:pid') @RequirePermission('customer.interaction') interactionPhotoContent(
     @Req() req: AuthedRequest,
@@ -340,6 +362,15 @@ export class CrmController extends CrmBase {
   ) {
     if (!this.has(req, 'customer.kyc.view')) return this.deny(req, id);
     return this.read(req, (tx) => downloadKyc(tx, id, docId, this.cipher));
+  }
+  @Patch('customers/:id/documents/:docId') @RequirePermission('customer.kyc') patchKycDoc(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('docId') docId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'customer.kyc.update', (tx) => updateKyc(tx, id, docId, body), { id, docId });
   }
   @Post('customers/:id/documents/:docId\\:remove') @HttpCode(200) @RequirePermission('customer.kyc') removeKycDoc(
     @Req() req: AuthedRequest,
@@ -651,6 +682,17 @@ export class CrmController extends CrmBase {
     const b = obj(body);
     const v = this.version(req, b);
     return this.write(req, res, 'customer.service_case.update', (tx) => updateCase(tx, id, cid, this.clean(b), v), { id, cid, v });
+  }
+  @Post('customers/:id/service-cases/:cid/void') @HttpCode(200) @RequirePermission('crm.service.manage') voidCaseRoute(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Param('cid') cid: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    const b = obj(body);
+    const v = this.version(req, b);
+    return this.write(req, res, 'customer.service_case.void', (tx) => voidCase(tx, id, cid, this.clean(b), v), { id, cid, v });
   }
 
   // ---- UC-343 expert consultation booking ----------------------------------------------------------------------------------------------------------------

@@ -1,7 +1,23 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
 import { api, apiText, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
+import {
+  action,
+  badge,
+  confirmDialog,
+  downloadBlob,
+  fileToBase64,
+  fmtDate,
+  formDialog,
+  h,
+  liveSearch,
+  page,
+  rowActions,
+  section,
+  table,
+  toast,
+} from '../ui.js';
+import { parsePlanLines, planLinesText, shareOf, splitInstallments, territoryOptions } from '../customers-lib.js';
 import { money } from '../ui.js';
 
 const opt = (list, v, l) => list.map((x) => ({ value: typeof v === 'function' ? v(x) : x[v], label: typeof l === 'function' ? l(x) : x[l] }));
@@ -27,6 +43,50 @@ const seasonOpts = SEASONS.map((s) => ({ value: s, label: s.charAt(0) + s.slice(
 const n = (v) => (v === null || v === undefined || v === '' ? '-' : String(Number(v)));
 const today = () => new Date().toISOString().slice(0, 10);
 
+const IRRIGATION = ['RAINFED', 'WELL', 'BOREWELL', 'CANAL', 'DRIP', 'SPRINKLER', 'RIVER_TANK', 'OTHER'];
+const irrigationOpts = IRRIGATION.map((x) => ({ value: x, label: x.toLowerCase().replace('_', ' ') }));
+const LANGS = [
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'mr', label: 'Marathi' },
+];
+
+/** Edit dialog used from the customer list; the customer page has its own copy beside the other profile actions. */
+async function editCustomerDialog(id, cats) {
+  const p = await api('GET', `/customers/${id}`);
+  return formDialog({
+    title: `Edit ${p.name}`,
+    fields: [
+      { name: 'name', label: 'Name', value: p.name, required: true },
+      { name: 'mobile', label: 'Mobile', value: p.mobile ?? '' },
+      { name: 'altMobile', label: 'Alternate mobile', value: p.altMobile ?? '' },
+      { name: 'village', label: 'Village', value: p.village ?? '' },
+      { name: 'gstin', label: 'GSTIN', value: p.gstin ?? '' },
+      { name: 'language', label: 'Language', type: 'select', value: p.language, options: LANGS },
+      ...(cats?.length
+        ? [
+            {
+              name: 'categoryId',
+              label: 'Category',
+              type: 'select',
+              value: p.categoryId ?? '',
+              options: [{ value: '', label: 'Select' }, ...cats.map((k) => ({ value: k.id, label: k.name }))],
+            },
+          ]
+        : []),
+    ],
+    submit: async (x) => {
+      const b = Object.fromEntries(
+        Object.entries(x)
+          .filter(([k, y]) => y !== '' || ['altMobile', 'gstin', 'mobile', 'village'].includes(k))
+          .map(([k, y]) => [k, y === '' ? null : y]),
+      );
+      await api('PATCH', `/customers/${id}`, { body: b, version: p.version });
+      toast('Customer updated');
+    },
+  });
+}
+
 /** One list screen of customers with the filters of the territory model; a row opens the customer page. */
 export async function customersPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
@@ -40,13 +100,14 @@ export async function customersPage(ctx) {
     api('GET', '/territories').catch(() => ({ items: [] })),
   ]);
   async function load() {
-    const r = await api('GET', `/customers${qs({ ...f, limit: 200 })}`);
+    const r = await api('GET', `/customers${qs({ ...f, limit: 500 })}`);
     const sel = (name, all, items) =>
       h(
         'select',
         { 'aria-label': all, onChange: (e) => ((f[name] = e.target.value), load()) },
         [{ value: '', label: all }, ...items].map((o) => h('option', { value: o.value, selected: o.value === f[name] || null }, o.label)),
       );
+    const mayChange = can('customer.update');
     root.replaceChildren(
       page(
         'Customers',
@@ -66,7 +127,7 @@ export async function customersPage(ctx) {
             'All villages',
             opt(villages.items, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`),
           ),
-          sel('territoryId', 'All territories', opt(territories.items, 'id', 'name')),
+          sel('territoryId', 'All territories', territoryOptions(territories.items)),
           can('territory.assign') || can('territory.manage')
             ? null
             : h('button', { class: 'btn', onClick: () => ((f.officerId = f.officerId ? '' : 'me'), load()) }, f.officerId ? 'All customers' : 'My villages'),
@@ -78,76 +139,184 @@ export async function customersPage(ctx) {
             { title: 'Name', render: (c) => c.name },
             { title: 'Mobile', render: (c) => c.mobile ?? '-' },
             { title: 'Village', render: (c) => c.village ?? '-' },
-            { title: 'Category', render: (c) => c.categoryName ?? '-' },
+            { title: 'Category', render: (c) => c.categoryName ?? '' },
             { title: 'Status', render: (c) => st(c.status) },
+            {
+              heading: 'Actions',
+              render: (c) =>
+                rowActions({
+                  view: () => (location.hash = `#/customers/${c.id}`),
+                  edit: mayChange && ['ACTIVE', 'INACTIVE'].includes(c.status) ? () => editCustomerDialog(c.id, cats.items) : null,
+                  remove:
+                    mayChange && c.status === 'ACTIVE'
+                      ? async () => {
+                          await api('POST', `/customers/${c.id}/status`, { body: { status: 'INACTIVE' } });
+                          toast(`${c.name} archived`);
+                        }
+                      : null,
+                  removeLabel: 'Delete',
+                  what: `${c.name} will be archived: not offered at the counter or in pickers, but every invoice, ledger entry and record is kept. You can activate them again from their page.`,
+                  after: load,
+                }),
+            },
           ],
           r.items,
           'No customers match.',
-          { name: 'customers' },
+          { name: 'customers', pager: true, search: true, searchPlaceholder: 'Search in this page of customers…' },
         ),
       ),
     );
   }
-  function create(categories, vs) {
-    return formDialog({
-      title: 'New customer',
-      submitLabel: 'Register',
-      screen: 'customers.create',
-      fields: [
-        { name: 'name', label: 'Name', required: true },
-        { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true },
-        { name: 'altMobile', label: 'Alternate mobile' },
-        {
-          name: 'villageId',
-          label: 'Village (from the master)',
-          type: 'select',
-          options: [{ value: '', label: '- type it below -' }, ...opt(vs, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`)],
-        },
-        { name: 'village', label: 'Village (if not in the master)' },
-        {
-          name: 'categoryId',
-          label: 'Category',
-          type: 'select',
-          options: [
-            { value: '', label: '-' },
-            ...opt(
-              categories.filter((c) => c.status === 'ACTIVE'),
-              'id',
-              'name',
-            ),
-          ],
-        },
-        {
-          name: 'language',
-          label: 'Preferred language',
-          type: 'select',
-          options: [
-            { value: 'en', label: 'English' },
-            { value: 'hi', label: 'Hindi' },
-            { value: 'mr', label: 'Marathi' },
-          ],
-        },
-        { name: 'gstin', label: 'GSTIN (business customers)' },
-        { name: 'sharedMobile', label: 'This phone is shared by family members', type: 'checkbox' },
-        can('customer.consent') ? { name: 'promo', label: 'Agrees to offers and greetings by SMS', type: 'checkbox' } : null,
-      ].filter(Boolean),
-      submit: async (v) => {
-        const { promo, ...rest } = v;
-        const body = Object.fromEntries(Object.entries(rest).filter(([, x]) => x !== '' && x !== false));
-        if (promo) body.consents = [{ purpose: 'PROMOTIONAL', channel: 'SMS', granted: true }];
-        let c;
+  async function create(categories, vs) {
+    const canLand = can('customer.farm');
+    const crops = canLand && can('customer.crop') ? await api('GET', '/crops').catch(() => ({ items: [] })) : { items: [] };
+    const farmerCats = new Set(categories.filter((c) => /farmer|grower|kisan/i.test(c.name)).map((c) => c.id));
+    const steps = (n) =>
+      h(
+        'ol',
+        { class: 'wizard-steps', 'aria-label': 'Steps' },
+        h('li', { class: n === 1 ? 'on' : '' }, '1. Basic details'),
+        h('li', { class: n === 2 ? 'on' : '' }, '2. Land & farm (optional)'),
+      );
+    const register = async (basic, land) => {
+      const { promo, villageMode: _vm, ...rest } = basic;
+      const body = Object.fromEntries(Object.entries(rest).filter(([, x]) => x !== '' && x !== false));
+      if (promo) body.consents = [{ purpose: 'PROMOTIONAL', channel: 'SMS', granted: true }];
+      let c;
+      try {
+        c = await api('POST', '/customers', { body });
+      } catch (e) {
+        const m = e.body?.matches?.[0];
+        if (m && e.body?.title === 'DUPLICATE_MOBILE') throw new Error(`${e.message} Open ${m.code} ${m.name} instead, or tick "shared phone".`, { cause: e });
+        if (m && e.body?.title === 'DUPLICATE_WARNING') throw new Error(`${e.message} (${m.code} ${m.name})`, { cause: e });
+        throw e;
+      }
+      toast(`Customer ${c.code} registered`);
+      // Land and farm details are saved with the customer so the profile opens with its acreage; a failure here never undoes the registration
+      if (land && land.areaValue !== '' && Number(land.areaValue) > 0) {
         try {
-          c = await api('POST', '/customers', { body });
+          const plot = await api('POST', `/customers/${c.id}/plots`, {
+            body: Object.fromEntries(
+              Object.entries({
+                name: land.plotName || 'Main plot',
+                areaValue: land.areaValue,
+                areaUnit: land.areaUnit || 'ACRE',
+                irrigationSource: land.irrigationSource,
+                soilType: land.soilType,
+              }).filter(([, x]) => x !== '' && x !== undefined),
+            ),
+          });
+          if (land.cropId && plot?.id)
+            await api('POST', `/customers/${c.id}/crop-plans`, {
+              body: {
+                season: land.season || 'KHARIF',
+                seasonYear: new Date().getFullYear(),
+                cropId: land.cropId,
+                plotId: plot.id,
+                areaValue: land.areaValue,
+                areaUnit: land.areaUnit || 'ACRE',
+              },
+            });
         } catch (e) {
-          const m = e.body?.matches?.[0];
-          if (m && e.body?.title === 'DUPLICATE_MOBILE')
-            throw new Error(`${e.message} Open ${m.code} ${m.name} instead, or tick "shared phone".`, { cause: e });
-          if (m && e.body?.title === 'DUPLICATE_WARNING') throw new Error(`${e.message} (${m.code} ${m.name})`, { cause: e });
-          throw e;
+          toast(`Customer registered, but the land details were not saved: ${e.message}. Add them from Farms & crops.`, 'err');
         }
-        toast(`Customer ${c.code} registered`);
-        location.hash = `#/customers/${c.id}`;
+      }
+      location.hash = `#/customers/${c.id}`;
+    };
+    const basicFields = [
+      { name: 'name', label: 'Name', required: true },
+      { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true, attrs: { placeholder: '9XXXXXXXXX' } },
+      { name: 'altMobile', label: 'Alternate mobile' },
+      {
+        name: 'villageId',
+        label: 'Village (from the master)',
+        type: 'select',
+        options: [{ value: '', label: '- select a village -' }, ...opt(vs, 'id', (v) => `${v.name}, ${v.taluka}, ${v.district}`)],
       },
+      { name: 'village', label: 'Village name (not in the master)' },
+      {
+        name: 'categoryId',
+        label: 'Category',
+        type: 'select',
+        options: [
+          { value: '', label: '-' },
+          ...opt(
+            categories.filter((c) => c.status === 'ACTIVE'),
+            'id',
+            'name',
+          ),
+        ],
+      },
+      { name: 'pin', label: 'PIN code' },
+      { name: 'language', label: 'Preferred language', type: 'select', options: LANGS },
+      { name: 'gstin', label: 'GSTIN (business customers)' },
+      { name: 'sharedMobile', label: 'This phone is shared by family members', type: 'checkbox' },
+      can('customer.consent') ? { name: 'promo', label: 'Agrees to offers and greetings by SMS', type: 'checkbox' } : null,
+    ].filter(Boolean);
+    // one of the two village inputs at a time: a choice between the master list and a custom name
+    const villageToggle = ({ rows, form }) => {
+      const mk = (value, label, on) =>
+        h('label', { class: 'check' }, h('input', { type: 'radio', name: 'villageMode', value, checked: on ? true : null }), h('span', {}, label));
+      const set = (mode) => {
+        rows.villageId.hidden = mode !== 'master';
+        rows.village.hidden = mode !== 'custom';
+        if (mode === 'master') rows.village.querySelector('input').value = '';
+        else {
+          const sel = rows.villageId.querySelector('select');
+          sel.value = '';
+          sel.dispatchEvent(new Event('change'));
+        }
+      };
+      const group = h(
+        'fieldset',
+        { class: 'field plain-fieldset' },
+        h('span', {}, 'Village'),
+        h('div', { class: 'inline-choices' }, mk('master', 'Select from master', true), mk('custom', 'Add a custom village', false)),
+      );
+      group.addEventListener('change', (e) => e.target.name === 'villageMode' && set(e.target.value));
+      rows.villageId.before(group);
+      set('master');
+      void form;
+    };
+    const basic = await formDialog({
+      title: 'New customer',
+      submitLabel: canLand ? 'Next: land & farm' : 'Register',
+      screen: 'customers.create',
+      intro: canLand ? steps(1) : null,
+      fields: basicFields,
+      onOpen: villageToggle,
+      // with land capture the registration happens at step 2; without it step 1 registers
+      submit: canLand ? async () => {} : (v) => register(v, null),
+    });
+    if (!basic || !canLand) return;
+    const farmer = farmerCats.has(basic.categoryId);
+    await formDialog({
+      title: 'New customer: land & farm',
+      submitLabel: 'Register customer',
+      intro: h(
+        'div',
+        {},
+        steps(2),
+        h(
+          'p',
+          { class: 'muted' },
+          farmer
+            ? 'This is a farmer category: please enter the land so the profile opens with its acreage. "Skip for now" registers without it.'
+            : 'Optional. Skip it for a customer who does not farm; land can be added later from Farms & crops.',
+        ),
+      ),
+      fields: [
+        { name: 'areaValue', label: 'Land holding', type: 'number', stepBy: 0.5, required: farmer, attrs: { min: '0', inputmode: 'decimal' } },
+        { name: 'areaUnit', label: 'Unit', type: 'select', options: ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() })) },
+        { name: 'plotName', label: 'Farm / plot name', value: 'Main plot' },
+        { name: 'irrigationSource', label: 'Irrigation', type: 'select', options: [{ value: '', label: '-' }, ...irrigationOpts] },
+        crops.items.length
+          ? { name: 'cropId', label: 'Primary crop', type: 'select', options: [{ value: '', label: '-' }, ...opt(crops.items, 'id', 'name')] }
+          : null,
+        crops.items.length ? { name: 'season', label: 'Season', type: 'select', value: 'KHARIF', options: seasonOpts } : null,
+      ].filter(Boolean),
+      submit: (land) => register(basic, land),
+      secondary: { label: 'Skip for now', submit: () => register(basic, null) },
     });
   }
   ctx.mount(root);
@@ -164,6 +333,96 @@ async function customerPage(ctx, id) {
     v = await api('GET', `/customers/${id}/360`);
     draw();
   };
+  const UNITS = ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() }));
+  const SOILS = ['ALLUVIAL', 'BLACK', 'RED', 'LATERITE', 'SANDY', 'LOAMY', 'CLAY', 'OTHER'].map((x) => ({ value: x, label: x.toLowerCase() }));
+  /** Add farm: the dialog opens from the button on Farms & crops, from the profile banner and from "Add plot" when there is no farm yet. Resolves with the new farm or null. */
+  async function addFarm() {
+    let made = null;
+    await formDialog({
+      title: 'Add farm',
+      fields: [
+        { name: 'name', label: 'Farm name', required: true, value: 'Main farm' },
+        { name: 'ownership', label: 'Ownership', type: 'select', options: ['OWNED', 'LEASED', 'SHARED'].map((x) => ({ value: x, label: x.toLowerCase() })) },
+        { name: 'areaValue', label: 'Area (optional)', type: 'number', stepBy: 0.5 },
+        { name: 'areaUnit', label: 'Unit', type: 'select', options: UNITS },
+      ],
+      submit: async (x) => {
+        made = await api('POST', `/customers/${id}/farms`, {
+          body: { name: x.name, ownership: x.ownership || 'OWNED', ...(x.areaValue ? { areaValue: x.areaValue, areaUnit: x.areaUnit || 'ACRE' } : {}) },
+        });
+        toast('Farm added');
+      },
+    });
+    return made;
+  }
+  /** Add plot. A plot belongs to a farm: with no farm yet the person is asked to create one first (then the plot form opens on it). */
+  async function addPlot() {
+    let farmList = (await api('GET', `/customers/${id}/farms`)).items.filter((f) => f.status === 'ACTIVE');
+    let preset = '';
+    if (!farmList.length) {
+      if (!(await confirmDialog('Add a farm first', 'A plot sits inside a farm and this customer has none yet. Add the farm now, then the plot?', 'Add farm')))
+        return null;
+      const farm = await addFarm();
+      if (!farm) return null;
+      farmList = [farm];
+      preset = farm.id;
+    }
+    let made = null;
+    await formDialog({
+      title: 'Add plot',
+      fields: [
+        { name: 'farmId', label: 'Farm', type: 'select', required: true, value: preset || farmList[0].id, options: opt(farmList, 'id', 'name') },
+        { name: 'name', label: 'Plot name', required: true },
+        { name: 'areaValue', label: 'Area', type: 'number', stepBy: 0.5, required: true, attrs: { min: '0' } },
+        { name: 'areaUnit', label: 'Unit', type: 'select', options: UNITS },
+        { name: 'soilType', label: 'Soil', type: 'select', options: [{ value: '', label: '-' }, ...SOILS] },
+        { name: 'irrigationSource', label: 'Irrigation', type: 'select', options: [{ value: '', label: '-' }, ...irrigationOpts] },
+        { name: 'surveyNo', label: 'Survey / gat number (kept masked)' },
+        {
+          name: 'ownership',
+          label: 'Ownership',
+          type: 'select',
+          options: [
+            { value: 'OWNED', label: 'owned' },
+            { value: 'LEASED', label: 'leased' },
+          ],
+        },
+      ],
+      submit: async (x) => {
+        made = await api('POST', `/customers/${id}/plots`, {
+          body: Object.fromEntries(Object.entries({ ...x, areaUnit: x.areaUnit || 'ACRE' }).filter(([, y]) => y !== '')),
+        });
+        toast('Plot added');
+      },
+    });
+    return made;
+  }
+  /** Quick entry for the total landholding straight from the Land card: creates the first plot, or changes the area of the only plot. Several plots are edited in the table. */
+  async function quickLand() {
+    const plots = (await api('GET', `/customers/${id}/farms`)).items.flatMap((f) => f.plots.filter((x) => x.status === 'ACTIVE'));
+    if (plots.length > 1) {
+      toast('This customer has several plots: change them one by one under Farms & crops.');
+      tab = 'farms';
+      sessionStorage.setItem('agro360.customerTab', 'farms');
+      draw();
+      return;
+    }
+    const one = plots[0];
+    const r = await formDialog({
+      title: 'Total landholding',
+      intro: one ? `Changes the area of plot "${one.name}".` : 'Records the land as a plot named "Main plot"; you can split it into plots and farms later.',
+      fields: [
+        { name: 'areaValue', label: 'Land holding', type: 'number', stepBy: 0.5, required: true, value: one ? Number(one.areaValue) : '', attrs: { min: '0' } },
+        { name: 'areaUnit', label: 'Unit', type: 'select', value: one?.areaUnit ?? 'ACRE', options: UNITS },
+      ],
+      submit: async (x) => {
+        if (one) await api('PATCH', `/customers/${id}/plots/${one.id}`, { body: { areaValue: x.areaValue, areaUnit: x.areaUnit }, version: one.version });
+        else await api('POST', `/customers/${id}/plots`, { body: { name: 'Main plot', areaValue: x.areaValue, areaUnit: x.areaUnit || 'ACRE' } });
+        toast('Land updated');
+      },
+    });
+    if (r) await reload();
+  }
   const TABS = [
     ['overview', 'Overview', true],
     ['farms', 'Farms & crops', true],
@@ -217,6 +476,9 @@ async function customerPage(ctx, id) {
     );
     show();
   }
+  /** A card whose body folds away: the long secondary tables of a tab stay one line each until opened. */
+  const accordion = (title, open, ...body) =>
+    h('details', { class: 'card accordion', open: open ? true : null }, h('summary', {}, h('h2', { class: 'accordion-title' }, title)), ...body);
   const tile = (label, value, hint) => h('div', { class: 'home-stat' }, h('span', {}, label), h('strong', {}, value), hint ? h('small', {}, hint) : null);
 
   // ---- overview -------------------------------------------------------------------------------------------------------------------------------------------------
@@ -329,10 +591,31 @@ async function customerPage(ctx, id) {
       'div',
       {},
       actions,
+      v.land.plots === 0 && can('customer.farm') && p.status === 'ACTIVE'
+        ? h(
+            'div',
+            { class: 'notice-bar', role: 'note' },
+            h('span', {}, 'Land details not added. Click here to add farm acreage.'),
+            h('button', { type: 'button', class: 'btn primary small', onClick: () => quickLand().catch((e) => toast(e.message, 'err')) }, 'Add land details'),
+          )
+        : null,
       h(
         'div',
         { class: 'home-stats' },
-        tile('Land', `${n(v.land.totalAcres)} acres`, `${v.land.farms} farm(s), ${v.land.plots} plot(s)`),
+        can('customer.farm')
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'home-stat linklike',
+                title: 'Click to change the total landholding',
+                onClick: () => quickLand().catch((e) => toast(e.message, 'err')),
+              },
+              h('span', {}, 'Land'),
+              h('strong', {}, `${n(v.land.totalAcres)} acres`),
+              h('small', {}, `${v.land.farms} farm(s), ${v.land.plots} plot(s) \u00b7 edit`),
+            )
+          : tile('Land', `${n(v.land.totalAcres)} acres`, `${v.land.farms} farm(s), ${v.land.plots} plot(s)`),
         tile(
           'This season',
           money(v.purchases.thisSeason.amount),
@@ -418,95 +701,17 @@ async function customerPage(ctx, id) {
       {},
       section(
         `Land: ${n(v.land.totalAcres)} acres`,
+        // the land total is the sum of the plots; a farm on its own (even with an area typed in) adds nothing until it has a plot, so say so instead of leaving 0 unexplained
+        v.land.farms > 0 && v.land.plots === 0
+          ? h('p', { class: 'hint' }, 'Land is counted from plots. Add a plot to each farm, or use Edit total land, to see the acreage here.')
+          : null,
         can('customer.farm')
           ? h(
               'div',
               { class: 'actions' },
-              action('Add farm', () =>
-                formDialog({
-                  title: 'Add farm',
-                  fields: [
-                    { name: 'name', label: 'Farm name', required: true },
-                    {
-                      name: 'ownership',
-                      label: 'Ownership',
-                      type: 'select',
-                      options: ['OWNED', 'LEASED', 'SHARED'].map((x) => ({ value: x, label: x.toLowerCase() })),
-                    },
-                    { name: 'areaValue', label: 'Area (optional)' },
-                    {
-                      name: 'areaUnit',
-                      label: 'Unit',
-                      type: 'select',
-                      options: ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() })),
-                    },
-                  ],
-                  submit: async (x) => {
-                    const b = {
-                      name: x.name,
-                      ownership: x.ownership || 'OWNED',
-                      ...(x.areaValue ? { areaValue: x.areaValue, areaUnit: x.areaUnit || 'ACRE' } : {}),
-                    };
-                    await api('POST', `/customers/${id}/farms`, { body: b });
-                  },
-                }).then((r) => r && show()),
-              ),
-              action('Add plot', () =>
-                formDialog({
-                  title: 'Add plot',
-                  fields: [
-                    {
-                      name: 'farmId',
-                      label: 'Farm',
-                      type: 'select',
-                      options: [{ value: '', label: 'first farm / create one' }, ...opt(fr.items, 'id', 'name')],
-                    },
-                    { name: 'name', label: 'Plot name', required: true },
-                    { name: 'areaValue', label: 'Area', required: true },
-                    {
-                      name: 'areaUnit',
-                      label: 'Unit',
-                      type: 'select',
-                      options: ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() })),
-                    },
-                    {
-                      name: 'soilType',
-                      label: 'Soil',
-                      type: 'select',
-                      options: [
-                        { value: '', label: '-' },
-                        ...['ALLUVIAL', 'BLACK', 'RED', 'LATERITE', 'SANDY', 'LOAMY', 'CLAY', 'OTHER'].map((x) => ({ value: x, label: x.toLowerCase() })),
-                      ],
-                    },
-                    {
-                      name: 'irrigationSource',
-                      label: 'Irrigation',
-                      type: 'select',
-                      options: [
-                        { value: '', label: '-' },
-                        ...['RAINFED', 'WELL', 'BOREWELL', 'CANAL', 'DRIP', 'SPRINKLER', 'RIVER_TANK', 'OTHER'].map((x) => ({
-                          value: x,
-                          label: x.toLowerCase().replace('_', ' '),
-                        })),
-                      ],
-                    },
-                    { name: 'surveyNo', label: 'Survey / gat number (kept masked)' },
-                    {
-                      name: 'ownership',
-                      label: 'Ownership',
-                      type: 'select',
-                      options: [
-                        { value: 'OWNED', label: 'owned' },
-                        { value: 'LEASED', label: 'leased' },
-                      ],
-                    },
-                  ],
-                  submit: async (x) => {
-                    const b = Object.fromEntries(Object.entries({ ...x, areaUnit: x.areaUnit || 'ACRE' }).filter(([, y]) => y !== ''));
-                    await api('POST', `/customers/${id}/plots`, { body: b });
-                  },
-                }).then((r) => r && reload()),
-              ),
+              action('Add farm', () => addFarm().then((r) => r && reload())),
+              action('Add plot', () => addPlot().then((r) => r && reload())),
+              action('Edit total land', quickLand),
             )
           : null,
         table(
@@ -654,10 +859,18 @@ async function customerPage(ctx, id) {
                 intro: "A plan is non-binding: it feeds reminders and the shop's demand estimate.",
                 fields: [
                   { name: 'season', label: 'Season', type: 'select', options: seasonOpts },
-                  { name: 'seasonYear', label: 'Year', type: 'number', value: String(new Date().getFullYear()), required: true },
+                  {
+                    name: 'seasonYear',
+                    label: 'Year',
+                    type: 'number',
+                    value: String(new Date().getFullYear()),
+                    required: true,
+                    step: '1',
+                    attrs: { min: '2000', max: '2100' },
+                  },
                   { name: 'description', label: 'Item', required: true },
-                  { name: 'qty', label: 'Quantity', required: true },
-                  { name: 'neededBy', label: 'Needed by', type: 'date' },
+                  { name: 'qty', label: 'Quantity', type: 'number', required: true, stepBy: 1, attrs: { min: '0' } },
+                  { name: 'neededBy', label: 'Needed by', type: 'date', hint: 'Any future date: a Kharif or Rabi plan can be made months ahead.' },
                 ],
                 submit: async (x) =>
                   api('POST', `/customers/${id}/purchase-plans`, {
@@ -676,20 +889,87 @@ async function customerPage(ctx, id) {
             { title: 'Items', render: (x) => x.lines.map((l) => `${l.description} x ${l.qty}${l.neededBy ? ` by ${l.neededBy}` : ''}`).join('; ') },
             { title: 'Status', render: (x) => st(x.status) },
             {
-              title: '',
-              render: (x) =>
-                can('crm.plan.manage') && x.status === 'DRAFT'
-                  ? action(
-                      'Confirm with farmer',
-                      () => api('POST', `/customers/${id}/purchase-plans/${x.id}/status`, { body: { status: 'CONFIRMED' } }).then(() => toast('Confirmed')),
-                      { after: show },
-                    )
-                  : '',
+              heading: 'Actions',
+              render: (x) => {
+                const manage = can('crm.plan.manage');
+                return h(
+                  'span',
+                  { class: 'row-actions' },
+                  rowActions({
+                    view: () =>
+                      formDialog({
+                        title: `Purchase plan: ${x.season.toLowerCase()} ${x.seasonYear}`,
+                        intro: h(
+                          'div',
+                          {},
+                          h('p', {}, st(x.status), x.notes ? ` ${x.notes}` : ''),
+                          table(
+                            [
+                              { title: 'Item', render: (l) => l.description },
+                              { title: 'Quantity', render: (l) => l.qty },
+                              { title: 'Needed by', render: (l) => l.neededBy ?? '-' },
+                              { title: 'Confirmed', render: (l) => (l.confirmed ? 'yes' : 'no') },
+                            ],
+                            x.lines,
+                            'No items.',
+                            { tools: false },
+                          ),
+                        ),
+                        submitLabel: 'Close',
+                      }),
+                    edit:
+                      manage && x.status === 'DRAFT'
+                        ? () =>
+                            formDialog({
+                              title: 'Edit purchase plan',
+                              intro: 'Only a draft can be edited. One item per line: item | quantity | needed by (optional, like 2026-11-30).',
+                              fields: [
+                                { name: 'season', label: 'Season', type: 'select', value: x.season, options: seasonOpts },
+                                {
+                                  name: 'seasonYear',
+                                  label: 'Year',
+                                  type: 'number',
+                                  value: String(x.seasonYear),
+                                  required: true,
+                                  step: '1',
+                                  attrs: { min: '2000', max: '2100' },
+                                },
+                                { name: 'lines', label: 'Items', type: 'textarea', value: planLinesText(x.lines), required: true },
+                              ],
+                              submit: (v) =>
+                                api('PATCH', `/customers/${id}/purchase-plans/${x.id}`, {
+                                  body: { season: v.season, seasonYear: Number(v.seasonYear), lines: parsePlanLines(v.lines) },
+                                  version: x.version,
+                                }).then(() => toast('Plan updated')),
+                            })
+                        : null,
+                    remove:
+                      manage && x.status === 'DRAFT'
+                        ? () => api('DELETE', `/customers/${id}/purchase-plans/${x.id}`).then(() => toast('Draft plan deleted'))
+                        : manage && x.status === 'CONFIRMED'
+                          ? () => api('POST', `/customers/${id}/purchase-plans/${x.id}/status`, { body: { status: 'CLOSED' } }).then(() => toast('Plan closed'))
+                          : null,
+                    removeLabel: x.status === 'DRAFT' ? 'Delete' : 'Close',
+                    what:
+                      x.status === 'DRAFT'
+                        ? 'This draft plan and its items will be removed.'
+                        : 'The plan is closed and stays on record; it can no longer be changed.',
+                    after: show,
+                  }),
+                  manage && x.status === 'DRAFT'
+                    ? action(
+                        'Confirm with farmer',
+                        () => api('POST', `/customers/${id}/purchase-plans/${x.id}/status`, { body: { status: 'CONFIRMED' } }).then(() => toast('Confirmed')),
+                        { after: show },
+                      )
+                    : null,
+                );
+              },
             },
           ],
           pps.items,
           'No purchase plans yet.',
-          { tools: false },
+          { tools: false, search: true, pager: true, searchPlaceholder: 'Search season, item or status…', name: 'purchase-plans' },
         ),
       ),
     );
@@ -697,10 +977,13 @@ async function customerPage(ctx, id) {
 
   // ---- purchases ----------------------------------------------------------------------------------------------------------------------------------------------------
   async function purchases() {
-    const f = { season: '', year: String(new Date().getFullYear()) };
+    const f = { season: '', year: String(new Date().getFullYear()), from: '', to: '' };
     const host = h('div');
     const paint = async () => {
-      const r = await api('GET', `/customers/${id}/purchases${qs({ limit: 200, ...(f.season ? { season: f.season, year: f.year } : {}) })}`);
+      // a custom date range wins over the season; either end may be left open
+      const window =
+        f.from || f.to ? { ...(f.from ? { from: f.from } : {}), ...(f.to ? { to: f.to } : {}) } : f.season ? { season: f.season, year: f.year } : {};
+      const r = await api('GET', `/customers/${id}/purchases${qs({ limit: 500, ...window })}`);
       host.replaceChildren(
         table(
           [
@@ -711,10 +994,91 @@ async function customerPage(ctx, id) {
             { title: 'Qty', render: (x) => `${Number(x.qty)}${Number(x.returned) ? ` (${Number(x.returned)} returned)` : ''}` },
             { title: 'Amount', render: (x) => money(x.line_total) },
             { title: 'Status', render: (x) => st(x.status) },
+            {
+              heading: 'Actions',
+              render: (x) =>
+                rowActions({
+                  view: can('sales.view')
+                    ? async () => {
+                        const inv = await api('GET', `/sales/invoices/${x.invoice_id}`);
+                        await formDialog({
+                          title: `Bill ${inv.number}`,
+                          intro: h(
+                            'div',
+                            {},
+                            h('p', {}, st(inv.status), ` ${fmtDate(inv.invoiceDate ?? x.d)} \u00b7 total ${money(inv.total ?? inv.grandTotal ?? 0)}`),
+                            table(
+                              [
+                                { title: 'Product', render: (l) => `${l.skuCode ?? ''} ${l.skuName ?? ''}`.trim() },
+                                { title: 'Qty', render: (l) => String(Number(l.qty)) },
+                                { title: 'Returned', render: (l) => String(Number(l.returned ?? 0)) },
+                                { title: 'Amount', render: (l) => money(l.lineTotal ?? l.total ?? 0) },
+                              ],
+                              inv.lines ?? [],
+                              'No lines.',
+                              { tools: false },
+                            ),
+                          ),
+                          submitLabel: 'Close',
+                        });
+                      }
+                    : null,
+                  // a finalized bill is a legal document and is never rewritten: "Edit" corrects it with a return (credit note)
+                  edit:
+                    can('sales.return') && x.status === 'FINALIZED'
+                      ? async () => {
+                          const inv = await api('GET', `/sales/invoices/${x.invoice_id}`);
+                          const done = await formDialog({
+                            title: `Correct ${inv.number}`,
+                            intro:
+                              'A finalized bill cannot be changed. A wrong quantity or price is corrected with a return: a credit note is issued and the amount goes to this customer\u2019s account.',
+                            fields: [
+                              {
+                                name: 'line',
+                                label: 'Line',
+                                type: 'select',
+                                required: true,
+                                options: opt(inv.lines, 'id', (l) => `${l.skuCode} x ${Number(l.qty)} (returned ${Number(l.returned)})`),
+                              },
+                              { name: 'qty', label: 'Quantity returned (base unit)', type: 'number', required: true, attrs: { min: '0' } },
+                              { name: 'reason', label: 'Reason', required: true },
+                            ],
+                            submit: (v) =>
+                              api('POST', '/sales/returns', {
+                                body: {
+                                  invoiceId: inv.id,
+                                  returnDate: today(),
+                                  reason: v.reason,
+                                  refundMode: 'CREDIT_TO_ACCOUNT',
+                                  lines: [{ invoiceLineId: v.line, qty: v.qty, toDamaged: false }],
+                                },
+                              }),
+                          });
+                          if (done) toast('Credit note issued.');
+                        }
+                      : null,
+                  remove:
+                    can('sales.invoice.cancel') && x.status === 'FINALIZED'
+                      ? async () => {
+                          const done = await formDialog({
+                            title: `Cancel ${x.number}`,
+                            intro: 'The number is kept with status CANCELLED; stock and accounts are reversed. The record is never erased.',
+                            fields: [{ name: 'reason', label: 'Reason', required: true }],
+                            submitLabel: 'Cancel invoice',
+                            submit: (v) => api('POST', `/sales/invoices/${x.invoice_id}/cancel`, { body: v }),
+                          });
+                          if (done) toast('Invoice cancelled.');
+                        }
+                      : null,
+                  removeLabel: 'Delete',
+                  what: `Bill ${x.number} will be cancelled (voided), not erased.`,
+                  after: paint,
+                }),
+            },
           ],
           r.items,
           'No purchases in this period.',
-          { name: 'customer-purchases' },
+          { name: 'customer-purchases', search: true, pager: true, searchPlaceholder: 'Search purchases (item or bill number)\u2026' },
         ),
       );
       reorder.disabled = !r.items.length;
@@ -739,8 +1103,27 @@ async function customerPage(ctx, id) {
       [['', 'All time'], ...SEASONS.slice(0, 3).map((s) => [s, s.charAt(0) + s.slice(1).toLowerCase()])].map(([k, l]) => h('option', { value: k }, l)),
     );
     const yr = h('input', { type: 'number', value: f.year, 'aria-label': 'Year', onChange: (e) => ((f.year = e.target.value), f.season && paint()) });
+    const from = h('input', { type: 'date', 'aria-label': 'From date', onChange: (e) => ((f.from = e.target.value), paint()) });
+    const to = h('input', { type: 'date', 'aria-label': 'To date', onChange: (e) => ((f.to = e.target.value), paint()) });
+    const clear = h('button', { type: 'button', class: 'btn', onClick: () => ((from.value = to.value = f.from = f.to = ''), paint()) }, 'Clear dates');
     await paint();
-    return h('div', {}, h('div', { class: 'toolbar' }, sel, yr, can('sales.pos.use') ? reorder : null), host);
+    return h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'toolbar' },
+        sel,
+        yr,
+        h('span', { class: 'muted' }, 'or dates'),
+        from,
+        h('span', {}, '\u2013'),
+        to,
+        clear,
+        can('sales.pos.use') ? reorder : null,
+      ),
+      host,
+    );
   }
 
   // ---- credit (UC-161 limit, UC-166 ledger and statement, UC-170 promises, UC-172 hold, UC-174 guarantors) ------------------------------------------------------------
@@ -780,17 +1163,76 @@ async function customerPage(ctx, id) {
         fields: [{ name: 'reason', label: 'Reason', required: true }],
         submit: (x) => api('POST', `/customers/${id}/credit-release`, { body: { reason: x.reason } }),
       });
-    const promise = () =>
-      formDialog({
+    const promise = () => {
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      return formDialog({
         title: 'Promise to pay',
+        intro: 'Any future date can be chosen: promises 3, 6 or 12 months out are normal when payment follows the harvest.',
         fields: [
-          { name: 'amount', label: 'Amount promised', type: 'number', required: true },
-          { name: 'promiseDate', label: 'Promised date', type: 'date', required: true },
+          { name: 'amount', label: 'Amount promised', type: 'number', required: true, stepBy: 500, attrs: { min: '0.01' } },
+          { name: 'promiseDate', label: 'Promised date', type: 'date', required: true, attrs: { min: tomorrow } },
+          { name: 'split', label: 'Split into instalments', type: 'checkbox' },
+          {
+            name: 'count',
+            label: 'Number of instalments',
+            type: 'select',
+            hidden: true,
+            value: '3',
+            options: Array.from({ length: 11 }, (_, i) => ({ value: String(i + 2), label: String(i + 2) })),
+          },
+          {
+            name: 'every',
+            label: 'Gap between instalments',
+            type: 'select',
+            hidden: true,
+            value: '1',
+            options: [
+              { value: '1', label: 'every month' },
+              { value: '2', label: 'every 2 months' },
+              { value: '3', label: 'every 3 months' },
+            ],
+            hint: 'The promised date is the first instalment.',
+          },
+          { name: 'remind', label: 'Send a payment reminder to the customer 3 days before the due date', type: 'checkbox', value: true },
           { name: 'note', label: 'Note', type: 'textarea' },
         ],
-        submit: (x) =>
-          api('POST', `/customers/${id}/promises`, { body: { amount: x.amount, promiseDate: x.promiseDate, ...(x.note ? { note: x.note } : {}) } }),
+        onOpen: ({ inputs, rows }) => {
+          const quick = h(
+            'div',
+            { class: 'quick-fill' },
+            [25, 50, 100].map((pc) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn small',
+                  onClick: () => {
+                    inputs.amount.value = shareOf(a.outstanding, pc);
+                    inputs.amount.dispatchEvent(new Event('input', { bubbles: true }));
+                  },
+                },
+                pc === 100 ? 'Full outstanding' : `${pc}%`,
+              ),
+            ),
+          );
+          rows.amount.append(quick);
+          const toggle = () => {
+            rows.count.hidden = rows.every.hidden = !inputs.split.checked;
+          };
+          inputs.split.addEventListener('change', toggle);
+          toggle();
+        },
+        submit: (x) => {
+          const body = { amount: x.amount, promiseDate: x.promiseDate, ...(x.note ? { note: x.note } : {}), ...(x.remind ? { remindDaysBefore: 3 } : {}) };
+          if (x.split) {
+            const list = splitInstallments(x.amount, Number(x.count), x.promiseDate, Number(x.every));
+            body.installments = list;
+            body.promiseDate = list.at(-1).promiseDate;
+          }
+          return api('POST', `/customers/${id}/promises`, { body });
+        },
       });
+    };
     const guarantor = async () => {
       const cs = await api('GET', '/customers?status=ACTIVE&limit=500');
       return formDialog({
@@ -813,19 +1255,37 @@ async function customerPage(ctx, id) {
           { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)' },
           { name: 'relationship', label: 'Relationship', required: true },
           { name: 'documentRef', label: 'Document reference' },
-          { name: 'limitCovered', label: 'Amount covered', type: 'number' },
-        ],
-        submit: (x) =>
-          api('POST', `/customers/${id}/guarantors`, {
+          can('customer.kyc')
+            ? {
+                name: 'documentFile',
+                label: 'Attach the document (PDF, JPG or PNG, up to 10 MB)',
+                type: 'file',
+                accept: 'application/pdf,image/jpeg,image/png',
+                maxMb: 10,
+              }
+            : null,
+          { name: 'limitCovered', label: 'Amount covered', type: 'number', required: true, stepBy: 1000, attrs: { min: '0.01' } },
+        ].filter(Boolean),
+        submit: async (x) => {
+          // the file is stored like any other customer document (encrypted, access-logged, in the audit trail) and its id goes into the guarantor's document reference
+          let ref = x.documentRef;
+          if (x.documentFile) {
+            const doc = await api('POST', `/customers/${id}/documents`, {
+              body: { docType: 'OTHER', filename: x.documentFile.name, contentBase64: await fileToBase64(x.documentFile) },
+            });
+            ref = [ref, `file ${x.documentFile.name} (document ${doc.id})`].filter(Boolean).join(' - ').slice(0, 200);
+          }
+          return api('POST', `/customers/${id}/guarantors`, {
             body: {
               relationship: x.relationship,
               ...(x.guarantorCustomerId ? { guarantorCustomerId: x.guarantorCustomerId } : {}),
               ...(x.name ? { name: x.name } : {}),
               ...(x.mobile ? { mobile: x.mobile } : {}),
-              ...(x.documentRef ? { documentRef: x.documentRef } : {}),
+              ...(ref ? { documentRef: ref } : {}),
               ...(x.limitCovered ? { limitCovered: x.limitCovered } : {}),
             },
-          }),
+          });
+        },
       });
     };
     const settle = () =>
@@ -878,29 +1338,45 @@ async function customerPage(ctx, id) {
       (r.warnings ?? []).map((w) => h('p', { class: 'form-error', role: 'status' }, w)),
       h(
         'div',
-        { class: 'home-stats' },
+        { class: 'kpi-grid' },
         tile('Credit limit', money(a.creditLimit), a.seasonLimit ? `season limit ${money(a.seasonLimit)}` : ''),
-        tile('Outstanding', money(a.outstanding)),
-        tile('Available', money(a.available)),
-        tile('Credit', a.hold ? 'ON HOLD' : 'open', a.holdReason ?? ''),
+        tile('Outstanding', money(a.outstanding), Number(a.outstanding) > 0 ? 'to collect' : 'nothing due'),
+        tile('Available', money(a.available), Number(a.available) > 0 ? 'can still buy on credit' : 'limit reached'),
+        h(
+          'div',
+          { class: 'home-stat' },
+          h('span', {}, 'Credit status'),
+          badge(a.hold ? 'ON HOLD' : 'OPEN', a.hold ? 'bad' : 'ok'),
+          a.holdReason ? h('small', {}, a.holdReason) : null,
+        ),
       ),
       h(
         'div',
         { class: 'toolbar' },
-        can('credit.limit.manage') ? action('Set credit limit', async () => void (await setLimit()), { after: redo }) : null,
-        can('credit.hold')
-          ? a.hold
-            ? action('Release hold', async () => void (await release()), { after: redo })
-            : action('Put on hold', async () => void (await hold()), { after: redo })
+        can('credit.limit.manage') ? action('Set credit limit', async () => void (await setLimit()), { after: redo, cls: 'btn primary' }) : null,
+        action('Open statement', statement, { cls: 'btn' }),
+        action('Share statement', async () => void (await share()), { cls: 'btn' }),
+        can('credit.hold') || can('credit.promise') || can('credit.guarantor') || can('credit.settlement')
+          ? popMenu(
+              h('summary', { class: 'btn', 'aria-haspopup': 'menu' }, 'More actions \u25be'),
+              h(
+                'div',
+                { class: 'menu-list' },
+                can('credit.hold')
+                  ? a.hold
+                    ? action('Release hold', async () => void (await release()), { after: redo, cls: 'btn' })
+                    : action('Put on hold', async () => void (await hold()), { after: redo, cls: 'btn' })
+                  : null,
+                can('credit.promise') ? action('Promise to pay', async () => void (await promise()), { after: redo, cls: 'btn' }) : null,
+                can('credit.guarantor') ? action('Add guarantor', async () => void (await guarantor()), { after: redo, cls: 'btn' }) : null,
+                can('credit.settlement') ? action('Settle for less', async () => void (await settle()), { cls: 'btn' }) : null,
+              ),
+            )
           : null,
-        can('credit.promise') ? action('Promise to pay', async () => void (await promise()), { after: redo }) : null,
-        can('credit.guarantor') ? action('Add guarantor', async () => void (await guarantor()), { after: redo }) : null,
-        can('credit.settlement') ? action('Settle for less', async () => void (await settle())) : null,
-        action('Open statement', statement),
-        action('Share statement', async () => void (await share())),
       ),
-      section(
+      accordion(
         'Promises to pay',
+        true,
         table(
           [
             { title: 'Promised', render: (x) => money(x.promisedAmount) },
@@ -913,8 +1389,9 @@ async function customerPage(ctx, id) {
           'No promises recorded.',
         ),
       ),
-      section(
+      accordion(
         'Guarantors',
+        true,
         table(
           [
             { title: 'Name', render: (x) => x.name },
@@ -922,6 +1399,7 @@ async function customerPage(ctx, id) {
             { title: 'Relationship', render: (x) => x.relationship },
             { title: 'Covers', render: (x) => (x.limitCovered ? money(x.limitCovered) : '') },
             { title: 'Overdue', render: (x) => (x.overdue ? badge(money(x.overdue), 'bad') : '') },
+            { title: 'Document', render: (x) => x.documentRef ?? '' },
             {
               title: '',
               render: (x) =>
@@ -932,8 +1410,9 @@ async function customerPage(ctx, id) {
           'No guarantor recorded.',
         ),
       ),
-      section(
+      accordion(
         'Last payments',
+        false,
         table(
           [
             { title: 'Receipt', render: (x) => x.number },
@@ -945,8 +1424,9 @@ async function customerPage(ctx, id) {
           'No payments yet.',
         ),
       ),
-      section(
+      accordion(
         'Ledger',
+        false,
         h('p', { class: 'muted' }, `Opening ${money(led.opening)} - closing ${money(led.closing)}`),
         table(
           [
@@ -960,8 +1440,9 @@ async function customerPage(ctx, id) {
           'Nothing posted yet.',
         ),
       ),
-      section(
+      accordion(
         'Credit hold history',
+        false,
         table(
           [
             { title: 'When', render: (x) => fmtDate(x.at) },
@@ -983,8 +1464,9 @@ async function customerPage(ctx, id) {
           'No hold history.',
         ),
       ),
-      section(
+      accordion(
         'Limit history',
+        false,
         table(
           [
             { title: 'When', render: (x) => fmtDate(x.changedAt) },
@@ -1068,6 +1550,209 @@ async function customerPage(ctx, id) {
           toast(r.priorAdvice.length ? `Logged. Earlier advice to this farmer: ${r.priorAdvice[0].adviceText}` : 'Logged');
         },
       }).then((r) => r && show());
+    // search, type and date-range filters over the timeline and the service cases (client side: both lists are already loaded)
+    const fl = { q: '', kind: '', from: '', to: '' };
+    const host = h('div');
+    const inRange = (iso) => {
+      const day = String(iso).slice(0, 10);
+      return (!fl.from || day >= fl.from) && (!fl.to || day <= fl.to);
+    };
+    const hit = (...parts) => !fl.q || parts.filter(Boolean).join(' ').toLowerCase().includes(fl.q.toLowerCase());
+    const ask = (title, fields, submit) => formDialog({ title, fields, submit });
+    const paintLists = () => {
+      const calls = ia.items.filter(
+        (x) =>
+          (!fl.kind || x.kind === fl.kind) &&
+          fl.kind !== 'CASE' &&
+          inRange(x.occurredAt) &&
+          hit(x.notes, x.cropIssue, x.advice, x.kind.replace('_', ' '), x.correctionReason),
+      );
+      const caseRows = cases.items.filter(
+        (x) => (!fl.kind || fl.kind === 'CASE') && inRange(x.createdAt) && hit(x.caseNo, x.queryText, x.adviceText, x.adviceReference, x.status),
+      );
+      host.replaceChildren(
+        section(
+          'Timeline',
+          table(
+            [
+              { title: 'When', render: (x) => fmtDate(x.occurredAt) },
+              { title: 'Type', render: (x) => x.kind.replace('_', ' ').toLowerCase() },
+              {
+                title: 'Notes',
+                render: (x) =>
+                  x.voided
+                    ? h('span', {}, h('s', {}, x.notes ?? '(erased)'), ' ', badge('made in error', 'off'))
+                    : h('span', {}, x.notes ?? '(erased)', x.corrected ? [' ', badge('corrected', 'warn')] : ''),
+              },
+              { title: 'Issue / advice', render: (x) => [x.cropIssue, x.advice].filter(Boolean).join(' / ') || '-' },
+              { title: 'Photos', render: (x) => String(x.photos.length) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowActions({
+                    view: () =>
+                      formDialog({
+                        title: `${x.kind.replace('_', ' ').toLowerCase()} on ${fmtDate(x.occurredAt)}`,
+                        intro: h(
+                          'dl',
+                          { class: 'facts' },
+                          ...[
+                            ['Notes', x.notes ?? '(erased)'],
+                            ['Crop issue', x.cropIssue],
+                            ['Advice', x.advice],
+                            ['Follow up on', x.followUpOn],
+                            ['Photos', String(x.photos.length)],
+                            ['Status', x.voided ? `Made in error: ${x.correctionReason}` : x.corrected ? `Corrected: ${x.correctionReason}` : 'As logged'],
+                          ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val || '-')]),
+                        ),
+                        submitLabel: 'Close',
+                      }),
+                    edit:
+                      can('customer.interaction') && !x.voided && x.notes !== null
+                        ? () =>
+                            ask(
+                              'Correct this entry',
+                              [
+                                { name: 'notes', label: 'Notes', type: 'textarea', required: true, value: x.notes },
+                                { name: 'cropIssue', label: 'Crop issue seen', value: x.cropIssue ?? '' },
+                                { name: 'advice', label: 'Advice given', value: x.advice ?? '' },
+                                { name: 'reason', label: 'Why is it being corrected?', required: true },
+                              ],
+                              (v) =>
+                                api('PATCH', `/customers/${id}/interactions/${x.id}`, { body: v }).then(() =>
+                                  toast('Entry corrected (the original stays on record)'),
+                                ),
+                            )
+                        : null,
+                    remove:
+                      can('customer.interaction') && !x.voided
+                        ? async () => {
+                            const done = await ask('Mark as made in error', [{ name: 'reason', label: 'Reason', required: true }], (v) =>
+                              api('POST', `/customers/${id}/interactions/${x.id}/void`, { body: v }),
+                            );
+                            if (done) toast('Entry marked as made in error');
+                          }
+                        : null,
+                    removeLabel: 'Delete',
+                    what: 'The entry is struck out and marked as made in error. It stays on record with the reason, because a call or visit log is never erased.',
+                    after: reload,
+                  }),
+              },
+            ],
+            calls,
+            'No calls or visits match.',
+            { tools: false, search: false, pager: true, name: 'customer-timeline' },
+          ),
+        ),
+        section(
+          'Service cases and advice',
+          table(
+            [
+              { title: 'Case', render: (x) => x.caseNo },
+              { title: 'When', render: (x) => fmtDate(x.createdAt) },
+              { title: 'Question', render: (x) => (x.voided ? h('s', {}, x.queryText) : x.queryText) },
+              {
+                title: 'Advice',
+                render: (x) => (x.adviceText ? `${x.adviceText} (${x.adviceSource === 'EXPERT_PROVIDED' ? 'expert' : 'document'}: ${x.adviceReference})` : '-'),
+              },
+              { title: 'Status', render: (x) => (x.voided ? badge('made in error', 'off') : st(x.status)) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowActions({
+                    view: () =>
+                      formDialog({
+                        title: `Case ${x.caseNo}`,
+                        intro: h(
+                          'dl',
+                          { class: 'facts' },
+                          ...[
+                            ['Question', x.queryText],
+                            ['Advice', x.adviceText],
+                            ['Source', x.adviceReference],
+                            ['Outcome', x.outcome],
+                            ['Follow up on', x.followUpOn],
+                            ['Status', x.voided ? `Made in error: ${x.voidReason}` : x.status.replace(/_/g, ' ').toLowerCase()],
+                          ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val || '-')]),
+                        ),
+                        submitLabel: 'Close',
+                      }),
+                    edit:
+                      can('crm.service.manage') && !x.voided
+                        ? () =>
+                            ask(
+                              `Update case ${x.caseNo}`,
+                              [
+                                { name: 'adviceText', label: 'Advice', value: x.adviceText ?? '' },
+                                {
+                                  name: 'adviceSource',
+                                  label: 'Source',
+                                  type: 'select',
+                                  value: x.adviceSource ?? '',
+                                  options: [
+                                    { value: '', label: '-' },
+                                    { value: 'EXPERT_PROVIDED', label: 'An expert told us' },
+                                    { value: 'APPROVED_SOURCE', label: 'Approved document' },
+                                  ],
+                                },
+                                { name: 'adviceReference', label: 'Expert name or document', value: x.adviceReference ?? '' },
+                                { name: 'outcome', label: 'Outcome', value: x.outcome ?? '' },
+                              ],
+                              (v) =>
+                                api('PATCH', `/customers/${id}/service-cases/${x.id}`, {
+                                  body: Object.fromEntries(Object.entries(v).filter(([, y]) => y !== '')),
+                                  version: x.version,
+                                }).then(() => toast('Case updated')),
+                            )
+                        : null,
+                    remove:
+                      can('crm.service.manage') && !x.voided
+                        ? async () => {
+                            const done = await ask('Delete service case', [{ name: 'reason', label: 'Reason', required: true }], (v) =>
+                              api('POST', `/customers/${id}/service-cases/${x.id}/void`, { body: v, version: x.version }),
+                            );
+                            if (done) toast('Service case deleted');
+                          }
+                        : null,
+                    removeLabel: 'Delete',
+                    what: `Case ${x.caseNo} is struck out and marked as made in error. It stays on record with the reason, because advice given to a farmer is never erased.`,
+                    after: show,
+                  }),
+              },
+            ],
+            caseRows,
+            'No service cases match.',
+            { tools: false, search: false, pager: true, name: 'customer-cases' },
+          ),
+        ),
+      );
+    };
+    const filterBar = h(
+      'div',
+      { class: 'toolbar' },
+      h('input', {
+        type: 'search',
+        placeholder: 'Search notes, advice, case number…',
+        'aria-label': 'Search the activity',
+        autocomplete: 'off',
+        onInput: (e) => ((fl.q = e.target.value.trim()), paintLists()),
+      }),
+      h(
+        'select',
+        { 'aria-label': 'Activity type', onChange: (e) => ((fl.kind = e.target.value), paintLists()) },
+        [
+          ['', 'All activity'],
+          ['CALL', 'Calls'],
+          ['VISIT', 'Field visits'],
+          ['SHOP_VISIT', 'Shop visits'],
+          ['CASE', 'Service cases'],
+        ].map(([k, l]) => h('option', { value: k }, l)),
+      ),
+      h('input', { type: 'date', 'aria-label': 'From date', onChange: (e) => ((fl.from = e.target.value), paintLists()) }),
+      h('span', {}, '–'),
+      h('input', { type: 'date', 'aria-label': 'To date', onChange: (e) => ((fl.to = e.target.value), paintLists()) }),
+    );
+    paintLists();
     return h(
       'div',
       {},
@@ -1093,38 +1778,8 @@ async function customerPage(ctx, id) {
             ),
           )
         : null,
-      section(
-        'Timeline',
-        table(
-          [
-            { title: 'When', render: (x) => fmtDate(x.occurredAt) },
-            { title: 'Type', render: (x) => x.kind.replace('_', ' ').toLowerCase() },
-            { title: 'Notes', render: (x) => x.notes ?? '(erased)' },
-            { title: 'Issue / advice', render: (x) => [x.cropIssue, x.advice].filter(Boolean).join(' / ') || '-' },
-            { title: 'Photos', render: (x) => String(x.photos.length) },
-          ],
-          ia.items,
-          'No calls or visits logged.',
-          { tools: false },
-        ),
-      ),
-      section(
-        'Service cases and advice',
-        table(
-          [
-            { title: 'Case', render: (x) => x.caseNo },
-            { title: 'When', render: (x) => fmtDate(x.createdAt) },
-            { title: 'Question', render: (x) => x.queryText },
-            {
-              title: 'Advice',
-              render: (x) => (x.adviceText ? `${x.adviceText} (${x.adviceSource === 'EXPERT_PROVIDED' ? 'expert' : 'document'}: ${x.adviceReference})` : '-'),
-            },
-            { title: 'Status', render: (x) => st(x.status) },
-          ],
-          cases.items,
-          'No service cases.',
-        ),
-      ),
+      filterBar,
+      host,
     );
   }
 
@@ -1193,11 +1848,11 @@ async function customerPage(ctx, id) {
                 },
                 { name: 'number', label: 'Document number' },
                 { name: 'expiresOn', label: 'Expires on', type: 'date' },
-                { name: 'file', label: 'File (PDF / JPEG / PNG up to 2 MB)', type: 'file', required: true, accept: '.pdf,.jpg,.jpeg,.png' },
+                { name: 'file', label: 'File (PDF / JPEG / PNG up to 10 MB)', type: 'file', required: true, accept: '.pdf,.jpg,.jpeg,.png', maxMb: 10 },
               ],
               submit: async (x) => {
                 if (!x.file) throw new Error('Choose a file');
-                if (x.file.size > 2 * 1024 * 1024) throw new Error('This file is larger than 2 MB. Choose a smaller PDF, JPEG or PNG.');
+                if (x.file.size > 10 * 1024 * 1024) throw new Error('This file is larger than 10 MB. Choose a smaller PDF, JPEG or PNG.');
                 await api('POST', `/customers/${id}/documents`, {
                   body: {
                     docType: x.docType,
@@ -1219,31 +1874,89 @@ async function customerPage(ctx, id) {
           { title: 'File', render: (d) => d.filename },
           { title: 'Expires', render: (d) => (d.expiresOn ? h('span', {}, d.expiresOn, d.expired ? ' ' : '', d.expired ? badge('expired', 'bad') : '') : '-') },
           {
-            title: '',
-            render: (d) =>
-              h(
+            heading: 'Actions',
+            render: (d) => {
+              const download = async () => {
+                const f = await api('GET', `/customers/${id}/documents/${d.id}/content`);
+                downloadBlob(f.filename, new Blob([Uint8Array.from(atob(f.contentBase64), (c) => c.charCodeAt(0))], { type: f.contentType }));
+              };
+              // Review: open the saved file in a new tab (the tab is opened first, inside the click, so the browser does not block it)
+              const review = async () => {
+                const w = window.open('', '_blank');
+                try {
+                  const f = await api('GET', `/customers/${id}/documents/${d.id}/content`);
+                  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(f.contentBase64), (c) => c.charCodeAt(0))], { type: f.contentType }));
+                  if (w) w.location.href = url;
+                  else window.open(url, '_blank');
+                  setTimeout(() => URL.revokeObjectURL(url), 60000);
+                } catch (e) {
+                  w?.close();
+                  throw e;
+                }
+              };
+              return h(
                 'span',
                 { class: 'row-actions' },
-                action('Download', async () => {
-                  const f = await api('GET', `/customers/${id}/documents/${d.id}/content`);
-                  downloadBlob(f.filename, new Blob([Uint8Array.from(atob(f.contentBase64), (c) => c.charCodeAt(0))], { type: f.contentType }));
-                }),
-                can('customer.kyc')
-                  ? action(
-                      'Remove',
-                      () =>
-                        confirmDialog('Remove document', 'The file is erased.', 'Remove').then(
-                          (ok) => ok && api('POST', `/customers/${id}/documents/${d.id}:remove`).then(() => toast('Removed')),
+                rowActions({
+                  view: () =>
+                    formDialog({
+                      title: d.filename,
+                      intro: h(
+                        'div',
+                        {},
+                        h(
+                          'dl',
+                          { class: 'facts' },
+                          ...[
+                            ['Type', d.docType.replace('_', ' ').toLowerCase()],
+                            ['Number', d.numberMasked],
+                            ['Expires', d.expiresOn],
+                            ['Size', d.sizeBytes ? `${Math.max(1, Math.round(d.sizeBytes / 1024))} KB` : null],
+                          ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val || '-')]),
+                          h('dt', {}, 'Document'),
+                          h('dd', { class: 'doc-line' }, h('span', { class: 'file-name' }, d.filename), action('Review', review), action('Download', download)),
                         ),
-                      { after: show, cls: 'btn small danger' },
-                    )
-                  : null,
-              ),
+                      ),
+                      submitLabel: 'Close',
+                    }),
+                  edit: can('customer.kyc')
+                    ? () =>
+                        formDialog({
+                          title: 'Edit document details',
+                          intro: 'Changes the details written about the document, not the file itself. Any expiry date can be entered.',
+                          fields: [
+                            {
+                              name: 'docType',
+                              label: 'Type',
+                              type: 'select',
+                              value: d.docType,
+                              options: ['AADHAAR', 'PAN', 'VOTER_ID', 'DRIVING_LICENCE', 'PASSPORT', 'LAND_RECORD', 'BANK_PASSBOOK', 'OTHER'].map((x) => ({
+                                value: x,
+                                label: x.replace('_', ' ').toLowerCase(),
+                              })),
+                            },
+                            { name: 'number', label: 'Document number (leave empty to keep the stored one)' },
+                            { name: 'expiresOn', label: 'Expires on', type: 'date', value: d.expiresOn ?? '' },
+                          ],
+                          submit: (x) =>
+                            api('PATCH', `/customers/${id}/documents/${d.id}`, {
+                              body: { docType: x.docType, ...(x.number ? { number: x.number } : {}), expiresOn: x.expiresOn || null },
+                            }).then(() => toast('Document updated')),
+                        })
+                    : null,
+                  remove: can('customer.kyc') ? () => api('POST', `/customers/${id}/documents/${d.id}:remove`).then(() => toast('Removed')) : null,
+                  removeLabel: 'Delete',
+                  what: 'The stored file is erased. The upload and this removal stay in the access log.',
+                  after: show,
+                }),
+                action('Download', download),
+              );
+            },
           },
         ],
         r.items,
         'No documents.',
-        { tools: false },
+        { tools: false, search: true, pager: true, searchPlaceholder: 'Search documents\u2026', name: 'kyc-documents' },
       ),
       log
         ? section(
@@ -1256,6 +1969,7 @@ async function customerPage(ctx, id) {
               ],
               log.items,
               'No access yet.',
+              { search: true, pager: true, searchPlaceholder: 'Search the access log\u2026', name: 'kyc-access-log' },
             ),
           )
         : null,
@@ -1270,6 +1984,7 @@ async function customerPage(ctx, id) {
       api('GET', '/crm/consent/purposes'),
     ]);
     const channels = ['SMS', 'WHATSAPP', 'EMAIL', 'CALL'];
+    // only active purposes are rows here; an unwanted one (e.g. made while testing) is retired in Settings > Consent purposes and then disappears for everyone
     const grid = purposes.items
       .filter((p) => p.status === 'ACTIVE')
       .map((p) => ({ p, row: channels.map((ch) => c.current.find((x) => x.purpose === p.code && x.channel === ch)) }));
@@ -1325,6 +2040,7 @@ async function customerPage(ctx, id) {
           ],
           c.history,
           'Nothing recorded yet.',
+          { search: true, pager: true, searchPlaceholder: 'Search the history (purpose, channel, decision)\u2026', name: 'consent-history' },
         ),
       ),
       section(
@@ -1337,7 +2053,7 @@ async function customerPage(ctx, id) {
             ['Quiet hours', pref.quietStart ? `${pref.quietStart} to ${pref.quietEnd}` : null],
             ['Offers per week at most', pref.maxPerWeek],
             ['Language', pref.language],
-          ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', {}, val ?? '-')]),
+          ].flatMap(([k, val]) => [h('dt', {}, k), h('dd', { class: val === null || val === undefined || val === '' ? 'muted' : '' }, val ?? 'Not set')]),
         ),
         can('crm.preferences.manage')
           ? action('Change preferences', () =>
@@ -1480,10 +2196,28 @@ async function customerPage(ctx, id) {
               fields: [
                 { name: 'productName', label: 'Product', required: true },
                 { name: 'batchNo', label: 'Batch number' },
-                { name: 'qty', label: 'Quantity', required: true },
-                { name: 'unit', label: 'Unit', value: 'litre', required: true },
+                { name: 'qty', label: 'Quantity', type: 'number', required: true, stepBy: 1, attrs: { min: '0' } },
+                {
+                  name: 'unit',
+                  label: 'Unit',
+                  type: 'select',
+                  value: 'litre',
+                  required: true,
+                  options: ['litre', 'ml', 'kg', 'gram', 'packet', 'bag'].map((x) => ({ value: x, label: x })),
+                },
                 { name: 'appliedOn', label: 'Applied on', type: 'date', value: today(), required: true },
-                { name: 'method', label: 'Method (spray, broadcast ...)' },
+                {
+                  name: 'method',
+                  label: 'Method',
+                  type: 'select',
+                  options: [
+                    { value: '', label: '-' },
+                    ...['spray', 'broadcast', 'drenching', 'drip / fertigation', 'seed treatment', 'soil application', 'other'].map((x) => ({
+                      value: x,
+                      label: x,
+                    })),
+                  ],
+                },
                 { name: 'regulatedCheck', label: 'Regulated input check (licence, dose, waiting period)' },
               ],
               submit: async (x) =>
@@ -1499,6 +2233,7 @@ async function customerPage(ctx, id) {
           { title: 'Product', render: (a) => `${a.productName}${a.regulated ? ' (regulated)' : ''}` },
           { title: 'Batch', render: (a) => a.batchNo ?? '-' },
           { title: 'Qty', render: (a) => `${Number(a.qty)} ${a.unit}` },
+          { title: 'Method', render: (a) => a.method ?? '-' },
           { title: 'Source', render: (a) => a.source.toLowerCase().replace('_', ' ') },
           {
             title: 'Verified',
@@ -1512,7 +2247,7 @@ async function customerPage(ctx, id) {
         ],
         r.items,
         'No applications recorded.',
-        { tools: false },
+        { tools: false, search: true, pager: true, searchPlaceholder: 'Search product, batch or method…', name: 'inputs-applied' },
       ),
     );
   }
@@ -1765,4 +2500,27 @@ export function complaintTable(items, can, refresh) {
     'No complaints.',
     { name: 'complaints' },
   );
+}
+
+// Dropdown with a toggle: click the button to show/hide the list; it also closes
+// on outside click, Escape, or after an item is chosen.
+function popMenu(summary, list) {
+  const d = h('details', { class: 'menu-pop' }, summary, list);
+  const close = () => {
+    d.open = false;
+  };
+  d.addEventListener('toggle', () => summary.setAttribute('aria-expanded', String(d.open)));
+  list.addEventListener('click', (e) => {
+    if (e.target.closest('button')) close();
+  });
+  document.addEventListener('click', (e) => {
+    if (d.open && !d.contains(e.target)) close();
+  });
+  d.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      close();
+      summary.focus();
+    }
+  });
+  return d;
 }

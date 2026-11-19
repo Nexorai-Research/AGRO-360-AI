@@ -1,5 +1,5 @@
 import type { Tx } from '#kernel';
-import { applyHoldRules, evaluatePromises, generateCollectionTasks, runReminders } from './collections.ts';
+import { applyHoldRules, evaluatePromises, generateCollectionTasks, runPromiseReminders, runReminders } from './collections.ts';
 import type { ReminderEnqueue } from './collections.ts';
 import { draftMonthlyInterest } from './interest.ts';
 
@@ -24,5 +24,10 @@ export async function runCollectionsPass(
   const tasks = await generateCollectionTasks(tx);
   const draft = await draftMonthlyInterest(tx);
   const reminders = enqueue ? await runReminders(tx, enqueue, now) : { queued: 0, suppressed: 0 };
+  if (enqueue) {
+    const pr = await runPromiseReminders(tx, enqueue, now);
+    reminders.queued += pr.queued;
+    reminders.suppressed += pr.suppressed;
+  }
   return { promises, held, tasks, interestDraft: draft?.number ?? null, reminders };
 }

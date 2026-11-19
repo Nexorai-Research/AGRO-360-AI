@@ -84,6 +84,11 @@ export interface InteractionView {
   followUpOn: string | null;
   officerUserId: string | null;
   photos: AttachmentView[];
+  /** a correction changed the text shown (the original stays on record) */
+  corrected: boolean;
+  /** the entry was made in error; shown struck out */
+  voided: boolean;
+  correctionReason: string | null;
 }
 const ICOLS = `id, customer_id, kind, occurred_at, notes, crop_issue, advice, geo_lat, geo_lng, to_char(follow_up_on,'YYYY-MM-DD') AS follow_up_on, officer_user_id`;
 async function iviews(tx: Tx, rows: Record<string, unknown>[], showGeo: boolean): Promise<InteractionView[]> {
@@ -92,20 +97,37 @@ async function iviews(tx: Tx, rows: Record<string, unknown>[], showGeo: boolean)
     'INTERACTION',
     rows.map((r) => r.id as string),
   );
-  return rows.map((r) => ({
-    id: r.id as string,
-    customerId: r.customer_id as string,
-    kind: r.kind as string,
-    occurredAt: new Date(r.occurred_at as string).toISOString(),
-    notes: r.notes as string,
-    cropIssue: r.crop_issue as string | null,
-    advice: r.advice as string | null,
-    geoLat: showGeo && r.geo_lat !== null ? String(r.geo_lat) : null,
-    geoLng: showGeo && r.geo_lng !== null ? String(r.geo_lng) : null,
-    followUpOn: r.follow_up_on as string | null,
-    officerUserId: r.officer_user_id as string | null,
-    photos: photos.get(r.id as string) ?? [],
-  }));
+  // the latest correction of each entry sits over the original text
+  const fixes = new Map<string, Record<string, any>>();
+  if (rows.length) {
+    const c = await tx.query<Record<string, any>>(
+      `SELECT DISTINCT ON (interaction_id) interaction_id::text AS interaction_id, action, notes, crop_issue, advice, reason
+         FROM customer.interaction_correction WHERE interaction_id = ANY($1::uuid[]) ORDER BY interaction_id, created_at DESC, id DESC`,
+      [rows.map((r) => r.id as string)],
+    );
+    for (const x of c.rows) fixes.set(x.interaction_id, x);
+  }
+  return rows.map((r) => {
+    const fix = fixes.get(r.id as string);
+    const edit = fix?.action === 'EDIT' ? fix : null;
+    return {
+      id: r.id as string,
+      customerId: r.customer_id as string,
+      kind: r.kind as string,
+      occurredAt: new Date(r.occurred_at as string).toISOString(),
+      notes: (edit ? edit.notes : r.notes) as string,
+      cropIssue: (edit ? edit.crop_issue : r.crop_issue) as string | null,
+      advice: (edit ? edit.advice : r.advice) as string | null,
+      corrected: Boolean(edit),
+      voided: fix?.action === 'VOID',
+      correctionReason: (fix?.reason as string | undefined) ?? null,
+      geoLat: showGeo && r.geo_lat !== null ? String(r.geo_lat) : null,
+      geoLng: showGeo && r.geo_lng !== null ? String(r.geo_lng) : null,
+      followUpOn: r.follow_up_on as string | null,
+      officerUserId: r.officer_user_id as string | null,
+      photos: photos.get(r.id as string) ?? [],
+    };
+  });
 }
 export async function listInteractions(tx: Tx, customerId: string, o: { limit?: number; showGeo?: boolean } = {}): Promise<InteractionView[]> {
   await getCustomer(tx, customerId);
@@ -114,6 +136,63 @@ export async function listInteractions(tx: Tx, customerId: string, o: { limit?: 
     Math.min(Math.max(o.limit ?? 100, 1), 500),
   ]);
   return iviews(tx, r.rows, o.showGeo ?? false);
+}
+async function ownInteraction(tx: Tx, customerId: string, interactionId: string): Promise<void> {
+  assertId(interactionId, 'interaction');
+  const r = await tx.query(`SELECT 1 FROM customer.interaction WHERE id = $1 AND customer_id = ANY($2::uuid[])`, [
+    interactionId,
+    await customerAliases(tx, customerId),
+  ]);
+  if (!r.rowCount) throw notFound('interaction');
+}
+function reasonOf(body: Record<string, unknown>): string {
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 3 || reason.length > 300) throw fieldError('reason', 'say why in 3 to 300 characters');
+  return reason;
+}
+/** Corrects the text of a logged call or visit. The original row is untouched; a correction row (with the reason) is added and shown over it. */
+export async function correctInteraction(
+  tx: Tx,
+  customerId: string,
+  interactionId: string,
+  body: unknown,
+  who: { userId: string | null },
+): Promise<InteractionView> {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  await getCustomer(tx, customerId);
+  await ownInteraction(tx, customerId, interactionId);
+  const notes = typeof b.notes === 'string' ? b.notes.trim() : '';
+  if (!notes || notes.length > 2000) throw fieldError('notes', 'is required (up to 2000 characters)');
+  const cropIssue = typeof b.cropIssue === 'string' && b.cropIssue.trim() ? b.cropIssue.trim().slice(0, 500) : null;
+  const advice = typeof b.advice === 'string' && b.advice.trim() ? b.advice.trim().slice(0, 1000) : null;
+  const reason = reasonOf(b);
+  const id = uuidv7();
+  await tx.query(
+    `INSERT INTO customer.interaction_correction (tenant_id, id, customer_id, interaction_id, action, notes, crop_issue, advice, reason, created_by)
+     VALUES (shared.current_tenant(), $1,$2,$3,'EDIT',$4,$5,$6,$7,$8)`,
+    [id, customerId, interactionId, notes, cropIssue, advice, reason, who.userId],
+  );
+  await audit(tx, 'customer.interaction.correct', 'customer.interaction', interactionId, { customerId, reason });
+  return (await listInteractions(tx, customerId, { limit: 500 })).find((x) => x.id === interactionId)!;
+}
+/** Marks a logged call or visit as made in error (it stays on record, struck out, with the reason). */
+export async function voidInteraction(
+  tx: Tx,
+  customerId: string,
+  interactionId: string,
+  body: unknown,
+  who: { userId: string | null },
+): Promise<InteractionView> {
+  const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+  await getCustomer(tx, customerId);
+  await ownInteraction(tx, customerId, interactionId);
+  const reason = reasonOf(b);
+  await tx.query(
+    `INSERT INTO customer.interaction_correction (tenant_id, id, customer_id, interaction_id, action, reason, created_by) VALUES (shared.current_tenant(), $1,$2,$3,'VOID',$4,$5)`,
+    [uuidv7(), customerId, interactionId, reason, who.userId],
+  );
+  await audit(tx, 'customer.interaction.void', 'customer.interaction', interactionId, { customerId, reason });
+  return (await listInteractions(tx, customerId, { limit: 500 })).find((x) => x.id === interactionId)!;
 }
 /** Logs a call, visit or shop visit. A follow-up date creates a task for the person who logged it (UC-149: "Follow-up creates a task"). */
 export async function createInteraction(tx: Tx, customerId: string, body: unknown, who: { userId: string | null }): Promise<InteractionView> {

@@ -3,6 +3,7 @@ import { DomainError, uuidv7, writeAudit } from '#kernel';
 import type { Tx } from '#kernel';
 import { consentState, dueGreetings, getPreference, inQuietHours, setConsents } from '#customer';
 import { ProviderError, classify, decideAfterFailure, STALE_CLAIM_SECONDS } from '../domain/delivery.ts';
+import { isHardBounce } from '../domain/delivery-status.ts';
 import { renderActiveTemplate } from './templates.ts';
 
 // M14 Communications, the slice M08 needs: a message outbox that applies consent and communication preferences BEFORE anything is sent and again AT send time, opt-out by reply keyword or
@@ -215,6 +216,18 @@ async function claimDue(tx: Tx, limit: number): Promise<{ claimed: Due[]; suppre
     const purpose = (
       await tx.query<{ required_for_service: boolean }>(`SELECT required_for_service FROM customer.consent_purpose WHERE code = $1`, [m.purpose])
     ).rows[0];
+    // UC-248: an address on the channel's opt-out list is never contacted, whatever the consent says
+    if (m.recipient && m.channel !== 'CALL') {
+      const listed = await tx.query(`SELECT 1 FROM comms.opt_out WHERE channel = $1 AND lower(address) = lower($2) AND removed_at IS NULL`, [
+        m.channel,
+        m.recipient,
+      ]);
+      if (listed.rows.length) {
+        await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = 'OPTED_OUT', status_changed_at = now() WHERE id = $1`, [m.id]);
+        out.suppressed++;
+        continue;
+      }
+    }
     const state = await consentState(tx, m.customer_id, m.purpose, m.channel);
     if (state === 'WITHDRAWN' || (state === 'NONE' && !purpose?.required_for_service) || !m.recipient) {
       await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = $2, status_changed_at = now() WHERE id = $1`, [
@@ -281,6 +294,12 @@ async function recordOutcome(tx: Tx, m: Due, provider: string, res: ProviderResu
                               not_before = CASE WHEN $5::int IS NULL THEN not_before ELSE now() + ($5::int * interval '1 second') END WHERE id = $1`,
     [m.id, d.status, text, d.failureClass, d.delaySeconds],
   );
+  // UC-248: a hard bounce that ends the retries also puts the address on the opt-out list for good
+  if (d.status === 'FAILED' && m.recipient && m.channel !== 'CALL' && isHardBounce(text))
+    await tx.query(
+      `INSERT INTO comms.opt_out (tenant_id, id, channel, address, reason) VALUES (shared.current_tenant(), $1, $2, $3, 'HARD_BOUNCE') ON CONFLICT DO NOTHING`,
+      [uuidv7(), m.channel, m.recipient],
+    );
   return d.status;
 }
 

@@ -58,6 +58,7 @@ export {
   getPurchasePlan,
   createPurchasePlan,
   updatePurchasePlan,
+  deletePurchasePlan,
   setPurchasePlanStatus,
   planVariation,
   planWindow,
@@ -69,7 +70,17 @@ export type { CropView, PlanView, PlanLogView, PurchasePlanView } from '../appli
 export { SEASONS, seasonOf, seasonWindow, previousSeason, toAcres, maskIdentifier, deriveStage } from '../domain/agri.ts';
 
 // ---- slice 2: interactions, complaints, KYC, groups, households, applications, service cases, bookings (UC-146, 149..152, 336, 340, 342..344, 348) ----
-export { createInteraction, listInteractions, interactionPhoto, listTasks, completeTask, reassignTask, createTask } from '../application/interactions.ts';
+export {
+  correctInteraction,
+  voidInteraction,
+  createInteraction,
+  listInteractions,
+  interactionPhoto,
+  listTasks,
+  completeTask,
+  reassignTask,
+  createTask,
+} from '../application/interactions.ts';
 export type { InteractionView, TaskView, AttachmentView } from '../application/interactions.ts';
 export {
   getSlaPolicy,
@@ -88,7 +99,7 @@ export {
   customerComplaintSummary,
 } from '../application/complaints.ts';
 export type { ComplaintView, PurchaseFacts } from '../application/complaints.ts';
-export { aesGcmCipher, kycNotConfigured, uploadKyc, listKyc, downloadKyc, removeKyc, kycAccessLog, logKycAccess } from '../application/kyc.ts';
+export { aesGcmCipher, kycNotConfigured, uploadKyc, updateKyc, listKyc, downloadKyc, removeKyc, kycAccessLog, logKycAccess } from '../application/kyc.ts';
 export type { KycCipher, KycView, KycAccessView } from '../application/kyc.ts';
 export {
   listGroups,
@@ -118,6 +129,7 @@ export {
   getCase,
   createCase,
   updateCase,
+  voidCase,
   listServiceTypes,
   createServiceType,
   updateServiceType,

@@ -45,6 +45,11 @@ export async function anonymizeCustomer(tx: Tx, customerId: string, body: unknow
     ).rowCount,
   );
   n(
+    'interaction corrections',
+    (await tx.query(`UPDATE customer.interaction_correction SET notes = NULL, crop_issue = NULL, advice = NULL WHERE customer_id = ANY($1::uuid[])`, [ids]))
+      .rowCount,
+  );
+  n(
     'photos',
     (
       await tx.query(

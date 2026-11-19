@@ -143,7 +143,10 @@ export async function searchCustomers(
     p.push(f.villageId);
     where.push(`c.village_id::text = $${p.length}`);
   }
-  if (f.territoryId) {
+  if (f.territoryId === 'none') {
+    // customers whose village is in no territory (or who have no village): they belong to no operating zone yet
+    where.push(`(c.village_id IS NULL OR c.village_id NOT IN (SELECT village_id FROM customer.territory_village))`);
+  } else if (f.territoryId) {
     p.push(f.territoryId);
     where.push(`c.village_id IN (SELECT village_id FROM customer.territory_village WHERE territory_id::text = $${p.length})`);
   }
@@ -390,7 +393,7 @@ export async function consentState(tx: Tx, customerId: string, purpose: string, 
 /** M08 provisioner (UC-003): the default categories of D-UC-144 for a new franchise. Structural type: M01's registry accepts any object of this shape. */
 export const customerProvisioner: { key: string; templateVersion: string; run(tx: Tx): Promise<void> } = {
   key: 'customer.defaults',
-  templateVersion: '3',
+  templateVersion: '4',
   async run(tx: Tx) {
     // the starter crop master (unreviewed: see migration 0019); a franchise reviews or replaces it
     await tx.query(`SELECT customer.seed_starter_crops(shared.current_tenant())`);
@@ -402,6 +405,12 @@ export const customerProvisioner: { key: string; templateVersion: string; run(tx
       ['Dealer', null, false, false],
       ['FPO', null, true, false],
       ['Institution', null, false, false],
+      ['Marginal Farmer', null, true, false],
+      ['Progressive Farmer', null, true, false],
+      ['Horticulture Grower', null, true, false],
+      ['Nursery', null, false, false],
+      ['Cooperative Society', null, true, false],
+      ['Agri Contractor', null, false, false],
       ['Walk-in', 0, false, true],
     ] as const)
       await tx.query(
