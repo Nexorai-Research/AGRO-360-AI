@@ -234,6 +234,7 @@ export class CommsController extends CrmBase {
       ['status', 'channel', 'campaignId', 'q', 'from', 'to', 'limit', 'offset'],
     );
     const { limit, offset, ...rest } = f;
+    for (const k of ['from', 'to'] as const) if (rest[k] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(rest[k]!)) throw bad(k, 'must be a date (YYYY-MM-DD)');
     return this.read(req, (tx) =>
       listLogs(tx, {
         ...rest,

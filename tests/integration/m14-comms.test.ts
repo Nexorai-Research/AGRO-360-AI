@@ -20,6 +20,7 @@ import {
   composeFromCatalogueTemplate as composeFromTemplate,
   createCampaign,
   createCatalogueTemplate as createTemplate,
+  ProviderError,
   dispatchQueued,
   enqueueMessage,
   handleInbound,
@@ -351,7 +352,7 @@ test('delivery log: callbacks move a message forward once, a hard bounce suppres
   const sender = {
     send: async (m: { recipient: string }) => {
       call++;
-      if (m.recipient === c2.mobile) throw new Error('invalid number');
+      if (m.recipient === c2.mobile) throw new ProviderError('PERMANENT', 'gateway rejected the number');
       return { providerRef: `ref-${call}` };
     },
   };
@@ -614,7 +615,7 @@ test('campaigns: consent, opt-out and address rules, cost preview, approval by a
   assert.deepEqual(rep.campaign.excluded, { NO_CONSENT: 2, OPTED_OUT: 1 });
 
   // a missing variable stops the batch with a clear error (nothing half-sent)
-  const bad = (await run(t, (tx) => createCampaign(tx, { ...base, name: 'No vars', variables: { offer: 'x' } }, members.slice(0, 1)), creator)) as {
+  const bad = (await run(t, (tx) => createCampaign(tx, { ...base, name: 'No vars', variables: { offer: 'x' } }, members.slice(1, 2)), creator)) as {
     id: string;
   };
   await refused(

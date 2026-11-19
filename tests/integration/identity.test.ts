@@ -79,6 +79,7 @@ test('provisioner: system roles with default permissions are created per franchi
   assert.equal(roles.filter((r) => r.isSystem).length, 9);
   assert.deepEqual((await roleByKey(t, 'franchise_admin')).permissions.sort(), [...ALL].sort());
   assert.deepEqual((await roleByKey(t, 'cashier')).permissions.sort(), [
+    'comms.notification.self',
     'credit.promise',
     'crm.preferences.manage',
     'customer.complaint',
@@ -179,6 +180,7 @@ test('users: branch scope is validated (foreign branch, default outside the list
   const all = await tx(t, (x) => createUser(x, deps, ALL, body(t, [cashier.id], { allBranches: true, branchIds: undefined })));
   assert.equal(all.allBranches, true);
   const limited = new Set([
+    'comms.notification.self',
     'credit.promise',
     'crm.preferences.manage',
     'customer.complaint',
@@ -370,6 +372,7 @@ test('access resolution: permissions come from the directory, role changes apply
   assert.deepEqual([...acc.permissions].sort(), [
     'ai.assistant.use',
     'ai.recommendation.view',
+    'comms.notification.self',
     'compliance.authenticity.manage',
     'compliance.quarantine.manage',
     'compliance.registers.view',
