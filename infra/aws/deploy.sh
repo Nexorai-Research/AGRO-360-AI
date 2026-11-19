@@ -49,7 +49,14 @@ write_upstreams() {
 }
 CADDY
 }
-reload_caddy() { dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile; }
+# Retries: right after Caddy is (re)created its admin API needs a moment before it accepts a reload.
+reload_caddy() {
+  for i in $(seq 1 20); do
+    dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile # last try, shows the error
+}
 write_upstreams "$ACTIVE" # must exist before Caddy starts (a missing bind-mount source would become a directory)
 
 drop_target() { dc rm -sf "api-$TARGET" "worker-$TARGET" "web-$TARGET" >/dev/null 2>&1 || true; }
