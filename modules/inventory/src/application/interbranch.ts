@@ -184,7 +184,7 @@ export async function createBranchTransfer(tx: Tx, a: StockAccess, body: unknown
     ['fromWarehouseId', from.kind],
     ['toWarehouseId', to.kind],
   ] as const)
-    if (['IN_TRANSIT', 'DAMAGED', 'QUARANTINE', 'VENDOR_RETURN'].includes(k))
+    if (['IN_TRANSIT', 'DAMAGED', 'QUARANTINE', 'VENDOR_RETURN', 'TRANSIT_LOSS', 'RETURNABLE'].includes(k))
       throw invalid([{ field: f, message: `a ${k.toLowerCase()} warehouse cannot be a transfer end` }]);
   await assertWarehousesUsable(tx, [from.id, to.id], { sellable: false });
   let est = 0n;

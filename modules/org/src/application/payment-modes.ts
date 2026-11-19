@@ -13,6 +13,8 @@ export interface PaymentModeView {
   ledgerAccountId: string | null;
   upiVpa: string | null;
   version: number;
+  /** Deleted from the Payment modes list. Such a mode is always disabled; it can be added back. */
+  removed: boolean;
 }
 const view = (r: Record<string, unknown>): PaymentModeView => ({
   code: r.code as string,
@@ -20,6 +22,7 @@ const view = (r: Record<string, unknown>): PaymentModeView => ({
   ledgerAccountId: r.ledger_account_id as string | null,
   upiVpa: r.upi_vpa as string | null,
   version: r.version as number,
+  removed: r.removed_at != null,
 });
 
 export async function ensurePaymentModes(tx: Tx): Promise<void> {
@@ -28,7 +31,7 @@ export async function ensurePaymentModes(tx: Tx): Promise<void> {
 }
 export async function listPaymentModes(tx: Tx): Promise<PaymentModeView[]> {
   await ensurePaymentModes(tx);
-  const r = await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version FROM org.payment_mode`);
+  const r = await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version, removed_at FROM org.payment_mode`);
   const by = new Map(r.rows.map((x) => [x.code as string, view(x)]));
   return PAYMENT_CODES.map((c) => by.get(c)!);
 }
@@ -37,7 +40,8 @@ export async function savePaymentMode(tx: Tx, ledger: LedgerDirectory, body: unk
   const input = parsePaymentMode(body);
   await ensurePaymentModes(tx);
   const cur = view(
-    (await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version FROM org.payment_mode WHERE code = $1 FOR UPDATE`, [input.code])).rows[0]!,
+    (await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version, removed_at FROM org.payment_mode WHERE code = $1 FOR UPDATE`, [input.code]))
+      .rows[0]!,
   );
   if (cur.version !== expectedVersion) throw staleVersion(cur.version);
   const next = {
@@ -54,12 +58,48 @@ export async function savePaymentMode(tx: Tx, ledger: LedgerDirectory, body: unk
       errors: [{ field: 'ledgerAccountId', message: 'must be an active ledger account of this franchise' }],
     });
   await tx.query(
-    `UPDATE org.payment_mode SET enabled = $2, ledger_account_id = $3, upi_vpa = $4, version = version + 1, updated_by = $5, updated_at = now() WHERE code = $1`,
+    `UPDATE org.payment_mode SET enabled = $2, ledger_account_id = $3, upi_vpa = $4, removed_at = NULL, version = version + 1, updated_by = $5, updated_at = now() WHERE code = $1`,
     [input.code, next.enabled, next.ledgerAccountId, next.upiVpa, tx.ctx.actorId],
   );
   await audit(tx, 'org.payment_mode.save', 'org.payment_mode', undefined, { code: input.code, enabled: next.enabled, ledgerAccountId: next.ledgerAccountId });
   await emit(tx, 'org.payment_mode', tx.ctx.tenantId, 'PaymentModeChanged', { code: input.code, enabled: next.enabled });
   return (await listPaymentModes(tx)).find((m) => m.code === input.code)!;
+}
+
+function modeCode(body: unknown): (typeof PAYMENT_CODES)[number] {
+  const code = (body as { code?: unknown } | null)?.code;
+  if (typeof code !== 'string' || !(PAYMENT_CODES as readonly string[]).includes(code))
+    throw new DomainError('VALIDATION_FAILED', 'code: is not a payment mode', { errors: [{ field: 'code', message: 'is not a payment mode' }] });
+  return code as (typeof PAYMENT_CODES)[number];
+}
+/**
+ * Deletes a payment mode from the list: it is switched off, its ledger link and UPI address are cleared and it is marked removed, so nothing can be paid with it until it
+ * is added back. Payments already posted are not touched (they refer to the code). Refused (INVALID_STATE) when it is already deleted.
+ */
+export async function deletePaymentMode(tx: Tx, body: unknown): Promise<{ code: string }> {
+  const code = modeCode(body);
+  await ensurePaymentModes(tx);
+  const r = await tx.query(
+    `UPDATE org.payment_mode SET enabled = false, ledger_account_id = NULL, upi_vpa = NULL, removed_at = now(), version = version + 1, updated_by = $2, updated_at = now()
+      WHERE code = $1 AND removed_at IS NULL`,
+    [code, tx.ctx.actorId],
+  );
+  if (!r.rowCount) throw new DomainError('INVALID_STATE', 'this payment mode is already deleted');
+  await audit(tx, 'org.payment_mode.delete', 'org.payment_mode', undefined, { code });
+  await emit(tx, 'org.payment_mode', tx.ctx.tenantId, 'PaymentModeChanged', { code, enabled: false });
+  return { code };
+}
+/** Adds a deleted payment mode back to the list, switched off. Refused (INVALID_STATE) when it is not deleted. */
+export async function restorePaymentMode(tx: Tx, body: unknown): Promise<PaymentModeView> {
+  const code = modeCode(body);
+  const r = await tx.query(
+    `UPDATE org.payment_mode SET removed_at = NULL, version = version + 1, updated_by = $2, updated_at = now() WHERE code = $1 AND removed_at IS NOT NULL`,
+    [code, tx.ctx.actorId],
+  );
+  if (!r.rowCount) throw new DomainError('INVALID_STATE', 'this payment mode is not deleted');
+  await audit(tx, 'org.payment_mode.restore', 'org.payment_mode', undefined, { code });
+  await emit(tx, 'org.payment_mode', tx.ctx.tenantId, 'PaymentModeChanged', { code, enabled: false });
+  return (await listPaymentModes(tx)).find((m) => m.code === code)!;
 }
 
 /** For the sales/finance modules: the enabled modes with their ledger mapping. */
@@ -69,7 +109,7 @@ export async function enabledPaymentModes(tx: Tx): Promise<PaymentModeView[]> {
 
 /** Port for sales/finance (UC-044 "every payment posts to a correct ledger"): the mode must be enabled and mapped; returns the ledger account to post to. */
 export async function requireEnabledPaymentMode(tx: Tx, code: string): Promise<PaymentModeView & { ledgerAccountId: string }> {
-  const r = await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version FROM org.payment_mode WHERE code = $1`, [code]);
+  const r = await tx.query(`SELECT code, enabled, ledger_account_id, upi_vpa, version, removed_at FROM org.payment_mode WHERE code = $1`, [code]);
   const m = r.rows[0] ? view(r.rows[0]) : null;
   if (!m || !m.enabled || !m.ledgerAccountId) throw new DomainError('PAYMENT_MODE_DISABLED', `payment mode ${code} is not enabled for this franchise`);
   return m as PaymentModeView & { ledgerAccountId: string };

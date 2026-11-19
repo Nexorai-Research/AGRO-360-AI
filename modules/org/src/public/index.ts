@@ -34,6 +34,8 @@ export {
   listFinancialYears,
   listPeriods,
   createFinancialYear,
+  editFinancialYear,
+  deleteFinancialYear,
   lockPeriod,
   unlockPeriod,
   lockFinancialYear,
@@ -54,9 +56,24 @@ export {
   salesDocumentType,
 } from '../application/tax.ts';
 export type { TaxRateView, HsnMapView, TaxSettingView } from '../application/tax.ts';
-export { listPrintTemplates, getPrintTemplate, savePrintTemplate, renderPreview } from '../application/print.ts';
+export {
+  listPrintTemplates,
+  getPrintTemplate,
+  savePrintTemplate,
+  deletePrintTemplate,
+  restorePrintTemplate,
+  listRemovedPrintTypes,
+  renderPreview,
+} from '../application/print.ts';
 export type { PrintTemplateView, Preview } from '../application/print.ts';
-export { listPaymentModes, savePaymentMode, enabledPaymentModes, requireEnabledPaymentMode } from '../application/payment-modes.ts';
+export {
+  listPaymentModes,
+  savePaymentMode,
+  deletePaymentMode,
+  restorePaymentMode,
+  enabledPaymentModes,
+  requireEnabledPaymentMode,
+} from '../application/payment-modes.ts';
 export type { PaymentModeView } from '../application/payment-modes.ts';
 export { getPolicies, updatePolicies, getSetting, getCostingMethod } from '../application/settings.ts';
 export type { PolicyView } from '../application/settings.ts';

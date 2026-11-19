@@ -141,7 +141,10 @@ function download(name, text) {
  * opts.tools adds a column picker and a CSV download of what is on screen (opts.name = file name); the picker is remembered per table on this device.
  */
 export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) {
-  if (!rows.length) return h('p', { class: 'empty' }, empty);
+  if (!rows.length)
+    return opts.filters?.length
+      ? h('div', { class: 'table-block' }, h('div', { class: 'table-tools has-filters' }, opts.filters), h('p', { class: 'empty' }, empty))
+      : h('p', { class: 'empty' }, empty);
   // Wide tables get the column picker and CSV download by default; pass { tools: false } to opt out. Unnamed tables are keyed by screen and headings.
   const tools = opts.tools ?? (columns.length >= 4 && rows.length >= 3);
   const name = opts.name ?? `${location.hash.replace(/^#\/?/, '').split('?')[0] || 'table'}-${columns.map((c) => c.title).join('-')}`.slice(0, 120);
@@ -257,7 +260,16 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
           onInput: (e) => ((needle = e.target.value), (pageNo = 0), view()),
         })
       : null;
-  const compose = (extra) => h('div', { class: 'table-block' }, search || extra.length ? h('div', { class: 'table-tools' }, search, extra) : null, wrap, pager);
+  // opts.filters: dropdowns drawn on the same row as the search box (left), with the search and the column / CSV buttons after them
+  const filters = opts.filters ?? [];
+  const compose = (extra) =>
+    h(
+      'div',
+      { class: 'table-block' },
+      search || extra.length || filters.length ? h('div', { class: `table-tools${filters.length ? ' has-filters' : ''}` }, filters, search, extra) : null,
+      wrap,
+      pager,
+    );
   view();
   if (!tools) return compose([]);
 

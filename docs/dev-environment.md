@@ -60,6 +60,8 @@ Password for every dev user: `Agro360#dev`. Access tokens carry `tid` (tenant id
 | `b.cashier`      | cashier          | demo-b (MAIN branch) |
 
 Token (dev): `POST http://localhost:8081/realms/agro360/protocol/openid-connect/token` with `grant_type=password`, `client_id=agro360-web`, `username`, `password`, `scope=openid`.
+**Signed-in sessions (My account) in dev:** the API lists and ends sessions through the Keycloak admin API. Without `KEYCLOAK_ADMIN_PASSWORD` it answers 503 on `/auth/sessions` and My account only says the devices cannot be listed. To see them, start the API with the dev admin password of the compose Keycloak: `KEYCLOAK_ADMIN_PASSWORD=admin npm run api:dev` (PowerShell: `$env:KEYCLOAK_ADMIN_PASSWORD='admin'; npm run api:dev`).
+
 **Dev-only conveniences that must never reach another environment:** the password grant (`directAccessGrantsEnabled`), `http`, simple passwords, admin/admin.
 
 ## Dev data

@@ -254,6 +254,7 @@ export async function homePage(ctx, who = 'there') {
         days.push({ key: localDay(d), label: d.toLocaleDateString(locales(), { weekday: 'short' }), total: 0, count: 0 });
       }
       const mix = { cash: 0, digital: 0, credit: 0 };
+      if (!can('reports.sales')) throw new Error('not allowed'); // no request: the API would refuse it
       const r = await api('GET', `/reports/sales-register?from=${days[0].key}&to=${days[6].key}`);
       for (const row of r.rows ?? []) {
         if (row.status && row.status !== 'FINALIZED') continue;
@@ -269,13 +270,15 @@ export async function homePage(ctx, who = 'there') {
       return days;
     })();
     weekly.catch(() => {});
-    const valuation = api('GET', '/inventory/valuation');
+    // each of these is asked for only when the role may read it; otherwise it is a rejected promise the cards already handle (no request, no 403 in the console)
+    const denied = () => Promise.reject(new Error('not allowed'));
+    const valuation = can('inventory.value.view') ? api('GET', '/inventory/valuation') : denied();
     valuation.catch(() => {});
-    const aging = api('GET', `/reports/receivables/aging?asOn=${localDay(now)}`);
+    const aging = can('reports.receivables') ? api('GET', `/reports/receivables/aging?asOn=${localDay(now)}`) : denied();
     aging.catch(() => {});
-    const approvals = list('/procurement/purchase-orders/approvals');
+    const approvals = can('purchase.order.approve') ? list('/procurement/purchase-orders/approvals') : denied();
     approvals.catch(() => {});
-    const expiring = list('/inventory/batches?expiringWithinDays=60&limit=200');
+    const expiring = can('inventory.view') ? list('/inventory/batches?expiringWithinDays=60&limit=200') : denied();
     expiring.catch(() => {});
 
     const kpis = [];
@@ -800,7 +803,8 @@ export async function homePage(ctx, who = 'there') {
   // A new franchise cannot bill or buy until its GST state is set; say so here, plainly, instead of letting the first bill fail.
   const setupHost = h('div');
   const checkSetup = async () => {
-    if (!can('org.config.view')) return;
+    // only a person who may change the company profile is told to set it up (and only they may read it)
+    if (!can('org.config.view') || !can('org.company.manage')) return;
     const company = await api('GET', '/settings/company').catch(() => null);
     const branches = await api('GET', '/branches').catch(() => null);
     const todo = [];

@@ -54,7 +54,18 @@ export const DOC_ABBREVIATION: Readonly<Record<DocType, string>> = {
 export const PAPERS = ['A4', 'A5', 'THERMAL_3IN', 'THERMAL_2IN'] as const;
 export const PAPER_WIDTH_MM: Readonly<Record<(typeof PAPERS)[number], number>> = { A4: 210, A5: 148, THERMAL_3IN: 80, THERMAL_2IN: 58 };
 export const PAYMENT_CODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT', 'WALLET'] as const;
-export const WAREHOUSE_KINDS = ['SELLABLE', 'STORE_SHELF', 'GODOWN', 'QUARANTINE', 'VENDOR_RETURN', 'IN_TRANSIT', 'DAMAGED'] as const;
+export const WAREHOUSE_KINDS = [
+  'SELLABLE',
+  'STORE_SHELF',
+  'GODOWN',
+  'QUARANTINE',
+  'VENDOR_RETURN',
+  'IN_TRANSIT',
+  'DAMAGED',
+  'TRANSIT_LOSS',
+  'BUFFER_STOCK',
+  'RETURNABLE',
+] as const;
 export const SELLABLE_KINDS: readonly string[] = ['SELLABLE', 'STORE_SHELF', 'GODOWN'];
 export const isSellableKind = (kind: string): boolean => SELLABLE_KINDS.includes(kind);
 export const LICENCE_TYPES = ['FERTILIZER', 'PESTICIDE', 'SEED'] as const;

@@ -262,8 +262,11 @@ export async function writeOffStock(tx: Tx, a: StockAccess & { actorLimit: strin
   r.done();
   const wh = (await warehouseFacts(tx, [warehouseId!])).get(warehouseId!)!;
   assertInScope(a.scope, wh.branchId);
-  if (wh.sellable || !['DAMAGED', 'QUARANTINE', 'VENDOR_RETURN'].includes(wh.kind))
-    throw new DomainError('WAREHOUSE_NOT_WRITE_OFF', 'only stock in a damaged, quarantine or vendor-return warehouse can be written off; move it there first');
+  if (wh.sellable || !['DAMAGED', 'QUARANTINE', 'VENDOR_RETURN', 'TRANSIT_LOSS'].includes(wh.kind))
+    throw new DomainError(
+      'WAREHOUSE_NOT_WRITE_OFF',
+      'only stock in a damaged, quarantine, vendor-return or transit-loss warehouse can be written off; move it there first',
+    );
   await assertWarehousesUsable(tx, [wh.id], { sellable: false });
   const asOf = await businessToday(tx);
   const slices: { skuId: string; batchId: string; qty: string }[] = [];
