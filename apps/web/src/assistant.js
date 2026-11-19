@@ -9,6 +9,7 @@ import { h, toast } from './ui.js';
 import { ico } from './icons.js';
 import { getLang } from './i18n.js';
 import { parseCommand, SPEECH_TAG, LANGUAGE_WORDS } from './assistant-nlu.js';
+import { createConfirmations, classifyReply, newIdempotencyKey } from './assistant-confirm.js';
 import { makeTools } from './assistant-tools.js';
 import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
 import { keepTurns } from './assistant-memory.js';
@@ -70,8 +71,10 @@ export function mountAssistant(ctx) {
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
   const synth = 'speechSynthesis' in window ? window.speechSynthesis : null;
   let speakOn = true;
-  let heard = false; // the last command was spoken: then the reply is spoken too, and a yes/no question is listened for
-  let pending = null; // { ask, run } waiting for Yes / No
+  let heard = false; // the last command was spoken: then the reply is spoken too
+  // WP-I17: confirmations. One proposal at a time; only its Confirm control can start the action (assistant-confirm.js). Words, typed or spoken, never confirm.
+  const confirmations = createConfirmations();
+  const cards = new Map(); // proposal id -> { run, no, box, buttons }
   let rec = null;
   let listening = false;
 
@@ -135,7 +138,6 @@ export function mountAssistant(ctx) {
   const say = (text) => {
     if (!synth || !speakOn || !heard) return void cycleTimer.cancel();
     synth.cancel();
-    const viaVoice = heard;
     const u = new SpeechSynthesisUtterance(String(text).replace(/₹/g, 'rupees ').replace(/\s+/g, ' '));
     u.lang = speechTag(String(text));
     u.rate = 1;
@@ -150,7 +152,6 @@ export function mountAssistant(ctx) {
     };
     u.onend = () => {
       if (voiceState.status === 'speaking') voiceState.set('idle');
-      if (pending && viaVoice) listen(); // a yes/no question asked by voice is answered by voice
     };
     synth.speak(u);
   };
@@ -177,8 +178,51 @@ export function mountAssistant(ctx) {
     caption(text);
     say(text);
   };
-  const ask = (text, run, rows, no) => {
-    pending = { run, no };
+  /** The card is finished (confirmed, cancelled, replaced, closed, aborted or expired): its controls stop working and it says why. */
+  const closeCard = (id, note) => {
+    const c = cards.get(id);
+    if (!c) return;
+    for (const b of c.buttons) b.disabled = true;
+    c.box.classList.add('done');
+    if (note) c.box.append(h('div', { class: 'ai-note' }, note));
+  };
+  const END_NOTE = {
+    cancelled: 'Cancelled. Nothing was changed.',
+    replaced: 'Replaced by a newer request. Nothing was changed.',
+    closed: 'Closed. Nothing was changed.',
+    aborted: 'Stopped. Nothing was changed.',
+    expired: 'Expired. Nothing was changed.',
+  };
+  /** A proposal ends without running: tell its owner (the tool or the rule) the reason. */
+  const retire = (id, why) => {
+    const c = cards.get(id);
+    closeCard(id, END_NOTE[why] ?? END_NOTE.cancelled);
+    cards.delete(id);
+    if (c?.no) c.no(why);
+    else if (why === 'cancelled') bot({ text: 'Cancelled. Nothing was changed.' });
+  };
+  /** The Confirm control of a card: the ONLY way an action starts. */
+  const activateCard = async (id) => {
+    const r = confirmations.activate(id);
+    if (!r.ok) return void bot({ text: 'That request is no longer waiting. Nothing was done.', kind: 'warn' });
+    const c = cards.get(id);
+    closeCard(id);
+    cards.delete(id);
+    try {
+      await c.run();
+      confirmations.complete(id, 'EXECUTED');
+    } catch (e) {
+      confirmations.complete(id, 'FAILED');
+      bot({ text: `That did not work: ${e.message}`, kind: 'err' });
+    }
+  };
+  const cancelCard = (id) => {
+    if (!confirmations.cancel(id).ok) return void bot({ text: 'That request is no longer waiting.', kind: 'warn' });
+    retire(id, 'cancelled');
+  };
+  const ask = (text, run, rows, no, label = 'Confirm') => {
+    const { id, supersededId } = confirmations.propose({ text, rows: rows ?? [], label }); // a pending proposal is superseded here, before this one can be confirmed
+    if (supersededId) retire(supersededId, 'replaced');
     const box = h('div', { class: 'ai-msg bot ask' }, h('div', {}, text));
     if (rows?.length)
       box.append(
@@ -188,22 +232,25 @@ export function mountAssistant(ctx) {
           rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
         ),
       );
-    const yes = h('button', { type: 'button', class: 'btn primary small', onClick: () => submit('yes') }, 'Yes, do it');
-    const noBtn = h('button', { type: 'button', class: 'btn small', onClick: () => submit('no') }, 'No');
+    const yes = h('button', { type: 'button', class: 'btn primary small', 'data-confirm-for': id, onClick: () => void activateCard(id) }, label);
+    const noBtn = h('button', { type: 'button', class: 'btn small', onClick: () => cancelCard(id) }, 'Cancel');
     box.append(h('div', { class: 'ai-actions' }, yes, noBtn));
+    cards.set(id, { run, no, box, buttons: [yes, noBtn] });
+    turn?.signal.addEventListener('abort', () => confirmations.invalidate('aborted', id).forEach((x) => retire(x, 'aborted')), { once: true });
     log.append(box);
     scroll();
-    say(`${text} Say yes or no.`);
+    say(text); // the values are read aloud when voice is on; nothing invites a spoken yes
   };
 
-  /** A Yes/No card for the AI's tools: resolves true on Yes, false on No (or when the person types something else). */
-  const confirmAsk = (text, rows) =>
+  /** A confirmation card for the AI's tools: resolves true ONLY when the Confirm control is activated; otherwise it resolves the reason (cancelled, replaced, closed, aborted, expired). */
+  const confirmAsk = (text, rows, label) =>
     new Promise((resolve) => {
       ask(
         text,
         () => resolve(true),
         rows,
-        () => resolve(false),
+        (why) => resolve(why ?? 'cancelled'),
+        label,
       );
     });
   const tools = makeTools(ctx, confirmAsk);
@@ -243,19 +290,9 @@ export function mountAssistant(ctx) {
     help: () => bot({ text: 'I can do these. Type or speak them.', rows: HELP.map((x) => [x, '']) }),
     greet: () => bot({ text: 'Hello! Tell me what to do - for example "today\'s sales" or "add customer". Say "help" for the list.' }),
     unknown: (c) => bot({ text: `I did not understand "${c.text}". Say "help" to see what I can do.`, kind: 'warn' }),
-    confirm: async () => {
-      if (!pending) return bot({ text: 'There is nothing waiting for a yes.' });
-      const p = pending;
-      pending = null;
-      await p.run();
-    },
-    cancel: () => {
-      if (!pending) return bot({ text: 'Okay.' });
-      const p = pending;
-      pending = null;
-      if (p.no) p.no();
-      else bot({ text: 'Cancelled. Nothing was changed.' });
-    },
+    // Words never confirm (WP-I17). A reply-like message reaches here only when nothing is waiting; while something waits, submit() answers it with a hint.
+    reply: () => bot({ text: 'There is nothing waiting for a yes.' }),
+    cancel: () => bot({ text: 'Okay.' }),
     navigate: (c) => {
       const r = route(c.path);
       if (!r) return bot({ text: `You do not have the ${c.path.replace('-', ' ')} screen.`, kind: 'warn' });
@@ -273,10 +310,16 @@ export function mountAssistant(ctx) {
     hide_header: () => (ctx.toggleHeader(true), bot({ text: 'The header is hidden. Say "show header" to bring it back.' })),
     show_header: () => (ctx.toggleHeader(false), bot({ text: 'The header is back.' })),
     logout: () =>
-      ask('Sign out now?', async () => {
-        bot({ text: 'Signing you out.' });
-        setTimeout(() => ctx.logout(), 500);
-      }),
+      ask(
+        'Sign out now?',
+        async () => {
+          bot({ text: 'Signing you out.' });
+          setTimeout(() => ctx.logout(), 500);
+        },
+        [],
+        undefined,
+        'Sign out',
+      ),
 
     sales: async (c) => {
       if (!need('sales.view', 'viewing sales')) return;
@@ -408,11 +451,12 @@ export function mountAssistant(ctx) {
           text: `To add a customer I also need ${miss.join(' and ')}. Try: "add customer Ramesh Patil mobile 9876543210 village Wadgaon".`,
           kind: 'warn',
         });
+      const idem = newIdempotencyKey(); // one key per proposal
       ask(
         `Add customer ${c.name}, mobile ${c.mobile}${c.village ? `, village ${c.village}` : ''}?`,
         async () => {
           const body = { name: c.name, mobile: c.mobile, ...(c.village ? { village: c.village } : {}) };
-          const made = await api('POST', '/customers', { body });
+          const made = await api('POST', '/customers', { body, headers: { 'Idempotency-Key': idem } });
           bot({ text: `Done. ${c.name} is added as a customer.`, link: made?.id ? { label: `Open ${c.name}`, run: () => ctx.openCustomer(made.id) } : null });
           toast(`Customer ${c.name} added.`);
         },
@@ -421,6 +465,8 @@ export function mountAssistant(ctx) {
           ['Mobile', c.mobile],
           ['Village', c.village ?? '-'],
         ],
+        undefined,
+        'Add customer',
       );
     },
 
@@ -429,13 +475,16 @@ export function mountAssistant(ctx) {
       if (!c.customer) return bot({ text: 'Whose payment? Try: "received 500 from Ramesh in cash".', kind: 'warn' });
       const cust = await oneCustomer(c.customer);
       if (!cust) return;
+      // The branch is resolved BEFORE the card so the card shows exactly what will be sent.
+      const branches = (await api('GET', '/branches')).items?.filter((b) => b.status === 'ACTIVE') ?? [];
+      if (!branches.length) return bot({ text: 'There is no active branch to record the payment against.', kind: 'warn' });
+      const branch = branches[0];
+      const idem = newIdempotencyKey(); // one key per proposal
       ask(
         `Record ${inr(c.amount)} ${c.mode} received from ${cust.name}?`,
         async () => {
-          const branches = (await api('GET', '/branches')).items?.filter((b) => b.status === 'ACTIVE') ?? [];
-          if (!branches.length) return bot({ text: 'There is no active branch to record the payment against.', kind: 'warn' });
-          const body = { customerId: cust.id, branchId: branches[0].id, modeCode: c.mode, amount: c.amount, receiptDate: day(new Date()) };
-          await api('POST', '/receipts', { body });
+          const body = { customerId: cust.id, branchId: branch.id, modeCode: c.mode, amount: c.amount, receiptDate: day(new Date()) };
+          await api('POST', '/receipts', { body, headers: { 'Idempotency-Key': idem } });
           bot({ text: `Done. ${inr(c.amount)} from ${cust.name} is recorded and applied to the oldest dues first.` });
           toast('Receipt recorded.');
         },
@@ -443,8 +492,10 @@ export function mountAssistant(ctx) {
           ['Customer', cust.name],
           ['Amount', inr(c.amount)],
           ['Mode', c.mode],
-          ['Branch', 'the first active branch'],
+          ['Branch', branch.name ?? branch.code ?? 'the first active branch'],
         ],
+        undefined,
+        `Record ${inr(c.amount)}`,
       );
     },
   };
@@ -592,20 +643,15 @@ export function mountAssistant(ctx) {
     if (!q) return;
     input.value = '';
     user(q);
-    // An answer to a question the assistant asked.
-    if (pending) {
-      const intent = parseCommand(q, ctx.routes).intent;
-      if (intent === 'confirm' || intent === 'cancel') {
-        try {
-          await skills[intent]();
-        } catch (e) {
-          bot({ text: `That did not work: ${e.message}`, kind: 'err' });
-        }
-        return;
-      }
-      const p = pending; // anything else drops the question (counts as No) and is handled as a new request
-      pending = null;
-      p.no?.();
+    // While a confirmation is waiting (WP-I17): words never confirm. An exact negative cancels it; a message that only sounds like a yes or no is answered with a hint and does nothing; anything
+    // else is a normal request and the confirmation stays waiting (it is never confirmed, cancelled or replaced by it).
+    const waiting = confirmations.pendingId();
+    if (waiting) {
+      const kind = classifyReply(q);
+      if (kind === 'negative') return void cancelCard(waiting);
+      if (kind === 'reply')
+        return void bot({ text: 'To confirm, use the Confirm button on the card. To cancel, say cancel or use the Cancel button.', kind: 'warn' });
+      if (busy) bot({ text: 'A request is waiting for your decision. I will answer after you confirm or cancel it.' });
     }
     if (busy) return void queue.push(q);
     await handle(q);
@@ -714,6 +760,7 @@ export function mountAssistant(ctx) {
       }
       input.focus();
     } else {
+      confirmations.invalidate('closed').forEach((id) => retire(id, 'closed')); // closing the panel cancels a waiting confirmation
       rec?.stop();
       bargeIn({ synth, turn, state: voiceState, toListening: false });
     }

@@ -2,6 +2,8 @@
 // Pure functions only (no DOM, no network), so the same rules run in the browser and in the unit tests. The result is an intent plus the things found in the sentence
 // (names, amounts, numbers, a screen, a date range). The assistant screen turns an intent into real calls; the API still checks every permission itself.
 
+import { classifyReply } from './assistant-confirm.js';
+
 /** Words a person says that mean "go to this screen" -> route path. */
 export const SCREEN_WORDS = {
   home: ['home', 'dashboard', 'ghar', 'mukhya', 'होम', 'डैशबोर्ड'],
@@ -223,7 +225,7 @@ const cap = (s) => s.replace(/(^|\s)(\p{L})/gu, (_, a, b) => a + b.toUpperCase()
 
 /**
  * Turns a sentence into { intent, ...details }. Intents: help, greet, navigate, sales, stock, low_stock, expiring, dues, customer_dues, find_customer,
- * add_customer, receive_payment, theme, language, logout, hide_header, show_header, confirm, cancel, unknown.
+ * add_customer, receive_payment, theme, language, logout, hide_header, show_header, reply, cancel, unknown.
  * `screens` is the list of routes the person may open ({ path, label }) so a custom menu name also works.
  */
 export function parseCommand(text, screens = []) {
@@ -233,35 +235,11 @@ export function parseCommand(text, screens = []) {
   const words = t.split(' ');
   const joined = ` ${t} `;
 
-  // Answers to a question the assistant asked.
-  if (
-    has(words, [
-      'yes',
-      'yeah',
-      'yep',
-      'confirm',
-      'ok',
-      'okay',
-      'proceed',
-      'haan',
-      'han',
-      'ha',
-      'haa',
-      'kar',
-      'karo',
-      'theek',
-      'thik',
-      'हाँ',
-      'हां',
-      'ठीक',
-      'करो',
-      'हो',
-    ]) &&
-    words.length <= 4
-  )
-    return { intent: 'confirm', text: raw };
-  if (has(words, ['no', 'nope', 'cancel', 'stop', 'nahi', 'nahin', 'mat', 'ruko', 'नहीं', 'रुको', 'रद्द']) && words.length <= 4)
-    return { intent: 'cancel', text: raw };
+  // Answers to a question the assistant asked (WP-I17): an exact negative cancels; anything else that sounds like a yes or no is only a 'reply' and never confirms anything. Confirming is done by
+  // the confirmation control of the card, never by words (see assistant-confirm.js).
+  const reply = classifyReply(raw);
+  if (reply === 'negative') return { intent: 'cancel', text: raw };
+  if (reply === 'reply') return { intent: 'reply', text: raw };
 
   if (has(words, ['help', 'madad', 'kya kar sakte', 'what can you do', 'मदद']) || t === '?') return { intent: 'help', text: raw };
   if (words.length <= 3 && has(words, ['hi', 'hello', 'hey', 'namaste', 'namaskar', 'नमस्ते', 'हेलो'])) return { intent: 'greet', text: raw };

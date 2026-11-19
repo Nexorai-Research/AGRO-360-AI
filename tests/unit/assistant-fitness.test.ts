@@ -82,3 +82,30 @@ for (const [tool, file, decorator] of [
     assert.match(handlerOf(file, decorator), KEYED);
   });
 }
+
+// WP-I17 / ACR-010: no second confirmation path. Pending business actions are run only from the confirmation controller's activate(), which is called only from a card's Confirm control;
+// no word, typed or spoken, is routed to an action; nothing invites a spoken yes or opens the microphone for one.
+test('the browser has no path that confirms a pending action by words, and only the Confirm control calls activate', () => {
+  const assistant = strip(read('apps/web/src/assistant.js'));
+  const tools = strip(read('apps/web/src/assistant-tools.js'));
+  const nlu = strip(read('apps/web/src/assistant-nlu.js'));
+  const confirm = strip(read('apps/web/src/assistant-confirm.js'));
+  assert.equal(/submit\(\s*['"`]yes['"`]\s*\)/.test(assistant), false, 'the Confirm control must not send the word yes through the text path');
+  assert.equal(/Say yes or no/i.test(assistant), false, 'nothing invites a spoken yes');
+  assert.equal(/skills\.confirm|intent === 'confirm'|intent: 'confirm'/.test(assistant + nlu), false, 'no confirming intent exists');
+  assert.equal(/\bpending\s*=/.test(assistant), false, 'the old global pending slot is gone (the controller owns the state)');
+  assert.equal(/onend[\s\S]{0,200}listen\(\)/.test(assistant), false, 'the microphone does not open by itself after a question');
+  const calls = [...assistant.matchAll(/confirmations\.activate\(/g)].length;
+  assert.equal(calls, 1, 'activate is called in exactly one place (activateCard)');
+  assert.match(assistant, /onClick: \(\) => void activateCard\(id\)/, 'activateCard is wired to the Confirm control');
+  assert.equal(/activateCard\(/.test(tools + nlu + confirm), false, 'no other module can start an action');
+});
+
+test('the write tools bind one idempotency key to each proposal and resolve the branch before the card', () => {
+  const tools = strip(read('apps/web/src/assistant-tools.js'));
+  const body = tools.slice(tools.indexOf('async record_payment'));
+  assert.ok(body.indexOf("api('GET', '/branches')") < body.indexOf('await confirm('), 'the branch is chosen before the confirmation card');
+  assert.equal((tools.match(/newIdempotencyKey\(\)/g) ?? []).length, 2, 'one key per proposal in each write tool');
+  assert.equal((tools.match(/'Idempotency-Key': idem/g) ?? []).length, 2, 'each write call carries its proposal key');
+  assert.equal(/said !== true/.test(tools), true, 'only a true confirmation proceeds');
+});
