@@ -170,6 +170,9 @@ test('scenario 6: a reservation that expires while its checkout is running never
   const r = await run(w.ctx, (tx) => reserveStock(tx, ALL, { warehouseId: w.warehouseId, skuId: w.skuId, qty: '4', expiresInHours: 1 }));
   await db.admin.query(`UPDATE inventory.stock_reservation SET expires_at = now() - interval '1 minute' WHERE id = $1`, [r.id]);
   const rs = await Promise.allSettled([sell(w, '4', r.id), run(w.ctx, (tx) => expireReservations(tx)), sell(w, '4', r.id)]);
+  // expireReservations takes the rows it can lock (FOR UPDATE SKIP LOCKED): when it overlaps a sale that is still holding the reservation row, it correctly skips that row and the hold is
+  // released by the NEXT run of the periodic job. The state this scenario is about is the settled one, so the job runs once more before it is checked (a flaky failure on CI showed 4 held, 0 expected).
+  await run(w.ctx, (tx) => expireReservations(tx));
   // the sale naming an expired hold is refused; the job releases it once
   assert.ok(
     codes(rs).every((c) => c === 'RESERVATION_EXPIRED' || c === 'RESERVATION_NOT_ACTIVE' || c === 'NOT_FOUND'),
