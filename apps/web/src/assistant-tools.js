@@ -6,6 +6,7 @@ import { toast } from './ui.js';
 import { scanPage, fillField, searchPage, highlight } from './assistant-page.js';
 import { findScreens } from './assistant-help.js';
 import { readAllowed } from './assistant-paths.js';
+import { newIdempotencyKey } from './assistant-confirm.js';
 
 const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -26,9 +27,18 @@ export function shrink(data) {
 }
 
 /**
- * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows)` shows a Yes/No card and resolves true or false.
+ * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows, label)` shows a confirmation card and resolves true ONLY when the person activates the card's confirm control;
+ * otherwise it resolves a reason ('cancelled', 'replaced', 'closed', 'aborted', 'expired') and nothing is done.
  * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
  */
+/** What the model is told when the person did not confirm. */
+const notDone = (why) =>
+  why === 'replaced'
+    ? 'Not done: a newer request replaced this one. Nothing was changed.'
+    : why === 'closed' || why === 'aborted' || why === 'expired'
+      ? 'Not done: the request is no longer waiting. Nothing was changed.'
+      : 'The person said no. Nothing was changed.';
+
 export function makeTools(ctx, confirm) {
   const customer = async (id) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
@@ -60,9 +70,11 @@ export function makeTools(ctx, confirm) {
       ];
       if (village) rows.push(['Village', village]);
       if (gstin) rows.push(['GSTIN', gstin]);
-      if (!(await confirm(`Add customer ${name}?`, rows))) return 'The person said no. Nothing was changed.';
+      const idem = newIdempotencyKey(); // one key per proposal: the call below is made once per confirmation
+      const said = await confirm(`Add customer ${name}?`, rows, 'Add customer');
+      if (said !== true) return notDone(said);
       const body = { name: String(name), mobile: String(mobile), ...(village ? { village: String(village) } : {}), ...(gstin ? { gstin: String(gstin) } : {}) };
-      const made = await api('POST', '/customers', { body });
+      const made = await api('POST', '/customers', { body, headers: { 'Idempotency-Key': idem } });
       toast(`Customer ${name} added.`);
       return `Customer created${made?.id ? ` (id ${made.id})` : ''}.`;
     },
@@ -72,24 +84,29 @@ export function makeTools(ctx, confirm) {
       if (!(amt > 0) || amt > 1e8) return 'Not done: the amount must be more than 0.';
       if (!MODES.has(mode)) return `Not done: the payment mode must be one of ${[...MODES].join(', ')}.`;
       const c = await customer(customerId);
+      // The branch is resolved BEFORE the card so the card shows exactly what will be sent (it used to be chosen after the confirmation).
+      const branches = ((await api('GET', '/branches')).items ?? []).filter((b) => b.status === 'ACTIVE');
+      if (!branches.length) throw new Error('there is no active branch to record the payment against');
+      const branch = branches[0];
       const rows = [
         ['Customer', `${c.name}${c.mobile ? ` (${c.mobile})` : ''}`],
         ['Amount', inr(amt)],
         ['Mode', mode],
+        ['Branch', branch.name ?? branch.code ?? 'the first active branch'],
       ];
       if (reference) rows.push(['Reference', reference]);
-      if (!(await confirm(`Record ${inr(amt)} ${mode} from ${c.name}?`, rows))) return 'The person said no. Nothing was changed.';
-      const branches = ((await api('GET', '/branches')).items ?? []).filter((b) => b.status === 'ACTIVE');
-      if (!branches.length) throw new Error('there is no active branch to record the payment against');
+      const idem = newIdempotencyKey(); // one key per proposal
+      const said = await confirm(`Record ${inr(amt)} ${mode} from ${c.name}?`, rows, `Record ${inr(amt)}`);
+      if (said !== true) return notDone(said);
       const body = {
         customerId: c.id,
-        branchId: branches[0].id,
+        branchId: branch.id,
         modeCode: mode,
         amount: amt,
         receiptDate: day(),
         ...(reference ? { reference: String(reference) } : {}),
       };
-      await api('POST', '/receipts', { body });
+      await api('POST', '/receipts', { body, headers: { 'Idempotency-Key': idem } });
       toast('Receipt recorded.');
       return `Receipt of ${inr(amt)} recorded for ${c.name}; it was applied to the oldest dues first.`;
     },

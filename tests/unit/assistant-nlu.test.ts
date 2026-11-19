@@ -59,10 +59,17 @@ test('settings commands', () => {
   assert.equal(p('hide header').intent, 'hide_header');
 });
 
-test('yes and no answer a question; nonsense is unknown', () => {
-  assert.equal(p('yes').intent, 'confirm');
-  assert.equal(p('haan karo').intent, 'confirm');
+// WP-I17 / ACR-010 (OA-04, OA-05, OA-06): words never confirm. An exact negative cancels; anything else that sounds like a yes or no is only a 'reply' (it never confirms or cancels); nonsense is unknown.
+// This replaces the earlier expectation that 'yes' and 'haan karo' are a confirmation.
+test('an exact negative cancels; a yes, a haan karo and a negation-bearing phrase are only replies and never confirm; nonsense is unknown', () => {
   assert.equal(p('nahi').intent, 'cancel');
+  assert.equal(p('cancel').intent, 'cancel');
+  assert.equal(p('yes').intent, 'reply');
+  assert.equal(p('haan karo').intent, 'reply');
+  assert.equal(p('nahi karo').intent, 'reply', 'a negation with karo must not be read as a confirmation');
+  assert.equal(p('mat karo').intent, 'reply');
+  assert.equal(p('ok cancel').intent, 'reply', 'ambiguous: neither confirms nor cancels');
+  assert.notEqual(p('yes').intent, 'confirm');
   assert.equal(p('xyzzy plugh').intent, 'unknown');
   assert.equal(p('').intent, 'unknown');
 });
