@@ -10,6 +10,8 @@ export interface Cfg {
   model: string;
   baseUrl: string;
   cliPath: string;
+  /** G22 / ACR-010: whether the model may ask for BUSINESS WRITES (class C tools: record_payment, add_customer). Off unless ASSISTANT_ALLOW_CHAT_WRITES=true: client-side confirmation is not server-side approval (WP-T3b). */
+  allowWrites?: boolean;
 }
 
 /** The tools the browser knows how to run. A name here must exist in apps/web/src/assistant-tools.js. */

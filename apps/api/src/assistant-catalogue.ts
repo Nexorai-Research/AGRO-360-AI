@@ -37,8 +37,10 @@ export const TOOL_META: Readonly<Record<string, ToolMeta>> = {
   record_payment: { class: 'C', tier: 'T3', permissions: ['receipt.create'], executor: 'browser', confirm: 'card' },
 };
 
-export type Refusal = { tool: string; reason: 'UNKNOWN' | 'INVALID' | 'DENIED' };
+export type Refusal = { tool: string; reason: 'UNKNOWN' | 'INVALID' | 'DENIED' | 'BLOCKED' };
 export const REFUSED_TEXT = 'I could not run that request. Please check that your role allows it, or ask in another way.';
+export const WRITES_OFF_TEXT =
+  'Recording payments and adding customers through the assistant is switched off on this server. Please use the Receipts or Customers screen.';
 
 type Schema = { type?: string; properties?: Record<string, { type?: string; enum?: readonly string[]; maxLength?: number }>; required?: readonly string[] };
 const kindOf = (v: unknown): string => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
@@ -83,6 +85,8 @@ export function reviewToolRequests(
   content: readonly Block[],
   stopReason: string,
   held: readonly string[] | undefined,
+  /** false: class C tools (business writes) are removed (G22: no chat writes without server-side approval, WP-T3b). The default keeps the pure function permissive; the orchestrator passes the server setting. */
+  allowWrites = true,
 ): { content: Block[]; stopReason: string; refusals: Refusal[] } {
   const refusals: Refusal[] = [];
   const kept: Block[] = [];
@@ -97,12 +101,13 @@ export function reviewToolRequests(
     if (!meta || !def) refusals.push({ tool: name.slice(0, 40), reason: 'UNKNOWN' });
     else {
       const args = normaliseArgs(def.input_schema as Schema, b.input);
-      if (!args) refusals.push({ tool: name, reason: 'INVALID' });
+      if (meta.class === 'C' && !allowWrites) refusals.push({ tool: name, reason: 'BLOCKED' });
+      else if (!args) refusals.push({ tool: name, reason: 'INVALID' });
       else if (held && meta.permissions.some((p) => !held.includes(p))) refusals.push({ tool: name, reason: 'DENIED' });
       else kept.push({ ...b, input: args }); // the browser receives the normalised arguments
     }
   }
   if (!refusals.length) return { content: kept, stopReason, refusals }; // `kept` holds every block, with the normalised arguments
-  kept.push({ type: 'text', text: REFUSED_TEXT });
+  kept.push({ type: 'text', text: refusals.every((r) => r.reason === 'BLOCKED') ? WRITES_OFF_TEXT : REFUSED_TEXT });
   return { content: kept, stopReason: kept.some((b) => b.type === 'tool_use') ? stopReason : 'end_turn', refusals };
 }

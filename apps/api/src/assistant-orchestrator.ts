@@ -54,7 +54,7 @@ export class AssistantOrchestrator {
   }
   /** WP-T3d: what the model asked for is only a request; unknown tools, malformed arguments and tools the person's role does not allow never reach the browser (counted by reason, never by text). */
   private review(req: AuthedRequest, out: ReasoningResult): { content: Block[]; stopReason: string } {
-    const r = reviewToolRequests(out.content as Block[], out.stopReason, req.subject!.permissions);
+    const r = reviewToolRequests(out.content as Block[], out.stopReason, req.subject!.permissions, this.cfg?.allowWrites === true);
     for (const f of r.refusals) inc('agro360_assistant_tool_refusals_total', { reason: f.reason });
     return r;
   }
@@ -99,6 +99,11 @@ export class AssistantOrchestrator {
       countTurn(mode, 'refused');
       throw e;
     }
+  }
+
+  /** G22: business writes through the assistant (class C tools, and the browser's own typed write commands) are allowed only when the server says so; anything else is blocked. */
+  capabilities(): { chatWrites: boolean } {
+    return { chatWrites: this.cfg?.allowWrites === true };
   }
 
   /** The answer of the model to the conversation so far: { content: blocks, stopReason, versions }. Every signed-in person may use it; what its tools can do is decided by the API. */

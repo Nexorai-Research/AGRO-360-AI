@@ -188,7 +188,7 @@ export interface AppDeps {
   /** Secret (32+ characters) that signs M15 approval tokens. Absent => AI approve / execute answer 503 AI_NOT_CONFIGURED. */
   aiSecret?: string;
   /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
-  assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string };
+  assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string; allowWrites?: boolean };
   /** The forecast service for weather alerts (UC-257). Absent => no forecast is fetched and the weather answers say so. */
   weather?: WeatherProvider;
   /** The photo reader for shelf stock estimation (UC-G16). Absent => POST /ai/shelf-check answers 503 SHELF_VISION_NOT_CONFIGURED. */

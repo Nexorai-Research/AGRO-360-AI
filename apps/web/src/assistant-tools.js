@@ -35,9 +35,11 @@ export function shrink(data) {
 const notDone = (why) =>
   why === 'replaced'
     ? 'Not done: a newer request replaced this one. Nothing was changed.'
-    : why === 'closed' || why === 'aborted' || why === 'expired'
-      ? 'Not done: the request is no longer waiting. Nothing was changed.'
-      : 'The person said no. Nothing was changed.';
+    : why === 'blocked'
+      ? 'Not done: recording payments and adding customers through the assistant is switched off on this server. Nothing was changed.'
+      : why === 'closed' || why === 'aborted' || why === 'expired'
+        ? 'Not done: the request is no longer waiting. Nothing was changed.'
+        : 'The person said no. Nothing was changed.';
 
 export function makeTools(ctx, confirm) {
   const customer = async (id) => {
