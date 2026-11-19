@@ -1,0 +1,30 @@
+# 13 Reliability and Failure Architecture
+
+Status: **PROPOSED architecture, Prompt 02. Documentation only; no code, schema or configuration changed.** No programming technology, framework, model, provider or third-party service is selected. Legend: **[V]** verified in the repository (evidence path given), **[P]** proposed, **[U]** unknown / to investigate. Prior baselines: `docs/assistant/baseline/` (Prompt 00), `docs/assistant/prs/` (Prompt 01). Index: [README.md](README.md).
+
+| Scenario                        | Detection                                        | User communication and behaviour                                                                              | Recovery                                                                   |
+| ------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| AI provider unavailable or slow | Reasoning port error or timeout                  | Offline rule-based mode (CMP-34); no writes proposed; message names the cause class not internals             | Retry the same request on person's action; circuit state visible to admins |
+| Business API failure            | Owner endpoint error                             | Report which data could not be read; answer from what is available, marked partial                            | Retry read once; no guessing                                               |
+| Invalid context                 | Context element error, missing or stale          | Mark element missing or stale in the answer; refuse figures that depend on it                                 | Live read option; admin sees projection quarantine                         |
+| Permission rejection            | Policy or owner module refuses                   | Say what capability is missing without exposing data; offer the screen or an administrator                    | None needed                                                                |
+| Tool timeout                    | Execution timeout                                | Reads: retry once. Writes: do not retry; re-read the record; state the verified outcome or that it is unknown | Person decides next step; idempotency key prevents duplicates              |
+| Duplicate requests              | Repeated confirmation or retried call            | Idempotency returns the first result                                                                          | None                                                                       |
+| Network disconnection           | Client loses connection mid-turn                 | Partial stream is discarded; typed text kept; pending proposal expires                                        | Resume with a fresh turn; unfinished drafts remain in the owning module    |
+| Voice recognition failure       | No speech, low confidence, wrong language        | Ask to repeat or switch to typing; low-confidence amounts always read back                                    | Text fallback                                                              |
+| Interrupted execution           | Session closed or process stops during execution | On return: re-read the target; report done, not done, or unknown                                              | Owner module state is authoritative                                        |
+| Partial business operation      | Module reports partial effect                    | State exactly what changed and the existing reversal path; no automatic compensation                          | Normal module reversal process                                             |
+| Memory retrieval failure        | Memory service error                             | Continue without memory and say so only if it matters                                                         | Retry later                                                                |
+| Knowledge retrieval failure     | No passage or service error                      | Say it cannot answer from approved knowledge; never answer uncited                                            | Retry; escalate to an expert where a workflow exists                       |
+| Audit write failure             | Decision log cannot be written                   | Block writes and approvals; reads reported to the admin                                                       | Fix store; replay not allowed                                              |
+| Control plane failure           | Switch or quota cannot be read                   | Fail closed                                                                                                   | Restore store                                                              |
+
+General rules: fail closed for authorization, switches, quota and audit; fail open only for pure display and fallback typing; never present partial output as complete; every failure class has a fixed plain-language message and a test.
+
+Verified capabilities used: offline rule-based mode [V `assistant-nlu.js`]; incomplete-stream refusal [V `StreamAssembler`]; guard fail-closed [V `assistant.controller.ts` comment]; idempotent endpoints [V `idempotency.ts`]; projection quarantine and rebuild [V `PROMPT_12` s14]; per-franchise failure isolation in scheduler [V].
+
+## Correction (ACR-006)
+
+Applied 2026-11-19 on the owner's approval ("all recommended approved hai, apply karo"). Additive: no earlier row is changed; where this section differs from an earlier row, this section governs. Baseline AST-BL-001 version 1.1.0. Request: `closure/WP_T9_CHANGE_REQUEST_PACK.md`.
+
+The consolidated failure matrix, including approval expiration as a failure of its own, is adopted in `contracts/17`, section "Consolidated failure matrix adopted". It adds attributes to this document's failures and changes none of its recovery or incident rules.

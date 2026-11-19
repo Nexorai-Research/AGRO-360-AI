@@ -1,5 +1,7 @@
 // Pure parts of the AI assistant (tool list, system prompt, conversation validation): no framework, so they are unit-tested on their own.
 import { DomainError } from '#kernel';
+import { MAX_BODY_CHARS, MAX_MESSAGES } from './assistant-contract.ts';
+import type { Block, Msg } from './assistant-contract.ts';
 
 export interface Cfg {
   /** 'api' = the Anthropic API with a key (production). 'claude-cli' = the Claude Code program installed on this machine, signed in as its owner (local development only). */
@@ -137,12 +139,9 @@ How to work:
 - AI advice endpoints (/ai/...) give suggestions, not facts. Say what they are based on. If one answers INSUFFICIENT_DATA, say the data is not enough and why; never turn it into a number. Never say you approved, ordered or changed anything for a recommendation: a person approves it on the Recommendations screen.
 - Reply in the language the person used (Hindi, Hinglish, Marathi, English, ...). The screens are currently set to "${lang}". Keep answers short and easy to say aloud: a sentence or two, then a few key figures. No markdown, no tables, no emoji, no URLs.`;
 
-const MAX_MESSAGES = 40;
-const MAX_BODY_CHARS = 120_000;
-const TOOL_NAMES = new Set<string>(TOOLS.map((t) => t.name));
+export const TOOL_NAMES = new Set<string>(TOOLS.map((t) => t.name));
 
-export type Block = { type: string; [k: string]: unknown };
-type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
+export type { Block, Msg } from './assistant-contract.ts';
 
 /** Rejects anything that is not a plausible conversation, so the endpoint cannot be used as a free-form proxy to the model. */
 export function validateConversation(body: unknown): { messages: Msg[]; today: string; lang: string } {
