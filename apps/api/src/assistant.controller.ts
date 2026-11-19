@@ -6,7 +6,7 @@
 //
 // WP-T2b: this file is now only the HTTP edge (route, permission, injection of the configuration). The turn itself - limit, validation, guard, reasoning call, decision log - lives in
 // assistant-orchestrator.ts, and the call to the external reasoning capability in assistant-reasoning.ts (the only place that makes it). Behaviour is unchanged.
-import { Body, Controller, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import type { Pool } from '#db';
 import type { Cfg } from './assistant-core.ts';
 import { askClaudeCli } from './assistant-cli.ts';
@@ -25,6 +25,11 @@ export class AssistantController {
   private readonly turn: AssistantOrchestrator;
   constructor(@Inject(ASSISTANT_CONFIG) cfg: Cfg | null, @Inject(PG_POOL) pool: Pool) {
     this.turn = new AssistantOrchestrator(cfg, pool);
+  }
+
+  /** G22: what the assistant may do on this server. `chatWrites` is false unless the server allows business writes through the assistant (ASSISTANT_ALLOW_CHAT_WRITES); the browser consults it before it proposes a write, so the person-typed commands are blocked too. Fails closed. */
+  @Get('assistant/capabilities') @RequirePermission('identity.session.view') capabilities() {
+    return this.turn.capabilities();
   }
 
   /** The answer of the model to the conversation so far: { content: blocks, stopReason }. Every signed-in person may use it; what its tools can do is decided by the API. */

@@ -109,3 +109,13 @@ test('the write tools bind one idempotency key to each proposal and resolve the 
   assert.equal((tools.match(/'Idempotency-Key': idem/g) ?? []).length, 2, 'each write call carries its proposal key');
   assert.equal(/said !== true/.test(tools), true, 'only a true confirmation proceeds');
 });
+
+// G22: every path that proposes a business write first asks the server whether it is allowed (and no answer means no).
+test('the browser asks the server before it proposes any business write, and fails closed', () => {
+  const assistant = strip(read('apps/web/src/assistant.js'));
+  assert.match(assistant, /const writesAllowed = async \(\) => \{[\s\S]*?catch \{\s*return false;/, 'writesAllowed fails closed');
+  assert.match(assistant, /\/assistant\/capabilities/);
+  const rule = assistant.slice(assistant.indexOf('add_customer: async'), assistant.indexOf('// ---- the AI model ----'));
+  assert.equal((rule.match(/await writesAllowed\(\)/g) ?? []).length, 2, 'both typed write commands (add customer, receive payment) check the server first');
+  assert.match(assistant, /writesAllowed\(\)\.then\(\(on\) => \{\s*if \(!on\) return resolve\('blocked'\)/, 'the model tools check it too');
+});

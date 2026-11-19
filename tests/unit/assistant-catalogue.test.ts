@@ -118,3 +118,26 @@ test('F1 security: normalisation never changes which tools or permissions are ac
   assert.equal(pass('open_customer', { customerId: '500' }, []).content[0]?.type, 'tool_use');
   assert.equal(inputOf(pass('open_customer', { customerId: '500' }, []))?.customerId, '500');
 });
+
+// G22 / ACR-010: business writes (class C) are removed when the server does not allow chat writes; reads and navigation are untouched; the text says it is switched off.
+test('class C tools are blocked when writes are not allowed, with their own reason and sentence; class A is untouched', () => {
+  const pay = use('record_payment', { customerId: 'c1', amount: 5, mode: 'CASH' });
+  const cust = use('add_customer', { name: 'A', mobile: '9876543210' });
+  const read = use('get', { path: '/customers' });
+  const r = reviewToolRequests([pay, cust, read], 'tool_use', ['receipt.create', 'customer.create'], false);
+  assert.deepEqual(
+    r.refusals.map((x) => [x.tool, x.reason]),
+    [
+      ['record_payment', 'BLOCKED'],
+      ['add_customer', 'BLOCKED'],
+    ],
+  );
+  assert.equal(r.content.filter((b) => b.type === 'tool_use').length, 1, 'the read stays');
+  assert.match(String(r.content[r.content.length - 1]!.text), /switched off on this server/);
+  const allowed = reviewToolRequests([pay], 'tool_use', ['receipt.create'], true);
+  assert.equal(allowed.refusals.length, 0);
+  const onlyWrite = reviewToolRequests([pay], 'tool_use', ['receipt.create'], false);
+  assert.equal(onlyWrite.stopReason, 'end_turn');
+  // a write blocked by the switch is never reported as an invalid request or a permission problem
+  assert.equal(onlyWrite.refusals[0]!.reason, 'BLOCKED');
+});

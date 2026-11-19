@@ -30,7 +30,7 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startAssistantHarness(opts: { tenants?: number; assistant?: 'configured' | 'none' } = {}): Promise<Harness> {
+export async function startAssistantHarness(opts: { tenants?: number; assistant?: 'configured' | 'none'; allowWrites?: boolean } = {}): Promise<Harness> {
   const db = await createTestDb();
   const provider = await startFakeProvider();
   const pair = await generateKeyPair('RS256');
@@ -51,7 +51,10 @@ export async function startAssistantHarness(opts: { tenants?: number; assistant?
     accessTtlMs: 0,
     tokenRoleFallback: false,
     aiSecret: 'api-foundation-secret-'.padEnd(40, 'x'),
-    assistant: opts.assistant === 'none' ? undefined : { provider: 'api', apiKey: 'test-key', model: 'test-model', baseUrl: provider.url, cliPath: '' },
+    assistant:
+      opts.assistant === 'none'
+        ? undefined
+        : { provider: 'api', apiKey: 'test-key', model: 'test-model', baseUrl: provider.url, cliPath: '', allowWrites: opts.allowWrites !== false },
     rateLimit: { windowMs: 60_000, max: 100_000 },
     auth: { issuer: ISS, audience: AUD, keyResolver: pair.publicKey },
   });

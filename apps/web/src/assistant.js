@@ -178,6 +178,16 @@ export function mountAssistant(ctx) {
     caption(text);
     say(text);
   };
+  /** G22 / WP-T3b: may the assistant do business writes on this server? Asked every time a write is about to be proposed; any failure means NO (fails closed). */
+  const writesAllowed = async () => {
+    try {
+      return (await api('GET', '/assistant/capabilities'))?.chatWrites === true;
+    } catch {
+      return false;
+    }
+  };
+  const SWITCHED_OFF =
+    'Recording payments and adding customers through the assistant is switched off on this server. Please use the Receipts or Customers screen.';
   /** The card is finished (confirmed, cancelled, replaced, closed, aborted or expired): its controls stop working and it says why. */
   const closeCard = (id, note) => {
     const c = cards.get(id);
@@ -245,13 +255,16 @@ export function mountAssistant(ctx) {
   /** A confirmation card for the AI's tools: resolves true ONLY when the Confirm control is activated; otherwise it resolves the reason (cancelled, replaced, closed, aborted, expired). */
   const confirmAsk = (text, rows, label) =>
     new Promise((resolve) => {
-      ask(
-        text,
-        () => resolve(true),
-        rows,
-        (why) => resolve(why ?? 'cancelled'),
-        label,
-      );
+      writesAllowed().then((on) => {
+        if (!on) return resolve('blocked'); // G22: the server has not allowed business writes through the assistant
+        ask(
+          text,
+          () => resolve(true),
+          rows,
+          (why) => resolve(why ?? 'cancelled'),
+          label,
+        );
+      });
     });
   const tools = makeTools(ctx, confirmAsk);
 
@@ -451,6 +464,7 @@ export function mountAssistant(ctx) {
           text: `To add a customer I also need ${miss.join(' and ')}. Try: "add customer Ramesh Patil mobile 9876543210 village Wadgaon".`,
           kind: 'warn',
         });
+      if (!(await writesAllowed())) return bot({ text: SWITCHED_OFF, kind: 'warn' });
       const idem = newIdempotencyKey(); // one key per proposal
       ask(
         `Add customer ${c.name}, mobile ${c.mobile}${c.village ? `, village ${c.village}` : ''}?`,
@@ -472,6 +486,7 @@ export function mountAssistant(ctx) {
 
     receive_payment: async (c) => {
       if (!need('receipt.create', 'recording payments')) return;
+      if (!(await writesAllowed())) return bot({ text: SWITCHED_OFF, kind: 'warn' });
       if (!c.customer) return bot({ text: 'Whose payment? Try: "received 500 from Ramesh in cash".', kind: 'warn' });
       const cust = await oneCustomer(c.customer);
       if (!cust) return;
