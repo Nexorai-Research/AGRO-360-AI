@@ -477,12 +477,16 @@ test('provider adapters (no network): WhatsApp Cloud API and SMS gateway request
   // a channel that is off, or not https, or slow, fails without sending
   await run(t, (tx) => saveChannel(tx, 'SMS', { ...SMS, enabled: false }, cipher));
   await assert.rejects(
-    run(t, (tx) => channelSender(tx, cipher, fakeFetch).send({ id: 'm', channel: 'SMS', recipient: '9300000002', body: 'x', language: 'en', idempotencyKey: 'k-1' })),
+    run(t, (tx) =>
+      channelSender(tx, cipher, fakeFetch).send({ id: 'm', channel: 'SMS', recipient: '9300000002', body: 'x', language: 'en', idempotencyKey: 'k-1' }),
+    ),
     /not enabled/,
   );
   await run(t, (tx) => saveChannel(tx, 'SMS', { ...SMS, settings: { ...SMS.settings, endpoint: 'http://plain.example' } }, cipher));
   await assert.rejects(
-    run(t, (tx) => channelSender(tx, cipher, fakeFetch).send({ id: 'm', channel: 'SMS', recipient: '9300000002', body: 'x', language: 'en', idempotencyKey: 'k-1' })),
+    run(t, (tx) =>
+      channelSender(tx, cipher, fakeFetch).send({ id: 'm', channel: 'SMS', recipient: '9300000002', body: 'x', language: 'en', idempotencyKey: 'k-1' }),
+    ),
     /https/,
   );
   const err = await run(t, (tx) =>

@@ -218,7 +218,10 @@ async function claimDue(tx: Tx, limit: number): Promise<{ claimed: Due[]; suppre
     ).rows[0];
     // UC-248: an address on the channel's opt-out list is never contacted, whatever the consent says
     if (m.recipient && m.channel !== 'CALL') {
-      const listed = await tx.query(`SELECT 1 FROM comms.opt_out WHERE channel = $1 AND lower(address) = lower($2) AND removed_at IS NULL`, [m.channel, m.recipient]);
+      const listed = await tx.query(`SELECT 1 FROM comms.opt_out WHERE channel = $1 AND lower(address) = lower($2) AND removed_at IS NULL`, [
+        m.channel,
+        m.recipient,
+      ]);
       if (listed.rows.length) {
         await tx.query(`UPDATE comms.message SET status = 'SUPPRESSED', suppress_reason = 'OPTED_OUT', status_changed_at = now() WHERE id = $1`, [m.id]);
         out.suppressed++;
@@ -293,11 +296,10 @@ async function recordOutcome(tx: Tx, m: Due, provider: string, res: ProviderResu
   );
   // UC-248: a hard bounce that ends the retries also puts the address on the opt-out list for good
   if (d.status === 'FAILED' && m.recipient && m.channel !== 'CALL' && isHardBounce(text))
-    await tx.query(`INSERT INTO comms.opt_out (tenant_id, id, channel, address, reason) VALUES (shared.current_tenant(), $1, $2, $3, 'HARD_BOUNCE') ON CONFLICT DO NOTHING`, [
-      uuidv7(),
-      m.channel,
-      m.recipient,
-    ]);
+    await tx.query(
+      `INSERT INTO comms.opt_out (tenant_id, id, channel, address, reason) VALUES (shared.current_tenant(), $1, $2, $3, 'HARD_BOUNCE') ON CONFLICT DO NOTHING`,
+      [uuidv7(), m.channel, m.recipient],
+    );
   return d.status;
 }
 
