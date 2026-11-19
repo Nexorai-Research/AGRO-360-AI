@@ -88,7 +88,9 @@ export async function accountPage(ctx) {
         ),
         section(
           'Where you are signed in',
-          sessions.error ? h('p', { class: 'form-error' }, `Sessions are unavailable: ${sessions.error}`) : null,
+          sessions.error
+            ? h('p', { class: 'muted' }, 'Your signed-in devices cannot be listed right now. Please try again later, or ask your franchise admin.')
+            : null,
           table(
             [
               { title: 'Started', render: (s) => fmtDate(s.startedAt) },

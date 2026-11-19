@@ -137,6 +137,8 @@ export async function hrPage(ctx) {
   const attendanceTab = async () => {
     const reg = periodView(
       async (period) => {
+        // the register needs hr.attendance.view; a person with only self-service (check in / out) must not hit a refused call
+        if (!can('hr.attendance.view')) return h('p', { class: 'muted' }, 'Use Check in and Check out above. The full attendance register is for managers.');
         const { from, to } = monthRange(period);
         const r = await api('GET', `/hr/attendance${qs({ from, to })}`);
         return table(
@@ -646,7 +648,7 @@ export async function hrPage(ctx) {
     'Staff & payroll',
     'Employees, attendance, leave, pay and field work. Pay figures are visible only to people with the salary permission.',
     [
-      ['employees', 'Employees', can('hr.employee.manage') || can('hr.attendance.view') || can('hr.salary.view'), employeesTab],
+      ['employees', 'Employees', can('hr.employee.manage'), employeesTab], // the list itself needs hr.employee.manage on the server
       ['attendance', 'Attendance', can('hr.attendance.self') || can('hr.attendance.view') || can('hr.attendance.manage'), attendanceTab],
       ['leave', 'Leave', can('hr.leave.self') || can('hr.leave.approve'), leaveTab],
       ['salary', 'Salary', can('hr.salary.manage') || can('hr.salary.view'), salaryTab],

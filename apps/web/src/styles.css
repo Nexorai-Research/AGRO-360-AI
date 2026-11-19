@@ -3494,7 +3494,10 @@ div.tile {
 /* The dialog sits near the top and its form scrolls inside it, so a select list or calendar opened from a field always has room below it;
    the Cancel / Save row stays in view at the bottom whatever the form's length. */
 dialog.modal {
-  margin: 4vh auto auto;
+  /* centred on both axes (the browser centres a modal dialog when its margins are auto and it is inset 0) */
+  position: fixed;
+  inset: 0;
+  margin: auto;
   max-height: 92vh;
 }
 dialog.modal:has(> form.modal-form) {
@@ -3510,7 +3513,7 @@ dialog.modal > form.modal-form {
   overflow-y: auto;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 2px 4px 40vh 0; /* free space below the last field so a list opened from it is not clipped */
+  padding: 2px 4px 8px 0;
   margin-right: -4px;
 }
 .modal-form .actions.sticky {
@@ -3836,4 +3839,118 @@ button.home-stat.linklike:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* Settings: read-only view dialogs, filters, form action bars and policy cards */
+.view-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 12px 0 16px;
+}
+.view-list dt {
+  color: var(--muted);
+  font-weight: 550;
+}
+.view-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.inline-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.form-actions.sticky-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 0;
+  background: var(--glass-strong, var(--glass));
+  border-top: 1px solid var(--glass-border);
+}
+.form-actions.sticky-save[hidden] {
+  display: none;
+}
+.policy-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+.policy-card {
+  padding: 14px 16px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  margin-top: 12px;
+}
+.policy-card h3 {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--glass-border);
+}
+.row-actions {
+  gap: 6px;
+}
+
+/* a list's filter dropdowns sit on the same row as its search box */
+.table-tools.has-filters {
+  justify-content: flex-start;
+  align-items: center;
+}
+.table-tools.has-filters .table-search {
+  margin-left: auto;
+}
+.table-tools .inline-filter span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* a button that is not available (as opposed to busy): show "not allowed", not the loading cursor that .btn:disabled uses while an action runs */
+.btn.is-unavailable:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Room under the last field is added only while our own searchable list is open (it is drawn inside the dialog and would be clipped); native selects and date pickers
+   open outside the dialog, so a form no longer ends in a screenful of empty scroll. */
+.modal-form .form-body:has(.combo-list:not([hidden])) {
+  padding-bottom: 40vh;
+}
+
+/* The floating "Ask AI" button sits over the bottom-right corner: leave room under the page so the last row and the pager can be scrolled clear of it. */
+main {
+  padding-bottom: 96px;
+}
+
+/* General settings: a checkbox sits level with the first line of its (often long) description, at the right, so every row lines up whatever the text length. */
+.policy-card label.check {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.policy-card label.check > span {
+  flex: 1;
+}
+.policy-card label.check > input[type='checkbox'] {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* the searchable dropdown fills its field like every other input (it was shrinking to the width of its text) */
+.combo {
+  display: block;
+  width: 100%;
+}
+.combo .combo-input {
+  width: 100%;
+  box-sizing: border-box;
 }

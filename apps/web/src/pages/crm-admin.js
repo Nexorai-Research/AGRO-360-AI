@@ -38,6 +38,10 @@ export function tabbed(ctx, name, title, sub, tabs) {
       host.replaceChildren(h('p', { class: 'form-error' }, e.message));
     }
   };
+  if (!ok.length) {
+    ctx.mount(page(title, sub, h('p', { class: 'empty' }, 'Your role does not include any part of this screen. Ask your franchise admin if you need access.')));
+    return;
+  }
   ctx.mount(page(title, sub, bar, host));
   return show();
 }

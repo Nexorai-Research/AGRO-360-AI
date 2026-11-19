@@ -1,7 +1,7 @@
 // M03 Organisation & Configuration screens (UC-036..045). One page with tabs; each tab is a small, independent section. The server enforces every rule
 // (permissions, branch scope, locks, validation); this file only collects input and shows what the API answers.
 import { api, qs } from '../api.js';
-import { action, badge, formDialog, h, htmlPreview, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
 
 const TABS = [
   ['company', 'Company'],
@@ -34,24 +34,130 @@ const split = (s) =>
         .filter(Boolean)
     : [];
 const nz = (v) => (v === '' ? null : v);
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const isoDay = (d) => d.toISOString().slice(0, 10);
+
+/** Every settings list gets a search box and a pager (rows per page, previous / next) even when it is short. */
+const list = (columns, items, empty, name, searchPlaceholder, filters) =>
+  table(columns, items, empty, { name: `settings-${name}`, pager: true, search: true, searchPlaceholder, filters });
+
+/** A labelled dropdown for a list's filter row; `flt[key]` holds the choice so the list can redraw with it kept. */
+function filterSelect(flt, key, label, options, redraw) {
+  return h(
+    'label',
+    { class: 'inline-filter' },
+    h('span', {}, label),
+    h(
+      'select',
+      { class: 'tool-select', onChange: (e) => ((flt[key] = e.target.value), redraw()) },
+      [{ value: '', label: 'All' }, ...options].map((o) => h('option', { value: o.value, selected: o.value === flt[key] || null }, o.label)),
+    ),
+  );
+}
+
+/** Read-only look at one record: label / value pairs and a Close button. */
+function viewDialog(title, pairs) {
+  const dlg = h('dialog', { class: 'modal' });
+  const close = () => (dlg.close(), dlg.remove());
+  dlg.append(
+    h('h2', {}, title),
+    h(
+      'dl',
+      { class: 'view-list' },
+      pairs.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === null || v === undefined || v === '' ? '-' : v)]),
+    ),
+    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onClick: close }, 'Close')),
+  );
+  dlg.addEventListener('cancel', close);
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+/** The end of a financial year that starts on `startIso`: one year later, minus a day. */
+function yearEnd(startIso) {
+  const d = new Date(`${startIso}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCFullYear(d.getUTCFullYear() + 1);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return isoDay(d);
+}
+
+/** Small live message under an input (green when fine, red when not). */
+function liveNote(input, check) {
+  const note = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+  const run = () => {
+    const msg = check(input.value);
+    note.textContent = msg ?? '';
+    note.className = msg ? 'live-hint bad' : 'live-hint';
+    input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  };
+  input.addEventListener('input', run);
+  return { note, run };
+}
 
 export async function settingsPage(ctx) {
   const perms = new Set(ctx.perms ?? []);
   const root = h('div');
-  let tab = sessionStorageGet('agro360.settingsTab') || 'company';
-  if (!TABS.some(([k]) => k === tab)) tab = 'company';
+  const tabs = TABS.filter(([k]) => k !== 'company' || perms.has('org.company.manage'));
+  let tab = sessionStorageGet('agro360.settingsTab') || tabs[0]?.[0];
+  if (!tabs.some(([k]) => k === tab)) tab = tabs[0]?.[0];
   const body = h('div');
   const can = (p) => perms.has(p);
 
+  let branchNames = new Map();
   const sections = {
     company: async () => {
       if (!can('org.company.manage')) return h('p', { class: 'empty' }, 'You do not have permission to view the company profile.');
       const c = await api('GET', '/settings/company');
       const inputs = {};
+      const notes = {};
+      const UPPER_FIELDS = new Set(['gstin', 'pan', 'stateCode', 'bankIfsc']);
+      const MAXLEN = { gstin: 15, pan: 10, stateCode: 2, bankIfsc: 11 };
       const f = (name, label, value, hint) => {
-        inputs[name] = h('input', { type: 'text', value: value ?? '' });
-        return h('label', { class: 'field' }, h('span', {}, label), inputs[name], hint ? h('small', {}, hint) : null);
+        inputs[name] = h('input', { type: 'text', value: value ?? '', maxlength: MAXLEN[name], autocomplete: 'off' });
+        if (UPPER_FIELDS.has(name)) inputs[name].addEventListener('input', () => (inputs[name].value = inputs[name].value.toUpperCase()));
+        notes[name] = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+        return h('label', { class: 'field' }, h('span', {}, label), inputs[name], hint ? h('small', {}, hint) : null, notes[name]);
       };
+      // real-time checks under GSTIN, PAN, state code and IFSC
+      const problems = () => {
+        const gstin = inputs.gstin.value.trim();
+        const pan = inputs.pan.value.trim();
+        const state = inputs.stateCode.value.trim();
+        const ifsc = inputs.bankIfsc.value.trim();
+        return {
+          gstin: !gstin
+            ? null
+            : gstin.length < 15
+              ? `${15 - gstin.length} more character${15 - gstin.length === 1 ? '' : 's'} needed (15 in all)`
+              : !GSTIN_RE.test(gstin)
+                ? 'Not a valid GSTIN. Example: 27ABCDE1234F1Z5'
+                : pan && gstin.slice(2, 12) !== pan
+                  ? 'The GSTIN must contain the PAN (characters 3 to 12)'
+                  : state && gstin.slice(0, 2) !== state
+                    ? 'The first two digits of the GSTIN must match the state code'
+                    : null,
+          pan: pan && !PAN_RE.test(pan) ? 'Format: 5 letters, 4 digits, 1 letter. Example: ABCDE1234F' : null,
+          stateCode: state && !/^[0-9]{2}$/.test(state) ? 'A 2-digit GST state code, for example 27' : null,
+          bankIfsc: ifsc && !IFSC_RE.test(ifsc) ? 'Format: 4 letters, 0, then 6 letters or digits. Example: SBIN0001234' : null,
+        };
+      };
+      const showProblems = () => {
+        const p = problems();
+        for (const [k, msg] of Object.entries(p)) {
+          notes[k].textContent = msg ?? (inputs[k].value.trim() && k === 'gstin' ? 'Looks good' : '');
+          notes[k].className = msg ? 'live-hint bad' : 'live-hint';
+          inputs[k].setAttribute('aria-invalid', msg ? 'true' : 'false');
+        }
+        return Object.values(p).some(Boolean);
+      };
+      queueMicrotask(() => {
+        for (const k of ['gstin', 'pan', 'stateCode', 'bankIfsc']) inputs[k].addEventListener('input', showProblems);
+        showProblems();
+      });
+      const isDirty = () => Object.entries(inputs).some(([k, el]) => el.value.trim() !== String(c[k] ?? ''));
       return section(
         'Company profile',
         h(
@@ -77,30 +183,52 @@ export async function settingsPage(ctx) {
           f('signatoryName', 'Authorised signatory', c.signatoryName),
           f('signatoryDesignation', 'Signatory designation', c.signatoryDesignation),
         ),
-        action(
-          'Save company profile',
-          async () => {
-            const patch = {};
-            for (const [k, el] of Object.entries(inputs)) {
-              const v = el.value.trim();
-              if (k === 'legalName') patch[k] = v;
-              else patch[k] = nz(v);
-            }
-            const r = await api('PUT', '/settings/company', { version: c.version, body: patch });
-            toast(r.warnings?.length ? 'Saved. The GSTIN change applies to new documents only.' : 'Company profile saved');
-          },
-          { cls: 'btn primary', after: render },
+        h(
+          'div',
+          { class: 'form-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn',
+              onClick: async () => {
+                if (
+                  isDirty() &&
+                  !(await confirmDialog('Discard changes?', 'Your unsaved edits will be replaced with the saved company profile.', 'Discard changes'))
+                )
+                  return;
+                for (const [k, el] of Object.entries(inputs)) el.value = c[k] ?? '';
+                showProblems();
+              },
+            },
+            'Cancel',
+          ),
+          action(
+            'Save company profile',
+            async () => {
+              if (showProblems()) throw new Error('Fix the highlighted fields before saving');
+              const patch = {};
+              for (const [k, el] of Object.entries(inputs)) {
+                const v = el.value.trim();
+                if (k === 'legalName') patch[k] = v;
+                else patch[k] = nz(v);
+              }
+              const r = await api('PUT', '/settings/company', { version: c.version, body: patch });
+              toast(r.warnings?.length ? 'Saved. The GSTIN change applies to new documents only.' : 'Company profile saved');
+            },
+            { cls: 'btn primary', after: render },
+          ),
         ),
       );
     },
 
     branches: async () => {
-      const list = await api('GET', '/branches');
+      const rows = await api('GET', '/branches');
       const manage = can('org.branch.manage');
       return section(
         'Branches',
         manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => editBranch() }, 'Add branch')) : null,
-        table(
+        list(
           [
             {
               title: 'Branch',
@@ -111,35 +239,40 @@ export async function settingsPage(ctx) {
             { title: 'Opened', render: (b) => b.openingDate ?? '-' },
             { title: 'Status', render: (b) => badge(b.status, STATE_KIND[b.status]) },
             {
-              title: '',
+              heading: 'Actions',
               render: (b) =>
-                manage
-                  ? h(
-                      'div',
-                      { class: 'row-actions' },
-                      b.status === 'ACTIVE' ? action('Edit', () => editBranch(b)) : null,
-                      b.status === 'ACTIVE' && !b.isHeadOffice
-                        ? action(
-                            'Deactivate',
-                            () =>
-                              reasonDialog(
-                                'Deactivate branch',
-                                'The branch disappears from the branch switcher. Stock and documents are kept.',
-                                `/branches/${b.id}:deactivate`,
-                                'Branch deactivated',
-                              ),
-                            { cls: 'btn small danger' },
-                          )
-                        : null,
-                      b.status === 'INACTIVE'
-                        ? action('Reactivate', () => api('POST', `/branches/${b.id}:reactivate`).then(() => toast('Branch reactivated')), { after: render })
-                        : null,
-                    )
-                  : null,
+                h(
+                  'div',
+                  { class: 'row-actions' },
+                  action('View', () => viewBranch(b)),
+                  ...(manage
+                    ? [
+                        b.status === 'ACTIVE' ? action('Edit', () => editBranch(b)) : null,
+                        b.status === 'ACTIVE' && !b.isHeadOffice
+                          ? action(
+                              'Deactivate',
+                              () =>
+                                reasonDialog(
+                                  'Deactivate branch',
+                                  'The branch disappears from the branch switcher. Stock and documents are kept.',
+                                  `/branches/${b.id}:deactivate`,
+                                  'Branch deactivated',
+                                ),
+                              { cls: 'btn small danger' },
+                            )
+                          : null,
+                        b.status === 'INACTIVE'
+                          ? action('Reactivate', () => api('POST', `/branches/${b.id}:reactivate`).then(() => toast('Branch reactivated')), { after: render })
+                          : null,
+                      ]
+                    : []),
+                ),
             },
           ],
-          list.items,
+          rows.items,
           'No branches.',
+          'branches',
+          'Search branch name, code or GSTIN',
         ),
       );
     },
@@ -147,18 +280,19 @@ export async function settingsPage(ctx) {
     warehouses: async () => {
       const [branches, whs] = await Promise.all([api('GET', '/branches'), api('GET', '/warehouses')]);
       const name = new Map(branches.items.map((b) => [b.id, b.name]));
+      branchNames = name;
       const manage = can('org.warehouse.manage');
       return section(
         'Warehouses (godowns)',
         h(
           'p',
           { class: 'muted' },
-          'Stock is always held in a warehouse. Quarantine, damaged, in-transit and vendor-return warehouses are never sellable. Each branch keeps at least one active sellable warehouse.',
+          'Stock is always held in a warehouse. Quarantine, damaged, in-transit, transit-loss, buffer-stock, returnable and vendor-return warehouses are never sellable. Each branch keeps at least one active sellable warehouse.',
         ),
         manage
           ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => editWarehouse(null, branches.items) }, 'Add warehouse'))
           : null,
-        table(
+        list(
           [
             { title: 'Warehouse', render: (w) => h('div', {}, h('strong', {}, w.name), h('div', { class: 'muted small' }, w.code)) },
             { title: 'Branch', render: (w) => name.get(w.branchId) ?? '-' },
@@ -166,11 +300,12 @@ export async function settingsPage(ctx) {
             { title: 'Sellable', render: (w) => (w.sellable ? 'Yes' : 'No') },
             { title: 'Status', render: (w) => badge(w.status, STATE_KIND[w.status]) },
             {
-              title: '',
+              heading: 'Actions',
               render: (w) =>
                 h(
                   'div',
                   { class: 'row-actions' },
+                  action('View', () => viewWarehouse(w)),
                   action('Bins', () => bins(w)),
                   manage && w.status === 'ACTIVE' ? action('Edit', () => editWarehouse(w, branches.items)) : null,
                   manage && w.status === 'ACTIVE'
@@ -194,6 +329,8 @@ export async function settingsPage(ctx) {
           ],
           whs.items,
           'No warehouses.',
+          'warehouses',
+          'Search in this list…',
         ),
       );
     },
@@ -202,30 +339,79 @@ export async function settingsPage(ctx) {
       const [branches, lic] = await Promise.all([api('GET', '/branches'), api('GET', '/licences')]);
       const name = new Map(branches.items.map((b) => [b.id, b.name]));
       const manage = can('org.licence.manage');
+      const alertDays = (await api('GET', '/settings/general').catch(() => null))?.settings?.['licence.expiring_days']?.value;
+      const flt = { state: '', branchId: '' };
+      const holder = h('div');
+      const draw = () => {
+        const items = lic.items.filter((l) => (!flt.state || l.state === flt.state) && (!flt.branchId || l.branchId === flt.branchId));
+        holder.replaceChildren(
+          list(
+            [
+              {
+                title: 'Licence',
+                render: (l) =>
+                  h('div', {}, h('strong', {}, l.number), h('div', { class: 'muted small' }, `${l.licenceType.toLowerCase()} - ${l.issuingAuthority}`)),
+              },
+              { title: 'Branch', render: (l) => name.get(l.branchId) ?? '-' },
+              { title: 'Categories', render: (l) => l.categories.join(', ') },
+              { title: 'Valid', render: (l) => `${l.validFrom} to ${l.validTo}` },
+              {
+                title: 'Status',
+                render: (l) =>
+                  h(
+                    'span',
+                    {},
+                    badge(l.state.replace(/_/g, ' '), STATE_KIND[l.state]),
+                    l.state === 'EXPIRING' ? h('div', { class: 'muted small' }, `${l.daysToExpiry} day${l.daysToExpiry === 1 ? '' : 's'} left`) : null,
+                  ),
+              },
+              {
+                heading: 'Actions',
+                render: (l) =>
+                  rowActions({
+                    view: () => viewLicence(l, name),
+                    edit: manage ? () => editLicence(l, branches.items) : null,
+                    remove:
+                      manage && l.recordStatus === 'ACTIVE'
+                        ? () => api('PATCH', `/licences/${l.id}`, { version: l.version, body: { status: 'REVOKED' } }).then(() => toast('Licence revoked'))
+                        : null,
+                    what: `${l.number} will be marked revoked and can no longer be used to sell regulated products. The record stays in the register for audit.`,
+                    after: render,
+                  }),
+              },
+            ],
+            items,
+            'No licences match.',
+            'licences',
+            'Search licence number, issuing authority or category',
+            [
+              pick('state', 'Status', [
+                { value: 'VALID', label: 'Valid' },
+                { value: 'EXPIRING', label: 'Expiring soon' },
+                { value: 'EXPIRED', label: 'Expired' },
+                { value: 'NOT_YET_VALID', label: 'Not yet valid' },
+                { value: 'REVOKED', label: 'Revoked' },
+              ]),
+              pick(
+                'branchId',
+                'Branch',
+                branches.items.map((b) => ({ value: b.id, label: b.name })),
+              ),
+            ],
+          ),
+        );
+      };
+      const pick = (key, label, options) => filterSelect(flt, key, label, options, draw);
+      draw();
       return section(
         'Agro licences',
         h(
           'p',
           { class: 'muted' },
-          'Selling a regulated category needs a valid licence at the branch. A licence shows Expiring within the configured number of days (General tab).',
+          `Selling a regulated category needs a valid licence at the branch. A licence shows Expiring within ${alertDays ?? 'the configured number of'} days (set in the General tab).`,
         ),
         manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => editLicence(null, branches.items) }, 'Add licence')) : null,
-        table(
-          [
-            {
-              title: 'Licence',
-              render: (l) =>
-                h('div', {}, h('strong', {}, l.number), h('div', { class: 'muted small' }, `${l.licenceType.toLowerCase()} - ${l.issuingAuthority}`)),
-            },
-            { title: 'Branch', render: (l) => name.get(l.branchId) ?? '-' },
-            { title: 'Categories', render: (l) => l.categories.join(', ') },
-            { title: 'Valid', render: (l) => `${l.validFrom} to ${l.validTo}` },
-            { title: 'Status', render: (l) => badge(l.state.replace(/_/g, ' '), STATE_KIND[l.state]) },
-            { title: '', render: (l) => (manage ? action('Edit', () => editLicence(l, branches.items)) : null) },
-          ],
-          lic.items,
-          'No licences recorded.',
-        ),
+        holder,
       );
     },
 
@@ -236,16 +422,38 @@ export async function settingsPage(ctx) {
         'Financial years',
         h('p', { class: 'muted' }, 'Years cannot overlap or leave gaps. Documents must fall in an open month. Locking is permanent.'),
         manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => addYear(ys.items) }, 'Add next year')) : null,
-        table(
+        list(
           [
             { title: 'Year', render: (y) => y.label },
             { title: 'From', render: (y) => y.startDate },
             { title: 'To', render: (y) => y.endDate },
             { title: 'Status', render: (y) => badge(y.status, STATE_KIND[y.status]) },
-            { title: '', render: (y) => action('Months', () => periods(y, manage)) },
+            {
+              heading: 'Actions',
+              render: (y) =>
+                h(
+                  'div',
+                  { class: 'row-actions' },
+                  action('View', () =>
+                    viewDialog(`Financial year ${y.label}`, [
+                      ['Year', y.label],
+                      ['Starts', y.startDate],
+                      ['Ends', y.endDate],
+                      ['Status', y.status === 'LOCKED' ? 'Locked (read only, permanent)' : 'Open'],
+                    ]),
+                  ),
+                  action('Months', () => periods(y, manage)),
+                  manage ? yearButton('Edit', y, !yearEditable(y), yearWhyNot(y, 'edit'), () => editYear(y, ys.items)) : null,
+                  manage
+                    ? yearButton('Delete', y, !yearDeletable(y, ys.items), yearWhyNot(y, 'delete', ys.items), () => deleteYear(y), 'btn small danger')
+                    : null,
+                ),
+            },
           ],
           ys.items,
           'No financial years.',
+          'years',
+          'Search by year, e.g. 2026, or status',
         ),
       );
     },
@@ -264,15 +472,32 @@ export async function settingsPage(ctx) {
             'Rates are never edited: a change adds a new rate with an effective date, and older documents keep the rate valid on their date. No GST percentage is pre-filled: enter the rates your tax advisor confirms.',
           ),
           manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => addRate(rates.current) }, 'Add or change a rate')) : null,
-          table(
+          list(
             [
               { title: 'Code', render: (r) => r.code },
               { title: 'Name', render: (r) => r.name },
               { title: 'Rate %', render: (r) => r.ratePct },
               { title: 'Effective from', render: (r) => r.effectiveFrom },
+              {
+                heading: 'Actions',
+                render: (r) =>
+                  rowActions({
+                    view: () =>
+                      viewDialog(`Tax rate ${r.code}`, [
+                        ['Code', r.code],
+                        ['Name', r.name],
+                        ['Kind', r.kind],
+                        ['Rate %', r.ratePct],
+                        ['Effective from', r.effectiveFrom],
+                        ['Note', r.reason],
+                      ]),
+                    edit: manage ? () => addRate(rates.current, r) : null,
+                  }),
+              },
             ],
             rates.current,
             'No rates.',
+            'tax-rates',
           ),
           h(
             'details',
@@ -344,26 +569,45 @@ export async function settingsPage(ctx) {
       const draw = async () => {
         const s = await api('GET', `/settings/number-series${qs(sel)}`);
         holder.replaceChildren(
-          table(
+          list(
             [
               { title: 'Document', render: (x) => x.docType.replace(/_/g, ' ').toLowerCase() },
               { title: 'Prefix', render: (x) => x.prefix },
               { title: 'Padding', render: (x) => x.padding },
               { title: 'Next number', render: (x) => x.nextExample },
               { title: 'Issued', render: (x) => x.issued },
-              { title: '', render: (x) => (manage ? action(x.issued > 0 ? 'View' : 'Edit', () => editSeries(x, draw)) : null) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowActions({
+                    view: () =>
+                      viewDialog(`${x.docType.replace(/_/g, ' ').toLowerCase()} series (${x.fy ?? sel.fy})`, [
+                        ['Prefix', x.prefix],
+                        ['Digits', x.padding],
+                        ['Next number', x.nextExample],
+                        ['Numbers issued', x.issued],
+                        ['Editable', x.issued > 0 ? 'No - numbers were issued, so the series is frozen' : 'Yes'],
+                      ]),
+                    edit: manage && x.issued === 0 ? () => editSeries(x, draw) : null,
+                  }),
+              },
             ],
             s.items,
             'No series for this branch and year.',
+            'numbering',
+            'Search document type or prefix',
           ),
         );
       };
-      const pick = (items, key, label) =>
-        h(
+      const pick = (items, key, label) => {
+        const select = h(
           'select',
-          { onChange: (e) => ((sel[key] = e.target.value), draw()) },
+          { 'aria-label': key === 'branchId' ? 'Branch' : 'Financial year', onChange: (e) => ((sel[key] = e.target.value), draw()) },
           items.map((i) => h('option', { value: i[label[0]], selected: i[label[0]] === sel[key] || null }, i[label[1]])),
         );
+        // many branches: type to find one instead of scrolling a long list
+        return items.length > 15 ? searchableSelect(select, { placeholder: 'Search branch' }).box : select;
+      };
       await draw();
       return section(
         'Document numbering',
@@ -380,6 +624,93 @@ export async function settingsPage(ctx) {
     print: async () => {
       const t = await api('GET', '/settings/print-templates');
       const manage = can('org.print.manage');
+      const flt = { paper: '', saved: '', from: '', to: '' };
+      const holder = h('div');
+      const draw = () => {
+        const items = t.items.filter(
+          (x) =>
+            (!flt.paper || x.paper === flt.paper) &&
+            (!flt.saved || (flt.saved === 'DEFAULT') === Boolean(x.isDefault)) &&
+            // the dates narrow to templates saved in that period; a template never saved has no date, so it drops out once a date is chosen
+            (!flt.from || (x.updatedAt && x.updatedAt >= flt.from)) &&
+            (!flt.to || (x.updatedAt && x.updatedAt <= flt.to)),
+        );
+
+        holder.replaceChildren(
+          list(
+            [
+              { title: 'Document', render: (x) => x.docType.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Paper', render: (x) => x.paper.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Saved', render: (x) => (x.isDefault ? 'Default' : 'Customised') },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  h(
+                    'span',
+                    { class: 'row-actions' },
+                    rowActions({
+                      view: () =>
+                        viewDialog(`${x.docType.replace(/_/g, ' ').toLowerCase()} template`, [
+                          ['Paper', x.paper.replace(/_/g, ' ').toLowerCase()],
+                          ['Saved', x.isDefault ? 'Default' : 'Customised'],
+                          ...FLAGS.map(([k, label]) => [label, x[k] ? 'Printed' : 'Hidden']),
+                          ['Terms', x.terms],
+                          ['Footer', x.footer],
+                        ]),
+                      edit: manage ? () => editTemplate(x) : null,
+                      remove: manage
+                        ? () =>
+                            api('POST', '/settings/print-templates:delete', { body: { docType: x.docType } }).then(() =>
+                              toast('Template deleted. You can add it back with Add template.'),
+                            )
+                        : null,
+                      what: `The ${x.docType.replace(/_/g, ' ').toLowerCase()} template will be deleted from this list. Documents of this type still print with the standard default layout, and issued documents are not changed. You can add the template back later with Add template.`,
+                      after: render,
+                    }),
+                    manage ? action('Preview', () => preview(x.docType)) : null,
+                  ),
+              },
+            ],
+            items,
+            'No templates match.',
+            'print',
+            undefined,
+            [
+              pick('paper', 'Paper size', [
+                { value: 'A4', label: 'A4' },
+                { value: 'A5', label: 'A5' },
+                { value: 'THERMAL_3IN', label: '3-inch thermal' },
+                { value: 'THERMAL_2IN', label: '2-inch thermal' },
+              ]),
+              pick('saved', 'Saved', [
+                { value: 'DEFAULT', label: 'Default' },
+                { value: 'CUSTOM', label: 'Custom' },
+              ]),
+              dateFilter('from', 'Saved from'),
+              dateFilter('to', 'Saved to'),
+            ],
+          ),
+        );
+      };
+      const pick = (key, label, options) => filterSelect(flt, key, label, options, draw);
+      const dateFilter = (key, label) =>
+        h(
+          'label',
+          { class: 'inline-filter' },
+          h('span', {}, label),
+          h('input', {
+            type: 'date',
+            class: 'tool-select',
+            'aria-label': label,
+            value: flt[key],
+            onChange: (e) => {
+              flt[key] = e.target.value;
+              if (flt.from && flt.to && flt.to < flt.from) toast('"Saved to" is before "Saved from"', 'err');
+              draw();
+            },
+          }),
+        );
+      draw();
       return section(
         'Print templates',
         h(
@@ -387,31 +718,123 @@ export async function settingsPage(ctx) {
           { class: 'muted' },
           'Choose paper size and which fields print. The HSN column and licence numbers cannot be hidden on a tax invoice. Previews use sample data.',
         ),
-        table(
-          [
-            { title: 'Document', render: (x) => x.docType.replace(/_/g, ' ').toLowerCase() },
-            { title: 'Paper', render: (x) => x.paper.replace(/_/g, ' ').toLowerCase() },
-            { title: 'Saved', render: (x) => (x.isDefault ? 'Default' : 'Customised') },
-            {
-              title: '',
-              render: (x) =>
-                h(
-                  'div',
-                  { class: 'row-actions' },
-                  manage ? action('Edit', () => editTemplate(x)) : null,
-                  manage ? action('Preview', () => preview(x.docType)) : null,
-                ),
-            },
-          ],
-          t.items,
-          'No templates.',
-        ),
+        manage && t.removed?.length
+          ? h(
+              'div',
+              { class: 'toolbar' },
+              h(
+                'button',
+                {
+                  class: 'btn primary',
+                  onClick: () =>
+                    formDialog({
+                      title: 'Add template',
+                      intro: 'Pick a deleted template to add back to the list. It comes back with the default layout.',
+                      submitLabel: 'Add template',
+                      fields: [
+                        {
+                          name: 'docType',
+                          label: 'Document',
+                          type: 'select',
+                          required: true,
+                          options: t.removed.map((d) => ({ value: d, label: d.replace(/_/g, ' ').toLowerCase() })),
+                        },
+                      ],
+                      submit: (v) =>
+                        api('POST', '/settings/print-templates:restore', { body: { docType: v.docType } }).then(() => toast('Template added back')),
+                    }).then((r) => r && render()),
+                },
+                'Add template',
+              ),
+            )
+          : null,
+        holder,
       );
     },
 
     payments: async () => {
       const m = await api('GET', '/settings/payment-modes');
       const manage = can('org.payment_mode.manage');
+      // show the ledger account by its code and name (as the chart of accounts does), not by the first characters of its id; a role that may not read the chart sees the short id
+      const ledgerNames = new Map();
+      try {
+        for (const a of (await api('GET', '/finance/accounts?active=true')).items) ledgerNames.set(a.id, `${a.code} - ${a.name}`);
+      } catch {
+        /* the chart of accounts is not readable for this role */
+      }
+      const ledgerLabel = (id) => (id ? (ledgerNames.get(id) ?? `${id.slice(0, 8)}...`) : '-');
+      const flt = { enabled: '' };
+      const pick = (key, label, options) => filterSelect(flt, key, label, options, draw);
+      const holder = h('div');
+      const draw = () => {
+        const items = m.items.filter((x) => !flt.enabled || (flt.enabled === 'ON') === Boolean(x.enabled));
+        holder.replaceChildren(
+          list(
+            [
+              { title: 'Mode', render: (x) => x.code.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Enabled', render: (x) => badge(x.enabled ? 'Enabled' : 'Off', x.enabled ? 'ok' : 'off') },
+              { title: 'Ledger account', render: (x) => ledgerLabel(x.ledgerAccountId) },
+              { title: 'UPI address', render: (x) => x.upiVpa ?? '-' },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  h(
+                    'span',
+                    { class: 'row-actions' },
+                    rowActions({
+                      view: () =>
+                        viewDialog(`${x.code.replace(/_/g, ' ').toLowerCase()} payment mode`, [
+                          ['Status', x.enabled ? 'Enabled' : 'Off'],
+                          ['Ledger account', ledgerLabel(x.ledgerAccountId)],
+                          ['UPI address', x.upiVpa],
+                        ]),
+                      edit: manage ? () => editMode(x) : null,
+                    }),
+                    manage
+                      ? action(
+                          x.enabled ? 'Disable' : 'Enable',
+                          async () => {
+                            // a mode can only be switched on once a ledger account is linked: take the person to the form that sets it
+                            if (!x.enabled && !x.ledgerAccountId) {
+                              toast('Link a ledger account first, then enable the mode.', 'err');
+                              return editMode(x);
+                            }
+                            await api('PUT', '/settings/payment-modes', {
+                              version: x.version,
+                              body: { code: x.code, enabled: !x.enabled, ledgerAccountId: x.ledgerAccountId },
+                            });
+                            toast(x.enabled ? 'Payment mode disabled' : 'Payment mode enabled');
+                          },
+                          { cls: x.enabled ? 'btn small' : 'btn small primary', after: render },
+                        )
+                      : null,
+                    rowActions({
+                      remove: manage
+                        ? () =>
+                            api('POST', '/settings/payment-modes:delete', { body: { code: x.code } }).then(() =>
+                              toast('Payment mode deleted. You can add it back with Add payment mode.'),
+                            )
+                        : null,
+                      what: `${x.code.replace(/_/g, ' ').toLowerCase()} will be deleted from this list and switched off, so it can no longer be taken at billing. Its ledger link is cleared. Payments already recorded are not changed. You can add it back later with Add payment mode.`,
+                      after: render,
+                    }),
+                  ),
+              },
+            ],
+            items,
+            'No payment modes match.',
+            'payments',
+            undefined,
+            [
+              pick('enabled', 'Status', [
+                { value: 'ON', label: 'Enabled' },
+                { value: 'OFF', label: 'Off' },
+              ]),
+            ],
+          ),
+        );
+      };
+      draw();
       return section(
         'Payment modes',
         h(
@@ -419,17 +842,36 @@ export async function settingsPage(ctx) {
           { class: 'muted' },
           'A mode can only be enabled once it is linked to a ledger account from the chart of accounts. Cash and bank ledgers are listed first.',
         ),
-        table(
-          [
-            { title: 'Mode', render: (x) => x.code.replace(/_/g, ' ').toLowerCase() },
-            { title: 'Enabled', render: (x) => badge(x.enabled ? 'Enabled' : 'Off', x.enabled ? 'ok' : 'off') },
-            { title: 'Ledger account', render: (x) => (x.ledgerAccountId ? x.ledgerAccountId.slice(0, 8) : '-') },
-            { title: 'UPI address', render: (x) => x.upiVpa ?? '-' },
-            { title: '', render: (x) => (manage ? action('Edit', () => editMode(x)) : null) },
-          ],
-          m.items,
-          'No payment modes.',
-        ),
+        manage && m.removed?.length
+          ? h(
+              'div',
+              { class: 'toolbar' },
+              h(
+                'button',
+                {
+                  class: 'btn primary',
+                  onClick: () =>
+                    formDialog({
+                      title: 'Add payment mode',
+                      intro: 'Pick a deleted payment mode to add back to the list. It comes back switched off: edit it to link a ledger account and enable it.',
+                      submitLabel: 'Add payment mode',
+                      fields: [
+                        {
+                          name: 'code',
+                          label: 'Payment mode',
+                          type: 'select',
+                          required: true,
+                          options: m.removed.map((c) => ({ value: c, label: c.replace(/_/g, ' ').toLowerCase() })),
+                        },
+                      ],
+                      submit: (v) => api('POST', '/settings/payment-modes:restore', { body: { code: v.code } }).then(() => toast('Payment mode added back')),
+                    }).then((r) => r && render()),
+                },
+                'Add payment mode',
+              ),
+            )
+          : null,
+        holder,
       );
     },
 
@@ -437,78 +879,125 @@ export async function settingsPage(ctx) {
       const p = await api('GET', '/settings/general');
       const manage = can('org.settings.manage');
       const inputs = {};
-      const rows = Object.entries(p.settings).map(([key, s]) => {
+      // internal requirement codes such as (UC-134) or (UC-313, D2902-OD-01) are for the team, not for the person using the screen
+      const clean = (t) => t.replace(/\s*\((?:UC|D\d)[^)]*\)/g, '').trim();
+      const GROUPS = [
+        ['Inventory policies', (k) => k.startsWith('inventory.')],
+        ['Loyalty and billing', (k) => k.startsWith('sales.') || k.startsWith('credit.')],
+        ['Licences and alerts', (k) => k.startsWith('alerts.') || k.startsWith('licence.')],
+        ['Store timings', (k) => k.startsWith('business.')],
+      ];
+      const saveBar = h('div', { class: 'form-actions sticky-save', hidden: true });
+      const markDirty = () => (saveBar.hidden = !manage);
+      const fieldFor = (key, s) => {
         let el;
+        let note = null;
         if (s.type === 'bool') el = h('input', { type: 'checkbox', checked: s.value ? true : null, disabled: manage ? null : true });
         else if (s.type === 'enum')
           el = h(
             'select',
             { disabled: manage ? null : true },
-            ['IN_APP', 'SMS', 'EMAIL', 'WHATSAPP'].map((v) => h('option', { value: v, selected: v === s.value || null }, v)),
+            ['IN_APP', 'SMS', 'EMAIL', 'WHATSAPP'].map((v) => h('option', { value: v, selected: v === s.value || null }, v.replace('_', ' '))),
           );
-        else el = h('input', { type: 'text', value: s.value ?? '', disabled: manage ? null : true, placeholder: s.type === 'time' ? 'HH:MM' : '' });
+        else if (s.type === 'time') el = h('input', { type: 'time', step: 1800, value: s.value ?? '', disabled: manage ? null : true });
+        else {
+          el = h('input', { type: 'number', min: 0, step: 1, value: s.value ?? '', disabled: manage ? null : true });
+          if (/_pct$/.test(key)) {
+            el.min = 1;
+            el.max = 100;
+            const live = liveNote(el, (v) => (v !== '' && (Number(v) < 1 || Number(v) > 100) ? 'Enter a percentage from 1 to 100' : null));
+            note = live.note;
+          }
+        }
+        el.addEventListener('input', markDirty);
+        el.addEventListener('change', markDirty);
         inputs[key] = { el, s };
-        return h(
-          'label',
-          { class: s.type === 'bool' ? 'check' : 'field' },
-          h('span', {}, s.description),
-          el,
-          s.specifiedBySource ? null : h('small', {}, 'Default proposed - not specified in the requirements; confirm with the business owner'),
-        );
+        return h('label', { class: s.type === 'bool' ? 'check' : 'field' }, h('span', {}, clean(s.description)), el, note);
+      };
+      const cards = GROUPS.map(([title, test]) => {
+        const keys = Object.entries(p.settings).filter(([k]) => test(k));
+        return keys.length
+          ? h(
+              'div',
+              { class: 'policy-card' },
+              h('h3', {}, title),
+              h(
+                'div',
+                { class: 'grid2' },
+                keys.map(([k, s]) => fieldFor(k, s)),
+              ),
+            )
+          : null;
       });
       const method = h(
         'select',
-        {},
+        { 'aria-label': 'Costing method' },
         ['WEIGHTED_AVERAGE', 'FIFO'].map((v) =>
           h('option', { value: v, selected: v === p.costingMethod.effective || null }, v.replace('_', ' ').toLowerCase()),
         ),
       );
-      const eff = h('input', { type: 'text', placeholder: 'First day of the next financial year, YYYY-MM-DD' });
+      const eff = h('input', { type: 'date', 'aria-label': 'Costing change effective from' });
+      saveBar.append(
+        h('span', { class: 'muted' }, 'You have unsaved changes.'),
+        h('button', { type: 'button', class: 'btn', onClick: () => render() }, 'Cancel'),
+        action(
+          'Save policies',
+          async () => {
+            const settings = {};
+            for (const [key, { el, s }] of Object.entries(inputs)) {
+              let v;
+              if (s.type === 'bool') v = el.checked;
+              else if (s.type === 'int') {
+                v = Number(el.value);
+                if (/_pct$/.test(key) && (v < 1 || v > 100)) throw new Error('A percentage must be between 1 and 100');
+              } else if (s.type === 'time') v = el.value.trim() === '' ? null : el.value.trim();
+              else v = el.value;
+              if (v !== s.value) settings[key] = v;
+            }
+            if (!Object.keys(settings).length) return toast('Nothing changed');
+            await api('PUT', '/settings/general', { body: { settings } });
+            toast('Policies saved');
+          },
+          { cls: 'btn primary', after: render },
+        ),
+      );
       return section(
         'General business policies',
-        h('div', { class: 'grid2' }, rows),
-        manage
-          ? action(
-              'Save policies',
-              async () => {
-                const settings = {};
-                for (const [key, { el, s }] of Object.entries(inputs)) {
-                  let v;
-                  if (s.type === 'bool') v = el.checked;
-                  else if (s.type === 'int') v = Number(el.value);
-                  else if (s.type === 'time') v = el.value.trim() === '' ? null : el.value.trim();
-                  else v = el.value;
-                  if (v !== s.value) settings[key] = v;
-                }
-                if (!Object.keys(settings).length) return toast('Nothing changed');
-                await api('PUT', '/settings/general', { body: { settings } });
-                toast('Policies saved');
-              },
-              { cls: 'btn primary', after: render },
-            )
-          : null,
-        h('h3', {}, 'Costing method'),
+        h('div', { class: 'policy-cards' }, cards),
+        manage ? saveBar : null,
         h(
-          'p',
-          { class: 'muted' },
-          `In force now: ${p.costingMethod.effective.replace('_', ' ').toLowerCase()}. It can only change at the start of a financial year, so a change is scheduled for that date.${p.costingMethod.scheduled.length ? ` Scheduled: ${p.costingMethod.scheduled.map((c) => `${c.method.replace('_', ' ').toLowerCase()} from ${c.effectiveFrom}`).join(', ')}.` : ''}`,
+          'div',
+          { class: 'policy-card' },
+          h('h3', {}, 'Costing method'),
+          h(
+            'p',
+            { class: 'muted' },
+            `In force now: ${p.costingMethod.effective.replace('_', ' ').toLowerCase()}. It can only change at the start of a financial year, so a change is scheduled for that date.${p.costingMethod.scheduled.length ? ` Scheduled: ${p.costingMethod.scheduled.map((c) => `${c.method.replace('_', ' ').toLowerCase()} from ${c.effectiveFrom}`).join(', ')}.` : ''}`,
+          ),
+          manage
+            ? h(
+                'div',
+                { class: 'toolbar' },
+                method,
+                eff,
+                action(
+                  'Schedule change',
+                  async () => {
+                    if (!eff.value) throw new Error('Pick the date the new costing method starts (the first day of a financial year)');
+                    const ok = await confirmDialog(
+                      'Change the costing method?',
+                      `Stock will be valued by ${method.value.replace('_', ' ').toLowerCase()} from ${eff.value}. This changes cost of goods sold and profit from that date, and must follow your accounting and tax compliance rules. Check with your accountant before you continue.`,
+                      'Schedule change',
+                    );
+                    if (!ok) return;
+                    await api('PUT', '/settings/general', { body: { costingMethod: method.value, costingEffectiveFrom: eff.value.trim() } });
+                    toast('Costing change scheduled');
+                  },
+                  { after: render },
+                ),
+              )
+            : null,
         ),
-        manage
-          ? h(
-              'div',
-              { class: 'toolbar' },
-              method,
-              eff,
-              action(
-                'Schedule change',
-                () =>
-                  api('PUT', '/settings/general', { body: { costingMethod: method.value, costingEffectiveFrom: eff.value.trim() } }).then(() =>
-                    toast('Costing change scheduled'),
-                  ),
-                { after: render },
-              ),
-            )
-          : null,
       );
     },
   };
@@ -532,11 +1021,23 @@ export async function settingsPage(ctx) {
         ...(b ? [] : [{ name: 'code', label: 'Branch code', required: true, hint: '2-10 letters or digits; cannot change later' }]),
         { name: 'name', label: 'Name', required: true, value: b?.name },
         { name: 'address', label: 'Address', value: b?.address ?? '' },
-        { name: 'stateCode', label: 'State code', value: b?.stateCode ?? '' },
-        { name: 'gstin', label: 'GSTIN (if separately registered)', value: b?.gstin ?? '' },
+        {
+          name: 'stateCode',
+          label: 'State code',
+          value: b?.stateCode ?? '',
+          hint: '2-digit GST state code, for example 27',
+          attrs: { maxlength: 2, pattern: '[0-9]{2}', placeholder: 'e.g. 27' },
+        },
+        { name: 'gstin', label: 'GSTIN (if separately registered)', value: b?.gstin ?? '', attrs: { maxlength: 15, placeholder: 'e.g. 27ABCDE1234F1Z5' } },
         { name: 'phone', label: 'Phone', value: b?.phone ?? '' },
-        { name: 'managerUserId', label: 'Manager (user id)', value: b?.managerUserId ?? '' },
-        { name: 'openingDate', label: 'Opening date (YYYY-MM-DD)', value: b?.openingDate ?? '' },
+        {
+          name: 'managerUserId',
+          label: 'Manager (user id)',
+          value: b?.managerUserId ?? '',
+          hint: 'The login id of the manager, for example u32948',
+          attrs: { placeholder: 'e.g. u32948' },
+        },
+        { name: 'openingDate', label: 'Opening date', type: 'date', value: b?.openingDate ?? '', attrs: { max: '2100-12-31' } },
       ],
       submit: async (v) => {
         const data = {
@@ -554,10 +1055,46 @@ export async function settingsPage(ctx) {
       },
     }).then((r) => r && render());
 
-  const KINDS = ['SELLABLE', 'STORE_SHELF', 'GODOWN', 'QUARANTINE', 'DAMAGED', 'IN_TRANSIT', 'VENDOR_RETURN'].map((v) => ({
-    value: v,
-    label: v.replace(/_/g, ' ').toLowerCase(),
-  }));
+  const viewBranch = (b) =>
+    viewDialog(`${b.name} (${b.code})`, [
+      ['Branch code', b.code],
+      ['Name', b.name],
+      ['Head office', b.isHeadOffice ? 'Yes' : 'No'],
+      ['Address', b.address],
+      ['State code', b.stateCode],
+      ['GSTIN', b.gstin],
+      ['Phone', b.phone],
+      ['Manager (user id)', b.managerUserId],
+      ['Opening date', b.openingDate],
+      ['Status', b.status],
+    ]);
+  const viewWarehouse = (w) =>
+    viewDialog(`${w.name} (${w.code})`, [
+      ['Warehouse code', w.code],
+      ['Name', w.name],
+      ['Branch', branchNames.get(w.branchId)],
+      ['Type', w.kind.replace(/_/g, ' ').toLowerCase()],
+      ['Sellable', w.sellable ? 'Yes' : 'No'],
+      ['Status', w.status],
+    ]);
+  const viewLicence = (l, names) =>
+    viewDialog(`Licence ${l.number}`, [
+      ['Licence number', l.number],
+      ['Type', l.licenceType.toLowerCase()],
+      ['Branch', names.get(l.branchId)],
+      ['Issuing authority', l.issuingAuthority],
+      ['Valid from', l.validFrom],
+      ['Valid to', l.validTo],
+      ['Categories', l.categories.join(', ')],
+      ['Status', l.state.replace(/_/g, ' ')],
+    ]);
+
+  const KINDS = ['SELLABLE', 'STORE_SHELF', 'GODOWN', 'BUFFER_STOCK', 'QUARANTINE', 'DAMAGED', 'IN_TRANSIT', 'TRANSIT_LOSS', 'RETURNABLE', 'VENDOR_RETURN'].map(
+    (v) => ({
+      value: v,
+      label: v.replace(/_/g, ' ').toLowerCase(),
+    }),
+  );
   const editWarehouse = (w, branches) =>
     formDialog({
       title: w ? `Edit ${w.code}` : 'Add warehouse',
@@ -648,11 +1185,17 @@ export async function settingsPage(ctx) {
                 type: 'select',
                 options: ['FERTILIZER', 'PESTICIDE', 'SEED'].map((v) => ({ value: v, label: v.toLowerCase() })),
               },
-              { name: 'number', label: 'Licence number', required: true },
+              { name: 'number', label: 'Licence number', required: true, attrs: { placeholder: 'e.g. LIC-2026-001' } },
             ]),
-        { name: 'issuingAuthority', label: 'Issuing authority', required: true, value: l?.issuingAuthority },
-        { name: 'validFrom', label: 'Valid from (YYYY-MM-DD)', required: true, value: l?.validFrom },
-        { name: 'validTo', label: 'Valid to (YYYY-MM-DD)', required: true, value: l?.validTo },
+        {
+          name: 'issuingAuthority',
+          label: 'Issuing authority',
+          required: true,
+          value: l?.issuingAuthority,
+          attrs: { placeholder: 'e.g. Department of Agriculture' },
+        },
+        { name: 'validFrom', label: 'Valid from', type: 'date', required: true, value: l?.validFrom },
+        { name: 'validTo', label: 'Valid to', type: 'date', required: true, value: l?.validTo, hint: 'Must be later than the valid-from date' },
         { name: 'categories', label: 'Permitted product categories (comma separated codes)', required: true, value: l?.categories.join(', ') },
         ...(l
           ? [
@@ -669,7 +1212,19 @@ export async function settingsPage(ctx) {
             ]
           : []),
       ],
+      onOpen: ({ inputs }) => {
+        const range = () => {
+          const bad = inputs.validFrom.value && inputs.validTo.value && inputs.validTo.value <= inputs.validFrom.value;
+          inputs.validTo.setCustomValidity(bad ? 'Valid to must be later than valid from' : '');
+          inputs.validTo.setAttribute('aria-invalid', bad ? 'true' : 'false');
+          if (inputs.validFrom.value) inputs.validTo.min = nextDay(inputs.validFrom.value);
+          if (bad) inputs.validTo.reportValidity();
+        };
+        inputs.validFrom.addEventListener('change', range);
+        inputs.validTo.addEventListener('change', range);
+      },
       submit: async (v) => {
+        if (v.validTo <= v.validFrom) throw new Error('Valid to must be later than valid from');
         const common = { issuingAuthority: v.issuingAuthority, validFrom: v.validFrom, validTo: v.validTo, categories: split(v.categories) };
         if (l) await api('PATCH', `/licences/${l.id}`, { version: l.version, body: { ...common, status: v.status } });
         else await api('POST', '/licences', { body: { branchId: v.branchId, licenceType: v.licenceType, number: v.number, ...common } });
@@ -677,19 +1232,119 @@ export async function settingsPage(ctx) {
       },
     }).then((r) => r && render());
 
-  const addYear = (years) =>
-    formDialog({
-      title: 'Add financial year',
-      intro: 'It must start the day after the latest year ends. The end date defaults to one year later.',
+  // Edit / Delete on a financial year: allowed only while nothing is booked in it (the server and the database enforce the same rule)
+  const yearEditable = (y) => y.status === 'OPEN' && !y.inUse;
+  const yearDeletable = (y, all) => yearEditable(y) && y.future && all.at(-1)?.id === y.id;
+  const yearWhyNot = (y, what, all = []) => {
+    if (y.status === 'LOCKED') return 'A locked year cannot be changed';
+    if (y.inUse) return 'Something is booked in this year (a locked month, an issued document number, a budget or a year-end close)';
+    if (what === 'delete' && !y.future) return 'A year that has already started cannot be removed';
+    if (what === 'delete' && all.at(-1)?.id !== y.id) return 'Only the last year can be removed, so there is no gap between years';
+    return '';
+  };
+  const yearButton = (label, y, disabled, why, fn, cls = 'btn small') => {
+    const b = action(label, fn, { cls });
+    if (disabled) {
+      b.disabled = true;
+      b.classList.add('is-unavailable');
+      b.title = why;
+      b.setAttribute('aria-label', `${label} (not available: ${why})`);
+    }
+    return b;
+  };
+  const editYear = (y, years) => {
+    const i = years.findIndex((x) => x.id === y.id);
+    const prev = years[i - 1];
+    const next = years[i + 1];
+    return formDialog({
+      title: `Edit financial year ${y.label}`,
+      intro:
+        'Dates can change only while nothing is booked in the year. The months are rebuilt for the new dates. ' +
+        (prev ? `The start stays the day after ${prev.label} ends. ` : '') +
+        (next ? `The end stays the day before ${next.label} starts.` : ''),
       fields: [
-        { name: 'startDate', label: 'Start date (YYYY-MM-DD)', required: true, value: years.length ? nextDay(years.at(-1).endDate) : '' },
-        { name: 'endDate', label: 'End date (optional)' },
+        {
+          name: 'startDate',
+          label: 'Start date',
+          type: 'date',
+          required: true,
+          value: y.startDate,
+          ...(prev ? { hint: 'Fixed by the previous year', attrs: { readonly: true } } : {}),
+        },
+        {
+          name: 'endDate',
+          label: 'End date',
+          type: 'date',
+          required: true,
+          value: y.endDate,
+          ...(next ? { hint: 'Fixed by the next year', attrs: { readonly: true } } : {}),
+        },
       ],
-      submit: (v) =>
-        api('POST', '/financial-years', { body: v.endDate ? v : { startDate: v.startDate } }).then(() =>
-          toast('Financial year created with its monthly periods and number series'),
-        ),
+      onOpen: ({ inputs }) => {
+        const note = liveNote(inputs.endDate, (v) =>
+          v && inputs.startDate.value && v <= inputs.startDate.value ? 'End date must be after the start date' : null,
+        );
+        inputs.endDate.after(note.note);
+        inputs.startDate.addEventListener('change', () => {
+          if (!next && inputs.startDate.value) inputs.endDate.value = yearEnd(inputs.startDate.value);
+          note.run();
+        });
+      },
+      submit: (v) => {
+        if (v.endDate <= v.startDate) throw new Error('End date must be after the start date');
+        return api('PUT', `/financial-years/${y.id}`, { body: { startDate: v.startDate, endDate: v.endDate } }).then(() => toast('Financial year updated'));
+      },
     }).then((r) => r && render());
+  };
+  const deleteYear = (y) =>
+    formDialog({
+      title: `Delete financial year ${y.label}`,
+      intro: `${y.label} (${y.startDate} to ${y.endDate}) has not started and nothing is booked in it. Its months and unused number series are removed with it. You can add the year again later.`,
+      submitLabel: 'Delete year',
+      fields: [{ name: 'reason', label: 'Reason (recorded)', type: 'textarea', required: true, hint: 'At least 10 characters' }],
+      submit: (v) => api('POST', `/financial-years/${y.id}:delete`, { body: { reason: v.reason } }).then(() => toast('Financial year deleted')),
+    }).then((r) => r && render());
+
+  const addYear = (years) => {
+    const expectedStart = years.length ? nextDay(years.at(-1).endDate) : '';
+    return formDialog({
+      title: 'Add financial year',
+      intro: 'It must start the day after the latest year ends. Picking the start date fills the end date (one year later, less a day); you can change it.',
+      fields: [
+        { name: 'startDate', label: 'Start date', type: 'date', required: true, value: expectedStart },
+        { name: 'endDate', label: 'End date (optional)', type: 'date', value: expectedStart ? yearEnd(expectedStart) : '' },
+      ],
+      onOpen: ({ inputs }) => {
+        let edited = false;
+        const startNote = liveNote(inputs.startDate, (v) =>
+          v && expectedStart && v < expectedStart
+            ? `Overlaps the latest year. It must start on ${expectedStart}`
+            : v && expectedStart && v > expectedStart
+              ? `Leaves a gap. It must start on ${expectedStart}`
+              : null,
+        );
+        const endNote = liveNote(inputs.endDate, (v) =>
+          v && inputs.startDate.value && v <= inputs.startDate.value ? 'End date must be after the start date' : null,
+        );
+        inputs.startDate.after(startNote.note);
+        inputs.endDate.after(endNote.note);
+        inputs.endDate.addEventListener('input', () => (edited = true));
+        inputs.startDate.addEventListener('change', () => {
+          if (!edited) inputs.endDate.value = yearEnd(inputs.startDate.value);
+          startNote.run();
+          endNote.run();
+        });
+        startNote.run();
+      },
+      submit: (v) => {
+        if (expectedStart && v.startDate !== expectedStart) throw new Error(`The new year must start on ${expectedStart}, the day after the latest year ends`);
+        if (v.endDate && v.endDate <= v.startDate) throw new Error('End date must be after the start date');
+        return api('POST', '/financial-years', { body: v.endDate ? v : { startDate: v.startDate } }).then(() =>
+          toast('Financial year created with its monthly periods and number series'),
+        );
+      },
+    }).then((r) => r && render());
+  };
 
   async function periods(y, manage) {
     const list = await api('GET', `/financial-years/${y.id}/periods`);
@@ -749,23 +1404,56 @@ export async function settingsPage(ctx) {
     dlg.showModal();
   }
 
-  const addRate = (current) =>
+  const addRate = (current, from) =>
     formDialog({
-      title: 'Add or change a tax rate',
+      title: from ? `Change tax rate ${from.code}` : 'Add or change a tax rate',
       intro: 'Existing rates are kept. The new rate applies to documents dated on or after its effective date.',
       fields: [
-        { name: 'code', label: 'Tax code', required: true, hint: 'Reuse a code to change its rate, or a new one (e.g. GST5)', value: '' },
-        { name: 'name', label: 'Name', required: true },
-        { name: 'kind', label: 'Kind', type: 'select', options: ['GST', 'EXEMPT', 'NIL', 'NON_GST'].map((v) => ({ value: v, label: v })) },
-        { name: 'ratePct', label: 'Rate %', required: true, value: '' },
-        { name: 'effectiveFrom', label: 'Effective from (YYYY-MM-DD)', required: true },
+        {
+          name: 'code',
+          label: 'Tax code',
+          required: true,
+          hint: 'Reuse a code to change its rate, or a new one (e.g. GST5)',
+          value: from?.code ?? '',
+          attrs: { maxlength: 20 },
+        },
+        { name: 'name', label: 'Name', required: true, value: from?.name ?? '' },
+        { name: 'kind', label: 'Kind', type: 'select', value: from?.kind, options: ['GST', 'EXEMPT', 'NIL', 'NON_GST'].map((v) => ({ value: v, label: v })) },
+        {
+          name: 'ratePct',
+          label: 'Rate %',
+          type: 'number',
+          stepper: false,
+          required: true,
+          value: from?.ratePct ?? '',
+          hint: 'Between 0 and 100',
+          attrs: { min: 0, max: 100, step: 'any' },
+        },
+        { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true },
         { name: 'reason', label: 'Reason / notification reference' },
       ],
-      submit: (v) =>
-        api('POST', '/settings/tax-rates', {
+      onOpen: ({ inputs }) => {
+        inputs.code.addEventListener('input', () => (inputs.code.value = inputs.code.value.toUpperCase()));
+        const codeNote = liveNote(inputs.code, (v) => {
+          const hit = current.find((r) => r.code === v.trim().toUpperCase());
+          return hit ? `Code in use (${hit.ratePct}% from ${hit.effectiveFrom}). Saving adds a new rate for this code.` : null;
+        });
+        codeNote.note.className = 'live-hint';
+        inputs.code.after(codeNote.note);
+        inputs.code.addEventListener('input', () => {
+          if (codeNote.note.textContent) codeNote.note.className = 'live-hint';
+          inputs.code.setAttribute('aria-invalid', 'false');
+        });
+        const rateNote = liveNote(inputs.ratePct, (v) => (v !== '' && (Number(v) < 0 || Number(v) > 100) ? 'A rate must be between 0 and 100' : null));
+        inputs.ratePct.after(rateNote.note);
+      },
+      submit: (v) => {
+        if (Number(v.ratePct) < 0 || Number(v.ratePct) > 100) throw new Error('A rate must be between 0 and 100');
+        return api('POST', '/settings/tax-rates', {
           body: { code: v.code, name: v.name, kind: v.kind, ratePct: v.ratePct, effectiveFrom: v.effectiveFrom, reason: nz(v.reason) },
-        }).then(() => toast('Rate added')),
-    }).then((r) => (void current, r && render()));
+        }).then(() => toast('Rate added'));
+      },
+    }).then((r) => r && render());
   const addHsn = (current) =>
     formDialog({
       title: 'Map an HSN code to a tax code',
@@ -778,7 +1466,7 @@ export async function settingsPage(ctx) {
           required: true,
           options: current.map((r) => ({ value: r.code, label: `${r.code} (${r.ratePct}%)` })),
         },
-        { name: 'effectiveFrom', label: 'Effective from (YYYY-MM-DD)', required: true },
+        { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true },
       ],
       submit: (v) => api('POST', '/settings/hsn-tax', { body: v }).then(() => toast('HSN mapped')),
     }).then((r) => r && render());
@@ -889,7 +1577,7 @@ export async function settingsPage(ctx) {
     const bar = h(
       'div',
       { class: 'tabs', role: 'tablist' },
-      TABS.map(([k, label]) =>
+      tabs.map(([k, label]) =>
         h(
           'button',
           {
@@ -903,7 +1591,17 @@ export async function settingsPage(ctx) {
       ),
     );
     body.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
-    root.replaceChildren(page('Settings', 'Organisation and configuration for your franchise.', bar, body));
+    // a role that holds org.config.view but no manage permission (cashier, stock keeper...) can look, not change: say so once instead of leaving them to hunt for buttons
+    const canChange = [...perms].some((p) => /^org\.[a-z_]+\.manage$/.test(p));
+    root.replaceChildren(
+      page(
+        'Settings',
+        'Organisation and configuration for your franchise.',
+        canChange ? null : h('p', { class: 'muted' }, 'You can view these settings. Only your franchise admin can change them.'),
+        bar,
+        body,
+      ),
+    );
     try {
       body.replaceChildren(await sections[tab]());
     } catch (e) {
