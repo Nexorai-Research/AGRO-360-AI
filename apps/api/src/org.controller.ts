@@ -23,6 +23,8 @@ import {
   createBin,
   createBranch,
   createFinancialYear,
+  editFinancialYear,
+  deleteFinancialYear,
   createLicence,
   createTaxRate,
   createWarehouse,
@@ -41,6 +43,8 @@ import {
   listHsnMap,
   listLicences,
   listPaymentModes,
+  deletePaymentMode,
+  restorePaymentMode,
   listPeriods,
   listPrintTemplates,
   listSeries,
@@ -54,6 +58,9 @@ import {
   renderPreview,
   savePaymentMode,
   savePrintTemplate,
+  deletePrintTemplate,
+  restorePrintTemplate,
+  listRemovedPrintTypes,
   updateBin,
   updateBranch,
   updateCompanyProfile,
@@ -293,6 +300,17 @@ export class OrgController {
     res.status(201);
     return this.write(req, res, 'org.financial_year.create', (tx) => createFinancialYear(tx, body));
   }
+  @Put('financial-years/:id')
+  @RequirePermission('org.financial_year.manage')
+  putYear(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.financial_year.update', (tx) => editFinancialYear(tx, id, body));
+  }
+  @Post('financial-years/:id\\:delete')
+  @HttpCode(200)
+  @RequirePermission('org.financial_year.manage')
+  deleteYear(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.financial_year.delete', (tx) => deleteFinancialYear(tx, id, body));
+  }
   @Get('financial-years/:id/periods')
   @RequirePermission('org.config.view')
   async periods(@Req() req: AuthedRequest, @Param('id') id: string) {
@@ -364,7 +382,7 @@ export class OrgController {
   @Get('settings/print-templates')
   @RequirePermission('org.config.view')
   async templates(@Req() req: AuthedRequest) {
-    return { items: await this.read(req, (tx) => listPrintTemplates(tx)) };
+    return { items: await this.read(req, (tx) => listPrintTemplates(tx)), removed: await this.read(req, (tx) => listRemovedPrintTypes(tx)) };
   }
   @Put('settings/print-templates')
   @RequirePermission('org.print.manage')
@@ -372,6 +390,18 @@ export class OrgController {
     const b = obj(body);
     const expected = this.version(req, b, true);
     return this.write(req, res, 'org.print_template.save', (tx) => savePrintTemplate(tx, this.bodyWithoutVersion(b), expected), { expected });
+  }
+  @Post('settings/print-templates\\:delete')
+  @HttpCode(200)
+  @RequirePermission('org.print.manage')
+  deleteTemplate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.print_template.delete', (tx) => deletePrintTemplate(tx, body));
+  }
+  @Post('settings/print-templates\\:restore')
+  @HttpCode(200)
+  @RequirePermission('org.print.manage')
+  restoreTemplate(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.print_template.restore', (tx) => restorePrintTemplate(tx, body));
   }
   /** Renders a SAMPLE document with the stored template, or with the unsaved values sent in the body, so the layout can be judged before saving. */
   @Post('settings/print-templates\\:preview')
@@ -389,7 +419,20 @@ export class OrgController {
   @Get('settings/payment-modes')
   @RequirePermission('org.config.view')
   async modes(@Req() req: AuthedRequest) {
-    return { items: await this.read(req, (tx) => listPaymentModes(tx)) };
+    const all = await this.read(req, (tx) => listPaymentModes(tx));
+    return { items: all.filter((m) => !m.removed), removed: all.filter((m) => m.removed).map((m) => m.code) };
+  }
+  @Post('settings/payment-modes\\:delete')
+  @HttpCode(200)
+  @RequirePermission('org.payment_mode.manage')
+  deleteMode(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.payment_mode.delete', (tx) => deletePaymentMode(tx, body));
+  }
+  @Post('settings/payment-modes\\:restore')
+  @HttpCode(200)
+  @RequirePermission('org.payment_mode.manage')
+  restoreMode(@Req() req: AuthedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.payment_mode.restore', (tx) => restorePaymentMode(tx, body));
   }
   @Put('settings/payment-modes')
   @RequirePermission('org.payment_mode.manage')

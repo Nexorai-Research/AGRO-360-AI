@@ -23,6 +23,8 @@ export interface PrintTemplateView {
   footer: string | null;
   version: number;
   isDefault: boolean;
+  /** The Indian business date this template was last saved (null for a template that was never saved). */
+  updatedAt: string | null;
 }
 const DEFAULT = (docType: string): PrintTemplateView => ({
   docType,
@@ -38,6 +40,7 @@ const DEFAULT = (docType: string): PrintTemplateView => ({
   footer: null,
   version: 0,
   isDefault: true,
+  updatedAt: null,
 });
 const view = (r: Record<string, unknown>): PrintTemplateView => ({
   docType: r.doc_type as string,
@@ -53,16 +56,48 @@ const view = (r: Record<string, unknown>): PrintTemplateView => ({
   footer: r.footer as string | null,
   version: r.version as number,
   isDefault: false,
+  updatedAt: (r.updated_day as string | null) ?? null,
 });
+/** A saved row whose values equal the built-in defaults (e.g. a template that was deleted and added back) is shown as Default, not Customised. */
+const withDefaultFlag = (v: PrintTemplateView): PrintTemplateView => {
+  const d = DEFAULT(v.docType);
+  const same =
+    v.paper === d.paper &&
+    v.showLogo === d.showLogo &&
+    v.showLicenceNumbers === d.showLicenceNumbers &&
+    v.showBatch === d.showBatch &&
+    v.showExpiry === d.showExpiry &&
+    v.showHsn === d.showHsn &&
+    v.showTerms === d.showTerms &&
+    v.showUpiQr === d.showUpiQr &&
+    (v.terms ?? '') === '' &&
+    (v.footer ?? '') === '';
+  return same ? { ...v, isDefault: true, updatedAt: null } : v;
+};
 
 export async function listPrintTemplates(tx: Tx): Promise<PrintTemplateView[]> {
-  const r = await tx.query(`SELECT * FROM org.print_template`);
-  const by = new Map(r.rows.map((x) => [x.doc_type as string, view(x)]));
-  return PRINTABLE_DOC_TYPES.map((d) => by.get(d) ?? DEFAULT(d));
+  const r = await tx.query(
+    `SELECT *, to_char(updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS updated_day FROM org.print_template WHERE removed_at IS NULL`,
+  );
+  const by = new Map(r.rows.map((x) => [x.doc_type as string, withDefaultFlag(view(x))]));
+  const gone = new Set(await listRemovedPrintTypes(tx));
+  return PRINTABLE_DOC_TYPES.filter((d) => !gone.has(d)).map((d) => by.get(d) ?? DEFAULT(d));
 }
+/** Document types whose template was deleted from the list. They still print with the default layout, and can be added back. */
+export async function listRemovedPrintTypes(tx: Tx): Promise<string[]> {
+  const r = await tx.query<{ doc_type: string }>(`SELECT doc_type FROM org.print_template WHERE removed_at IS NOT NULL ORDER BY doc_type`);
+  return r.rows.map((x) => x.doc_type);
+}
+/** The template a document prints with: the saved one, else the built-in default (also for a removed type - documents must always print). */
 export async function getPrintTemplate(tx: Tx, docType: string): Promise<PrintTemplateView> {
-  const r = await tx.query(`SELECT * FROM org.print_template WHERE doc_type = $1`, [docType]);
-  return r.rows[0] ? view(r.rows[0]) : DEFAULT(docType);
+  const r = await tx.query(
+    `SELECT *, to_char(updated_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS updated_day FROM org.print_template WHERE doc_type = $1`,
+    [docType],
+  );
+  const row = r.rows[0];
+  if (!row) return DEFAULT(docType);
+  if (row.removed_at) return { ...DEFAULT(docType), version: row.version as number };
+  return withDefaultFlag(view(row));
 }
 
 export async function savePrintTemplate(tx: Tx, body: unknown, expectedVersion: number): Promise<PrintTemplateView> {
@@ -78,7 +113,7 @@ export async function savePrintTemplate(tx: Tx, body: unknown, expectedVersion: 
      VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (tenant_id, doc_type) DO UPDATE SET paper = EXCLUDED.paper, show_logo = EXCLUDED.show_logo, show_licence_numbers = EXCLUDED.show_licence_numbers,
        show_batch = EXCLUDED.show_batch, show_expiry = EXCLUDED.show_expiry, show_hsn = EXCLUDED.show_hsn, show_terms = EXCLUDED.show_terms, show_upi_qr = EXCLUDED.show_upi_qr,
-       terms = EXCLUDED.terms, footer = EXCLUDED.footer, version = org.print_template.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+       terms = EXCLUDED.terms, footer = EXCLUDED.footer, removed_at = NULL, version = org.print_template.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [
       next.docType,
       next.paper,
@@ -97,6 +132,45 @@ export async function savePrintTemplate(tx: Tx, body: unknown, expectedVersion: 
   await audit(tx, 'org.print_template.save', 'org.print_template', undefined, { docType: next.docType, paper: next.paper });
   await emit(tx, 'org.print_template', tx.ctx.tenantId, 'PrintTemplateChanged', { docType: next.docType });
   return getPrintTemplate(tx, next.docType);
+}
+function printableType(body: unknown): string {
+  const docType = (body as { docType?: unknown } | null)?.docType;
+  if (typeof docType !== 'string' || !(PRINTABLE_DOC_TYPES as readonly string[]).includes(docType))
+    throw validationError([{ field: 'docType', message: 'is not a printable document type' }]);
+  return docType;
+}
+/**
+ * Deletes a template from the Print list (customised or not). The row is kept, marked removed and reset to the defaults, so documents of that type still print with the
+ * default layout; the type can be added back with restorePrintTemplate. Refused (INVALID_STATE) when it is already deleted.
+ */
+export async function deletePrintTemplate(tx: Tx, body: unknown): Promise<{ docType: string }> {
+  const docType = printableType(body);
+  const d = DEFAULT(docType);
+  const up = await tx.query(
+    `INSERT INTO org.print_template (tenant_id, doc_type, paper, show_logo, show_licence_numbers, show_batch, show_expiry, show_hsn, show_terms, show_upi_qr, terms, footer, updated_by, removed_at)
+     VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, NULL, $10, now())
+     ON CONFLICT (tenant_id, doc_type) DO UPDATE SET paper = EXCLUDED.paper, show_logo = EXCLUDED.show_logo, show_licence_numbers = EXCLUDED.show_licence_numbers,
+       show_batch = EXCLUDED.show_batch, show_expiry = EXCLUDED.show_expiry, show_hsn = EXCLUDED.show_hsn, show_terms = EXCLUDED.show_terms, show_upi_qr = EXCLUDED.show_upi_qr,
+       terms = NULL, footer = NULL, removed_at = now(), version = org.print_template.version + 1, updated_by = EXCLUDED.updated_by, updated_at = now()
+     WHERE org.print_template.removed_at IS NULL`,
+    [docType, d.paper, d.showLogo, d.showLicenceNumbers, d.showBatch, d.showExpiry, d.showHsn, d.showTerms, d.showUpiQr, tx.ctx.actorId],
+  );
+  if (!up.rowCount) throw new DomainError('INVALID_STATE', 'this template is already deleted');
+  await audit(tx, 'org.print_template.delete', 'org.print_template', undefined, { docType });
+  await emit(tx, 'org.print_template', tx.ctx.tenantId, 'PrintTemplateChanged', { docType });
+  return { docType };
+}
+/** Adds a deleted template back to the list, with the default layout. Refused (INVALID_STATE) when it is not deleted. */
+export async function restorePrintTemplate(tx: Tx, body: unknown): Promise<PrintTemplateView> {
+  const docType = printableType(body);
+  const up = await tx.query(
+    `UPDATE org.print_template SET removed_at = NULL, version = version + 1, updated_by = $2, updated_at = now() WHERE doc_type = $1 AND removed_at IS NOT NULL`,
+    [docType, tx.ctx.actorId],
+  );
+  if (!up.rowCount) throw new DomainError('INVALID_STATE', 'this template is not deleted');
+  await audit(tx, 'org.print_template.restore', 'org.print_template', undefined, { docType });
+  await emit(tx, 'org.print_template', tx.ctx.tenantId, 'PrintTemplateChanged', { docType });
+  return getPrintTemplate(tx, docType);
 }
 function stripUndefined<T extends object>(o: T): Partial<T> {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;

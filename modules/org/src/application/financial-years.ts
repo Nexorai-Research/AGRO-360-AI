@@ -16,6 +16,10 @@ export interface FinancialYearView {
   status: 'OPEN' | 'LOCKED';
   lockedAt: string | null;
   periodCount: number;
+  /** True once anything is booked in the year (a locked month, an issued number, a budget or a year-end close): it can then no longer be changed or removed. */
+  inUse: boolean;
+  /** True when the year has not started yet, so it may be removed. */
+  future: boolean;
 }
 export interface PeriodView {
   id: string;
@@ -31,7 +35,12 @@ const DATE = (c: string): string => `to_char(${c}, 'YYYY-MM-DD')`;
 export async function listFinancialYears(tx: Tx): Promise<FinancialYearView[]> {
   const r = await tx.query(
     `SELECT f.id, f.label, ${DATE('f.start_date')} AS start_date, ${DATE('f.end_date')} AS end_date, f.status, f.locked_at,
-            (SELECT count(*) FROM org.accounting_period p WHERE p.fy_id = f.id)::int AS periods
+            (SELECT count(*) FROM org.accounting_period p WHERE p.fy_id = f.id)::int AS periods,
+            (EXISTS (SELECT 1 FROM org.accounting_period p WHERE p.fy_id = f.id AND p.status = 'LOCKED')
+              OR EXISTS (SELECT 1 FROM org.document_series s WHERE s.fy = f.label AND s.next_no > 1)
+              OR EXISTS (SELECT 1 FROM finance.budget b WHERE b.fy_label = f.label)
+              OR EXISTS (SELECT 1 FROM finance.year_end_close c WHERE c.fy_id = f.id)) AS in_use,
+            f.start_date > (now() AT TIME ZONE 'Asia/Kolkata')::date AS future
        FROM org.financial_year f ORDER BY f.start_date`,
   );
   return r.rows.map((x) => ({
@@ -42,6 +51,8 @@ export async function listFinancialYears(tx: Tx): Promise<FinancialYearView[]> {
     status: x.status,
     lockedAt: x.locked_at ? new Date(x.locked_at).toISOString() : null,
     periodCount: x.periods,
+    inUse: x.in_use === true,
+    future: x.future === true,
   }));
 }
 
@@ -107,6 +118,118 @@ export async function createFinancialYear(tx: Tx, body: unknown): Promise<Financ
   await audit(tx, 'org.financial_year.create', 'org.financial_year', made.id, { label: made.label, startDate: input.startDate, endDate: end });
   await emit(tx, 'org.financial_year', made.id, 'FinancialYearCreated', { financialYearId: made.id, label: made.label });
   return (await listFinancialYears(tx)).find((f) => f.id === made.id)!;
+}
+
+const FY_MAX_DAYS = 400;
+function yearEndOf(startDate: string, endDate: string | null): string {
+  const end = endDate ?? addDays(`${Number(startDate.slice(0, 4)) + 1}${startDate.slice(4)}`, -1);
+  if (end <= startDate)
+    throw new DomainError('VALIDATION_FAILED', 'endDate: must be after the start date', {
+      errors: [{ field: 'endDate', message: 'must be after the start date' }],
+    });
+  if (Date.parse(end) - Date.parse(startDate) > FY_MAX_DAYS * 86_400_000)
+    throw new DomainError('VALIDATION_FAILED', 'endDate: a financial year is at most about one year', {
+      errors: [{ field: 'endDate', message: 'a financial year is at most about one year' }],
+    });
+  return end;
+}
+
+/** Refuses (FY_IN_USE) when anything is booked in the year; the database trigger enforces the same rule underneath. */
+async function assertYearUnused(tx: Tx, fyId: string, label: string): Promise<void> {
+  const view = (await listFinancialYears(tx)).find((f) => f.id === fyId);
+  if (view?.inUse)
+    throw new DomainError(
+      'FY_IN_USE',
+      `financial year ${label} can no longer be changed: a month is locked, a document number was issued, or a budget or year-end close exists`,
+    );
+}
+
+/**
+ * Changes the dates of an OPEN year that nothing has been booked in (no locked month, no issued number, no budget, no year-end close - the database refuses otherwise,
+ * migration 0083). The years stay free of overlaps and gaps: the start must be the day after the previous year ends, and the end the day before the next year starts.
+ * The months are rebuilt for the new dates; the number series are rebuilt when the label changes (nothing was issued from them).
+ */
+export async function editFinancialYear(tx: Tx, fyId: string, body: unknown): Promise<FinancialYearView> {
+  const input = parseFinancialYear(body);
+  const end = yearEndOf(input.startDate, input.endDate);
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('org.fy:' || shared.current_tenant()::text, 0))`);
+  const cur = await tx.query<{ label: string; status: string; start_date: string; end_date: string }>(
+    `SELECT label, status, ${DATE('start_date')} AS start_date, ${DATE('end_date')} AS end_date FROM org.financial_year WHERE id = $1 FOR UPDATE`,
+    [fyId],
+  );
+  const year = cur.rows[0];
+  if (!year) throw notFound('financial year');
+  if (year.status === 'LOCKED') throw new DomainError('INVALID_STATE', 'the financial year is locked');
+  await assertYearUnused(tx, fyId, year.label);
+  const prev = await tx.query<{ end_date: string }>(
+    `SELECT ${DATE('max(end_date)')} AS end_date FROM org.financial_year WHERE id <> $1 AND start_date < $2::date`,
+    [fyId, year.start_date],
+  );
+  const next = await tx.query<{ start_date: string }>(
+    `SELECT ${DATE('min(start_date)')} AS start_date FROM org.financial_year WHERE id <> $1 AND start_date > $2::date`,
+    [fyId, year.start_date],
+  );
+  const prevEnd = prev.rows[0]?.end_date;
+  const nextStart = next.rows[0]?.start_date;
+  if (prevEnd && input.startDate !== addDays(prevEnd, 1))
+    throw new DomainError('VALIDATION_FAILED', `startDate: must be ${addDays(prevEnd, 1)}, the day after the previous year ends`, {
+      errors: [{ field: 'startDate', message: `must be ${addDays(prevEnd, 1)}, the day after the previous year ends` }],
+    });
+  if (nextStart && end !== addDays(nextStart, -1))
+    throw new DomainError('VALIDATION_FAILED', `endDate: must be ${addDays(nextStart, -1)}, the day before the next year starts`, {
+      errors: [{ field: 'endDate', message: `must be ${addDays(nextStart, -1)}, the day before the next year starts` }],
+    });
+  const label = fyLabelOf(input.startDate, end);
+  if (label !== year.label) {
+    const dup = await tx.query(`SELECT 1 FROM org.financial_year WHERE label = $1 AND id <> $2`, [label, fyId]);
+    if (dup.rowCount) throw new DomainError('DUPLICATE', `financial year ${label} already exists`);
+  }
+  if (input.startDate === year.start_date && end === year.end_date) return (await listFinancialYears(tx)).find((f) => f.id === fyId)!;
+  await tx.query(`SELECT set_config('app.fy_edit', $1, true)`, [fyId]);
+  await tx.query(`SELECT set_config('app.fy_edit_label', $1, true)`, [year.label]);
+  await tx.query(`DELETE FROM org.accounting_period WHERE fy_id = $1`, [fyId]);
+  if (label !== year.label) await tx.query(`DELETE FROM org.document_series WHERE fy = $1`, [year.label]);
+  await tx.query(`UPDATE org.financial_year SET start_date = $2, end_date = $3, label = $4 WHERE id = $1`, [fyId, input.startDate, end, label]);
+  for (const p of monthlyPeriods(input.startDate, end))
+    await tx.query(
+      `INSERT INTO org.accounting_period (tenant_id, id, fy_id, label, start_date, end_date) VALUES (shared.current_tenant(), $1, $2, $3, $4, $5)`,
+      [uuidv7(), fyId, p.label, p.start, p.end],
+    );
+  if (label !== year.label) await ensureSeriesForFy(tx, label);
+  await audit(tx, 'org.financial_year.update', 'org.financial_year', fyId, {
+    from: { startDate: year.start_date, endDate: year.end_date },
+    to: { startDate: input.startDate, endDate: end },
+  });
+  await emit(tx, 'org.financial_year', fyId, 'FinancialYearUpdated', { financialYearId: fyId, label });
+  return (await listFinancialYears(tx)).find((f) => f.id === fyId)!;
+}
+
+/**
+ * Removes a financial year that has not started and has nothing booked in it, with its months and its unused number series. Only the LAST year can go, so the years stay
+ * free of gaps. A reason is recorded in the audit trail.
+ */
+export async function deleteFinancialYear(tx: Tx, fyId: string, body: unknown): Promise<{ id: string; label: string }> {
+  const reason = parseReason(body);
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('org.fy:' || shared.current_tenant()::text, 0))`);
+  const cur = await tx.query<{ label: string; status: string; start_date: string }>(
+    `SELECT label, status, ${DATE('start_date')} AS start_date FROM org.financial_year WHERE id = $1 FOR UPDATE`,
+    [fyId],
+  );
+  const year = cur.rows[0];
+  if (!year) throw notFound('financial year');
+  if (year.status === 'LOCKED') throw new DomainError('INVALID_STATE', 'the financial year is locked');
+  if (year.start_date <= (await businessToday(tx))) throw new DomainError('INVALID_STATE', 'a financial year that has already started cannot be removed');
+  await assertYearUnused(tx, fyId, year.label);
+  const later = await tx.query(`SELECT 1 FROM org.financial_year WHERE start_date > $1::date`, [year.start_date]);
+  if (later.rowCount) throw new DomainError('INVALID_STATE', 'only the last financial year can be removed, so there is no gap between years');
+  await tx.query(`SELECT set_config('app.fy_edit', $1, true)`, [fyId]);
+  await tx.query(`SELECT set_config('app.fy_edit_label', $1, true)`, [year.label]);
+  await tx.query(`DELETE FROM org.accounting_period WHERE fy_id = $1`, [fyId]);
+  await tx.query(`DELETE FROM org.document_series WHERE fy = $1`, [year.label]);
+  await tx.query(`DELETE FROM org.financial_year WHERE id = $1`, [fyId]);
+  await audit(tx, 'org.financial_year.delete', 'org.financial_year', fyId, { label: year.label, reason });
+  await emit(tx, 'org.financial_year', fyId, 'FinancialYearDeleted', { financialYearId: fyId, label: year.label });
+  return { id: fyId, label: year.label };
 }
 
 export async function lockPeriod(tx: Tx, periodId: string, body: unknown): Promise<PeriodView> {
