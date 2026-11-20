@@ -1,6 +1,6 @@
 // Runs every live end-to-end spec (e2e/specs/*.mjs) one after another and fails if any fails or times out. Add a spec file for each new module; helpers live in lib.mjs
 // outside the specs folder, so nothing needs to be excluded by name.
-// Prerequisites (see docs/ci.md): the stack from `npm run env:setup`, plus `npm run api:dev` (KEYCLOAK_ADMIN_PASSWORD set) and `npm run worker:dev`.
+// Prerequisites: the stack from `npm run env:setup`, plus `npm run api:dev` (KEYCLOAK_ADMIN_PASSWORD set) and `npm run worker:dev`.
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
