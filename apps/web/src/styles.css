@@ -4040,3 +4040,15 @@ button.btn:disabled[title] {
   border-top: 2px solid var(--line-strong);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- Inventory: low-stock rows in red ------------------------------------------------------------------------------------------------------ */
+tr.row-alert td {
+  background: rgba(220, 60, 70, 0.1);
+}
+tr.row-alert td:first-child {
+  box-shadow: inset 4px 0 0 var(--danger);
+}
+.low-qty {
+  color: var(--danger);
+  font-weight: 700;
+}

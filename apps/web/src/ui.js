@@ -176,7 +176,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       rows.map((r) =>
         h(
           'tr',
-          {},
+          { class: opts.rowClass?.(r) || null },
           columns.map((c, i) => h('td', { 'data-label': c.title || c.heading, hidden: hidden.has(i) || null }, c.render(r))),
         ),
       ),
@@ -524,7 +524,7 @@ export function rowBtns(items) {
           type: 'button',
           class: `btn small${b.danger ? ' danger' : ''}`,
           disabled: b.disabled ? true : null,
-          title: b.disabled ? b.why : null,
+          title: b.disabled ? b.why : (b.hint ?? null),
           'aria-label': b.label,
           onClick: async () => {
             try {
@@ -554,7 +554,7 @@ export const viewDialog = (title, pairs) =>
  * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }]; a filter with `type: 'date'` is a date box (no options) whose test(row, 'YYYY-MM-DD') runs when a day is picked.
  * Changing a filter redraws the table.
  */
-export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder }) {
+export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder, rowClass }) {
   const holder = h('div');
   const state = filters.map(() => '');
   const sels = filters.map((f, i) =>
@@ -583,7 +583,14 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
   const draw = () => {
     const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
     holder.replaceChildren(
-      table(columns, shown, empty, { name, filters: sels, search: true, pager: true, ...(searchPlaceholder ? { searchPlaceholder } : {}) }),
+      table(columns, shown, empty, {
+        name,
+        filters: sels,
+        search: true,
+        pager: true,
+        ...(searchPlaceholder ? { searchPlaceholder } : {}),
+        ...(rowClass ? { rowClass } : {}),
+      }),
     );
   };
   draw();
@@ -972,7 +979,8 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
     document.body.append(dlg);
     dlg.showModal();
     if (onOpen) onOpen({ form, inputs, rows: Object.fromEntries(fields.map((f, i) => [f.name, rows[i]])) });
-    form.querySelector('input:not([type=hidden]),select,textarea')?.focus();
+    // the first plain box gets the cursor; a searchable list is skipped, because focusing it opens its list and the dialog would shift under the Cancel button
+    form.querySelector('input:not([type=hidden]):not(.combo-input),select:not(.combo-value),textarea')?.focus();
   });
 }
 
