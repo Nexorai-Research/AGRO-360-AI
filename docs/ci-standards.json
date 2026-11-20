@@ -1,7 +1,0 @@
-{
-  "_comment": "Settings read by scripts/ci/standards.ts. noAiAttribution: commits that are ancestors of (or equal to) enforceAfter, and the listed shas, predate the rule and are not checked.",
-  "noAiAttribution": {
-    "enforceAfter": "7de3c531fc3f60076b3ef814d484621fa8e58fef",
-    "grandfathered": ["77332742056fed0a97e417223c76d7987fb863fa", "f682a77a67a8ebec80d1d29bd261a694e9a7e2c2"]
-  }
-}
