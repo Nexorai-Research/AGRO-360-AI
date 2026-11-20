@@ -39,7 +39,9 @@ import {
   createUom,
   createVariant,
   deleteCategory,
+  deleteManufacturer,
   deletePriceList,
+  deleteUom,
   endPriceList,
   exportProductsCsv,
   findByBarcode,
@@ -254,6 +256,15 @@ export class CatalogueController {
   patchManufacturer(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.patch(req, res, 'catalogue.manufacturer.update', body, (tx, b, v) => updateManufacturer(tx, id, b, v));
   }
+  @Delete('manufacturers/:id')
+  @HttpCode(204)
+  @RequirePermission('product.brand.manage')
+  async delManufacturer(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    await this.write(req, res, 'catalogue.manufacturer.delete', async (tx) => {
+      await deleteManufacturer(tx, id);
+      return null;
+    });
+  }
   @Get('brands')
   @RequirePermission('product.view')
   brands(@Req() req: AuthedRequest, @Query() q: unknown) {
@@ -298,6 +309,15 @@ export class CatalogueController {
   @RequirePermission('product.uom.manage')
   patchUom(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'catalogue.uom.update', (tx) => updateUom(tx, id, body));
+  }
+  @Delete('uoms/:id')
+  @HttpCode(204)
+  @RequirePermission('product.uom.manage')
+  async delUom(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    await this.write(req, res, 'catalogue.uom.delete', async (tx) => {
+      await deleteUom(tx, id);
+      return null;
+    });
   }
   /** Quantity in any defined unit -> base unit (UC-051). */
   @Get('products/:id/convert')
@@ -346,6 +366,7 @@ export class CatalogueController {
       'ingredient',
       'missingHsn',
       'sellable',
+      'sort',
       'limit',
       'offset',
     ]);
@@ -362,6 +383,7 @@ export class CatalogueController {
           ...(f.ingredient ? { ingredient: f.ingredient } : {}),
           missingHsn: f.missingHsn === 'true',
           sellable: f.sellable === 'true',
+          ...(f.sort === 'newest' ? { sort: 'newest' as const } : {}),
           ...(f.limit ? { limit: Number(f.limit) } : {}),
           ...(f.offset ? { offset: Number(f.offset) } : {}),
         },

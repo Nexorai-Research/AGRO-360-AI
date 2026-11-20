@@ -245,6 +245,7 @@ export async function bulkTaxUpdate(
   const input: BulkTaxInput = parseBulkTax(body);
   const today = await businessToday(tx);
   if (input.effectiveFrom < today) throw fieldError('effectiveFrom', 'cannot be in the past');
+  if (input.effectiveFrom > today) throw fieldError('effectiveFrom', 'cannot be in the future');
   const params: unknown[] = [input.effectiveFrom];
   const where: string[] = [`s.status <> 'ARCHIVED'`];
   let cte = '';

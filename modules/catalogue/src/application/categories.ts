@@ -46,10 +46,10 @@ const view = (r: Record<string, unknown>): CategoryView => ({
   childCount: r.child_count as number,
 });
 
-/** Flat list in tree order (parents before children, siblings by sort order then name); the screen folds it into a tree. */
+/** Flat list in tree order (parents before children, siblings newest first, categories created together by sort order, then name); the screen folds it into a tree. */
 export async function listCategories(tx: Tx, o: { includeMerged?: boolean } = {}): Promise<CategoryView[]> {
   const r = await tx.query(
-    `SELECT ${COLS} FROM catalogue.category c ${o.includeMerged ? '' : `WHERE c.status = 'ACTIVE'`} ORDER BY c.level, c.sort_order, lower(c.name)`,
+    `SELECT ${COLS} FROM catalogue.category c ${o.includeMerged ? '' : `WHERE c.status = 'ACTIVE'`} ORDER BY c.level, c.created_at DESC, c.sort_order, lower(c.name)`,
   );
   const rows = r.rows.map(view);
   const byParent = new Map<string | null, CategoryView[]>();

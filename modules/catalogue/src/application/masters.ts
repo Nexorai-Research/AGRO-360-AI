@@ -175,6 +175,18 @@ export async function updateBrand(tx: Tx, id: string, body: unknown, expectedVer
   return getBrand(tx, id);
 }
 
+/** Deletes a manufacturer nobody refers to. One that brands or products still use is refused (switch it off instead). */
+export async function deleteManufacturer(tx: Tx, id: string): Promise<void> {
+  const cur = await getManufacturer(tx, id);
+  const used = await tx.query(
+    `SELECT 1 FROM catalogue.brand WHERE manufacturer_id = $1 UNION ALL SELECT 1 FROM catalogue.sku WHERE manufacturer_id = $1 LIMIT 1`,
+    [id],
+  );
+  if (used.rowCount) throw new DomainError('MANUFACTURER_IN_USE', 'brands or products use this manufacturer; it cannot be deleted');
+  await tx.query(`DELETE FROM catalogue.manufacturer WHERE id = $1`, [id]);
+  await audit(tx, 'catalogue.manufacturer.delete', 'catalogue.manufacturer', id, { name: cur.name });
+}
+
 // ---- units of measure ----------------------------------------------------------------------------------------------------------------------
 export interface UomView {
   id: string;
@@ -236,6 +248,18 @@ export async function updateUom(tx: Tx, id: string, body: unknown): Promise<UomV
   ]);
   await audit(tx, 'catalogue.uom.update', 'catalogue.uom', id, { fields: Object.keys(p) });
   return getUom(tx, id);
+}
+
+/** Deletes a unit that no product uses (as base, pack or alternate unit). A unit in use can only be switched off. */
+export async function deleteUom(tx: Tx, id: string): Promise<void> {
+  const cur = await getUom(tx, id);
+  const used = await tx.query(
+    `SELECT 1 FROM catalogue.sku WHERE base_uom_id = $1 OR pack_uom_id = $1 UNION ALL SELECT 1 FROM catalogue.sku_uom WHERE uom_id = $1 LIMIT 1`,
+    [id],
+  );
+  if (used.rowCount) throw new DomainError('UNIT_LOCKED', 'products use this unit; it cannot be deleted');
+  await tx.query(`DELETE FROM catalogue.uom WHERE id = $1`, [id]);
+  await audit(tx, 'catalogue.uom.delete', 'catalogue.uom', id, { code: cur.code });
 }
 
 // ---- ingredients (UC-054) -----------------------------------------------------------------------------------------------------------------

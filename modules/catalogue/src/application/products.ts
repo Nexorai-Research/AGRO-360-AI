@@ -139,6 +139,8 @@ export interface ProductFilter {
   ingredient?: string;
   missingHsn?: boolean;
   sellable?: boolean;
+  /** 'newest' lists the most recently created products first; the default is by name. */
+  sort?: 'newest';
   limit?: number;
   offset?: number;
 }
@@ -182,7 +184,7 @@ export async function listProducts(tx: Tx, f: ProductFilter, access: Access): Pr
   const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM ${FROM} WHERE ${where}`, params)).rows[0]!.n);
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
   const r = await tx.query(
-    `SELECT ${SELECT} FROM ${FROM} WHERE ${where} ORDER BY lower(s.name), s.code LIMIT ${limit} OFFSET ${Math.max(f.offset ?? 0, 0)}`,
+    `SELECT ${SELECT} FROM ${FROM} WHERE ${where} ORDER BY ${f.sort === 'newest' ? 's.created_at DESC, s.id DESC' : 'lower(s.name), s.code'} LIMIT ${limit} OFFSET ${Math.max(f.offset ?? 0, 0)}`,
     params,
   );
   return { items: r.rows.map((x) => toView(x, access)), total };

@@ -13,6 +13,10 @@ import {
   commitImport,
   createBrand,
   createCategory,
+  createManufacturer,
+  createUom,
+  deleteManufacturer,
+  deleteUom,
   createGroup,
   createIngredient,
   createPriceList,
@@ -389,13 +393,18 @@ test('tax: HSN library, effective-dated mapping, taxFor by document date, missin
   const real = await run(A, (tx) => bulkTaxUpdate(tx, { effectiveFrom: today, skuIds: [noHsn.id], set: { taxCode: 'EXEMPT' } }));
   assert.equal(real.changed, 1);
   assert.ok(!(await run(A, (tx) => missingHsn(tx))).items.some((x) => x.id === noHsn.id));
-  const future = await run(A, (tx) =>
-    bulkTaxUpdate(tx, { effectiveFrom: addDays(today, 30), skuIds: [p.id], set: { hsnCode: '3102', taxCode: null }, hsnConfirmed: true }),
+  // a bulk tax update applies from today only: a future date (and, as before, a past date) is refused
+  await code(
+    run(A, (tx) => bulkTaxUpdate(tx, { effectiveFrom: addDays(today, 30), skuIds: [p.id], set: { hsnCode: '3102', taxCode: null }, hsnConfirmed: true })),
+    'VALIDATION_FAILED',
   );
-  assert.equal(future.changed, 1);
+  await code(
+    run(A, (tx) => bulkTaxUpdate(tx, { effectiveFrom: addDays(today, -1), skuIds: [p.id], set: { hsnCode: '3102', taxCode: null }, hsnConfirmed: true })),
+    'VALIDATION_FAILED',
+  );
   const tm = await run(A, (tx) => getTaxMapping(tx, p.id));
   assert.equal(tm.current?.hsnCode, '3105');
-  assert.equal(tm.history.length, 2);
+  assert.equal(tm.history.length, 1);
 });
 
 test('groups and variants: inherit, one pack per group, independent SKUs', async () => {
@@ -569,4 +578,45 @@ test('tenant isolation: another franchise sees none of it (RLS)', async () => {
     run(B, (tx) => createProduct(tx, deps, prod(), FULL)),
     'VALIDATION_FAILED',
   ); // A's category id is not visible to B
+});
+
+test('owner list fixes: newest product first, newest category first among siblings, unused manufacturer / unit can be deleted', async () => {
+  // products: the default order is by name; sort "newest" lists the last created first
+  const first = await create(A, { name: 'Aaa newest-order first' });
+  const second = await create(A, { name: 'Zzz newest-order second' });
+  const byName = await run(A, (tx) => listProducts(tx, { q: 'newest-order' }, FULL));
+  assert.deepEqual(
+    byName.items.map((x) => x.id),
+    [first.id, second.id],
+  );
+  const newest = await run(A, (tx) => listProducts(tx, { q: 'newest-order', sort: 'newest' }, FULL));
+  assert.deepEqual(
+    newest.items.map((x) => x.id),
+    [second.id, first.id],
+  );
+  const parent = await run(A, (tx) => createCategory(tx, { name: `Order parent ${++n}` }));
+  const olderKid = await run(A, (tx) => createCategory(tx, { name: 'Kid older', parentId: parent.id }));
+  const newerKid = await run(A, (tx) => createCategory(tx, { name: 'Kid newer', parentId: parent.id }));
+  const tree = await run(A, (tx) => listCategories(tx));
+  assert.ok(tree.findIndex((c) => c.id === newerKid.id) < tree.findIndex((c) => c.id === olderKid.id), 'the newer sibling is listed first');
+  // manufacturer: refused while a brand uses it, allowed once nothing does
+  const brand = await run(A, (tx) => createBrand(tx, { name: `Del brand ${++n}`, manufacturer: { name: `Del maker ${n}` } }));
+  await code(
+    run(A, (tx) => deleteManufacturer(tx, brand.manufacturerId!)),
+    'MANUFACTURER_IN_USE',
+  );
+  const loose = await run(A, (tx) => createManufacturer(tx, { name: `Loose maker ${++n}` }));
+  await run(A, (tx) => deleteManufacturer(tx, loose.id));
+  await code(
+    run(A, (tx) => deleteManufacturer(tx, loose.id)),
+    'NOT_FOUND',
+  );
+  // unit: refused while a product uses it, allowed once nothing does
+  await code(
+    run(A, (tx) => deleteUom(tx, KG)),
+    'UNIT_LOCKED',
+  );
+  const spare = await run(A, (tx) => createUom(tx, { code: `ZZ${n}`, name: 'Spare unit' }));
+  await run(A, (tx) => deleteUom(tx, spare.id));
+  assert.ok(!(await run(A, (tx) => listUoms(tx))).some((u) => u.id === spare.id));
 });

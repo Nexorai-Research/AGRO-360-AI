@@ -1,7 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, fileToBase64, fmtDate, formDialog, h, page, section, table, toast, money } from '../ui.js';
+import { action, badge, confirmDialog, fileToBase64, fmtDate, formDialog, h, page, searchableSelect, section, table, toast, money } from '../ui.js';
 
 const TABS = [
   ['products', 'Products'],
@@ -18,7 +18,96 @@ const REGULATED = ['NONE', 'FERTILIZER', 'PESTICIDE', 'SEED'];
 const nz = (v) => (v === '' || v === undefined ? null : v);
 const opts = (list, label, value = (x) => x.id, blank = '-') => [{ value: '', label: blank }, ...list.map((x) => ({ value: value(x), label: label(x) }))];
 const ok = (v) => toast(v ?? 'Saved');
-const today = () => new Date().toISOString().slice(0, 10);
+/** ACTIVE / ON_HOLD -> "Active" / "On hold": the values stay in capitals for the API, the screen shows them in Title Case. */
+const titleCase = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+const enumOpts = (list) => list.map((x) => ({ value: x, label: titleCase(x) }));
+/** A name typed all in lower case is shown with a capital letter on each word; anything else ("UPL", "PI Industries") is left as typed. */
+const nameCase = (s) => (s && s === s.toLowerCase() ? s.replace(/(^|[\s(-])[a-z]/g, (c) => c.toUpperCase()) : s);
+const notSet = () => h('span', { class: 'muted' }, 'Not set');
+const orNotSet = (v) => (v === null || v === undefined || v === '' ? notSet() : v);
+/** View / Edit / Delete buttons for a row. A button that cannot be used right now stays visible but disabled, with the reason as its tooltip, so every row looks the same. */
+function rowBtns(items) {
+  return h(
+    'span',
+    { class: 'row-actions' },
+    items.filter(Boolean).map((b) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `btn small${b.danger ? ' danger' : ''}`,
+          disabled: b.disabled ? true : null,
+          title: b.disabled ? b.why : null,
+          'aria-label': b.label,
+          onClick: async () => {
+            try {
+              await b.run();
+            } catch (e) {
+              toast(e.message, 'err');
+            }
+          },
+        },
+        b.label,
+      ),
+    ),
+  );
+}
+/** Read-only details in a dialog: pairs of [label, value]. */
+const viewDialog = (title, pairs) =>
+  formDialog({
+    title,
+    submitLabel: 'Close',
+    intro: h(
+      'dl',
+      { class: 'kv' },
+      pairs.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === null || v === undefined || v === '' ? '-' : v)]),
+    ),
+  });
+/**
+ * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }].
+ * Changing a filter redraws the table.
+ */
+function filteredTable({ columns, rows, empty, name, filters = [] }) {
+  const holder = h('div');
+  const state = filters.map(() => '');
+  const sels = filters.map((f, i) =>
+    h(
+      'select',
+      {
+        'aria-label': f.label,
+        onChange: (e) => {
+          state[i] = e.target.value;
+          draw();
+        },
+      },
+      [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
+    ),
+  );
+  const draw = () => {
+    const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
+    holder.replaceChildren(table(columns, shown, empty, { name, filters: sels, search: true, pager: true }));
+  };
+  draw();
+  return holder;
+}
+/** Marks the table row that contains `text` and scrolls it into view, so a record just created is easy to spot. */
+function flashRow(root, text) {
+  requestAnimationFrame(() => {
+    const tr = [...root.querySelectorAll('tbody tr')].find((r) => r.cells[0]?.textContent.includes(text));
+    if (!tr) return;
+    tr.classList.add('flash');
+    tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+}
+// the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 function download(name, text, type = 'text/csv') {
   const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
@@ -94,7 +183,8 @@ export async function productsPage(ctx) {
     refs = { categories: categories.items ?? categories, brands: brands.items ?? brands, uoms: uoms.items ?? uoms };
     return refs;
   };
-  const catLabel = (c) => `${'— '.repeat(c.level - 1)}${c.name}`;
+  // sub-categories are shown indented (no-break spaces survive in a <select> and in the searchable list); no dashes
+  const catLabel = (c) => `${'    '.repeat(c.level - 1)}${c.name}`;
 
   // ---- product form --------------------------------------------------------------------------------------------------------------------
   async function productForm(p) {
@@ -103,10 +193,26 @@ export async function productsPage(ctx) {
     const fields = [
       f('name', 'Name', { required: true }),
       f('localName', 'Local name (Hindi / Marathi)'),
-      { name: 'categoryId', label: 'Category', type: 'select', required: true, value: p?.categoryId ?? '', options: opts(r.categories, catLabel) },
+      {
+        name: 'categoryId',
+        label: 'Category',
+        type: 'select',
+        required: true,
+        searchable: true,
+        value: p?.categoryId ?? '',
+        options: opts(r.categories, catLabel),
+      },
       { name: 'brandId', label: 'Brand', type: 'select', value: p?.brandId ?? '', options: opts(r.brands, (b) => b.name) },
-      { name: 'baseUomId', label: 'Base unit', type: 'select', required: true, value: p?.baseUomId ?? '', options: opts(r.uoms, (u) => u.code) },
-      f('packSize', 'Pack size', { type: 'number', hint: 'with pack unit' }),
+      {
+        name: 'baseUomId',
+        label: 'Base unit',
+        type: 'select',
+        required: true,
+        value: p?.baseUomId ?? '',
+        options: opts(r.uoms, (u) => u.code),
+        hint: 'The unit stock is counted in',
+      },
+      f('packSize', 'Pack size', { type: 'number', hint: 'What one pack holds; fill together with the pack unit' }),
       { name: 'packUomId', label: 'Pack unit', type: 'select', value: p?.packUomId ?? '', options: opts(r.uoms, (u) => u.code) },
       ...(p
         ? []
@@ -149,7 +255,31 @@ export async function productsPage(ctx) {
     return formDialog({
       title: p ? `Edit ${p.code}` : 'New product',
       fields,
+      // the pack unit follows the base unit by default, and a plain sentence says how the two units relate
+      onOpen: ({ inputs, rows }) => {
+        const note = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+        rows.packUomId.append(note);
+        const label = (sel) => sel.selectedOptions[0]?.textContent.trim() ?? '';
+        const update = () => {
+          const size = inputs.packSize.value;
+          note.textContent =
+            size && inputs.packUomId.value
+              ? `One pack = ${size} ${label(inputs.packUomId)}. Stock is counted in ${label(inputs.baseUomId) || 'the base unit'}.`
+              : 'Base unit = how stock is counted. Pack size + pack unit = what is printed on one pack (for example 500 ML).';
+        };
+        inputs.packSize.addEventListener('input', () => {
+          if (inputs.packSize.value && !inputs.packUomId.value && inputs.baseUomId.value) {
+            inputs.packUomId.value = inputs.baseUomId.value;
+            inputs.packUomId.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          update();
+        });
+        for (const n of ['packUomId', 'baseUomId']) inputs[n].addEventListener('change', update);
+        update();
+      },
       submit: async (v) => {
+        if ((v.packSize === '') !== (v.packUomId === '')) throw new Error('Pack size and Pack unit go together: fill in both, or leave both blank');
+        if (v.packSize !== '' && !(Number(v.packSize) > 0)) throw new Error('Pack size must be more than 0');
         // an MRP item needs its MRP, otherwise the rule "selling price cannot exceed MRP" has nothing to compare with
         if (!p && v.mrpControlled && v.mrp === '') throw new Error('MRP is required for an MRP item (or untick "MRP item")');
         if (p) {
@@ -161,6 +291,31 @@ export async function productsPage(ctx) {
           await withConfirm((x) => api('POST', '/products', { body: { ...b, ...x } }), 'confirmDuplicate');
         }
       },
+    });
+  }
+
+  /** Change a product's HSN / tax category from a date (effective-dated, earlier documents keep their rate). Resolves with the values, or null when cancelled. */
+  function taxMappingDialog(id) {
+    return formDialog({
+      title: 'Tax mapping',
+      intro: 'Effective-dated: takes effect from the date; earlier documents keep their rate.',
+      fields: [
+        { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: today() },
+        { name: 'hsnCode', label: 'HSN code' },
+        { name: 'taxCode', label: 'Tax category' },
+        { name: 'hsnConfirmed', label: 'HSN not in library - confirm', type: 'checkbox' },
+        { name: 'reason', label: 'Reason' },
+      ],
+      submit: (v) =>
+        api('POST', `/products/${id}/tax`, {
+          body: {
+            effectiveFrom: v.effectiveFrom,
+            ...(v.hsnCode ? { hsnCode: v.hsnCode } : {}),
+            ...(v.taxCode ? { taxCode: v.taxCode } : {}),
+            ...(v.hsnConfirmed ? { hsnConfirmed: true } : {}),
+            ...(v.reason ? { reason: v.reason } : {}),
+          },
+        }),
     });
   }
 
@@ -354,28 +509,7 @@ export async function productsPage(ctx) {
             ? action(
                 'Change tax mapping',
                 async () => {
-                  const v = await formDialog({
-                    title: 'Tax mapping',
-                    intro: 'Effective-dated: takes effect from the date; earlier documents keep their rate.',
-                    fields: [
-                      { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: today() },
-                      { name: 'hsnCode', label: 'HSN code' },
-                      { name: 'taxCode', label: 'Tax category' },
-                      { name: 'hsnConfirmed', label: 'HSN not in library - confirm', type: 'checkbox' },
-                      { name: 'reason', label: 'Reason' },
-                    ],
-                    submit: (v) =>
-                      api('POST', `/products/${id}/tax`, {
-                        body: {
-                          effectiveFrom: v.effectiveFrom,
-                          ...(v.hsnCode ? { hsnCode: v.hsnCode } : {}),
-                          ...(v.taxCode ? { taxCode: v.taxCode } : {}),
-                          ...(v.hsnConfirmed ? { hsnConfirmed: true } : {}),
-                          ...(v.reason ? { reason: v.reason } : {}),
-                        },
-                      }),
-                  });
-                  if (v) ok();
+                  if (await taxMappingDialog(id)) ok();
                 },
                 { cls: 'btn primary', after: () => renderDetail() },
               )
@@ -466,7 +600,7 @@ export async function productsPage(ctx) {
                         label: 'Regulated type',
                         type: 'select',
                         value: p.regulatedType,
-                        options: REGULATED.map((x) => ({ value: x, label: x })),
+                        options: enumOpts(REGULATED),
                       },
                       { name: 'requiresRecommendation', label: 'Requires recommendation capture', type: 'checkbox', value: p.requiresRecommendation },
                       { name: 'requiresFarmerId', label: 'Requires farmer identity', type: 'checkbox', value: p.requiresFarmerId },
@@ -528,7 +662,7 @@ export async function productsPage(ctx) {
       h(
         'p',
         {},
-        badge(p.status, KIND[p.status]),
+        badge(titleCase(p.status), KIND[p.status]),
         ` ${p.categoryName ?? ''} | ${p.brandName ?? 'no brand'} | base ${p.baseUomCode} | MRP ${p.mrp ?? '-'} | price ${p.sellingPrice ?? '-'}${cost ? ` | cost ${p.purchasePrice ?? '-'}` : ''}`,
       ),
       h(
@@ -561,41 +695,98 @@ export async function productsPage(ctx) {
     );
   }
   let currentDetail = null;
+  /** Opens a product's page from any tab. */
+  function openProduct(id) {
+    tab = 'products';
+    currentDetail = id;
+    return render();
+  }
   async function detailInto(id) {
     currentDetail = id;
     body.replaceChildren(await detail(id));
+  }
+
+  /** View / Edit / Delete for a product row. Products are never erased (their history must stay), so Delete archives: the product leaves the lists and cannot be sold. */
+  function productRowActions(x, refresh) {
+    const archived = x.status === 'ARCHIVED';
+    return rowBtns([
+      { label: 'View', run: () => detailInto(x.id) },
+      {
+        label: 'Edit',
+        disabled: !can('product.update'),
+        why: 'You need the product.update permission',
+        run: async () => (await productForm(x)) && (ok(), refresh()),
+      },
+      {
+        label: 'Delete',
+        danger: true,
+        disabled: !can('product.deactivate') || archived,
+        why: archived ? 'Already deleted (archived)' : 'You need the product.deactivate permission',
+        run: async () => {
+          if (
+            !(await confirmDialog(
+              'Delete product?',
+              `${x.code} - ${x.name} will be archived: it leaves the lists and cannot be sold. Its history is kept.`,
+              'Delete',
+            ))
+          )
+            return;
+          await withConfirm((c) => api('POST', `/products/${x.id}/archive`, { body: c }), 'confirmStock');
+          ok('Product deleted');
+          await refresh();
+        },
+      },
+    ]);
   }
 
   const sections = {
     products: async () => {
       if (currentDetail) return detail(currentDetail);
       const r = refs ?? (await loadRefs());
-      const q = h('input', { type: 'search', placeholder: 'Name, code, barcode', value: sessionStorageGet('agro360.pq') ?? '' });
+      // one searchable category list that always opens below the box; sub-categories are indented, not dashed
       const catSel = h(
         'select',
-        {},
+        { 'aria-label': 'Category' },
         opts(r.categories, catLabel, (c) => c.id, 'All categories').map((o) => h('option', { value: o.value }, o.label)),
       );
+      const catBox = searchableSelect(catSel).box;
+      catBox.classList.add('filter-combo');
       const stSel = h(
         'select',
-        {},
-        ['', 'ACTIVE', 'INACTIVE', 'ARCHIVED', 'ALL'].map((s) => h('option', { value: s }, s || 'Not archived')),
+        { 'aria-label': 'Status' },
+        [
+          ['', 'Not archived'],
+          ['ACTIVE', 'Active'],
+          ['INACTIVE', 'Inactive'],
+          ['ARCHIVED', 'Archived'],
+          ['ALL', 'All'],
+        ].map(([v, l]) => h('option', { value: v }, l)),
       );
       const reg = h(
         'select',
-        {},
-        ['', ...REGULATED.slice(1)].map((s) => h('option', { value: s }, s || 'Any regulation')),
+        { 'aria-label': 'Regulation' },
+        [['', 'Any regulation'], ...REGULATED.slice(1).map((s) => [s, titleCase(s)])].map(([v, l]) => h('option', { value: v }, l)),
       );
-      const ing = h('input', { type: 'search', placeholder: 'Active ingredient' });
       const res = h('div');
+      // newest first; every page of the answer is loaded so the list's own search box covers all products
+      const loadAll = async () => {
+        const items = [];
+        let total = 0;
+        for (let off = 0; off < 5000; off += 200) {
+          const d = await api(
+            'GET',
+            `/products${qs({ categoryId: catSel.value, status: stSel.value, regulatedType: reg.value, sort: 'newest', limit: 200, offset: off })}`,
+          );
+          total = d.total;
+          items.push(...d.items);
+          if (!d.items.length || items.length >= total) break;
+        }
+        return { items, total };
+      };
       const run = async () => {
-        sessionStorageSet('agro360.pq', q.value);
-        const d = await api(
-          'GET',
-          `/products${qs({ q: q.value, categoryId: catSel.value, status: stSel.value, regulatedType: reg.value, ingredient: ing.value, limit: 100 })}`,
-        );
+        const d = await loadAll();
         res.replaceChildren(
-          h('p', { class: 'muted' }, `${d.total} product(s)`),
+          h('p', { class: 'muted' }, `${d.total} product(s), newest first`),
           table(
             [
               {
@@ -620,26 +811,24 @@ export async function productsPage(ctx) {
               { title: 'MRP', render: (x) => money(x.mrp) },
               { title: 'Price', render: (x) => money(x.sellingPrice) },
               { title: 'HSN', render: (x) => x.hsnCode ?? x.taxCode ?? badge('missing', 'warn') },
-              { title: 'Status', render: (x) => badge(x.status, KIND[x.status]) },
+              { title: 'Status', render: (x) => badge(titleCase(x.status), KIND[x.status]) },
+              { heading: 'Actions', render: (x) => productRowActions(x, run) },
             ],
             d.items,
             'No products match.',
+            { name: 'products', search: true, searchPlaceholder: 'Search by name, code, category, brand...' },
           ),
         );
       };
-      for (const el of [q, ing]) el.addEventListener('keydown', (e) => e.key === 'Enter' && run().catch((x) => toast(x.message, 'err')));
       for (const el of [catSel, stSel, reg]) el.addEventListener('change', () => run().catch((x) => toast(x.message, 'err')));
       const node = section(
         'Products',
         h(
           'div',
           { class: 'toolbar' },
-          q,
-          catSel,
+          catBox,
           stSel,
           reg,
-          ing,
-          h('button', { class: 'btn', onClick: () => run().catch((x) => toast(x.message, 'err')) }, 'Search'),
           can('product.create')
             ? h(
                 'button',
@@ -671,6 +860,7 @@ export async function productsPage(ctx) {
           name: 'parentId',
           label: 'Parent',
           type: 'select',
+          searchable: true,
           value: c?.parentId ?? '',
           options: opts(
             r.categories.filter((x) => x.id !== c?.id),
@@ -689,7 +879,7 @@ export async function productsPage(ctx) {
           label: 'Regulated type',
           type: 'select',
           value: c?.regulatedType ?? 'NONE',
-          options: REGULATED.map((x) => ({ value: x, label: x })),
+          options: enumOpts(REGULATED),
         },
       ];
       const pay = (v) => ({
@@ -711,72 +901,83 @@ export async function productsPage(ctx) {
         });
         if (v) {
           ok();
+          await render();
+          // a new category is listed first among its siblings (newest first); mark it so it is easy to find
+          if (!c) flashRow(body, v.name);
+        }
+      };
+      const merge = async (c) => {
+        const v = await formDialog({
+          title: `Merge ${c.name}`,
+          intro: 'Products and sub-categories move to the target; this category becomes a merged record.',
+          fields: [
+            {
+              name: 'targetId',
+              label: 'Target',
+              type: 'select',
+              required: true,
+              searchable: true,
+              options: opts(
+                r.categories.filter((x) => x.id !== c.id),
+                catLabel,
+              ),
+            },
+          ],
+          submit: (v) => api('POST', `/product-categories/${c.id}/merge`, { body: { targetId: v.targetId } }),
+        });
+        if (v) {
+          ok();
           render();
         }
       };
+      const remove = async (c) => {
+        if (await confirmDialog('Delete category', `Delete ${c.name}?`, 'Delete')) {
+          await api('DELETE', `/product-categories/${c.id}`);
+          render();
+        }
+      };
+      // the same three actions on every row; one that cannot be used says why
+      const actions = (c) =>
+        manage
+          ? rowBtns([
+              { label: 'Edit', run: () => edit(c) },
+              { label: 'Merge into...', run: () => merge(c) },
+              {
+                label: 'Delete',
+                danger: true,
+                disabled: c.productCount > 0 || c.childCount > 0,
+                why: c.productCount > 0 ? 'Products use this category; merge it into another instead' : 'It has sub-categories; delete or move them first',
+                run: () => remove(c),
+              },
+            ])
+          : null;
       return section(
         'Category tree',
         manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => edit(null) }, 'Add category')) : null,
         table(
           [
-            { title: 'Category', render: (c) => catLabel(c) },
+            {
+              title: 'Category',
+              render: (c) => h('span', { class: `cat-name level-${c.level}` }, c.name),
+            },
             {
               title: 'Defaults',
               render: (c) =>
                 [
-                  c.batchRequired ? 'batch' : null,
-                  c.expiryRequired ? 'expiry' : null,
-                  c.regulatedType !== 'NONE' ? c.regulatedType : null,
+                  c.batchRequired ? 'Batch' : null,
+                  c.expiryRequired ? 'Expiry' : null,
+                  c.regulatedType !== 'NONE' ? titleCase(c.regulatedType) : null,
                   c.defaultHsn ? `HSN ${c.defaultHsn}` : null,
                 ]
                   .filter(Boolean)
                   .join(', ') || '-',
             },
             { title: 'Products', render: (c) => c.productCount },
-            {
-              title: '',
-              render: (c) =>
-                manage
-                  ? h(
-                      'div',
-                      { class: 'row-actions' },
-                      action('Edit', () => edit(c)),
-                      action('Merge into...', async () => {
-                        const v = await formDialog({
-                          title: `Merge ${c.name}`,
-                          intro: 'Products and sub-categories move to the target; this category becomes a merged record.',
-                          fields: [
-                            {
-                              name: 'targetId',
-                              label: 'Target',
-                              type: 'select',
-                              required: true,
-                              options: opts(
-                                r.categories.filter((x) => x.id !== c.id),
-                                catLabel,
-                              ),
-                            },
-                          ],
-                          submit: (v) => api('POST', `/product-categories/${c.id}/merge`, { body: { targetId: v.targetId } }),
-                        });
-                        if (v) {
-                          ok();
-                          render();
-                        }
-                      }),
-                      c.productCount === 0 && c.childCount === 0
-                        ? action('Delete', async () => {
-                            if (await confirmDialog('Delete category', `Delete ${c.name}?`, 'Delete')) {
-                              await api('DELETE', `/product-categories/${c.id}`);
-                              render();
-                            }
-                          })
-                        : null,
-                    )
-                  : null,
-            },
+            { heading: 'Actions', render: actions },
           ],
           r.categories,
+          'No categories yet.',
+          { name: 'categories', search: true, pager: true },
         ),
       );
     },
@@ -791,7 +992,7 @@ export async function productsPage(ctx) {
           title: x ? `Edit ${x.name}` : 'New brand',
           fields: [
             { name: 'name', label: 'Brand', required: true, value: x?.name ?? '' },
-            { name: 'manufacturerId', label: 'Manufacturer', type: 'select', value: x?.manufacturerId ?? '', options: opts(mans, (z) => z.name) },
+            { name: 'manufacturerId', label: 'Manufacturer', type: 'select', value: x?.manufacturerId ?? '', options: opts(mans, (z) => nameCase(z.name)) },
             ...(x ? [] : [{ name: 'newManufacturer', label: 'or new manufacturer name' }]),
             { name: 'marketingCompany', label: 'Marketing company', value: x?.marketingCompany ?? '' },
             { name: 'contactName', label: 'Contact', value: x?.contactName ?? '' },
@@ -811,66 +1012,137 @@ export async function productsPage(ctx) {
           render();
         }
       };
+      const manForm = async (x) => {
+        const v = await formDialog({
+          title: x ? `Edit ${nameCase(x.name)}` : 'New manufacturer',
+          fields: [
+            { name: 'name', label: 'Name', required: true, value: x?.name ?? '' },
+            { name: 'registrationNo', label: 'Registration no.', value: x?.registrationNo ?? '' },
+            { name: 'phone', label: 'Phone', value: x?.phone ?? '' },
+            ...(x
+              ? [
+                  { name: 'contactName', label: 'Contact', value: x.contactName ?? '' },
+                  { name: 'email', label: 'Email', value: x.email ?? '' },
+                  { name: 'address', label: 'Address', value: x.address ?? '' },
+                ]
+              : []),
+          ],
+          submit: (v) =>
+            x
+              ? withConfirm(
+                  (c) =>
+                    api('PATCH', `/manufacturers/${x.id}`, {
+                      version: x.version,
+                      body: {
+                        name: v.name,
+                        registrationNo: nz(v.registrationNo),
+                        phone: nz(v.phone),
+                        contactName: nz(v.contactName),
+                        email: nz(v.email),
+                        address: nz(v.address),
+                        ...c,
+                      },
+                    }),
+                  'confirmDuplicate',
+                )
+              : withConfirm(
+                  (c) => api('POST', '/manufacturers', { body: { name: v.name, registrationNo: nz(v.registrationNo), phone: nz(v.phone), ...c } }),
+                  'confirmDuplicate',
+                ),
+        });
+        if (v) {
+          ok();
+          render();
+        }
+      };
       return h(
         'div',
         {},
         section(
           'Brands',
           manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => brandForm(null) }, 'Add brand')) : null,
-          table(
-            [
-              { title: 'Brand', render: (x) => x.name },
-              { title: 'Manufacturer', render: (x) => x.manufacturerName ?? '-' },
-              { title: 'Registration', render: (x) => x.registrationNo ?? '-' },
-              { title: 'Products', render: (x) => x.productCount },
-              { title: 'Status', render: (x) => badge(x.status, KIND[x.status]) },
-              { title: '', render: (x) => (manage ? action('Edit', () => brandForm(x)) : null) },
+          filteredTable({
+            name: 'brands',
+            rows: brands,
+            empty: 'No brands yet.',
+            filters: [
+              { label: 'All manufacturers', options: mans.map((z) => [z.id, nameCase(z.name)]), test: (x, v) => x.manufacturerId === v },
+              { label: 'All statuses', options: [...new Set(brands.map((x) => x.status))].map((s) => [s, titleCase(s)]), test: (x, v) => x.status === v },
             ],
-            brands,
-          ),
+            columns: [
+              { title: 'Brand name', render: (x) => nameCase(x.name) },
+              { title: 'Manufacturer', render: (x) => orNotSet(x.manufacturerName && nameCase(x.manufacturerName)) },
+              { title: 'Registration no.', render: (x) => orNotSet(x.registrationNo) },
+              { title: 'Products', render: (x) => x.productCount },
+              { title: 'Status', render: (x) => badge(titleCase(x.status), KIND[x.status]) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowBtns([
+                    {
+                      label: 'View',
+                      run: () =>
+                        viewDialog(nameCase(x.name), [
+                          ['Manufacturer', x.manufacturerName && nameCase(x.manufacturerName)],
+                          ['Marketing company', x.marketingCompany],
+                          ['Contact', x.contactName],
+                          ['Registration no.', x.registrationNo],
+                          ['Products', x.productCount],
+                          ['Status', titleCase(x.status)],
+                        ]),
+                    },
+                    manage ? { label: 'Edit', run: () => brandForm(x) } : null,
+                  ]),
+              },
+            ],
+          }),
         ),
         section(
           'Manufacturers',
-          manage
-            ? h(
-                'div',
-                { class: 'toolbar' },
-                h(
-                  'button',
-                  {
-                    class: 'btn',
-                    onClick: async () => {
-                      const v = await formDialog({
-                        title: 'New manufacturer',
-                        fields: [
-                          { name: 'name', label: 'Name', required: true },
-                          { name: 'registrationNo', label: 'Registration no.' },
-                          { name: 'phone', label: 'Phone' },
-                        ],
-                        submit: (v) =>
-                          withConfirm(
-                            (c) => api('POST', '/manufacturers', { body: { name: v.name, registrationNo: nz(v.registrationNo), phone: nz(v.phone), ...c } }),
-                            'confirmDuplicate',
-                          ),
-                      });
-                      if (v) {
-                        ok();
-                        render();
-                      }
+          manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn', onClick: () => manForm(null) }, 'Add manufacturer')) : null,
+          filteredTable({
+            name: 'manufacturers',
+            rows: mans,
+            empty: 'No manufacturers yet.',
+            columns: [
+              { title: 'Name', render: (x) => nameCase(x.name) },
+              { title: 'Registration no.', render: (x) => orNotSet(x.registrationNo) },
+              { title: 'Phone', render: (x) => orNotSet(x.phone) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowBtns([
+                    {
+                      label: 'View',
+                      run: () =>
+                        viewDialog(nameCase(x.name), [
+                          ['Registration no.', x.registrationNo],
+                          ['Phone', x.phone],
+                          ['Contact', x.contactName],
+                          ['Email', x.email],
+                          ['Address', x.address],
+                          ['Status', titleCase(x.status)],
+                        ]),
                     },
-                  },
-                  'Add manufacturer',
-                ),
-              )
-            : null,
-          table(
-            [
-              { title: 'Name', render: (x) => x.name },
-              { title: 'Registration', render: (x) => x.registrationNo ?? '-' },
-              { title: 'Phone', render: (x) => x.phone ?? '-' },
+                    manage ? { label: 'Edit', run: () => manForm(x) } : null,
+                    manage
+                      ? {
+                          label: 'Delete',
+                          danger: true,
+                          disabled: brands.some((z) => z.manufacturerId === x.id),
+                          why: 'Brands use this manufacturer',
+                          run: async () => {
+                            if (!(await confirmDialog('Delete manufacturer?', `${nameCase(x.name)} will be removed.`, 'Delete'))) return;
+                            await api('DELETE', `/manufacturers/${x.id}`);
+                            ok('Manufacturer deleted');
+                            render();
+                          },
+                        }
+                      : null,
+                  ]),
+              },
             ],
-            mans,
-          ),
+          }),
         ),
       );
     },
@@ -878,46 +1150,85 @@ export async function productsPage(ctx) {
     units: async () => {
       const r = await loadRefs();
       const manage = can('product.uom.manage');
+      const unitForm = async (u) => {
+        const v = await formDialog({
+          title: u ? `Edit ${u.code}` : 'New unit',
+          fields: [
+            { name: 'code', label: 'Code', required: true, value: u?.code ?? '', ...(u ? { attrs: { readonly: true }, hint: 'The code never changes' } : {}) },
+            { name: 'name', label: 'Name', required: true, value: u?.name ?? '' },
+            { name: 'precision', label: 'Decimal places (0-6)', value: String(u?.precision ?? 3) },
+            ...(u ? [{ name: 'active', label: 'Active', type: 'checkbox', value: u.active }] : []),
+          ],
+          submit: (v) =>
+            u
+              ? api('PATCH', `/uoms/${u.id}`, { body: { name: v.name, precision: Number(v.precision), active: v.active } })
+              : api('POST', '/uoms', { body: { code: v.code, name: v.name, precision: Number(v.precision) } }),
+        });
+        if (v) {
+          ok();
+          render();
+        }
+      };
       return section(
         'Units of measure',
         h('p', { class: 'muted' }, 'Stock is always stored in the product base unit; per-product conversions are on the product Units tab.'),
-        manage
-          ? h(
-              'div',
-              { class: 'toolbar' },
-              h(
-                'button',
-                {
-                  class: 'btn primary',
-                  onClick: async () => {
-                    const v = await formDialog({
-                      title: 'New unit',
-                      fields: [
-                        { name: 'code', label: 'Code', required: true },
-                        { name: 'name', label: 'Name', required: true },
-                        { name: 'precision', label: 'Decimal places (0-6)', value: '3' },
-                      ],
-                      submit: (v) => api('POST', '/uoms', { body: { code: v.code, name: v.name, precision: Number(v.precision) } }),
-                    });
-                    if (v) {
-                      ok();
-                      render();
-                    }
-                  },
-                },
-                'Add unit',
-              ),
-            )
-          : null,
-        table(
-          [
-            { title: 'Code', render: (u) => u.code },
-            { title: 'Name', render: (u) => u.name },
-            { title: 'Precision', render: (u) => u.precision },
-            { title: 'Status', render: (u) => badge(u.active ? 'ACTIVE' : 'INACTIVE', u.active ? 'ok' : 'off') },
+        manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => unitForm(null) }, 'Add unit')) : null,
+        filteredTable({
+          name: 'units',
+          rows: r.uoms,
+          empty: 'No units yet.',
+          filters: [
+            {
+              label: 'All statuses',
+              options: [
+                ['active', 'Active'],
+                ['inactive', 'Inactive'],
+              ],
+              test: (u, v) => (v === 'active') === u.active,
+            },
+            {
+              label: 'Any precision',
+              options: [...new Set(r.uoms.map((u) => u.precision))].sort((a, b) => a - b).map((p) => [String(p), `${p} decimal place${p === 1 ? '' : 's'}`]),
+              test: (u, v) => String(u.precision) === v,
+            },
           ],
-          r.uoms,
-        ),
+          columns: [
+            { title: 'Code', render: (u) => u.code },
+            { title: 'Name', render: (u) => nameCase(u.name) },
+            { title: 'Precision', render: (u) => u.precision },
+            { title: 'Status', render: (u) => badge(u.active ? 'Active' : 'Inactive', u.active ? 'ok' : 'off') },
+            {
+              heading: 'Actions',
+              render: (u) =>
+                rowBtns([
+                  {
+                    label: 'View',
+                    run: () =>
+                      viewDialog(`${u.code} - ${nameCase(u.name)}`, [
+                        ['Code', u.code],
+                        ['Name', nameCase(u.name)],
+                        ['Decimal places', u.precision],
+                        ['Status', u.active ? 'Active' : 'Inactive'],
+                      ]),
+                  },
+                  manage ? { label: 'Edit', run: () => unitForm(u) } : null,
+                  manage
+                    ? {
+                        label: 'Delete',
+                        danger: true,
+                        run: async () => {
+                          if (!(await confirmDialog('Delete unit?', `${u.code} will be removed. A unit that products use cannot be deleted.`, 'Delete')))
+                            return;
+                          await api('DELETE', `/uoms/${u.id}`);
+                          ok('Unit deleted');
+                          render();
+                        },
+                      }
+                    : null,
+                ]),
+            },
+          ],
+        }),
       );
     },
 
@@ -933,8 +1244,8 @@ export async function productsPage(ctx) {
           h(
             'p',
             {},
-            badge(x.status, KIND[x.status]),
-            ` ${x.kind}${x.effectiveFrom ? ` | from ${x.effectiveFrom}` : ''}${x.effectiveTo ? ` to ${x.effectiveTo}` : ''}`,
+            badge(titleCase(x.status), KIND[x.status]),
+            ` ${titleCase(x.kind)}${x.effectiveFrom ? ` | from ${x.effectiveFrom}` : ''}${x.effectiveTo ? ` to ${x.effectiveTo}` : ''}`,
           ),
           h(
             'div',
@@ -1081,7 +1392,7 @@ export async function productsPage(ctx) {
                           name: 'kind',
                           label: 'Kind',
                           type: 'select',
-                          options: ['RETAIL', 'WHOLESALE', 'DEALER', 'SPECIAL'].map((k) => ({ value: k, label: k })),
+                          options: enumOpts(['RETAIL', 'WHOLESALE', 'DEALER', 'SPECIAL']),
                         },
                       ],
                       submit: (v) => api('POST', '/price-lists', { body: v }),
@@ -1096,8 +1407,15 @@ export async function productsPage(ctx) {
               ),
             )
           : null,
-        table(
-          [
+        filteredTable({
+          name: 'price-lists',
+          rows: lists,
+          empty: 'No price lists yet.',
+          filters: [
+            { label: 'All kinds', options: ['RETAIL', 'WHOLESALE', 'DEALER', 'SPECIAL'].map((k) => [k, titleCase(k)]), test: (l, v) => l.kind === v },
+            { label: 'All statuses', options: ['DRAFT', 'PUBLISHED', 'ENDED'].map((k) => [k, titleCase(k)]), test: (l, v) => l.status === v },
+          ],
+          columns: [
             {
               title: 'Code',
               render: (l) =>
@@ -1114,13 +1432,55 @@ export async function productsPage(ctx) {
                 ),
             },
             { title: 'Name', render: (l) => l.name },
-            { title: 'Kind', render: (l) => l.kind },
+            { title: 'Kind', render: (l) => titleCase(l.kind) },
             { title: 'Lines', render: (l) => l.itemCount },
             { title: 'In force', render: (l) => (l.effectiveFrom ? `${l.effectiveFrom} - ${l.effectiveTo ?? 'open'}` : '-') },
-            { title: 'Status', render: (l) => badge(l.status, KIND[l.status]) },
+            { title: 'Status', render: (l) => badge(titleCase(l.status), KIND[l.status]) },
+            {
+              heading: 'Actions',
+              render: (l) =>
+                rowBtns([
+                  { label: 'View', run: () => open(l) },
+                  manage
+                    ? {
+                        label: 'Edit',
+                        disabled: l.status !== 'DRAFT',
+                        why: 'Only a draft can be edited; open the list and use Revise',
+                        run: async () => {
+                          const x = await api('GET', `/price-lists/${l.id}`);
+                          const v = await formDialog({
+                            title: `Edit ${x.code}`,
+                            fields: [
+                              { name: 'name', label: 'Name', required: true, value: x.name ?? '' },
+                              { name: 'notes', label: 'Notes', type: 'textarea', value: x.notes ?? '' },
+                            ],
+                            submit: (v) => api('PATCH', `/price-lists/${x.id}`, { version: x.version, body: { name: v.name, notes: nz(v.notes) } }),
+                          });
+                          if (v) {
+                            ok();
+                            render();
+                          }
+                        },
+                      }
+                    : null,
+                  manage
+                    ? {
+                        label: 'Delete',
+                        danger: true,
+                        disabled: l.status !== 'DRAFT',
+                        why: 'Only a draft can be deleted',
+                        run: async () => {
+                          if (!(await confirmDialog('Delete draft', `Delete ${l.code} r${l.revision}?`, 'Delete'))) return;
+                          await api('DELETE', `/price-lists/${l.id}`);
+                          ok('Price list deleted');
+                          render();
+                        },
+                      }
+                    : null,
+                ]),
+            },
           ],
-          lists,
-        ),
+        }),
       );
     },
 
@@ -1135,15 +1495,60 @@ export async function productsPage(ctx) {
         section(
           `Products with no HSN (${miss.total})`,
           h('p', { class: 'muted' }, 'This list must be empty before go-live.'),
-          table(
-            [
+          filteredTable({
+            name: 'missing-hsn',
+            rows: miss.items,
+            empty: 'None - every active product has an HSN or tax category.',
+            filters: [
+              {
+                label: 'All categories',
+                options: [...new Set(miss.items.map((x) => x.categoryName).filter(Boolean))].sort().map((c) => [c, c]),
+                test: (x, v) => x.categoryName === v,
+              },
+            ],
+            columns: [
               { title: 'Code', render: (x) => x.code },
               { title: 'Name', render: (x) => x.name },
-              { title: 'Category', render: (x) => x.categoryName ?? '-' },
+              { title: 'Category', render: (x) => orNotSet(x.categoryName) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowBtns([
+                    { label: 'View', run: () => openProduct(x.id) },
+                    manage
+                      ? {
+                          label: 'Edit',
+                          run: async () => {
+                            if (await taxMappingDialog(x.id)) {
+                              ok();
+                              render();
+                            }
+                          },
+                        }
+                      : null,
+                    {
+                      label: 'Delete',
+                      danger: true,
+                      disabled: !can('product.deactivate'),
+                      why: 'You need the product.deactivate permission',
+                      run: async () => {
+                        if (
+                          !(await confirmDialog(
+                            'Delete product?',
+                            `${x.code} - ${x.name} will be archived: it leaves the lists and cannot be sold. Its history is kept.`,
+                            'Delete',
+                          ))
+                        )
+                          return;
+                        await withConfirm((c) => api('POST', `/products/${x.id}/archive`, { body: c }), 'confirmStock');
+                        ok('Product deleted');
+                        render();
+                      },
+                    },
+                  ]),
+              },
             ],
-            miss.items,
-            'None - every active product has an HSN or tax category.',
-          ),
+          }),
         ),
         manage
           ? section(
@@ -1154,9 +1559,18 @@ export async function productsPage(ctx) {
                 async () => {
                   const v = await formDialog({
                     title: 'Bulk tax update',
+                    intro: 'The new mapping applies from today. Tax changes cannot be dated in the past or the future.',
                     fields: [
-                      { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: today() },
-                      { name: 'categoryId', label: 'Category', type: 'select', options: opts(r.categories, catLabel) },
+                      {
+                        name: 'effectiveFrom',
+                        label: 'Effective from',
+                        type: 'date',
+                        required: true,
+                        value: today(),
+                        attrs: { min: today(), max: today() },
+                        hint: 'Today only',
+                      },
+                      { name: 'categoryId', label: 'Category', type: 'select', searchable: true, options: opts(r.categories, catLabel) },
                       { name: 'fromHsn', label: 'or current HSN starts with' },
                       { name: 'hsnCode', label: 'New HSN' },
                       { name: 'taxCode', label: 'New tax category' },

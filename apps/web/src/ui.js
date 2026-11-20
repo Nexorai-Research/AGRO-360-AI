@@ -528,6 +528,18 @@ export function mobileProblem(v, required = false) {
   return null;
 }
 
+// A number box must never change because the page was scrolled over it: the mouse wheel / touchpad would otherwise step the focused box's value.
+// Leaving the box on a wheel turn makes the browser scroll the page instead; typing and the - / + buttons are the only ways to change a value.
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'wheel',
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement && t.type === 'number' && document.activeElement === t) t.blur();
+    },
+    { passive: true },
+  );
+
 /** Number input with - / + buttons beside it. Arrow keys work too. Returns { box, input }. */
 export function stepperInput(input, step = 1) {
   const num = (x) => (x !== '' && Number.isFinite(Number(x)) ? Number(x) : 0);
@@ -618,7 +630,7 @@ export function fileControl(input, { maxMb } = {}) {
 
 export function searchableSelect(select, { placeholder = 'Type to search' } = {}) {
   const opts = () => [...select.options];
-  const labelOf = () => select.selectedOptions[0]?.textContent ?? '';
+  const labelOf = () => (select.selectedOptions[0]?.textContent ?? '').trim(); // indent (no-break spaces) is for the list only
   const first = select.options[0];
   const text = h('input', {
     type: 'text',

@@ -3954,3 +3954,51 @@ main {
   width: 100%;
   box-sizing: border-box;
 }
+
+/* ---- Products: indented categories, read-only detail lists, new-row highlight ------------------------------------------------------------ */
+.filter-combo {
+  min-width: 14rem;
+  flex: 0 1 18rem;
+}
+.cat-name {
+  display: inline-block;
+}
+.cat-name.level-2 {
+  padding-left: 1.5rem;
+}
+.cat-name.level-3 {
+  padding-left: 3rem;
+}
+.cat-name.level-4 {
+  padding-left: 4.5rem;
+}
+.cat-name.level-1 {
+  font-weight: 600;
+}
+dl.kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+dl.kv dt {
+  color: var(--muted);
+}
+dl.kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+tr.flash td {
+  animation: row-flash 2.4s ease-out;
+}
+@keyframes row-flash {
+  from {
+    background: rgba(40, 170, 90, 0.28);
+  }
+  to {
+    background: transparent;
+  }
+}
+button.btn:disabled[title] {
+  cursor: not-allowed;
+}
