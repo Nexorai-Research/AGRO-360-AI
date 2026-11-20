@@ -232,6 +232,13 @@ async function postAccrual(tx: Tx, e: Record<string, unknown>): Promise<string> 
   return journalId;
 }
 
+/** Deletes a draft expense: nothing has reached the books for it. Once submitted it is a record (reject or reverse it instead). */
+export async function deleteExpense(tx: Tx, id: string): Promise<void> {
+  const e = await lock(tx, id);
+  if (e.status !== 'DRAFT') throw new DomainError('INVALID_TRANSITION', `a ${String(e.status).toLowerCase()} expense cannot be deleted`);
+  await tx.query(`DELETE FROM finance.expense WHERE id = $1`, [id]);
+  await audit(tx, 'finance.expense.delete', 'finance.expense', id, { expenseNo: e.expense_no });
+}
 export async function submitExpense(tx: Tx, id: string): Promise<ExpenseView> {
   const e = await lock(tx, id);
   if (e.status !== 'DRAFT') throw new DomainError('INVALID_TRANSITION', `a ${String(e.status).toLowerCase()} expense cannot be submitted`);

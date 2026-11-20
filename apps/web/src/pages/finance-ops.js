@@ -1,8 +1,8 @@
 // M10 slice B screens: expenses, petty cash, bank reconciliation, budgets, the exception queue, year-end closing, accounting export and the analysis reports (cash flow, forecast, working
 // capital, consolidation, tax check, inter-branch). Each tab shows only when the signed-in role holds its permission (the API checks again); every figure comes from the API.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, formDialog, h, section, table, toast } from '../ui.js';
-import { acctOptions, amt, ask, loadBase, localDay, modal, money, plain, put, st } from './finance-ui.js';
+import { action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
+import { acctOptions, amt, ask, dateRangeInputs, kpiGrid, loadBase, localDay, modal, money, plain, put, st, titleCase } from './finance-ui.js';
 
 const branchOptions = (base, blank) => [...(blank ? [{ value: '', label: blank }] : []), ...base.branches.map((b) => ({ value: b.id, label: b.name }))];
 const cashBank = (base) => base.accounts.filter((a) => a.cashBank);
@@ -13,7 +13,6 @@ export function expensesTab(ctx) {
   return async (show) => {
     const base = await loadBase();
     const cats = base.accounts.filter((a) => a.type === 'EXPENSE' && !a.isControl);
-    const f = { status: '', q: '' };
     const host = h('div');
     const form = (e) => [
       { name: 'expenseDate', label: 'Date', type: 'date', value: e?.expenseDate ?? localDay(), required: true },
@@ -153,23 +152,94 @@ export function expensesTab(ctx) {
       );
     };
     const list = async () => {
-      const r = await api('GET', `/finance/expenses${qs({ status: f.status, q: f.q })}`);
+      const [r, cat] = await Promise.all([api('GET', '/finance/expenses'), api('GET', '/reports/expenses').catch(() => null)]);
+      const sumOf = (xs) => xs.reduce((t, e) => t + Number(e.total ?? 0), 0);
+      const live = r.items.filter((e) => !['REJECTED', 'REVERSED'].includes(e.status));
+      const drafts = r.items.filter((e) => e.status === 'DRAFT');
+      const pending = r.items.filter((e) => ['SUBMITTED', 'APPROVED'].includes(e.status));
+      const paid = r.items.filter((e) => e.status === 'PAID');
+      const editExpense = async (e) => {
+        const full = await api('GET', `/finance/expenses/${e.id}`);
+        if (await formDialog({ title: `Edit ${full.expenseNo}`, fields: form(full), submit: (v) => save(v, full) })) show();
+      };
       put(
         host,
-        table(
-          [
+        kpiGrid([
+          { title: 'Total expenses', value: money(sumOf(live)), note: `${live.length} expenses, not counting rejected or reversed` },
+          { title: 'Draft', value: money(sumOf(drafts)), note: `${drafts.length} not submitted yet`, tone: drafts.length ? 'warn' : '' },
+          { title: 'Waiting to be paid', value: money(sumOf(pending)), note: `${pending.length} submitted or approved` },
+          { title: 'Paid', value: money(sumOf(paid)), note: `${paid.length} paid`, tone: 'ok' },
+        ]),
+        filteredTable({
+          name: 'finance-expenses',
+          rows: r.items,
+          empty: 'No expenses yet.',
+          searchPlaceholder: 'Search payee, number or bill',
+          filters: [
+            {
+              label: 'Any status',
+              options: ['DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED', 'REVERSED'].map((k) => [k, titleCase(k)]),
+              test: (e, v) => e.status === v,
+            },
+          ],
+          columns: [
             { title: 'No.', render: (e) => e.expenseNo },
             { title: 'Date', render: (e) => e.expenseDate },
             { title: 'Payee', render: (e) => e.payee },
             { title: 'Category', render: (e) => `${e.accountCode} ${e.accountName}` },
             { title: 'Total', render: (e) => amt(e.total) },
             { title: 'Status', render: (e) => st(e.status) },
-            { title: '', render: (e) => action('Open', () => open(e.id)) },
+            {
+              heading: 'Actions',
+              render: (e) =>
+                rowBtns([
+                  { label: 'View', run: () => open(e.id) },
+                  {
+                    label: 'Edit',
+                    disabled: !(e.status === 'DRAFT' && can('finance.expense.create')),
+                    why: 'Only a draft expense can be edited. A submitted one is decided by an approver; a paid one is reversed.',
+                    run: () => editExpense(e),
+                  },
+                  {
+                    label: 'Delete',
+                    danger: true,
+                    disabled: !(e.status === 'DRAFT' && can('finance.expense.create')),
+                    why: 'Only a draft expense can be deleted. A submitted one is rejected, a paid one is reversed (View has the buttons).',
+                    run: async () => {
+                      if (
+                        !(await confirmDialog(
+                          'Delete draft expense?',
+                          `${e.expenseNo} (${e.payee}) will be removed. Nothing was posted to the books for it.`,
+                          'Delete',
+                        ))
+                      )
+                        return;
+                      await api('DELETE', `/finance/expenses/${e.id}`);
+                      toast('Expense deleted');
+                      show();
+                    },
+                  },
+                ]),
+            },
           ],
-          r.items,
-          'No expenses yet.',
-          { tools: false },
-        ),
+        }),
+        cat
+          ? section(
+              `Expenses by category, ${cat.from} to ${cat.to}`,
+              table(
+                [
+                  { title: 'Category', render: (x) => `${x.code} ${x.name}` },
+                  { title: 'Count', render: (x) => x.count },
+                  { title: 'Amount', render: (x) => amt(x.amount) },
+                  { title: 'Claimable GST', render: (x) => amt(x.tax) },
+                ],
+                cat.rows,
+                'Nothing reached the books in this period.',
+                { tools: false, pager: true, search: false },
+              ),
+              h('p', {}, h('strong', {}, `Total ${money(cat.total)}`)),
+            )
+          : null,
       );
     };
     const templates = async () => {
@@ -246,24 +316,6 @@ export function expensesTab(ctx) {
           : null,
       );
     };
-    const report = async () => {
-      const r = await api('GET', '/reports/expenses');
-      modal(
-        `Expenses by category, ${r.from} to ${r.to}`,
-        table(
-          [
-            { title: 'Category', render: (x) => `${x.code} ${x.name}` },
-            { title: 'Count', render: (x) => x.count },
-            { title: 'Amount', render: (x) => amt(x.amount) },
-            { title: 'Claimable GST', render: (x) => amt(x.tax) },
-          ],
-          r.rows,
-          'Nothing reached the books in this period.',
-          { tools: false },
-        ),
-        h('p', {}, h('strong', {}, `Total ${money(r.total)}`)),
-      );
-    };
     await list();
     return h(
       'div',
@@ -282,14 +334,6 @@ export function expensesTab(ctx) {
             )
           : null,
         h('button', { class: 'btn', onClick: templates }, 'Recurring'),
-        h('button', { class: 'btn', onClick: report }, 'Report by category'),
-        h(
-          'select',
-          { 'aria-label': 'Status', onChange: (e) => ((f.status = e.target.value), list()) },
-          h('option', { value: '' }, 'Any status'),
-          ['DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'REJECTED', 'REVERSED'].map((k) => h('option', { value: k }, plain(k))),
-        ),
-        h('input', { type: 'search', placeholder: 'Search payee, number or bill', onInput: (e) => ((f.q = e.target.value), list()) }),
       ),
       host,
     );
@@ -746,51 +790,80 @@ export function budgetsTab(ctx) {
     };
     const step = (label, path, msg) => (b) =>
       action(label, async () => (await api('POST', `/finance/budgets/${b.id}/${path}`, { body: {} }), toast(msg), show()));
+    const years = [...new Set(r.items.map((b) => b.fyLabel))].sort().reverse();
     return section(
       'Budgets',
       can('finance.budget.manage') ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: newBudget }, 'New budget')) : null,
-      table(
-        [
+      filteredTable({
+        name: 'finance-budgets',
+        rows: r.items,
+        empty: 'No budgets yet.',
+        searchPlaceholder: 'Search by name or year...',
+        filters: [
+          { label: 'All years', options: years.map((y) => [y, y]), test: (b, v) => b.fyLabel === v },
+          {
+            label: 'All statuses',
+            options: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SUPERSEDED'].map((k) => [k, titleCase(k)]),
+            test: (b, v) => b.status === v,
+          },
+        ],
+        columns: [
           { title: 'Year', render: (b) => `${b.fyLabel} v${b.version}` },
           { title: 'Name', render: (b) => b.name },
           { title: 'Total', render: (b) => amt(b.total) },
           { title: 'Lines', render: (b) => b.lineCount },
           { title: 'Status', render: (b) => st(b.status) },
           {
-            title: '',
+            heading: 'Actions',
             render: (b) =>
               h(
-                'span',
-                { class: 'row-actions' },
-                action('View', () => view(b)),
-                b.status === 'APPROVED' ? action('Against actual', () => variance(b)) : null,
-                b.status === 'DRAFT' && can('finance.budget.manage') ? step('Submit', 'submit', 'Submitted')(b) : null,
-                b.status === 'PENDING_APPROVAL' && can('finance.budget.approve')
-                  ? [
-                      step('Approve', 'approve', 'Approved')(b),
-                      action('Reject', async () => {
-                        const x = await formDialog({
-                          title: 'Reject budget',
-                          fields: [{ name: 'note', label: 'Reason', type: 'textarea', required: true }],
-                          submit: (v) => api('POST', `/finance/budgets/${b.id}/reject`, { body: { note: v.note } }),
-                        });
-                        if (x) show();
-                      }),
-                    ]
-                  : null,
-                b.status === 'APPROVED' && can('finance.budget.manage')
-                  ? action(
-                      'New version',
-                      async () => (await api('POST', '/finance/budgets/revise', { body: { fyLabel: b.fyLabel } }), toast('A draft copy was made'), show()),
-                    )
-                  : null,
+                'div',
+                { class: 'action-groups' },
+                rowBtns([
+                  { label: 'View', run: () => view(b) },
+                  {
+                    label: 'Delete',
+                    danger: true,
+                    disabled: !(b.status === 'DRAFT' && can('finance.budget.manage')),
+                    why: 'Only a draft budget can be deleted. A submitted, approved or replaced budget is a record; make a new version instead.',
+                    run: async () => {
+                      if (!(await confirmDialog('Delete draft budget?', `${b.name} (${b.fyLabel} v${b.version}) and its lines will be removed.`, 'Delete')))
+                        return;
+                      await api('DELETE', `/finance/budgets/${b.id}`);
+                      toast('Budget deleted');
+                      show();
+                    },
+                  },
+                ]),
+                h(
+                  'span',
+                  { class: 'row-actions' },
+                  b.status === 'APPROVED' ? action('Against actual', () => variance(b)) : null,
+                  b.status === 'DRAFT' && can('finance.budget.manage') ? step('Submit', 'submit', 'Submitted')(b) : null,
+                  b.status === 'PENDING_APPROVAL' && can('finance.budget.approve')
+                    ? [
+                        step('Approve', 'approve', 'Approved')(b),
+                        action('Reject', async () => {
+                          const x = await formDialog({
+                            title: 'Reject budget',
+                            fields: [{ name: 'note', label: 'Reason', type: 'textarea', required: true }],
+                            submit: (v) => api('POST', `/finance/budgets/${b.id}/reject`, { body: { note: v.note } }),
+                          });
+                          if (x) show();
+                        }),
+                      ]
+                    : null,
+                  b.status === 'APPROVED' && can('finance.budget.manage')
+                    ? action(
+                        'New version',
+                        async () => (await api('POST', '/finance/budgets/revise', { body: { fyLabel: b.fyLabel } }), toast('A draft copy was made'), show()),
+                      )
+                    : null,
+                ),
               ),
           },
         ],
-        r.items,
-        'No budgets yet.',
-        { tools: false },
-      ),
+      }),
     );
   };
 }
@@ -801,6 +874,21 @@ export function exceptionsTab(ctx) {
   return async (show) => {
     const r = await api('GET', '/finance/exceptions');
     const manage = can('finance.exception.manage');
+    // figures such as books, subLedger and difference read as money; everything else as typed
+    const FIG = /^(books|subLedger|glBalance|difference|variance|amount|expected|actual|total|balance)$/i;
+    const fmtDetail = (k, v) => (FIG.test(k) && v !== '' && v !== null && Number.isFinite(Number(v)) ? money(v) : String(v));
+    const detailText = (x) =>
+      Object.entries(x.detail ?? {})
+        .map(([k, v]) => `${titleCase(k.replace(/([a-z])([A-Z])/g, '$1_$2'))}: ${fmtDetail(k, v)}`)
+        .join(' | ');
+    const viewException = (x) =>
+      viewDialog(`${x.exceptionNo} - ${x.title}`, [
+        ['Check', x.code],
+        ['Severity', x.severity],
+        ['Status', titleCase(x.status)],
+        ...Object.entries(x.detail ?? {}).map(([k, v]) => [titleCase(k.replace(/([a-z])([A-Z])/g, '$1_$2')), fmtDetail(k, v)]),
+        ['Resolution', x.resolution],
+      ]);
     return section(
       'Financial exceptions',
       h(
@@ -830,46 +918,51 @@ export function exceptionsTab(ctx) {
             ),
           )
         : null,
-      table(
-        [
+      filteredTable({
+        name: 'finance-exceptions',
+        rows: r.items,
+        empty: 'Nothing to investigate.',
+        searchPlaceholder: 'Search by number, code or what happened...',
+        filters: [
+          { label: 'Any severity', options: ['S1', 'S2', 'S3'].map((k) => [k, k]), test: (x, v) => x.severity === v },
+          { label: 'Any status', options: ['OPEN', 'ACKNOWLEDGED', 'RESOLVED'].map((k) => [k, titleCase(k)]), test: (x, v) => x.status === v },
+          { label: 'Any check', options: [...new Set(r.items.map((x) => x.code))].sort().map((k) => [k, k]), test: (x, v) => x.code === v },
+        ],
+        columns: [
           { title: 'No.', render: (x) => x.exceptionNo },
           { title: 'Code', render: (x) => x.code },
           { title: 'Severity', render: (x) => st(x.severity) },
           { title: 'What', render: (x) => x.title },
-          {
-            title: 'Detail',
-            render: (x) =>
-              Object.entries(x.detail)
-                .map(([k, v]) => `${k}: ${v}`)
-                .join(' | '),
-          },
+          { title: 'Detail', render: (x) => detailText(x) },
           { title: 'Status', render: (x) => st(x.status) },
           {
-            title: '',
+            heading: 'Actions',
             render: (x) =>
-              manage && x.status !== 'RESOLVED'
-                ? h(
-                    'span',
-                    { class: 'row-actions' },
-                    x.status === 'OPEN'
-                      ? action('Acknowledge', async () => (await api('POST', `/finance/exceptions/${x.id}/acknowledge`, { body: {} }), show()))
-                      : null,
-                    action('Resolve', async () => {
-                      const n = await formDialog({
-                        title: `Resolve ${x.exceptionNo}`,
-                        fields: [{ name: 'resolution', label: 'What was found and done', type: 'textarea', required: true }],
-                        submit: (v) => api('POST', `/finance/exceptions/${x.id}/resolve`, { body: { resolution: v.resolution } }),
-                      });
-                      if (n) show();
-                    }),
-                  )
-                : (x.resolution ?? ''),
+              h(
+                'div',
+                { class: 'action-groups' },
+                rowBtns([{ label: 'View', run: () => viewException(x) }]),
+                manage && x.status !== 'RESOLVED'
+                  ? h(
+                      'span',
+                      { class: 'row-actions' },
+                      x.status === 'OPEN'
+                        ? action('Acknowledge', async () => (await api('POST', `/finance/exceptions/${x.id}/acknowledge`, { body: {} }), show()))
+                        : null,
+                      action('Resolve', async () => {
+                        const n = await formDialog({
+                          title: `Resolve ${x.exceptionNo}`,
+                          fields: [{ name: 'resolution', label: 'What was found and done', type: 'textarea', required: true }],
+                          submit: (v) => api('POST', `/finance/exceptions/${x.id}/resolve`, { body: { resolution: v.resolution } }),
+                        });
+                        if (n) show();
+                      }),
+                    )
+                  : h('span', { class: 'muted small' }, x.resolution ?? ''),
+              ),
           },
         ],
-        r.items,
-        'Nothing to investigate.',
-        { tools: false },
-      ),
+      }),
     );
   };
 }
@@ -902,6 +995,31 @@ export function yearEndTab(ctx) {
         `${v.startDate} to ${v.endDate}. Closing moves the profit or loss of the year into retained earnings with one journal on the last day, locks the year and its months, and prepares the next year. Balances and party ledgers carry on unchanged.`,
       ),
       v.closed
+        ? kpiGrid([
+            { title: 'Status', value: 'Closed', tone: 'ok', note: `Closed on ${v.closed.closedOn}` },
+            { title: 'Net profit moved', value: money(v.closed.netProfit), note: 'To retained earnings' },
+            { title: 'Next year', value: v.closed.nextFyLabel ?? '-' },
+          ])
+        : kpiGrid([
+            {
+              title: 'Readiness',
+              value: v.canClose ? 'Ready to close' : 'Not ready',
+              tone: v.canClose ? 'ok' : 'bad',
+              note: v.canClose ? 'Every blocking check passed' : 'Fix the blocking checks first',
+            },
+            { title: 'Passed', value: String(v.checks.filter((c) => c.ok).length), tone: 'ok' },
+            {
+              title: 'Blocking closing',
+              value: String(v.checks.filter((c) => !c.ok && c.blocking).length),
+              tone: v.checks.some((c) => !c.ok && c.blocking) ? 'bad' : '',
+            },
+            {
+              title: 'Warnings',
+              value: String(v.checks.filter((c) => !c.ok && !c.blocking).length),
+              tone: v.checks.some((c) => !c.ok && !c.blocking) ? 'warn' : '',
+            },
+          ]),
+      v.closed
         ? h(
             'dl',
             { class: 'facts' },
@@ -913,19 +1031,36 @@ export function yearEndTab(ctx) {
             h('dd', {}, v.closed.nextFyLabel ?? '-'),
           )
         : [
-            table(
-              [
+            filteredTable({
+              name: 'finance-yearend-checks',
+              rows: v.checks,
+              empty: 'No checks.',
+              searchPlaceholder: 'Search the checks...',
+              filters: [
+                {
+                  label: 'Any result',
+                  options: [
+                    ['OK', 'Passed'],
+                    ['BLOCKS', 'Blocks closing'],
+                    ['WARNING', 'Warning'],
+                  ],
+                  test: (c, k) => (c.ok ? 'OK' : c.blocking ? 'BLOCKS' : 'WARNING') === k,
+                },
+              ],
+              columns: [
                 { title: 'Check', render: (c) => c.label },
                 {
                   title: 'Result',
                   render: (c) =>
-                    h('span', {}, badge(c.ok ? 'ok' : c.blocking ? 'blocks closing' : 'warning', c.ok ? 'ok' : c.blocking ? 'bad' : 'warn'), ` ${c.detail}`),
+                    h(
+                      'span',
+                      {},
+                      badge(c.ok ? 'Passed' : c.blocking ? 'Blocks closing' : 'Warning', c.ok ? 'ok' : c.blocking ? 'bad' : 'warn'),
+                      ` ${c.detail}`,
+                    ),
                 },
               ],
-              v.checks,
-              '',
-              { tools: false },
-            ),
+            }),
             can('finance.yearend.close')
               ? action(
                   'Close the year',
@@ -955,8 +1090,8 @@ export function exportTab() {
     const [maps, hist] = await Promise.all([api('GET', '/finance/export/mappings'), api('GET', '/finance/export/history')]);
     const inputs = new Map();
     const fmt = h('select', { 'aria-label': 'Format' }, h('option', { value: 'GENERIC' }, 'Generic CSV'), h('option', { value: 'TALLY' }, 'Tally XML'));
-    const from = h('input', { type: 'date', value: `${localDay().slice(0, 4)}-04-01`, max: localDay() });
-    const to = h('input', { type: 'date', value: localDay(), max: localDay() });
+    // neither date can be in the future and From can never be after To
+    const { from, to } = dateRangeInputs({ from: `${localDay().slice(0, 4)}-04-01`, to: localDay() });
     return h(
       'div',
       {},
@@ -988,8 +1123,22 @@ export function exportTab() {
       ),
       section(
         'Account mapping',
-        table(
-          [
+        filteredTable({
+          name: 'finance-export-mapping',
+          rows: maps.items,
+          empty: 'No accounts.',
+          searchPlaceholder: 'Search by account code or name...',
+          filters: [
+            {
+              label: 'Any mapping',
+              options: [
+                ['MAPPED', 'Mapped'],
+                ['UNMAPPED', 'Not mapped yet'],
+              ],
+              test: (m, v) => (m.externalName ? 'MAPPED' : 'UNMAPPED') === v,
+            },
+          ],
+          columns: [
             { title: 'Account', render: (m) => `${m.code} ${m.name}` },
             {
               title: "Accountant's ledger name",
@@ -1000,10 +1149,7 @@ export function exportTab() {
               },
             },
           ],
-          maps.items,
-          'No accounts.',
-          { tools: false },
-        ),
+        }),
         action('Save mapping', async () => {
           const items = [...inputs.entries()]
             .filter(([, i]) => i.value.trim())
@@ -1016,17 +1162,19 @@ export function exportTab() {
       ),
       section(
         'Earlier exports',
-        table(
-          [
+        filteredTable({
+          name: 'finance-export-history',
+          rows: hist.items,
+          empty: 'None yet.',
+          searchPlaceholder: 'Search earlier exports...',
+          filters: [{ label: 'Any format', options: [...new Set(hist.items.map((x) => x.format))].map((f) => [f, f]), test: (x, v) => x.format === v }],
+          columns: [
             { title: 'When', render: (x) => x.createdAt.slice(0, 16).replace('T', ' ') },
             { title: 'Format', render: (x) => x.format },
             { title: 'Period', render: (x) => `${x.from} to ${x.to}` },
             { title: 'Lines', render: (x) => x.rowCount },
           ],
-          hist.items,
-          'None yet.',
-          { tools: false },
-        ),
+        }),
       ),
     );
   };
@@ -1054,22 +1202,41 @@ export function analysisTab(ctx) {
         h(
           'div',
           {},
-          h(
-            'p',
-            { class: 'muted' },
-            `${r.from} to ${r.to}: opening ${money(r.opening)}, in ${money(r.inflow)}, out ${money(r.outflow)}, closing ${money(r.closing)}`,
-          ),
-          table(
-            [
+          h('p', { class: 'muted' }, `${r.from} to ${r.to}`),
+          kpiGrid([
+            { title: 'Opening', value: money(r.opening) },
+            { title: 'Money in', value: money(r.inflow), tone: 'ok' },
+            { title: 'Money out', value: money(r.outflow) },
+            { title: 'Closing', value: money(r.closing), tone: Number(r.closing) < 0 ? 'bad' : '' },
+          ]),
+          filteredTable({
+            name: 'finance-cash-flow',
+            rows: r.categories,
+            empty: 'No cash or bank movement.',
+            searchPlaceholder: 'Search what the money was for...',
+            columns: [
               { title: 'What the money was for', render: (c) => c.label },
               { title: 'In', render: (c) => amt(c.inflow) },
               { title: 'Out', render: (c) => amt(c.outflow) },
               { title: 'Net', render: (c) => amt(c.net) },
+              {
+                heading: 'Actions',
+                render: (c) =>
+                  rowBtns([
+                    {
+                      label: 'View',
+                      run: () =>
+                        viewDialog(c.label, [
+                          ['Period', `${r.from} to ${r.to}`],
+                          ['Money in', money(c.inflow)],
+                          ['Money out', money(c.outflow)],
+                          ['Net', money(c.net)],
+                        ]),
+                    },
+                  ]),
+              },
             ],
-            r.categories,
-            'No cash or bank movement.',
-            { tools: false },
-          ),
+          }),
         ),
       forecast: (r) =>
         h(
@@ -1257,22 +1424,20 @@ export function analysisTab(ctx) {
           { 'aria-label': 'Analysis', onChange: (e) => ((s.r = e.target.value), paint(), go()) },
           REPORTS.map(([k, l]) => h('option', { value: k, selected: k === s.r || null }, l)),
         ),
-        ['cash', 'tax'].includes(s.r)
-          ? h(
-              'label',
-              { class: 'check' },
-              'From',
-              h('input', { type: 'date', value: s.from, max: localDay(), onChange: (e) => ((s.from = e.target.value), go()) }),
-            )
-          : null,
-        ['cash', 'wc', 'cons', 'tax'].includes(s.r)
-          ? h(
-              'label',
-              { class: 'check' },
-              ['cash', 'tax'].includes(s.r) ? 'To' : 'As on',
-              h('input', { type: 'date', value: s.to, max: localDay(), onChange: (e) => ((s.to = e.target.value), go()) }),
-            )
-          : null,
+        ...(() => {
+          const rng = dateRangeInputs({
+            from: s.from,
+            to: s.to,
+            onChange: (a, b) => {
+              s.from = a;
+              s.to = b;
+              if (a && b && a > b) return; // an impossible range is not run
+              go();
+            },
+          });
+          if (['cash', 'tax'].includes(s.r)) return [h('label', { class: 'check' }, 'From', rng.from), h('label', { class: 'check' }, 'To', rng.to)];
+          return ['wc', 'cons'].includes(s.r) ? [h('label', { class: 'check' }, 'As on', rng.to)] : [];
+        })(),
       );
     paint();
     await go();

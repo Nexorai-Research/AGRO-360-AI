@@ -151,6 +151,16 @@ export async function submitBudget(tx: Tx, id: string): Promise<BudgetView> {
   await audit(tx, 'finance.budget.submit', 'finance.budget', id);
   return getBudget(tx, id);
 }
+/** Deletes a draft budget with its lines. A budget that was submitted, approved or replaced is a record and cannot be deleted. */
+export async function deleteBudget(tx: Tx, id: string): Promise<void> {
+  assertId(id, 'budget');
+  const b = (await tx.query(`SELECT status, name, fy_label FROM finance.budget WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+  if (!b) throw notFound('budget');
+  if (b.status !== 'DRAFT') throw new DomainError('INVALID_TRANSITION', 'only a draft budget can be deleted');
+  await tx.query(`DELETE FROM finance.budget_line WHERE budget_id = $1`, [id]);
+  await tx.query(`DELETE FROM finance.budget WHERE id = $1`, [id]);
+  await audit(tx, 'finance.budget.delete', 'finance.budget', id, { name: b.name, fyLabel: b.fy_label });
+}
 export async function approveBudget(tx: Tx, id: string): Promise<BudgetView> {
   assertId(id, 'budget');
   const b = (await tx.query(`SELECT status, fy_label, created_by FROM finance.budget WHERE id = $1 FOR UPDATE`, [id])).rows[0];

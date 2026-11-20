@@ -1,10 +1,10 @@
 // M10 Accounting & Finance screens: chart of accounts, vouchers (journal, payment, receipt, contra), opening balances, bank accounts, periods, cost centres, settings and the financial
 // reports with the control-account reconciliation. Each tab shows only when the signed-in role holds its permission (the API checks again); every figure comes from the API.
 import { api, apiText, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, formDialog, h, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { analysisTab, bankRecTab, budgetsTab, exceptionsTab, expensesTab, exportTab, pettyTab, yearEndTab } from './finance-ops.js';
-import { amt, ask, acctOptions, loadBase, localDay, modal, money, plain, put, st } from './finance-ui.js';
+import { amt, ask, acctOptions, dateRangeInputs, kpiGrid, loadBase, localDay, modal, money, plain, put, st, titleCase } from './finance-ui.js';
 
 const VOUCHER_LABEL = { JOURNAL: 'Journal', PAYMENT: 'Payment', RECEIPT: 'Receipt', CONTRA: 'Contra', OPENING: 'Opening balances' };
 const SOURCE = {
@@ -382,9 +382,28 @@ export async function financePage(ctx) {
   const accountsTab = async (show) => {
     const [groups, accts] = await Promise.all([api('GET', '/finance/account-groups'), api('GET', '/finance/accounts?balances=true')]);
     const manage = can('finance.account.manage');
-    const byGroup = new Map();
-    for (const a of accts.items) byGroup.set(a.groupId ?? '-', [...(byGroup.get(a.groupId ?? '-') ?? []), a]);
-    const children = (pid) => groups.items.filter((g) => (g.parentId ?? null) === pid);
+    // the four headline figures: assets and expenses are debit balances, liabilities and income are credit balances
+    const sum = (type, sign) => accts.items.filter((a) => a.type === type).reduce((t, a) => t + sign * Number(a.balance ?? 0), 0);
+    const totals = [
+      { title: 'Total assets', value: money(sum('ASSET', 1)), note: 'What the franchise owns' },
+      { title: 'Total liabilities', value: money(sum('LIABILITY', -1)), note: 'What it owes' },
+      { title: 'Total income', value: money(sum('INCOME', -1)), note: 'Sales and other income' },
+      { title: 'Total expenses', value: money(sum('EXPENSE', 1)), note: 'Cost of sales and running costs' },
+    ];
+    const viewAccount = (a) =>
+      viewDialog(`${a.code} - ${a.name}`, [
+        ['Type', titleCase(a.type)],
+        ['Group', a.groupName],
+        ['Status', a.active ? 'Active' : 'Inactive'],
+        [
+          'Kind',
+          [a.isSystem ? 'System' : null, a.isControl ? 'Control' : null, a.cashBank ? titleCase(a.cashBank) : null].filter(Boolean).join(', ') || 'Ordinary',
+        ],
+        ['Balance (Dr - Cr)', money(a.balance)],
+        ['Description', a.description],
+      ]);
+    const groupName = new Map(groups.items.map((g) => [g.id, g.name]));
+    const rows = accts.items.map((a) => ({ ...a, groupName: groupName.get(a.groupId) ?? 'No group' }));
     const edit = (a) =>
       formDialog({
         title: `${a.code} - ${a.name}`,
@@ -400,60 +419,6 @@ export async function financePage(ctx) {
             body: { name: v.name, description: v.description || null, ...(a.isSystem ? {} : { active: v.active }) },
           }).then(() => toast('Account saved')),
       }).then((r) => r && show());
-    const groupBlock = (g) => {
-      const list = byGroup.get(g.id) ?? [];
-      const total = list.reduce((s, a) => s + Number(a.balance ?? 0), 0);
-      return h(
-        'details',
-        { class: 'coa-group', open: true },
-        h(
-          'summary',
-          {},
-          h('strong', {}, g.name),
-          ' ',
-          badge(g.type.toLowerCase(), 'off'),
-          ' ',
-          h('span', { class: 'muted' }, `${list.length} accounts | net ${money(total)}`),
-        ),
-        list.length
-          ? table(
-              [
-                { title: 'Code', render: (a) => a.code },
-                { title: 'Name', render: (a) => a.name },
-                {
-                  title: 'Kind',
-                  render: (a) =>
-                    h(
-                      'span',
-                      {},
-                      a.isSystem ? badge('system', 'warn') : null,
-                      a.isControl ? badge('control', 'off') : null,
-                      a.cashBank ? badge(a.cashBank.toLowerCase(), 'ok') : null,
-                      a.active ? null : badge('inactive', 'bad'),
-                    ),
-                },
-                { title: 'Balance (Dr - Cr)', render: (a) => amt(a.balance) },
-                {
-                  title: '',
-                  render: (a) =>
-                    h(
-                      'span',
-                      { class: 'row-actions' },
-                      action('Ledger', () => ledgerDialog(a, null, localDay())),
-                      manage ? action('Edit', () => edit(a)) : null,
-                    ),
-                },
-              ],
-              list,
-              '',
-              { tools: false },
-            )
-          : h('p', { class: 'muted' }, 'No accounts in this group yet.'),
-        children(g.id).map(groupBlock),
-      );
-    };
-    // accounts with no group must not vanish from the chart: they get a section of their own
-    const ungrouped = byGroup.get('-') ?? [];
     const addAccount = () =>
       formDialog({
         title: 'Add account',
@@ -465,12 +430,14 @@ export async function financePage(ctx) {
             label: 'Type',
             type: 'select',
             required: true,
-            options: ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'].map((t) => ({ value: t, label: plain(t) })),
+            searchable: true,
+            options: ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'].map((t) => ({ value: t, label: titleCase(t) })),
           },
           {
             name: 'groupId',
             label: 'Group',
             type: 'select',
+            searchable: true,
             options: [{ value: '', label: '(by code range)' }, ...groups.items.map((g) => ({ value: g.id, label: `${g.name} (${plain(g.type)})` }))],
           },
           { name: 'description', label: 'Description' },
@@ -493,7 +460,14 @@ export async function financePage(ctx) {
         fields: [
           { name: 'code', label: 'Code', required: true },
           { name: 'name', label: 'Name', required: true },
-          { name: 'parentId', label: 'Under', type: 'select', required: true, options: groups.items.map((g) => ({ value: g.id, label: g.name })) },
+          {
+            name: 'parentId',
+            label: 'Under',
+            type: 'select',
+            required: true,
+            searchable: true,
+            options: groups.items.map((g) => ({ value: g.id, label: g.name })),
+          },
         ],
         submit: (v) => api('POST', '/finance/account-groups', { body: v }).then(() => toast('Group added')),
       }).then((r) => r && show());
@@ -508,8 +482,84 @@ export async function financePage(ctx) {
             h('button', { class: 'btn', onClick: addGroup }, 'Add group'),
           )
         : null,
-      children(null).map(groupBlock),
-      ungrouped.length ? groupBlock({ id: '-', name: 'Ungrouped accounts', type: 'NO GROUP' }) : null,
+      kpiGrid(totals),
+      filteredTable({
+        name: 'finance-accounts',
+        rows,
+        empty: 'No accounts yet.',
+        searchPlaceholder: 'Search by account code or name...',
+        filters: [
+          { label: 'All types', options: ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'].map((t) => [t, titleCase(t)]), test: (a, v) => a.type === v },
+          { label: 'All groups', options: [...new Set(rows.map((a) => a.groupName))].sort().map((g) => [g, g]), test: (a, v) => a.groupName === v },
+          {
+            label: 'Any status',
+            options: [
+              ['ACTIVE', 'Active'],
+              ['INACTIVE', 'Inactive'],
+            ],
+            test: (a, v) => (a.active ? 'ACTIVE' : 'INACTIVE') === v,
+          },
+        ],
+        columns: [
+          { title: 'Code', render: (a) => a.code },
+          { title: 'Name', render: (a) => a.name },
+          { title: 'Type', render: (a) => titleCase(a.type) },
+          { title: 'Group', render: (a) => a.groupName },
+          {
+            title: 'Kind',
+            render: (a) =>
+              h(
+                'span',
+                {},
+                a.isSystem ? badge('System', 'warn') : null,
+                a.isControl ? badge('Control', 'off') : null,
+                a.cashBank ? badge(titleCase(a.cashBank), 'ok') : null,
+                a.active ? null : badge('Inactive', 'bad'),
+              ),
+          },
+          { title: 'Balance (Dr - Cr)', render: (a) => amt(a.balance) },
+          {
+            heading: 'Actions',
+            render: (a) =>
+              h(
+                'div',
+                { class: 'action-groups' },
+                rowBtns([
+                  { label: 'View', run: () => viewAccount(a) },
+                  { label: 'Edit', disabled: !manage, why: 'You need the finance.account.manage permission', run: () => edit(a) },
+                  {
+                    label: 'Delete',
+                    danger: true,
+                    disabled: !manage || a.isSystem || !a.active,
+                    why: a.isSystem
+                      ? 'An account that automatic postings use cannot be deleted'
+                      : !a.active
+                        ? 'Already deleted (switched off)'
+                        : 'You need the finance.account.manage permission',
+                    run: async () => {
+                      if (
+                        !(await confirmDialog(
+                          'Delete account?',
+                          `${a.code} - ${a.name} will be switched off: no new postings, but its history stays (an account with postings is never erased). It can only be switched off when its balance is zero.`,
+                          'Delete',
+                        ))
+                      )
+                        return;
+                      await api('PATCH', `/finance/accounts/${a.id}`, { version: a.version, body: { active: false } });
+                      toast('Account deleted (switched off)');
+                      await show();
+                    },
+                  },
+                ]),
+                h(
+                  'span',
+                  { class: 'row-actions' },
+                  action('Ledger', () => ledgerDialog(a, null, localDay())),
+                ),
+              ),
+          },
+        ],
+      }),
     );
   };
 
@@ -711,23 +761,74 @@ export async function financePage(ctx) {
             body: { holderName: v.holderName, upiVpa: v.upiVpa || null, active: v.active },
           }).then(() => toast('Saved')),
       }).then((x) => x && show());
+    const viewBank = (b) =>
+      viewDialog(`${b.bankName} ${b.accountNumberMasked}`, [
+        ['Ledger', `${b.ledgerCode} - ${b.ledgerName}`],
+        ['Bank', `${b.bankName}${b.branchName ? `, ${b.branchName}` : ''}`],
+        ['Account number', b.accountNumberMasked],
+        ['IFSC', b.ifsc],
+        ['Account holder', b.holderName],
+        ['UPI address', b.upiVpa],
+        ['Balance', money(b.balance)],
+        ['Status', b.active ? 'Active' : 'Inactive'],
+      ]);
+    // newest first: ids are time-ordered, so the one added last has the largest id
+    const rows = [...r.items].sort((a, b) => String(b.id).localeCompare(String(a.id)));
     return section(
       'Bank accounts',
       manage ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: add }, 'Add bank account')) : null,
-      table(
-        [
+      filteredTable({
+        name: 'finance-banks',
+        rows,
+        empty: 'No bank accounts yet.',
+        searchPlaceholder: 'Search by bank, holder, account or IFSC...',
+        filters: [
+          { label: 'All banks', options: [...new Set(rows.map((b) => b.bankName))].sort().map((v) => [v, v]), test: (b, v) => b.bankName === v },
+          {
+            label: 'Any status',
+            options: [
+              ['ACTIVE', 'Active'],
+              ['INACTIVE', 'Inactive'],
+            ],
+            test: (b, v) => (b.active ? 'ACTIVE' : 'INACTIVE') === v,
+          },
+        ],
+        columns: [
           { title: 'Ledger', render: (b) => `${b.ledgerCode} - ${b.ledgerName}` },
           { title: 'Bank', render: (b) => `${b.bankName}${b.branchName ? `, ${b.branchName}` : ''}` },
           { title: 'Account', render: (b) => `${b.accountNumberMasked} (${b.ifsc})` },
           { title: 'Holder', render: (b) => b.holderName },
           { title: 'Balance', render: (b) => amt(b.balance) },
-          { title: 'Status', render: (b) => badge(b.active ? 'active' : 'inactive', b.active ? 'ok' : 'off') },
-          { title: '', render: (b) => (manage ? action('Edit', () => edit(b)) : null) },
+          { title: 'Status', render: (b) => badge(b.active ? 'Active' : 'Inactive', b.active ? 'ok' : 'off') },
+          {
+            heading: 'Actions',
+            render: (b) =>
+              rowBtns([
+                { label: 'View', run: () => viewBank(b) },
+                { label: 'Edit', disabled: !manage, why: 'You need the finance.bank.manage permission', run: () => edit(b) },
+                {
+                  label: 'Delete',
+                  danger: true,
+                  disabled: !manage || !b.active,
+                  why: b.active ? 'You need the finance.bank.manage permission' : 'Already deleted (switched off)',
+                  run: async () => {
+                    if (
+                      !(await confirmDialog(
+                        'Delete bank account?',
+                        `${b.bankName} ${b.accountNumberMasked} will be switched off. Only possible when the ledger balance is zero; its history stays.`,
+                        'Delete',
+                      ))
+                    )
+                      return;
+                    await api('PATCH', `/finance/bank-accounts/${b.id}`, { version: b.version, body: { active: false } });
+                    toast('Bank account deleted (switched off)');
+                    await show();
+                  },
+                },
+              ]),
+          },
         ],
-        r.items,
-        'No bank accounts yet.',
-        { tools: false },
-      ),
+      }),
     );
   };
 
@@ -931,9 +1032,23 @@ export async function financePage(ctx) {
       h(
         'div',
         {},
-        h('p', {}, r.balanced ? badge('Debit equals credit', 'ok') : badge('Does not balance', 'bad')),
-        table(
-          [
+        kpiGrid([
+          { title: 'Total debit', value: money(r.totals.debit) },
+          { title: 'Total credit', value: money(r.totals.credit) },
+          { title: 'Closing debit', value: money(r.totals.closingDr) },
+          {
+            title: 'Closing credit',
+            value: money(r.totals.closingCr),
+            tone: r.balanced ? '' : 'bad',
+            note: r.balanced ? 'Debit equals credit' : 'Does not balance',
+          },
+        ]),
+        filteredTable({
+          name: 'finance-trial-balance',
+          rows: r.rows,
+          empty: 'No postings in this period.',
+          searchPlaceholder: 'Search by account code, name or group...',
+          columns: [
             { title: 'Code', render: (x) => x.code },
             { title: 'Account', render: (x) => x.name },
             { title: 'Group', render: (x) => x.groupName ?? '' },
@@ -943,52 +1058,59 @@ export async function financePage(ctx) {
             { title: 'Credit', render: (x) => amt(x.credit) },
             { title: 'Closing Dr', render: (x) => amt(x.closingDr) },
             { title: 'Closing Cr', render: (x) => amt(x.closingCr) },
+            {
+              heading: 'Actions',
+              render: (x) => {
+                const a = accts.items.find((y) => y.code === x.code);
+                return rowBtns([{ label: 'View', disabled: !a, why: 'Account not found', run: () => ledgerDialog(a, s.from, s.to) }]);
+              },
+            },
           ],
-          r.rows,
-          'No postings in this period.',
-          { tools: false },
-        ),
-        h(
-          'p',
-          {},
-          h(
-            'strong',
-            {},
-            `Total: debit ${money(r.totals.debit)} | credit ${money(r.totals.credit)} | closing ${money(r.totals.closingDr)} Dr / ${money(r.totals.closingCr)} Cr`,
-          ),
-        ),
+        }),
       );
     const plBlock = (p, title) =>
-      section(
-        title,
-        p.sections.map((x) => [
-          h('h3', {}, `${x.label}: ${money(x.total)}`),
-          x.lines.length
-            ? table(
+      h(
+        'div',
+        { class: 'report-block' },
+        h('h3', {}, title),
+        kpiGrid([
+          ...p.sections.map((x) => ({ title: x.label, value: money(x.total) })),
+          { title: 'Gross profit', value: money(p.grossProfit), tone: Number(p.grossProfit) < 0 ? 'bad' : 'ok' },
+          {
+            title: 'Net profit',
+            value: money(p.netProfit),
+            tone: Number(p.netProfit) < 0 ? 'bad' : 'ok',
+            note: Number(p.netProfit) < 0 ? 'A loss for the period' : 'A profit for the period',
+          },
+        ]),
+        p.sections
+          .filter((x) => x.lines.length)
+          .map((x) =>
+            section(
+              `${x.label}: ${money(x.total)}`,
+              table(
                 [
                   { title: 'Account', render: (l) => `${l.code} - ${l.name}` },
                   { title: 'Amount', render: (l) => amt(l.amount) },
                 ],
                 x.lines,
                 '',
-                { tools: false },
-              )
-            : null,
-        ]),
-        h(
-          'dl',
-          { class: 'facts' },
-          h('dt', {}, 'Gross profit'),
-          h('dd', {}, amt(p.grossProfit)),
-          h('dt', {}, 'Net profit'),
-          h('dd', {}, h('strong', {}, money(p.netProfit))),
-        ),
+                { tools: false, pager: true, search: false },
+              ),
+            ),
+          ),
       );
     const drawPl = (r) =>
       h(
         'div',
         {},
-        plBlock(r.current, `${r.from ?? ''} to ${r.to}`),
+        h(
+          'div',
+          { class: 'report-head' },
+          h('strong', {}, 'Profit and loss'),
+          ` | ${r.from ?? 'Beginning'} to ${r.to} | ${s.branchId ? (branches.items.find((b) => b.id === s.branchId)?.name ?? 'Branch') : 'All branches'}`,
+        ),
+        plBlock(r.current, 'This period'),
         r.previous ? plBlock(r.previous, `Previous period ${r.previous.from} to ${r.previous.to}`) : null,
       );
     const bsBlock = (title, secs, total) =>
@@ -1014,7 +1136,16 @@ export async function financePage(ctx) {
       h(
         'div',
         {},
-        h('p', {}, r.balanced ? badge('Assets equal liabilities plus equity', 'ok') : badge('Does not balance', 'bad')),
+        kpiGrid([
+          { title: 'Total assets', value: money(r.totalAssets) },
+          { title: 'Total liabilities', value: money(r.totalLiabilities) },
+          {
+            title: 'Total equity',
+            value: money(r.totalEquity),
+            tone: r.balanced ? 'ok' : 'bad',
+            note: r.balanced ? 'Assets equal liabilities plus equity' : 'Does not balance',
+          },
+        ]),
         bsBlock('Assets', r.assets, r.totalAssets),
         bsBlock('Liabilities', r.liabilities, r.totalLiabilities),
         bsBlock('Equity', r.equity, r.totalEquity),
@@ -1023,45 +1154,56 @@ export async function financePage(ctx) {
       h(
         'div',
         {},
-        h(
-          'p',
-          { class: 'muted' },
-          `${r.code} - ${r.name}. Opening ${money(r.opening)}, debit ${money(r.debit)}, credit ${money(r.credit)}, closing ${money(r.closing)}.`,
-        ),
-        table(
-          [
+        kpiGrid([
+          { title: 'Opening', value: money(r.opening) },
+          { title: 'Debit', value: money(r.debit) },
+          { title: 'Credit', value: money(r.credit) },
+          { title: 'Closing', value: money(r.closing), note: `${r.code} - ${r.name}` },
+        ]),
+        filteredTable({
+          name: 'finance-general-ledger',
+          rows: r.entries,
+          empty: 'No postings in this period.',
+          searchPlaceholder: 'Search by voucher, narration or amount...',
+          columns: [
             { title: 'Date', render: (e) => e.date },
             { title: 'Voucher / source', render: (e) => e.voucherNo ?? sourceName(e.sourceType) },
             { title: 'Narration', render: (e) => e.narration ?? plain(e.purpose) },
             { title: 'Debit', render: (e) => (Number(e.debit) ? amt(e.debit) : '') },
             { title: 'Credit', render: (e) => (Number(e.credit) ? amt(e.credit) : '') },
             { title: 'Balance', render: (e) => amt(e.running) },
-            { title: '', render: (e) => action('Entries', () => showEntries({ journalId: e.journalId })) },
+            { heading: 'Actions', render: (e) => rowBtns([{ label: 'View', run: () => showEntries({ journalId: e.journalId }) }]) },
           ],
-          r.entries,
-          'No postings in this period.',
-          { tools: false },
-        ),
+        }),
       );
     const drawDay = (r) =>
       h(
         'div',
         {},
-        h('p', {}, r.balanced ? badge('Debit equals credit', 'ok') : badge('Does not balance', 'bad')),
-        table(
-          [
+        kpiGrid([
+          { title: 'Entries', value: String(r.journals.length) },
+          { title: 'Total debit', value: money(r.totals.debit) },
+          {
+            title: 'Total credit',
+            value: money(r.totals.credit),
+            tone: r.balanced ? '' : 'bad',
+            note: r.balanced ? 'Debit equals credit' : 'Does not balance',
+          },
+        ]),
+        filteredTable({
+          name: 'finance-day-book',
+          rows: r.journals,
+          empty: 'Nothing was posted on these days.',
+          searchPlaceholder: 'Search by voucher, narration or amount...',
+          columns: [
             { title: 'Date', render: (j) => j.date },
             { title: 'Voucher / source', render: (j) => j.voucherNo ?? sourceName(j.sourceType) },
             { title: 'What', render: (j) => j.narration ?? plain(j.purpose) },
             { title: 'Debit', render: (j) => amt(j.debit) },
             { title: 'Credit', render: (j) => amt(j.credit) },
-            { title: '', render: (j) => action('Entries', () => showEntries({ journalId: j.id })) },
+            { heading: 'Actions', render: (j) => rowBtns([{ label: 'View', run: () => showEntries({ journalId: j.id }) }]) },
           ],
-          r.journals,
-          'Nothing was posted on these days.',
-          { tools: false },
-        ),
-        h('p', {}, h('strong', {}, `Total debit ${money(r.totals.debit)} | credit ${money(r.totals.credit)}`)),
+        }),
       );
     const drawBook = (r) =>
       h(
@@ -1087,7 +1229,7 @@ export async function financePage(ctx) {
               ],
               a.days,
               'No movement in this period.',
-              { tools: false },
+              { tools: false, pager: true },
             ),
           ),
         ),
@@ -1176,20 +1318,21 @@ export async function financePage(ctx) {
           { 'aria-label': 'Report', onChange: (e) => ((s.report = e.target.value), draw(), go()) },
           REPORTS.map(([k, l]) => h('option', { value: k, selected: k === s.report || null }, l)),
         ),
-        range
-          ? h(
-              'label',
-              { class: 'check' },
-              'From',
-              h('input', { type: 'date', value: s.from, max: localDay(), onChange: (e) => ((s.from = e.target.value), go()) }),
-            )
-          : null,
-        h(
-          'label',
-          { class: 'check' },
-          range ? 'To' : 'As on',
-          h('input', { type: 'date', value: s.to, max: localDay(), onChange: (e) => ((s.to = e.target.value), go()) }),
-        ),
+        ...(() => {
+          const rng = dateRangeInputs({
+            from: s.from,
+            to: s.to,
+            onChange: (a, b) => {
+              s.from = a;
+              s.to = b;
+              if (a && b && a > b) return; // an impossible range is not run
+              go();
+            },
+          });
+          return range
+            ? [h('label', { class: 'check' }, 'From', rng.from), h('label', { class: 'check' }, 'To', rng.to)]
+            : [h('label', { class: 'check' }, 'As on', rng.to)];
+        })(),
         s.report === 'gl'
           ? h(
               'select',

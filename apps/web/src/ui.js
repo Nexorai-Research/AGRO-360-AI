@@ -804,7 +804,8 @@ export function searchableSelect(select, { placeholder = 'Type to search' } = {}
     if (list.hidden) open();
     render(text.value);
   });
-  text.addEventListener('blur', close);
+  // closing the list gives the dialog back its height; done at once, the footer moves between the press and the release of a click on Cancel and the click is lost
+  text.addEventListener('blur', () => setTimeout(close, 180));
   text.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
