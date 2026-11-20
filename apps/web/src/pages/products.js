@@ -175,7 +175,9 @@ export async function productsPage(ctx) {
   const perms = new Set(ctx.perms ?? []);
   const can = (p) => perms.has(p);
   const cost = can('inventory.value.view');
-  let tab = 'products';
+  // another screen (Import history) can ask to open a tab once
+  let tab = sessionStorageGet('agro360.productTab') || 'products';
+  sessionStorageSet('agro360.productTab', '');
   const body = h('div');
   let refs = null;
   const loadRefs = async () => {
