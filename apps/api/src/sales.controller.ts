@@ -76,6 +76,9 @@ import {
   createSalesReturn,
   customerPurchases,
   dayEndSummary,
+  listDayEndSchedules,
+  postponeDayEnd,
+  setDayEndSchedule,
   deleteHeldCart,
   finalizeInvoice,
   getInvoice,
@@ -994,6 +997,27 @@ export class SalesController extends Base {
     @Res({ passthrough: true }) res: Res,
   ) {
     return this.write(req, res, 'pos.dayend', (tx) => closeDay(tx, body, this.scope(req)));
+  }
+
+  // automatic day-end: a closing time, a reminder window and a postpone per branch (the timer closes the day, see scheduler.ts)
+  @Get('pos/day-end-schedules') @RequirePermission('pos.dayend') dayEndSchedules(@Req() req: AuthedRequest) {
+    return this.read(req, async (tx) => ({ items: await listDayEndSchedules(tx, this.scope(req)) }));
+  }
+  @Put('pos/day-end-schedules/:branchId') @RequirePermission('pos.dayend') putDayEndSchedule(
+    @Req() req: AuthedRequest,
+    @Param('branchId') branchId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'pos.dayend.schedule', (tx) => setDayEndSchedule(tx, branchId, body, this.scope(req)));
+  }
+  @Post('pos/day-end-schedules/:branchId/postpone') @HttpCode(200) @RequirePermission('pos.dayend') postponeDayEndRoute(
+    @Req() req: AuthedRequest,
+    @Param('branchId') branchId: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'pos.dayend.postpone', (tx) => postponeDayEnd(tx, branchId, body, this.scope(req)));
   }
 
   // ---- reports (UC-139) --------------------------------------------------------------------------------------------------------------------------

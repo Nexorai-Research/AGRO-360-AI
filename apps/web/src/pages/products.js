@@ -1,7 +1,24 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, fileToBase64, fmtDate, formDialog, h, page, searchableSelect, section, table, toast, money } from '../ui.js';
+import {
+  action,
+  badge,
+  confirmDialog,
+  fileToBase64,
+  filteredTable,
+  fmtDate,
+  formDialog,
+  h,
+  page,
+  rowBtns,
+  searchableSelect,
+  section,
+  table,
+  toast,
+  money,
+  viewDialog,
+} from '../ui.js';
 
 const TABS = [
   ['products', 'Products'],
@@ -29,71 +46,6 @@ const enumOpts = (list) => list.map((x) => ({ value: x, label: titleCase(x) }));
 const nameCase = (s) => (s && s === s.toLowerCase() ? s.replace(/(^|[\s(-])[a-z]/g, (c) => c.toUpperCase()) : s);
 const notSet = () => h('span', { class: 'muted' }, 'Not set');
 const orNotSet = (v) => (v === null || v === undefined || v === '' ? notSet() : v);
-/** View / Edit / Delete buttons for a row. A button that cannot be used right now stays visible but disabled, with the reason as its tooltip, so every row looks the same. */
-function rowBtns(items) {
-  return h(
-    'span',
-    { class: 'row-actions' },
-    items.filter(Boolean).map((b) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          class: `btn small${b.danger ? ' danger' : ''}`,
-          disabled: b.disabled ? true : null,
-          title: b.disabled ? b.why : null,
-          'aria-label': b.label,
-          onClick: async () => {
-            try {
-              await b.run();
-            } catch (e) {
-              toast(e.message, 'err');
-            }
-          },
-        },
-        b.label,
-      ),
-    ),
-  );
-}
-/** Read-only details in a dialog: pairs of [label, value]. */
-const viewDialog = (title, pairs) =>
-  formDialog({
-    title,
-    submitLabel: 'Close',
-    intro: h(
-      'dl',
-      { class: 'kv' },
-      pairs.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === null || v === undefined || v === '' ? '-' : v)]),
-    ),
-  });
-/**
- * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }].
- * Changing a filter redraws the table.
- */
-function filteredTable({ columns, rows, empty, name, filters = [] }) {
-  const holder = h('div');
-  const state = filters.map(() => '');
-  const sels = filters.map((f, i) =>
-    h(
-      'select',
-      {
-        'aria-label': f.label,
-        onChange: (e) => {
-          state[i] = e.target.value;
-          draw();
-        },
-      },
-      [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
-    ),
-  );
-  const draw = () => {
-    const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
-    holder.replaceChildren(table(columns, shown, empty, { name, filters: sels, search: true, pager: true }));
-  };
-  draw();
-  return holder;
-}
 /** Marks the table row that contains `text` and scrolls it into view, so a record just created is easy to spot. */
 function flashRow(root, text) {
   requestAnimationFrame(() => {

@@ -4,13 +4,23 @@
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
-import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
-const KIND = { FINALIZED: 'ok', CANCELLED: 'off', OPEN: 'warn', CLOSED: 'off', POSTED: 'ok', ACTIVE: 'ok', INACTIVE: 'off' };
-const st = (s) => badge(String(s).replaceAll('_', ' '), KIND[s]);
+// the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const KIND = { FINALIZED: 'ok', CANCELLED: 'off', OPEN: 'warn', CLOSED: 'off', POSTED: 'ok', ACTIVE: 'ok', INACTIVE: 'bad' };
+/** FINALIZED / CREDIT_NOTE -> "Finalized" / "Credit note": the values stay in capitals for the API, the screen shows Title Case. */
+const titleCase = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+const st = (s) => badge(titleCase(s), KIND[s]);
 const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
 
 let tab = 'counter';
@@ -61,6 +71,82 @@ export async function salesPage(ctx) {
   if (!tabs.some((t) => t[0] === tab)) tab = tabs[0]?.[0] ?? 'invoices';
 
   const view = h('div');
+  // ---- automatic day-end reminder: a countdown with Postpone, shown above every tab to people who can close the day ----------------------------------
+  const banner = h('div', { class: 'dayend-banner-host', 'aria-live': 'polite' });
+  let schedules = [];
+  let chimed = new Set();
+  const chime = () => {
+    try {
+      const A = window.AudioContext ?? window.webkitAudioContext;
+      const c = new A();
+      const o = c.createOscillator();
+      o.frequency.value = 880;
+      o.connect(c.destination);
+      o.start();
+      o.stop(c.currentTime + 0.25);
+    } catch {
+      /* no audio available: the banner is enough */
+    }
+  };
+  const drawBanner = () => {
+    if (!root.isConnected) return;
+    const now = Date.now();
+    const due = schedules.filter((s) => {
+      if (!s.enabled || s.closedToday) return false;
+      const minutes = Math.ceil((Date.parse(s.closeAt) - now) / 60000);
+      return minutes <= s.reminderMinutes;
+    });
+    for (const s of due) {
+      if (!chimed.has(s.branchId + s.businessDate)) {
+        chimed.add(s.branchId + s.businessDate);
+        chime();
+      }
+    }
+    banner.replaceChildren(
+      ...due.map((s) => {
+        const minutes = Math.ceil((Date.parse(s.closeAt) - now) / 60000);
+        const held = s.postponedUntil && Date.parse(s.postponedUntil) > now;
+        const text = held
+          ? `Day-end for ${s.branchName} is postponed until ${new Date(s.postponedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+          : minutes > 0
+            ? `Day-end for ${s.branchName} at ${s.closeTime} - ${minutes} minute${minutes === 1 ? '' : 's'} left. Finish the bills on the counter.`
+            : s.autoClose
+              ? `It is past the closing time for ${s.branchName}. The day closes automatically once every shift is closed.`
+              : `It is past the closing time for ${s.branchName}. Please close the day.`;
+        return h(
+          'div',
+          { class: 'dayend-banner', role: 'status' },
+          h('strong', {}, text),
+          h(
+            'span',
+            { class: 'row-actions' },
+            action('Postpone 30 min', async () => {
+              await api('POST', `/pos/day-end-schedules/${s.branchId}/postpone`, { body: { minutes: 30 } });
+              toast('Day-end postponed by 30 minutes.');
+              await loadBanner();
+            }),
+            can('pos.shift') ? h('button', { type: 'button', class: 'btn small', onClick: () => ((tab = 'shifts'), show()) }, 'Open day-end') : null,
+          ),
+        );
+      }),
+    );
+  };
+  const loadBanner = async () => {
+    if (!can('pos.dayend') || !root.isConnected) return;
+    try {
+      schedules = (await api('GET', '/pos/day-end-schedules')).items;
+      drawBanner();
+    } catch {
+      /* the banner is a convenience; the Shifts tab shows any problem */
+    }
+  };
+  let bannerTimers = null;
+  const startBanner = () => {
+    if (bannerTimers || !can('pos.dayend')) return;
+    const tick = setInterval(() => (root.isConnected ? drawBanner() : (clearInterval(tick), clearInterval(poll), (bannerTimers = null))), 15000);
+    const poll = setInterval(() => loadBanner(), 120000);
+    bannerTimers = [tick, poll];
+  };
   const show = async () => {
     nav.replaceChildren(
       ...tabs.map(([k, label]) => h('button', { class: `btn small${k === tab ? ' primary' : ''}`, onClick: () => ((tab = k), show()) }, label)),
@@ -71,6 +157,7 @@ export async function salesPage(ctx) {
     } catch (e) {
       view.replaceChildren(h('p', { class: 'form-error' }, e.message));
     }
+    loadBanner();
   };
   const nav = h('div', { class: 'actions' });
 
@@ -456,10 +543,122 @@ export async function salesPage(ctx) {
   };
 
   // ---- invoices (UC-120 / 127 / 128) ---------------------------------------------------------------------------------------------------------
+  /** The Cancel flow of an invoice (reason asked, number kept as CANCELLED, stock and accounts reversed). Also what "Delete" does: a finalized invoice is never erased. */
+  const cancelInvoiceFlow = async (i) => {
+    const v = await formDialog({
+      title: `Delete ${i.number}`,
+      intro:
+        'A finalized invoice cannot be erased (GST). Deleting it cancels it: the number is kept with status Cancelled, and stock and accounts are reversed.',
+      fields: [{ name: 'reason', label: 'Reason', required: true }],
+      submitLabel: 'Delete invoice',
+      submit: async (x) => api('POST', `/sales/invoices/${i.id}/cancel`, { body: x }),
+    });
+    if (v !== null) toast('Invoice deleted (cancelled).');
+    return v !== null;
+  };
+  const viewInvoice = async (i) => {
+    const inv = await api('GET', `/sales/invoices/${i.id}`);
+    const lines = h(
+      'div',
+      { class: 'table-wrap' },
+      h(
+        'table',
+        {},
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            ['Product', 'Qty', 'Price', 'Discount', 'Total'].map((t) => h('th', {}, t)),
+          ),
+        ),
+        h(
+          'tbody',
+          {},
+          inv.lines.map((l) =>
+            h(
+              'tr',
+              {},
+              h('td', {}, `${l.skuCode} ${l.skuName}`),
+              h('td', {}, String(Number(l.qty))),
+              h('td', {}, money(l.unitPrice)),
+              h('td', {}, money(l.discountAmount)),
+              h('td', {}, money(l.lineTotal ?? l.grossAmount)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await viewDialog(`${inv.number}`, [
+      ['Status', titleCase(inv.status)],
+      ['Date', inv.invoiceDate],
+      ['Customer', inv.customerName ?? 'Walk-in'],
+      ['Payment', inv.tenderMode],
+      ['Subtotal', money(inv.subtotal)],
+      ['Discount', money(inv.discountTotal)],
+      ['Tax', money(inv.taxTotal)],
+      ['Total', money(inv.total)],
+      ['On credit', Number(inv.creditAmount) ? money(inv.creditAmount) : null],
+      ['Cancel reason', inv.cancelReason],
+      ['Items', lines],
+    ]);
+  };
+  const returnFlow = async (i) => {
+    const inv = await api('GET', `/sales/invoices/${i.id}`);
+    const v = await formDialog({
+      title: `Return against ${inv.number}`,
+      fields: [
+        {
+          name: 'line',
+          label: 'Line',
+          type: 'select',
+          options: opt(inv.lines, 'id', (l) => `${l.skuCode} x ${Number(l.qty)} (returned ${Number(l.returned)})`),
+        },
+        { name: 'qty', label: 'Quantity (base unit)', type: 'number', required: true },
+        { name: 'reason', label: 'Reason', required: true },
+        {
+          name: 'mode',
+          label: 'Refund',
+          type: 'select',
+          options: [
+            ...lookups.modes.map((m) => ({ value: m.code, label: m.code })),
+            ...(inv.customerId ? [{ value: 'CREDIT_TO_ACCOUNT', label: 'Credit to account' }] : []),
+          ],
+        },
+        {
+          name: 'damaged',
+          label: 'Goods are damaged',
+          type: 'select',
+          options: [
+            { value: 'no', label: 'No - back to stock' },
+            { value: 'yes', label: 'Yes - damaged warehouse' },
+          ],
+        },
+      ],
+      submit: async (x) =>
+        api('POST', '/sales/returns', {
+          body: {
+            invoiceId: inv.id,
+            returnDate: today(),
+            reason: x.reason,
+            refundMode: x.mode,
+            lines: [{ invoiceLineId: x.line, qty: x.qty, toDamaged: x.damaged === 'yes' }],
+          },
+        }),
+    });
+    if (v !== null) toast('Credit note issued.');
+  };
   const invoices = async () => {
+    if (!lookups.modes) await lookup();
     const r = await api('GET', `/sales/invoices${qs({ limit: 100 })}`);
-    return table(
-      [
+    return filteredTable({
+      name: 'sales-invoices',
+      rows: r.items,
+      empty: 'No invoices yet.',
+      searchPlaceholder: 'Search by number, customer, amount...',
+      filters: [{ label: 'All statuses', options: [...new Set(r.items.map((i) => i.status))].map((s) => [s, titleCase(s)]), test: (i, v) => i.status === v }],
+      columns: [
         { title: 'Number', render: (i) => i.number },
         { title: 'Date', render: (i) => i.invoiceDate },
         { title: 'Customer', render: (i) => i.customerName ?? 'Walk-in' },
@@ -467,87 +666,37 @@ export async function salesPage(ctx) {
         { title: 'Credit', render: (i) => (Number(i.creditAmount) ? money(i.creditAmount) : '') },
         { title: 'Status', render: (i) => st(i.status) },
         {
-          title: '',
+          heading: 'Actions',
           render: (i) =>
             h(
-              'span',
-              { class: 'actions' },
-              can('sales.invoice.print') ? action('Print', () => openPrint(i.id)) : null,
-              can('finance.account.view') && i.status !== 'DRAFT'
-                ? action('Entries', () => showEntries({ sourceType: 'sales.invoice', sourceId: i.id }))
-                : null,
-              can('sales.return') && i.status === 'FINALIZED'
-                ? action(
-                    'Return',
-                    async () => {
-                      const inv = await api('GET', `/sales/invoices/${i.id}`);
-                      const v = await formDialog({
-                        title: `Return against ${inv.number}`,
-                        fields: [
-                          {
-                            name: 'line',
-                            label: 'Line',
-                            type: 'select',
-                            options: opt(inv.lines, 'id', (l) => `${l.skuCode} x ${Number(l.qty)} (returned ${Number(l.returned)})`),
-                          },
-                          { name: 'qty', label: 'Quantity (base unit)', type: 'number', required: true },
-                          { name: 'reason', label: 'Reason', required: true },
-                          {
-                            name: 'mode',
-                            label: 'Refund',
-                            type: 'select',
-                            options: [
-                              ...lookups.modes.map((m) => ({ value: m.code, label: m.code })),
-                              ...(inv.customerId ? [{ value: 'CREDIT_TO_ACCOUNT', label: 'Credit to account' }] : []),
-                            ],
-                          },
-                          {
-                            name: 'damaged',
-                            label: 'Goods are damaged',
-                            type: 'select',
-                            options: [
-                              { value: 'no', label: 'No - back to stock' },
-                              { value: 'yes', label: 'Yes - damaged warehouse' },
-                            ],
-                          },
-                        ],
-                        submit: async (x) =>
-                          api('POST', '/sales/returns', {
-                            body: {
-                              invoiceId: inv.id,
-                              returnDate: today(),
-                              reason: x.reason,
-                              refundMode: x.mode,
-                              lines: [{ invoiceLineId: x.line, qty: x.qty, toDamaged: x.damaged === 'yes' }],
-                            },
-                          }),
-                      });
-                      if (v !== null) toast('Credit note issued.');
-                    },
-                    { after: show },
-                  )
-                : null,
-              can('sales.invoice.cancel') && i.status === 'FINALIZED'
-                ? action(
-                    'Cancel',
-                    async () => {
-                      const v = await formDialog({
-                        title: `Cancel ${i.number}`,
-                        intro: 'The number is kept with status CANCELLED; stock and accounts are reversed.',
-                        fields: [{ name: 'reason', label: 'Reason', required: true }],
-                        submitLabel: 'Cancel invoice',
-                        submit: async (x) => api('POST', `/sales/invoices/${i.id}/cancel`, { body: x }),
-                      });
-                      if (v !== null) toast('Invoice cancelled.');
-                    },
-                    { after: show },
-                  )
-                : null,
+              'div',
+              { class: 'action-groups' },
+              rowBtns([
+                { label: 'View', run: () => viewInvoice(i) },
+                { label: 'Edit', disabled: true, why: 'A finalized invoice cannot be edited. Use Return for a correction, or Delete to cancel it.' },
+                {
+                  label: 'Delete',
+                  danger: true,
+                  disabled: !can('sales.invoice.cancel') || i.status !== 'FINALIZED',
+                  why: i.status !== 'FINALIZED' ? 'Only a finalized invoice can be deleted (cancelled)' : 'You need the sales.invoice.cancel permission',
+                  run: async () => {
+                    if (await cancelInvoiceFlow(i)) await show();
+                  },
+                },
+              ]),
+              h(
+                'span',
+                { class: 'row-actions' },
+                can('sales.invoice.print') ? action('Print', () => openPrint(i.id)) : null,
+                can('finance.account.view') && i.status !== 'DRAFT'
+                  ? action('Entries', () => showEntries({ sourceType: 'sales.invoice', sourceId: i.id }))
+                  : null,
+                can('sales.return') && i.status === 'FINALIZED' ? action('Return', () => returnFlow(i), { after: show }) : null,
+              ),
             ),
         },
       ],
-      r.items,
-    );
+    });
   };
 
   // ---- customers (UC-141 / 144 / 161) ---------------------------------------------------------------------------------------------------------
@@ -567,12 +716,38 @@ export async function salesPage(ctx) {
         else await api('POST', '/customers', { body });
       },
     });
+    const credit = async (c) => {
+      const d = await api('GET', `/customers/${c.id}/credit`);
+      const a = d.account;
+      await formDialog({
+        title: `Credit - ${c.name}`,
+        intro: `Limit ${money(a.creditLimit)}, outstanding ${money(a.outstanding)}, available ${money(a.available)}${a.hold ? ` - ON HOLD: ${a.holdReason}` : ''}`,
+        fields: can('credit.limit.manage') ? [{ name: 'creditLimit', label: 'New credit limit (0 = cash only)', type: 'number', value: a.creditLimit }] : [],
+        submitLabel: 'Set limit',
+        submit: async (x) =>
+          can('credit.limit.manage') && api('PUT', `/customers/${c.id}/credit-limit`, { body: { creditLimit: x.creditLimit }, version: a.version }),
+      });
+    };
     return h(
       'div',
       {},
       can('customer.create') ? action('New customer', async () => void (await formDialog(form())), { cls: 'btn primary', after: show }) : null,
-      table(
-        [
+      filteredTable({
+        name: 'sales-customers',
+        rows: r.items,
+        empty: 'No customers yet.',
+        searchPlaceholder: 'Search by name, mobile, village...',
+        filters: [
+          {
+            label: 'All statuses',
+            options: [
+              ['ACTIVE', 'Active'],
+              ['INACTIVE', 'Inactive'],
+            ],
+            test: (c, v) => c.status === v,
+          },
+        ],
+        columns: [
           { title: 'Code', render: (c) => c.code },
           { title: 'Name', render: (c) => c.name },
           { title: 'Mobile', render: (c) => c.mobile ?? '' },
@@ -580,42 +755,49 @@ export async function salesPage(ctx) {
           { title: 'Category', render: (c) => c.categoryName ?? '' },
           { title: 'Status', render: (c) => st(c.status) },
           {
-            title: '',
+            heading: 'Actions',
             render: (c) =>
-              h(
-                'span',
-                { class: 'actions' },
-                can('customer.update') ? action('Edit', async () => void (await formDialog(form(c))), { after: show }) : null,
-                can('customer.ledger.view')
-                  ? action('Credit', async () => {
-                      const d = await api('GET', `/customers/${c.id}/credit`);
-                      const a = d.account;
-                      const v = await formDialog({
-                        title: `Credit - ${c.name}`,
-                        intro: `Limit ${money(a.creditLimit)}, outstanding ${money(a.outstanding)}, available ${money(a.available)}${a.hold ? ` - ON HOLD: ${a.holdReason}` : ''}`,
-                        fields: can('credit.limit.manage')
-                          ? [{ name: 'creditLimit', label: 'New credit limit (0 = cash only)', type: 'number', value: a.creditLimit }]
-                          : [],
-                        submitLabel: 'Set limit',
-                        submit: async (x) =>
-                          can('credit.limit.manage') &&
-                          api('PUT', `/customers/${c.id}/credit-limit`, { body: { creditLimit: x.creditLimit }, version: a.version }),
-                      });
-                      void v;
-                    })
+              rowBtns([
+                { label: 'View', run: () => (location.hash = `#/customers/${c.id}`) },
+                can('customer.update')
+                  ? {
+                      label: 'Edit',
+                      run: async () => {
+                        if (await formDialog(form(c))) await show();
+                      },
+                    }
                   : null,
-              ),
+                can('customer.ledger.view') ? { label: 'Credit', run: () => credit(c) } : null,
+                {
+                  label: 'Delete',
+                  danger: true,
+                  disabled: !can('customer.update') || c.status !== 'ACTIVE',
+                  why: c.status !== 'ACTIVE' ? 'Already inactive' : 'You need the customer.update permission',
+                  run: async () => {
+                    if (
+                      !(await confirmDialog(
+                        'Delete customer?',
+                        `${c.name} will be made inactive: they can no longer be billed, but their invoices, dues and history stay on record. Switch them on again from the customer page.`,
+                        'Delete',
+                      ))
+                    )
+                      return;
+                    await api('POST', `/customers/${c.id}/status`, { body: { status: 'INACTIVE' } });
+                    toast('Customer made inactive.');
+                    await show();
+                  },
+                },
+              ]),
           },
         ],
-        r.items,
-      ),
+      }),
     );
   };
 
   // ---- receipts and ageing (UC-164 / 165 / 167) -----------------------------------------------------------------------------------------------
   const receipts = async () => {
     if (!lookups.modes) await lookup();
-    const [r, aging] = await Promise.all([api('GET', '/receipts?limit=50'), can('reports.receivables') ? api('GET', '/reports/receivables/aging') : null]);
+    const [r, aging] = await Promise.all([api('GET', '/receipts?limit=200'), can('reports.receivables') ? api('GET', '/reports/receivables/aging') : null]);
     const record = async () => {
       const cs = await api('GET', '/customers?status=ACTIVE&limit=500');
       const v = await formDialog({
@@ -636,6 +818,41 @@ export async function salesPage(ctx) {
       });
       if (v !== null) toast('Receipt recorded.');
     };
+    const viewReceipt = async (x) => {
+      const d = await api('GET', `/receipts/${x.id}`);
+      const alloc = (d.allocations ?? []).length
+        ? h(
+            'ul',
+            {},
+            d.allocations.map((a) => h('li', {}, `${a.docNumber ?? a.number ?? ''} - ${money(a.amount)}`)),
+          )
+        : null;
+      await viewDialog(d.number, [
+        ['Date', d.receiptDate],
+        ['Customer', x.customerName],
+        ['Mode', d.modeCode],
+        ['Reference', d.reference],
+        ['Amount', money(d.amount)],
+        ['Paid against dues', money(d.allocated)],
+        ['On account (advance)', Number(d.onAccount) ? money(d.onAccount) : null],
+        ['Cheque', d.cheque ? `${d.cheque.chequeNo} ${d.cheque.bank ?? ''} ${d.cheque.chequeDate ?? ''} - ${titleCase(d.cheque.status)}` : null],
+        ['State', d.status === 'VOID' ? 'Cheque bounced' : 'Active'],
+        ['Allocations', alloc],
+      ]);
+    };
+    const allocateFlow = async (x) => {
+      if (
+        !(await confirmDialog(
+          'Allocate advance',
+          `The ${money(x.onAccount)} on account from ${x.number} will be set against this customer's oldest dues.`,
+          'Allocate',
+        ))
+      )
+        return;
+      await api('POST', `/receipts/${x.id}/allocate`, { body: {} });
+      toast('Allocated to the oldest dues.');
+      await show();
+    };
     return h(
       'div',
       {},
@@ -645,52 +862,87 @@ export async function salesPage(ctx) {
             'div',
             {},
             h('h3', {}, 'Receivables ageing'),
-            table(
-              [
+            filteredTable({
+              name: 'sales-ageing',
+              rows: aging.rows,
+              empty: 'No dues.',
+              searchPlaceholder: 'Search by customer...',
+              columns: [
                 { title: 'Customer', render: (x) => x.customerName },
                 ...['NOT_DUE', '0-30', '31-60', '61-90', '91-180', '180+'].map((b) => ({ title: b.replace('_', ' '), render: (x) => money(x.buckets[b]) })),
                 { title: 'Total', render: (x) => money(x.total) },
               ],
-              aging.rows,
-              'No dues.',
-            ),
+            }),
           )
         : null,
       h('h3', {}, 'Recent receipts'),
-      table(
-        [
+      filteredTable({
+        name: 'sales-receipts',
+        rows: r.items,
+        empty: 'No receipts yet.',
+        searchPlaceholder: 'Search by receipt number, customer, mode...',
+        filters: [
+          { label: 'All modes', options: [...new Set(r.items.map((x) => x.modeCode))].map((m) => [m, m]), test: (x, v) => x.modeCode === v },
+          {
+            label: 'Any state',
+            options: [
+              ['ACTIVE', 'Active'],
+              ['VOID', 'Cheque bounced'],
+            ],
+            test: (x, v) => (x.status === 'VOID' ? 'VOID' : 'ACTIVE') === v,
+          },
+        ],
+        columns: [
           { title: 'Number', render: (x) => x.number },
           { title: 'Date', render: (x) => x.receiptDate },
+          { title: 'Customer', render: (x) => x.customerName ?? '' },
           { title: 'Mode', render: (x) => x.modeCode },
           { title: 'Amount', render: (x) => money(x.amount) },
           { title: 'On account', render: (x) => (Number(x.onAccount) ? money(x.onAccount) : '') },
-          { title: 'State', render: (x) => (x.status === 'VOID' ? badge('cheque bounced', 'bad') : '') },
+          { title: 'State', render: (x) => (x.status === 'VOID' ? badge('Cheque bounced', 'bad') : badge('Active', 'ok')) },
           {
-            title: '',
+            heading: 'Actions',
             render: (x) =>
-              can('receipt.allocate') && x.status !== 'VOID' && Number(x.allocated) > 0
-                ? action(
-                    'Take back allocation',
-                    async () => {
-                      if (
-                        !(await confirmDialog(
-                          'Take back the allocation',
-                          `The ${money(x.allocated)} paid against ${x.number} becomes an advance on account again. You can allocate it afresh.`,
-                          'Take back',
-                        ))
-                      )
-                        return;
-                      await api('POST', `/receipts/${x.id}/unallocate`, { body: {} });
-                      toast('Allocation taken back.');
-                    },
-                    { after: show },
-                  )
-                : '',
+              h(
+                'div',
+                { class: 'action-groups' },
+                rowBtns([
+                  { label: 'View', run: () => viewReceipt(x) },
+                  {
+                    label: 'Edit',
+                    disabled: !can('receipt.allocate') || x.status === 'VOID' || !(Number(x.onAccount) > 0),
+                    why: 'A receipt cannot be changed. The only correction is to set its advance (on account) against dues, and this receipt has none.',
+                    run: () => allocateFlow(x),
+                  },
+                  {
+                    label: 'Delete',
+                    danger: true,
+                    disabled: true,
+                    why: 'A receipt is a financial record and is never erased. Use Take back allocation, or mark a cheque as bounced.',
+                  },
+                ]),
+                can('receipt.allocate') && x.status !== 'VOID' && Number(x.allocated) > 0
+                  ? action(
+                      'Take back allocation',
+                      async () => {
+                        if (
+                          !(await confirmDialog(
+                            'Take back the allocation',
+                            `The ${money(x.allocated)} paid against ${x.number} becomes an advance on account again. You can allocate it afresh.`,
+                            'Take back',
+                          ))
+                        )
+                          return;
+                        await api('POST', `/receipts/${x.id}/unallocate`, { body: {} });
+                        toast('Allocation taken back.');
+                      },
+                      { after: show },
+                    )
+                  : null,
+              ),
           },
         ],
-        r.items,
-        'No receipts yet.',
-      ),
+      }),
     );
   };
 
@@ -755,6 +1007,64 @@ export async function salesPage(ctx) {
       if (v !== null) toast('Day closed.');
     };
     const closedDays = can('pos.dayend') ? (await api('GET', '/pos/day-end')).items : [];
+    const schedules = can('pos.dayend') ? (await api('GET', '/pos/day-end-schedules')).items : [];
+    const editSchedule = async (s) => {
+      const v = await formDialog({
+        title: `Automatic day-end - ${s.branchName}`,
+        intro:
+          'At the closing time the day is closed by itself (all shifts must be closed). Before it, the counter shows a countdown to everyone on this screen.',
+        fields: [
+          { name: 'enabled', label: 'Automatic day-end is on', type: 'checkbox', value: s.enabled },
+          { name: 'closeTime', label: 'Closing time (India time)', type: 'time', required: true, value: s.closeTime },
+          {
+            name: 'reminderMinutes',
+            label: 'Start the reminder this many minutes before',
+            type: 'number',
+            value: String(s.reminderMinutes),
+            attrs: { min: 0, max: 240 },
+          },
+          {
+            name: 'mode',
+            label: 'At the closing time',
+            type: 'select',
+            value: s.autoClose ? 'auto' : 'remind',
+            options: [
+              { value: 'auto', label: 'Close the day automatically' },
+              { value: 'remind', label: 'Only remind (a manager closes it)' },
+            ],
+          },
+        ],
+        submit: async (x) =>
+          api('PUT', `/pos/day-end-schedules/${s.branchId}`, {
+            body: { enabled: x.enabled, closeTime: x.closeTime, reminderMinutes: Number(x.reminderMinutes || 0), autoClose: x.mode === 'auto' },
+          }),
+      });
+      if (v !== null) toast('Day-end schedule saved.');
+    };
+    const postpone = async (s) => {
+      const v = await formDialog({
+        title: `Postpone day-end - ${s.branchName}`,
+        intro: 'The automatic close and the alarm wait this long after the closing time. Use it when customers are still being billed.',
+        fields: [{ name: 'minutes', label: 'Postpone by (minutes)', type: 'number', required: true, value: '30', attrs: { min: 5, max: 240 } }],
+        submitLabel: 'Postpone',
+        submit: async (x) => api('POST', `/pos/day-end-schedules/${s.branchId}/postpone`, { body: { minutes: Number(x.minutes) } }),
+      });
+      if (v !== null) toast('Day-end postponed.');
+    };
+    const viewDay = (d) =>
+      viewDialog(`Closed day ${d.businessDate}`, [
+        ['Branch', lookups.branches.find((b) => b.id === d.branchId)?.name],
+        ['Closed', d.source === 'AUTO' ? 'Automatically at the scheduled time' : 'Manually'],
+        ['Closed at', fmtDate(d.closedAt)],
+        ['Invoices', d.summary?.invoices],
+        ['Sales', money(d.summary?.sales)],
+        ['Discounts', money(d.summary?.discounts)],
+        ['Credit sales', money(d.summary?.creditSales)],
+        ['Cancelled', `${d.summary?.cancelled ?? 0} for ${money(d.summary?.cancelledValue)}`],
+        ['Returns', `${d.summary?.returns ?? 0} for ${money(d.summary?.returnsValue)}`],
+        ['Cash difference', money(d.summary?.cashDifference)],
+        ['Note', d.note],
+      ]);
     return h(
       'div',
       {},
@@ -764,8 +1074,13 @@ export async function salesPage(ctx) {
         action('Open shift', open, { cls: 'btn primary', after: show }),
         can('pos.dayend') ? action('Day-end', dayEnd, { after: show }) : null,
       ),
-      table(
-        [
+      filteredTable({
+        name: 'sales-shifts',
+        rows: r.items,
+        empty: 'No shifts yet.',
+        searchPlaceholder: 'Search shifts...',
+        filters: [{ label: 'All statuses', options: [...new Set(r.items.map((s) => s.status))].map((s) => [s, titleCase(s)]), test: (s, v) => s.status === v }],
+        columns: [
           { title: 'Date', render: (s) => s.businessDate },
           { title: 'Terminal', render: (s) => s.terminal },
           { title: 'Opening', render: (s) => money(s.openingCash) },
@@ -774,7 +1089,7 @@ export async function salesPage(ctx) {
           { title: 'Difference', render: (s) => (s.difference === null ? '' : money(s.difference)) },
           { title: 'Status', render: (s) => st(s.status) },
           {
-            title: '',
+            heading: 'Actions',
             render: (s) =>
               s.status === 'OPEN'
                 ? action(
@@ -797,25 +1112,88 @@ export async function salesPage(ctx) {
                 : '',
           },
         ],
-        r.items,
-        'No shifts yet.',
-      ),
+      }),
       can('pos.dayend')
         ? h(
             'div',
             {},
+            h('h3', {}, 'Automatic day-end'),
+            h(
+              'p',
+              { class: 'muted' },
+              'Per branch: the closing time, the reminder before it, and whether the day closes by itself. A manager can postpone it.',
+            ),
+            filteredTable({
+              name: 'sales-dayend-schedule',
+              rows: schedules,
+              empty: 'No branches.',
+              searchPlaceholder: 'Search branches...',
+              columns: [
+                { title: 'Branch', render: (s) => s.branchName },
+                { title: 'Automatic day-end', render: (s) => badge(s.enabled ? 'On' : 'Off', s.enabled ? 'ok' : 'off') },
+                { title: 'Closing time', render: (s) => s.closeTime },
+                { title: 'Reminder', render: (s) => (s.enabled ? `${s.reminderMinutes} min before` : '') },
+                { title: 'At closing time', render: (s) => (s.enabled ? (s.autoClose ? 'Closes automatically' : 'Only reminds') : '') },
+                {
+                  title: 'Today',
+                  render: (s) =>
+                    s.closedToday
+                      ? 'Closed'
+                      : [
+                          s.postponedUntil ? `Postponed to ${new Date(s.postponedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : null,
+                          s.lastResult,
+                        ]
+                          .filter(Boolean)
+                          .join('. ') || '-',
+                },
+                {
+                  heading: 'Actions',
+                  render: (s) =>
+                    rowBtns([
+                      { label: 'Edit', run: async () => (await editSchedule(s), show()) },
+                      {
+                        label: 'Postpone',
+                        disabled: !s.enabled || s.closedToday,
+                        why: s.closedToday ? 'The day is already closed' : 'Switch automatic day-end on first',
+                        run: async () => (await postpone(s), show()),
+                      },
+                    ]),
+                },
+              ],
+            }),
             h('h3', {}, 'Closed days'),
-            table(
-              [
+            filteredTable({
+              name: 'sales-closed-days',
+              rows: closedDays,
+              empty: 'No day has been closed yet.',
+              searchPlaceholder: 'Search closed days...',
+              filters: [
+                {
+                  label: 'Closed by',
+                  options: [
+                    ['AUTO', 'Automatically'],
+                    ['MANUAL', 'Manually'],
+                  ],
+                  test: (d, v) => d.source === v,
+                },
+              ],
+              columns: [
                 { title: 'Date', render: (d) => d.businessDate },
                 { title: 'Branch', render: (d) => lookups.branches.find((b) => b.id === d.branchId)?.name ?? '' },
                 { title: 'Invoices', render: (d) => d.summary?.invoices ?? '' },
                 { title: 'Sales', render: (d) => money(d.summary?.sales) },
+                { title: 'Closed by', render: (d) => (d.source === 'AUTO' ? badge('Automatic', 'warn') : badge('Manual', 'ok')) },
                 { title: 'Note', render: (d) => d.note ?? '' },
+                {
+                  heading: 'Actions',
+                  render: (d) =>
+                    rowBtns([
+                      { label: 'View', run: () => viewDay(d) },
+                      { label: 'Edit', disabled: true, why: 'A closed day is a record and cannot be edited' },
+                    ]),
+                },
               ],
-              closedDays,
-              'No day has been closed yet.',
-            ),
+            }),
           )
         : null,
     );
@@ -825,29 +1203,71 @@ export async function salesPage(ctx) {
   const reports = async () => {
     const from = today().slice(0, 8) + '01';
     const r = await api('GET', `/reports/sales-register${qs({ from, to: today() })}`);
+    const tax = (x) => Number(x.cgst) + Number(x.sgst) + Number(x.igst);
+    const viewRow = (x) =>
+      viewDialog(`${titleCase(x.kind)} ${x.number}`, [
+        ['Date', x.date],
+        ['Customer', x.customerName ?? 'Walk-in'],
+        ['Status', titleCase(x.status)],
+        ['Taxable amount', money(x.taxable)],
+        ['CGST', money(x.cgst)],
+        ['SGST', money(x.sgst)],
+        ['IGST', money(x.igst)],
+        ['Total tax', money(tax(x))],
+        ['Total', money(x.total)],
+      ]);
     return h(
       'div',
       {},
       h('p', { class: 'muted' }, `Sales register ${from} to ${today()} - cancelled documents are listed but not totalled; credit notes reduce the totals.`),
-      table(
-        [
-          { title: 'Type', render: (x) => x.kind.replace('_', ' ') },
+      filteredTable({
+        name: 'sales-register',
+        rows: r.rows,
+        empty: 'No documents in this period.',
+        searchPlaceholder: 'Search by type, number, customer...',
+        filters: [
+          { label: 'All types', options: [...new Set(r.rows.map((x) => x.kind))].map((k) => [k, titleCase(k)]), test: (x, v) => x.kind === v },
+          { label: 'All statuses', options: [...new Set(r.rows.map((x) => x.status))].map((k) => [k, titleCase(k)]), test: (x, v) => x.status === v },
+        ],
+        columns: [
+          { title: 'Type', render: (x) => titleCase(x.kind) },
           { title: 'Number', render: (x) => x.number },
           { title: 'Date', render: (x) => x.date },
           { title: 'Customer', render: (x) => x.customerName ?? 'Walk-in' },
           { title: 'Taxable', render: (x) => money(x.taxable) },
-          { title: 'Tax', render: (x) => money(Number(x.cgst) + Number(x.sgst) + Number(x.igst)) },
+          { title: 'Tax', render: (x) => money(tax(x)) },
           { title: 'Total', render: (x) => money(x.total) },
           { title: 'Status', render: (x) => st(x.status) },
+          {
+            heading: 'Actions',
+            render: (x) => {
+              const inv = x.kind === 'INVOICE';
+              return rowBtns([
+                { label: 'View', run: () => viewRow(x) },
+                { label: 'Edit', disabled: true, why: 'A posted document cannot be edited. Use Return for a correction.' },
+                {
+                  label: 'Delete',
+                  danger: true,
+                  disabled: !inv || !can('sales.invoice.cancel') || x.status !== 'FINALIZED',
+                  why: !inv
+                    ? 'A credit note cannot be deleted'
+                    : x.status !== 'FINALIZED'
+                      ? 'Only a finalized invoice can be deleted (cancelled)'
+                      : 'You need the sales.invoice.cancel permission',
+                  run: async () => {
+                    if (await cancelInvoiceFlow({ id: x.id, number: x.number })) await show();
+                  },
+                },
+              ]);
+            },
+          },
         ],
-        r.rows,
-        'No documents in this period.',
-      ),
-      h(
-        'h3',
-        {},
-        `Totals: taxable ${money(r.totals.taxable)}, tax ${money(Number(r.totals.cgst) + Number(r.totals.sgst) + Number(r.totals.igst))}, total ${money(r.totals.total)}`,
-      ),
+      }),
+      h('div', { class: 'totals-line' }, [
+        h('span', {}, ['Taxable ', h('strong', {}, money(r.totals.taxable))]),
+        h('span', {}, ['Tax ', h('strong', {}, money(tax(r.totals)))]),
+        h('span', {}, ['Total ', h('strong', {}, money(r.totals.total))]),
+      ]),
     );
   };
 
@@ -855,8 +1275,10 @@ export async function salesPage(ctx) {
   const refresh = async () => {
     await lookup();
     await show();
+    await loadBanner();
+    startBanner();
   };
-  root.append(page('Sales & billing', 'Counter billing with GST, split payment and credit; invoices, customers, dues and cash shifts.', nav, view));
+  root.append(page('Sales & billing', 'Counter billing with GST, split payment and credit; invoices, customers, dues and cash shifts.', banner, nav, view));
   ctx.mount(root); // the shell shows whatever the page mounts (this screen used to return it, so it never appeared)
   await refresh();
 }

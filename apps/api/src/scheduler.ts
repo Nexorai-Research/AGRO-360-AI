@@ -12,6 +12,7 @@ import { refreshProjections } from './context-projection.ts';
 import { escalateBreachedComplaints } from '#customer';
 import { runExpiryAlerts } from '#compliance';
 import { runStockJobs } from '#inventory';
+import { autoCloseDue } from '#sales';
 import { collectionsPass } from './collections-jobs.ts';
 import { runExceptionChecks } from './finance-checks.ts';
 import { runAiPass, runWeatherScan, runWeeklyInsights } from './ai-jobs.ts';
@@ -53,6 +54,20 @@ export async function runCrmPass(
         recordJob(t.id, 'crm.pass', r.status === 'OK', Date.now() - t0, r.status === 'FAILED' ? String(r.error ?? 'job failed') : undefined);
       if (r.status === 'FAILED') log('error', 'crm scheduled pass failed', { tenantId: t.id, error: r.error });
       else if (r.status === 'OK') ok++;
+      // automatic day-end: branches whose closing time has passed are closed (their own job row, so it shows in the job history and can be switched off)
+      await runTenantJob(
+        pool,
+        t.id,
+        'sales.dayend',
+        'SCHEDULE',
+        async (tx) => {
+          const d = await autoCloseDue(tx);
+          return { ...d, idle: d.closed === 0 && d.blocked === 0 };
+        },
+        null,
+        new Date(),
+        { ignoreInterval: true },
+      ).catch((e: unknown) => log('error', 'automatic day-end failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) }));
       if (r.status !== 'SKIPPED' && integration) await integrationJobs(pool, t.id, integration);
     } catch (e) {
       log('error', 'crm scheduled pass failed', { tenantId: t.id, error: e instanceof Error ? e.message : String(e) });
