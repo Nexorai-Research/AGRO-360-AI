@@ -1,16 +1,10 @@
-# Deployment (EC2 test server): automatic and zero-downtime
+# Deployment (EC2 test server): zero-downtime, started by hand
 
-## What happens when a developer merges a PR
+## How a deploy is started
 
-```
-PR checks (ci.yml)  ->  merge to main  ->  post-merge-tests.yml  ->  deploy.yml  ->  infra/aws/deploy.sh on the server
-   must be green          (branch rule)      integration + e2e        that exact SHA     blue/green switch
-```
+The GitHub Actions workflows (`ci`, `post-merge-tests`, `deploy`) have been removed from this repository, so **nothing deploys automatically any more**. A deploy is started by hand: copy the code to `/opt/agro360` on the server and run `bash /opt/agro360/infra/aws/deploy.sh`.
 
-- `deploy.yml` starts only when `post-merge-tests` finished **successfully** for a push to `main`. Red tests never deploy.
-- If a newer commit has already landed on `main`, the older run skips itself (the newer commit deploys on its own), so an old release can never overwrite a new one.
-- Only one deploy runs at a time (`concurrency: deploy`, plus a `flock` on the server).
-- Manual redeploy of the current `main`: Actions, `deploy`, Run workflow.
+- Only one deploy runs at a time (a `flock` on the server).
 
 ## How the site stays up (blue/green on one host)
 
@@ -23,7 +17,7 @@ The app (api + worker + web) runs in two slots, **blue** (api 4000, web 5173) an
 5. Smoke-test through the real public URL.
 6. Stop the old slot (30 s grace, so in-flight requests finish). The live slot is remembered in `/opt/agro360/.active-slot`.
 
-**Rollback is automatic.** A failure in steps 1 to 5 leaves Caddy on the old slot, removes the half-started new slot, prints the container logs, and fails the workflow (red run = the old version is still live).
+**Rollback is automatic.** A failure in steps 1 to 5 leaves Caddy on the old slot, removes the half-started new slot, prints the container logs, and exits with an error (the old version is still live).
 
 The first run after this change migrates from the old single-slot layout ("legacy") without downtime; Caddy is recreated once on that run (about a second).
 
@@ -33,15 +27,9 @@ The first run after this change migrates from the old single-slot layout ("legac
 - During the overlap (about 1 to 2 minutes) two copies of the worker and the API's CRM scheduler run. The outbox relay is safe (`FOR UPDATE SKIP LOCKED`, idempotent job ids); keep scheduled jobs idempotent as well.
 - The server (t3.small) has 2 GB RAM plus 2 GB swap and about 5 GB free disk; both slots (and both images) exist only during the overlap. Watch `free -m` and `df -h /` if deploys get slow or fail.
 
-## One-time GitHub settings (repository admin)
+## GitHub settings (repository admin)
 
-Settings, Branches, rule for `main`:
-
-- Require a pull request before merging; block direct pushes (this is what guarantees that only reviewed, CI-green code reaches `main`).
-- Require status checks: **Gate: unit tests** (the single required check, see `docs/ci.md`).
-- Optionally require 1 approval.
-
-Secrets used: `EC2_HOST`, `EC2_SSH_KEY`. Optional `SLACK_WEBHOOK_URL` (post-merge notification).
+No workflow runs on GitHub now. If the branch rule for `main` still requires the status check **Gate: unit tests**, remove that requirement (Settings, Branches), because the check no longer exists and merges would stay blocked. The repository secrets `EC2_HOST`, `EC2_SSH_KEY` and `SLACK_WEBHOOK_URL` are no longer used by anything in the repository.
 
 ## Limits
 

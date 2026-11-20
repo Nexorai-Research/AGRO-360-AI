@@ -24,7 +24,7 @@ Source: `Claude_Code_AR_Siri_Instructions.pdf` (Next.js blueprint). The features
 
 ## Phases and gates
 
-1. **Text control (built).** `assistant-page.js` (scanner and executor), 4 new tools, prompt line. Gate: unit tests, lint, typecheck; then type "search urea" or "fill the customer name" in the panel.
+1. **Text control (built).** `assistant-page.js` (scanner and executor), 4 new tools, prompt line. Unit tests, lint, typecheck; then type "search urea" or "fill the customer name" in the panel.
 2. **Voice and amplitude (built; browser check pending).** `assistant-audio.js`: shared status and level, barge-in, iOS unlock. The level for built-in speech is a word-driven envelope; true levels need a server voice through an AnalyserNode. Barge-in with `AbortController`; a normalised speaking amplitude (0 to 1) kept in a ref, not state. Gate: speak a command, action runs, reply is heard, amplitude moves.
 3. **The farmer avatar and camera (built; checked in headless Chrome with a real login; the camera with a fake device).** A farmer avatar (round frame, glowing ring) reacting to state and amplitude; optional camera behind it, off by default, with a plain overlay if permission is denied. Gate: clicks pass through; no frame-rate loss on other screens.
 4. **Knowledge, memory, hardening (built).** Last 8 turns kept whole (`assistant-memory.js`); `find_screen` answers "where do I find ..." from the screens the person can open (`assistant-help.js`); https, voice and camera notices (`assistant-env.js`); the voice cycle (heard to speaking) is timed and shown as `data-assistant-cycle-ms` on the page, target under 2.5 s. Needs a real run on a phone or laptop to measure.

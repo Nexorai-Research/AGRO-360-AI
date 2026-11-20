@@ -32,7 +32,7 @@ The guard has **no CI mode**. It never looks at CI variables, the runner or the 
 Who creates the evidence:
 
 - **Locally:** `npm run db:test:up` (below).
-- **GitHub Actions:** the step `scripts/ci/disposable-bootstrap.ts` in the two jobs that use PostgreSQL (`ci.yml` job `migrations`, `post-merge-tests.yml` job `integration`, all three shards). The job's `env:` carries the confirmation sentence as a literal. The bootstrap:
+- **A CI runner (no pipeline exists in this repository any more):** the script `scripts/ci/disposable-bootstrap.ts` is kept and can create the evidence on a brand-new disposable cluster if a pipeline is ever added again; the confirmation sentence would be set as a literal in the job environment. The bootstrap:
   1. runs the guard's own read-only checks (confirmation, loopback host, PostgreSQL 16, inventories);
   2. requires a pristine cluster (only `postgres`, `template0`, `template1`; no `agro_*` role; exactly one superuser `postgres`; no marker) and a writable `GITHUB_ENV`, before it changes anything;
   3. generates a fresh 128-bit token and prints `::add-mask::<token>` before anything else can print it;
@@ -42,7 +42,7 @@ Who creates the evidence:
 
 **What the token is.** An identity marker, not a confidentiality secret: the marker's comment is readable by every role that can connect to the cluster, a failing `COMMENT` statement could appear with its text in the PostgreSQL server log (not uploaded by the workflows), and every later step and test process of the job inherits the variable. Its value is that a dev, shared or staging cluster has no matching marker.
 
-**Trust boundary.** The marker and token defend against wrong-target mistakes. They do **not** stop code that already holds PostgreSQL superuser credentials (it could create its own marker). That risk is controlled by reviewing changes to `.github/**` and `scripts/ci/**` (CODEOWNERS is a separate, pending work package).
+**Trust boundary.** The marker and token defend against wrong-target mistakes. They do **not** stop code that already holds PostgreSQL superuser credentials (it could create its own marker). That risk is controlled by reviewing changes to `scripts/ci/**` (CODEOWNERS is a separate, pending work package).
 
 ## Local use
 
