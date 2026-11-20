@@ -56,6 +56,9 @@ export interface Scope {
   /** null = every franchise (platform connection only). A tenant connection is limited to its own franchise by row-level security whatever is passed. */
   tenantId: string | null;
   days: number;
+  /** A chosen range instead of "the last N days": both are inclusive calendar days (UTC), already checked by the caller (see parseRange in the controller). */
+  from?: string | null;
+  until?: string | null;
 }
 
 export interface Totals {
@@ -86,7 +89,17 @@ export interface IssueRow {
 
 const n = (v: unknown): number => Number(v ?? 0);
 const nn = (v: unknown): number | null => (v === null || v === undefined ? null : Math.round(Number(v)));
-const W = `($1::uuid IS NULL OR tenant_id = $1) AND occurred_at >= now() - make_interval(days => $2)`;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** Only a checked calendar day is ever put into SQL text (the value cannot carry anything else). */
+const day = (v: string): string => {
+  if (!DAY.test(v) || Number.isNaN(Date.parse(v))) throw new Error('a range date must be a calendar day like 2026-11-20');
+  return v;
+};
+/** The rows of the window: the last `days` days, or the chosen range. `$2` (the day count) is always referenced so the parameter list stays valid. */
+const win = (s: Scope): string =>
+  s.from && s.until
+    ? `($1::uuid IS NULL OR tenant_id = $1) AND occurred_at >= DATE '${day(s.from)}' AND occurred_at < DATE '${day(s.until)}' + 1 AND $2::int >= 0`
+    : `($1::uuid IS NULL OR tenant_id = $1) AND occurred_at >= now() - make_interval(days => $2)`;
 
 export async function totals(tx: Q, s: Scope): Promise<Totals> {
   const r = await tx.query(
@@ -96,7 +109,7 @@ export async function totals(tx: Q, s: Scope): Promise<Totals> {
             count(*) FILTER (WHERE event_type = 'SLOW' OR duration_ms >= ${SLOW_MS}) AS slow,
             avg(duration_ms) FILTER (WHERE event_type IN ('REQUEST','SLOW') ) AS avg_ms,
             percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE event_type IN ('REQUEST','SLOW')) AS p95
-       FROM platform.app_event WHERE ${W}`,
+       FROM platform.app_event WHERE ${win(s)}`,
     [s.tenantId, s.days],
   );
   const x = r.rows[0] as Record<string, unknown>;
@@ -106,7 +119,7 @@ export async function totals(tx: Q, s: Scope): Promise<Totals> {
 export async function bySurface(tx: Q, s: Scope) {
   const r = await tx.query(
     `SELECT surface, count(*) AS events, count(DISTINCT user_id) AS users, count(*) FILTER (WHERE severity = 'ERROR') AS errors, count(*) FILTER (WHERE severity = 'WARN') AS warnings
-       FROM platform.app_event WHERE ${W} GROUP BY surface ORDER BY surface`,
+       FROM platform.app_event WHERE ${win(s)} GROUP BY surface ORDER BY surface`,
     [s.tenantId, s.days],
   );
   return r.rows.map((x: Record<string, unknown>) => ({
@@ -121,11 +134,11 @@ export async function bySurface(tx: Q, s: Scope) {
 export async function daily(tx: Q, s: Scope) {
   const r = await tx.query(
     `SELECT d::date::text AS day, COALESCE(e.events, 0) AS events, COALESCE(e.users, 0) AS users, COALESCE(e.errors, 0) AS errors, COALESCE(e.warnings, 0) AS warnings
-       FROM generate_series((now() AT TIME ZONE 'UTC')::date - ($2::int - 1), (now() AT TIME ZONE 'UTC')::date, interval '1 day') d
+       FROM generate_series(${s.from && s.until ? `DATE '${day(s.from)}'` : `(now() AT TIME ZONE 'UTC')::date - ($2::int - 1)`}, ${s.from && s.until ? `DATE '${day(s.until)}'` : `(now() AT TIME ZONE 'UTC')::date`}, interval '1 day') d
        LEFT JOIN (
          SELECT (occurred_at AT TIME ZONE 'UTC')::date AS day, count(*) AS events, count(DISTINCT user_id) AS users,
                 count(*) FILTER (WHERE severity = 'ERROR') AS errors, count(*) FILTER (WHERE severity = 'WARN') AS warnings
-           FROM platform.app_event WHERE ${W} GROUP BY 1
+           FROM platform.app_event WHERE ${win(s)} GROUP BY 1
        ) e ON e.day = d::date
       ORDER BY d`,
     [s.tenantId, s.days],
@@ -186,7 +199,7 @@ function userRow(x: Record<string, unknown>): UserRow {
 /** Usage per user in one franchise (or one given user when `userId` is set). Users with no events are NOT in the answer: the caller adds the people who have an account but did not appear. */
 export async function userUsage(tx: Q, s: Scope, userId?: string): Promise<UserRow[]> {
   const r = await tx.query(
-    `${USER_SELECT} WHERE ${W} AND user_id IS NOT NULL ${userId ? 'AND user_id = $3' : ''} GROUP BY user_id ORDER BY count(*) DESC`,
+    `${USER_SELECT} WHERE ${win(s)} AND user_id IS NOT NULL ${userId ? 'AND user_id = $3' : ''} GROUP BY user_id ORDER BY count(*) DESC`,
     userId ? [s.tenantId, s.days, userId] : [s.tenantId, s.days],
   );
   return r.rows.map(userRow);
@@ -202,7 +215,7 @@ export async function topIssues(tx: Q, s: Scope, userId?: string, limit = 25): P
             (array_agg(message ORDER BY occurred_at DESC) FILTER (WHERE message IS NOT NULL))[1] AS sample,
             (array_agg(status_code ORDER BY occurred_at DESC) FILTER (WHERE status_code IS NOT NULL))[1] AS status
        FROM platform.app_event
-      WHERE ${W} AND (severity <> 'INFO' OR event_type = 'SLOW') ${userId ? 'AND user_id = $3' : ''}
+      WHERE ${win(s)} AND (severity <> 'INFO' OR event_type = 'SLOW') ${userId ? 'AND user_id = $3' : ''}
       GROUP BY route, surface ORDER BY count(*) FILTER (WHERE severity = 'ERROR') DESC, count(*) DESC LIMIT ${Math.min(100, Math.max(1, limit))}`,
     userId ? [s.tenantId, s.days, userId] : [s.tenantId, s.days],
   );
@@ -222,7 +235,7 @@ export async function topIssues(tx: Q, s: Scope, userId?: string, limit = 25): P
 export async function topPages(tx: Q, s: Scope, userId?: string, limit = 12) {
   const r = await tx.query(
     `SELECT route, count(*) AS views, count(DISTINCT user_id) AS users FROM platform.app_event
-      WHERE ${W} AND event_type = 'PAGE_VIEW' AND route IS NOT NULL ${userId ? 'AND user_id = $3' : ''}
+      WHERE ${win(s)} AND event_type = 'PAGE_VIEW' AND route IS NOT NULL ${userId ? 'AND user_id = $3' : ''}
       GROUP BY route ORDER BY count(*) DESC LIMIT ${Math.min(50, Math.max(1, limit))}`,
     userId ? [s.tenantId, s.days, userId] : [s.tenantId, s.days],
   );
@@ -230,7 +243,7 @@ export async function topPages(tx: Q, s: Scope, userId?: string, limit = 12) {
 }
 
 /** Usage and health of every franchise (platform scope): who is using the product, who is struggling, who has gone quiet. */
-export async function franchiseUsage(tx: Q, days: number) {
+export async function franchiseUsage(tx: Q, days: number, range?: { from: string; until: string } | null) {
   const r = await tx.query(
     `SELECT t.id, t.code, t.name, t.status,
             count(e.id) AS events, count(DISTINCT e.user_id) AS users,
@@ -242,7 +255,11 @@ export async function franchiseUsage(tx: Q, days: number) {
             percentile_cont(0.95) WITHIN GROUP (ORDER BY e.duration_ms) FILTER (WHERE e.event_type IN ('REQUEST','SLOW')) AS p95,
             max(e.occurred_at) AS last_seen
        FROM platform.tenant t
-       LEFT JOIN platform.app_event e ON e.tenant_id = t.id AND e.occurred_at >= now() - make_interval(days => $1)
+       LEFT JOIN platform.app_event e ON e.tenant_id = t.id AND ${
+         range
+           ? `e.occurred_at >= DATE '${day(range.from)}' AND e.occurred_at < DATE '${day(range.until)}' + 1 AND $1::int >= 0`
+           : 'e.occurred_at >= now() - make_interval(days => $1)'
+       }
       WHERE t.status <> 'DRAFT'
       GROUP BY t.id, t.code, t.name, t.status ORDER BY count(e.id) DESC, t.code`,
     [days],
@@ -290,7 +307,7 @@ export interface Visit {
 export async function userJourney(tx: Q, s: Scope, userId: string, maxVisits = 20): Promise<{ visits: Visit[]; truncated: boolean }> {
   const r = await tx.query(
     `SELECT occurred_at, event_type, surface, route, status_code, duration_ms, message, severity FROM platform.app_event
-      WHERE ${W} AND user_id = $3 ORDER BY occurred_at DESC, id DESC LIMIT 3000`,
+      WHERE ${win(s)} AND user_id = $3 ORDER BY occurred_at DESC, id DESC LIMIT 3000`,
     [s.tenantId, s.days, userId],
   );
   const rows = (r.rows as Record<string, unknown>[]).reverse().map((x) => ({

@@ -65,3 +65,59 @@ test('every language dictionary is well formed: known phrases, same {0} {1} hole
     }
   }
 });
+
+test('the header lists every one of the 22 scheduled languages of the Eighth Schedule (audit of the language selector)', () => {
+  const EIGHTH_SCHEDULE = [
+    'Assamese',
+    'Bengali',
+    'Bodo',
+    'Dogri',
+    'Gujarati',
+    'Hindi',
+    'Kannada',
+    'Kashmiri',
+    'Konkani',
+    'Maithili',
+    'Malayalam',
+    'Manipuri',
+    'Marathi',
+    'Nepali',
+    'Odia',
+    'Punjabi',
+    'Sanskrit',
+    'Santali',
+    'Sindhi',
+    'Tamil',
+    'Telugu',
+    'Urdu',
+  ];
+  // header code per language (ISO 639); the header shows each language in its own script
+  const CODE: Record<string, string> = {
+    Assamese: 'as',
+    Bengali: 'bn',
+    Bodo: 'brx',
+    Dogri: 'doi',
+    Gujarati: 'gu',
+    Hindi: 'hi',
+    Kannada: 'kn',
+    Kashmiri: 'ks',
+    Konkani: 'kok',
+    Maithili: 'mai',
+    Malayalam: 'ml',
+    Manipuri: 'mni',
+    Marathi: 'mr',
+    Nepali: 'ne',
+    Odia: 'or',
+    Punjabi: 'pa',
+    Sanskrit: 'sa',
+    Santali: 'sat',
+    Sindhi: 'sd',
+    Tamil: 'ta',
+    Telugu: 'te',
+    Urdu: 'ur',
+  };
+  assert.equal(EIGHTH_SCHEDULE.length, 22);
+  const offered = new Set(LANGS.map(([c]) => c));
+  for (const name of EIGHTH_SCHEDULE) assert.ok(offered.has(CODE[name]!), `${name} (${CODE[name]}) is missing from the header`);
+  assert.deepEqual([...offered].filter((c) => c !== 'en').sort(), Object.values(CODE).sort(), 'nothing else is offered besides English');
+});

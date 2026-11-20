@@ -167,7 +167,15 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       h(
         'tr',
         {},
-        columns.map((c, i) => h('th', { hidden: hidden.has(i) || null }, c.title || c.heading || '')),
+        columns.map((c, i) =>
+          h(
+            'th',
+            { hidden: hidden.has(i) || null, title: c.hint ?? null },
+            c.title || c.heading || '',
+            // a column with a `hint` shows an info mark and explains itself on hover or focus
+            c.hint ? h('span', { class: 'th-hint', 'aria-hidden': 'true' }, ' ⓘ') : null,
+          ),
+        ),
       ),
     ),
     h(

@@ -1,8 +1,10 @@
 // Platform Console API (M01). PLATFORM scope only: every route requires a tenant-less platform token (mixed-scope tokens are rejected at verification) and an
 // explicit permission. Controllers are thin adapters: parse HTTP -> call the #platform module -> map the result. No business rule lives here.
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
-import { DomainError } from '#kernel';
+import { DomainError, withTenant } from '#kernel';
 import type { PlatformContext } from '#kernel';
+import { createFirstAdmin, findPrimaryAdmin, idpUsername, linkIdentity } from '#identity';
+import type { IdentityProvider } from '#identity';
 import { decide } from '#authz';
 import { toPlatformContext } from '#auth';
 import type { Pool } from '#db';
@@ -30,6 +32,7 @@ import {
   publishVersion,
   queryAudit,
   reactivateFranchise,
+  recordAdminCredentialsIssued,
   retirePlan,
   retireVersion,
   runProvisioning,
@@ -42,7 +45,8 @@ import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { readIdempotencyKey, requestHash } from './idempotency.ts';
 import type { TenantGate } from './tenant-gate.ts';
-import { PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+import { temporaryPassword } from './temp-password.ts';
+import { IDP, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
 
 interface Res {
   status(n: number): unknown;
@@ -51,18 +55,26 @@ interface Res {
 
 const pathOf = (req: AuthedRequest): string => req.url.split('?')[0] ?? req.url;
 
+/** What the console shows right after a franchise is created (or when the login is re-issued): the sign-in id and a one-time password, shown once. */
+export type AdminCredentials =
+  | { status: 'READY'; loginId: string; temporaryPassword: string; mustChangePassword: true }
+  | { status: 'FAILED' | 'NOT_AVAILABLE'; loginId: string | null; reason: string };
+
 @Controller('platform')
 export class PlatformController {
   private readonly platform: Pool;
   private readonly app: Pool;
   private readonly registry: ProvisionerRegistry;
+  private readonly idp: IdentityProvider | null;
   private readonly gate: TenantGate;
   constructor(
     @Inject(PLATFORM_POOL) platform: Pool,
     @Inject(PG_POOL) app: Pool,
     @Inject(PROVISIONERS) registry: ProvisionerRegistry,
     @Inject(TENANT_GATE) gate: TenantGate,
+    @Inject(IDP) idp: IdentityProvider | null,
   ) {
+    this.idp = idp;
     this.platform = platform;
     this.app = app;
     this.registry = registry;
@@ -96,11 +108,73 @@ export class PlatformController {
     const input = parseCreateFranchise(body);
     const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry);
     this.replay(res, r.replayed);
+    // The first admin gets a login right away: an id and a one-time password, returned once so the console can show them. A replay never shows it again.
+    const adminCredentials =
+      !r.replayed && r.provisioning.status === 'READY' ? await this.issueAdminLogin(ctx, r.created.tenantId, r.created.code, input.contact, 'CREATED') : null;
     const detail = await getFranchise(this.platform, ctx, r.created.tenantId, this.registry, { pii: this.pii(req) });
     res.setHeader('ETag', `"${detail.version}"`);
     res.setHeader('Location', `/api/v1/platform/franchises/${r.created.tenantId}`);
     res.status(r.provisioning.status === 'READY' ? (r.replayed ? 200 : 201) : 202);
-    return detail;
+    return adminCredentials ? { ...detail, adminCredentials } : detail;
+  }
+
+  /**
+   * Creates (or finds) the first Franchise Admin, the identity-provider account and a one-time password. Never throws: a franchise is created either way, and a failure is
+   * reported to the console (and written to the audit trail) so the operator can use "Issue a new login" later.
+   */
+  private async issueAdminLogin(
+    ctx: PlatformContext,
+    tenantId: string,
+    code: string,
+    contact: { fullName: string; mobile: string; email: string },
+    how: 'CREATED' | 'REISSUED',
+  ): Promise<AdminCredentials> {
+    const tctx = { tenantId, actorId: null, correlationId: ctx.correlationId };
+    let loginId: string | null = null;
+    try {
+      const admin = await withTenant(this.app, tctx, (tx) =>
+        createFirstAdmin(tx, { fullName: contact.fullName, mobile: contact.mobile, email: contact.email }),
+      );
+      loginId = idpUsername(admin.username, code);
+      const idp = this.idp;
+      if (!idp?.setTemporaryPassword) {
+        await recordAdminCredentialsIssued(this.platform, ctx, tenantId, 'FAILED', { loginId, reason: 'identity provider not connected' });
+        return {
+          status: 'NOT_AVAILABLE',
+          loginId,
+          reason: 'The identity provider is not connected, so no password could be set. The admin account exists; connect the provider and issue a new login.',
+        };
+      }
+      let sub = (await withTenant(this.app, tctx, (tx) => findPrimaryAdmin(tx)))?.sub ?? null;
+      if (!sub) {
+        sub = (await idp.createUser({ username: loginId, email: contact.email, fullName: contact.fullName, mobile: contact.mobile, tenantId })).sub;
+        await withTenant(this.app, tctx, (tx) => linkIdentity(tx, admin.userId, sub!));
+      }
+      const password = temporaryPassword();
+      await idp.setTemporaryPassword(sub, password);
+      await recordAdminCredentialsIssued(this.platform, ctx, tenantId, how, { loginId });
+      return { status: 'READY', loginId, temporaryPassword: password, mustChangePassword: true };
+    } catch (e) {
+      const reason = e instanceof Error ? e.message.slice(0, 200) : 'unknown error';
+      await recordAdminCredentialsIssued(this.platform, ctx, tenantId, 'FAILED', { loginId, reason }).catch(() => undefined);
+      return {
+        status: 'FAILED',
+        loginId,
+        reason: `The login could not be created (${reason}). The franchise is created; use "Issue a new login" to try again.`,
+      };
+    }
+  }
+
+  /** Re-issues the first admin's login with a new one-time password (the old password stops working). For a franchise that is ACTIVE or SUSPENDED. */
+  @Post('franchises/:id\\:issue-admin-login')
+  @RequirePermission('platform.franchise.update')
+  async issueAdminLoginRoute(@Req() req: AuthedRequest, @Param('id') id: string): Promise<AdminCredentials> {
+    const ctx = this.ctx(req);
+    const f = await getFranchise(this.platform, ctx, id, this.registry, { pii: true });
+    if (f.status !== 'ACTIVE' && f.status !== 'SUSPENDED')
+      throw new DomainError('INVALID_TRANSITION', 'a login can only be issued for an active or suspended franchise');
+    if (!f.contact?.fullName || !f.contact.mobile) throw new DomainError('VALIDATION_FAILED', 'the franchise has no admin contact to create a login for');
+    return this.issueAdminLogin(ctx, f.id, f.code, { fullName: f.contact.fullName, mobile: f.contact.mobile, email: f.contact.email ?? '' }, 'REISSUED');
   }
 
   @Get('franchises')

@@ -336,6 +336,56 @@ export async function linkIdentity(tx: Tx, userId: string, sub: string): Promise
   return getUser(tx, userId);
 }
 
+/**
+ * The first Franchise Admin of a franchise, created by the platform console right after the franchise is provisioned. Idempotent: when an active Franchise Admin
+ * already exists it is returned instead of making a second one. The login name is `owner` (the sign-in id is `owner@<franchise code>`, see idpUsername).
+ */
+export async function createFirstAdmin(
+  tx: Tx,
+  input: { fullName: string; mobile: string; email: string | null },
+): Promise<{ userId: string; username: string; created: boolean }> {
+  await lockUserSpace(tx);
+  const role = (await tx.query<{ id: string }>(`SELECT id FROM identity.role WHERE system_key = $1`, [ADMIN_ROLE_KEY])).rows[0];
+  if (!role) throw new DomainError('NOT_READY', 'the Franchise Admin role is not set up yet');
+  const have = (
+    await tx.query<{ id: string; username: string }>(
+      `SELECT u.id, u.username FROM identity.user_account u JOIN identity.user_role ur ON ur.user_id = u.id AND ur.tenant_id = u.tenant_id
+        WHERE ur.role_id = $1 AND u.status <> 'DEACTIVATED' ORDER BY u.created_at LIMIT 1`,
+      [role.id],
+    )
+  ).rows[0];
+  if (have) return { userId: have.id, username: have.username, created: false };
+  const id = uuidv7();
+  const username = 'owner';
+  await tx.query(
+    `INSERT INTO identity.user_account (tenant_id, id, username, full_name, mobile, email, all_branches, default_branch_id, created_by)
+     VALUES (shared.current_tenant(), $1, $2, $3, $4, $5, true, NULL, $6)`,
+    [id, username, input.fullName, input.mobile, input.email ? input.email.toLowerCase() : null, tx.ctx.actorId],
+  );
+  await tx.query(`INSERT INTO identity.user_role (tenant_id, user_id, role_id) VALUES (shared.current_tenant(), $1, $2)`, [id, role.id]);
+  await writeAudit(tx, {
+    action: 'identity.user.create',
+    targetType: 'identity.user',
+    targetId: id,
+    detail: { roles: 1, branches: 0, allBranches: true, firstAdmin: true },
+  });
+  await writeOutbox(tx, { aggregateType: 'User', aggregateId: id, eventType: 'UserCreated', payload: { userId: id, status: 'PENDING_INVITE' } });
+  return { userId: id, username, created: true };
+}
+
+/** The first active Franchise Admin: the account whose login the platform console can re-issue. */
+export async function findPrimaryAdmin(tx: Tx): Promise<{ userId: string; username: string; sub: string | null } | null> {
+  const r = await tx.query<{ id: string; username: string; keycloak_sub: string | null }>(
+    `SELECT u.id, u.username, u.keycloak_sub FROM identity.user_account u
+       JOIN identity.user_role ur ON ur.user_id = u.id AND ur.tenant_id = u.tenant_id
+       JOIN identity.role r ON r.id = ur.role_id AND r.system_key = $1
+      WHERE u.status <> 'DEACTIVATED' ORDER BY u.created_at LIMIT 1`,
+    [ADMIN_ROLE_KEY],
+  );
+  const x = r.rows[0];
+  return x ? { userId: x.id, username: x.username, sub: x.keycloak_sub } : null;
+}
+
 /** The IdP subject of a directory user (null until the account is linked). Used by IdP-backed admin actions (unlock, MFA reset, sessions). */
 export async function getIdpSubject(tx: Tx, userId: string): Promise<string | null> {
   if (!UUID_RE.test(userId)) throw new DomainError('NOT_FOUND', 'user not found');

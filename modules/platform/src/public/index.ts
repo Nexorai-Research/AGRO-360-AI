@@ -22,6 +22,7 @@ export {
 export type { ResolvedEntitlement, EntitlementValue, StoredEntitlement, StoredOverride } from '../domain/entitlements.ts';
 
 export { createFranchise } from '../application/create-franchise.ts';
+export { recordAdminCredentialsIssued } from '../application/admin-credentials.ts';
 export type { CreateResult, CreatedFranchise } from '../application/create-franchise.ts';
 export { runProvisioning } from '../application/provisioning.ts';
 export { listFranchises, getFranchise } from '../application/franchise-queries.ts';

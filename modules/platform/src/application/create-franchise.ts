@@ -40,9 +40,9 @@ function conflict(constraint: string | undefined): DomainError {
 
 async function insertTenant(tx: PlatformTx, id: string, code: string, input: CreateFranchiseInput): Promise<{ franchiseId: string }> {
   const r = await tx.query<{ franchise_id: string }>(
-    `INSERT INTO platform.tenant (id, code, name, status, legal_name, business_type, address, state_code, gstin, created_by)
-     VALUES ($1, $2, $3, 'DRAFT', $4, $5, $6, $7, $8, $9) RETURNING franchise_id`,
-    [id, code, input.displayName, input.legalName, input.businessType, input.address, input.stateCode, input.gstin, tx.ctx.actorId],
+    `INSERT INTO platform.tenant (id, code, name, status, legal_name, business_type, address, city, state_code, gstin, created_by)
+     VALUES ($1, $2, $3, 'DRAFT', $4, $5, $6, $7, $8, $9, $10) RETURNING franchise_id`,
+    [id, code, input.displayName, input.legalName, input.businessType, input.address, input.city, input.stateCode, input.gstin, tx.ctx.actorId],
   );
   return { franchiseId: r.rows[0]!.franchise_id };
 }

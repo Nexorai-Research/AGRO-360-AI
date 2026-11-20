@@ -41,6 +41,27 @@ const days = (q: { days?: string }): number => {
     });
   return observabilityDays(d);
 };
+/**
+ * The period of a screen: `days` (the last N days) or a chosen range `from` + `to` (inclusive calendar days, UTC). A range must be a real range (from not after to), not in the future
+ * and inside the retention window, so the answer is never silently empty because of a date typo.
+ */
+const windowOf = (q: { days?: string; from?: string; to?: string }): { days: number; from: string | null; until: string | null } => {
+  if (q.from === undefined && q.to === undefined) return { days: days(q), from: null, until: null };
+  const bad = (field: string, message: string): DomainError => new DomainError('VALIDATION_FAILED', `${field}: ${message}`, { errors: [{ field, message }] });
+  const isDay = (v: string | undefined): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+  if (!isDay(q.from)) throw bad('from', 'must be a date like 2026-11-01');
+  if (!isDay(q.to)) throw bad('to', 'must be a date like 2026-11-20');
+  const DAY = 86_400_000;
+  const today = Math.floor(Date.now() / DAY) * DAY;
+  const from = Date.parse(q.from);
+  const to = Date.parse(q.to);
+  if (from > to) throw bad('from', 'cannot be after the end date');
+  // one day of slack: a person ahead of UTC (India is 5 h 30 m ahead) already sees tomorrow's date for a few hours
+  if (to > today + DAY) throw bad('to', 'cannot be in the future');
+  if (today - from > (OBSERVABILITY_RETENTION_DAYS - 1) * DAY)
+    throw bad('from', `activity is kept for ${OBSERVABILITY_RETENTION_DAYS} days, so the range cannot start earlier`);
+  return { days: Math.round((to - from) / DAY) + 1, from: q.from, until: q.to };
+};
 const uuid = (v: string, field: string): string => {
   if (!UUID_RE.test(v)) throw new DomainError('VALIDATION_FAILED', `${field}: must be an id`, { errors: [{ field, message: 'must be an id' }] });
   return v;
@@ -104,9 +125,10 @@ export class ObservabilityController {
   @Get('overview')
   @RequirePermission('identity.security.manage')
   overview(@Req() req: AuthedRequest, @Query() query: unknown) {
-    const d = days(singleValued<{ days?: string }>(query, ['days']));
+    const w = windowOf(singleValued<{ days?: string; from?: string; to?: string }>(query, ['days', 'from', 'to']));
+    const d = w.days;
     return this.tenant(req, async (tx, tenantId) => {
-      const scope = { tenantId, days: d };
+      const scope = { tenantId, days: d, from: w.from, until: w.until };
       const [totals, surfaces, daily, pages, issues, usage, people] = await Promise.all([
         observabilityTotals(tx, scope),
         observabilityBySurface(tx, scope),
@@ -273,20 +295,23 @@ export class PlatformObservabilityController {
   @Get('overview')
   @RequirePermission('platform.audit.read')
   overview(@Req() req: AuthedRequest, @Query() query: unknown) {
-    const d = days(singleValued<{ days?: string }>(query, ['days']));
+    const w = windowOf(singleValued<{ days?: string; from?: string; to?: string }>(query, ['days', 'from', 'to']));
+    const d = w.days;
     return this.run(req, async (tx) => {
-      const scope = { tenantId: null, days: d };
+      const scope = { tenantId: null, days: d, from: w.from, until: w.until };
       const [totals, surfaces, daily, pages, issues, franchises] = await Promise.all([
         observabilityTotals(tx, scope),
         observabilityBySurface(tx, scope),
         observabilityDaily(tx, scope),
         observabilityTopPages(tx, scope),
         observabilityTopIssues(tx, scope),
-        observabilityFranchiseUsage(tx, d),
+        observabilityFranchiseUsage(tx, d, w.from && w.until ? { from: w.from, until: w.until } : null),
       ]);
       const quiet = franchises.filter((f) => f.status === 'ACTIVE' && f.events === 0).length;
       return {
         days: d,
+        from: w.from,
+        to: w.until,
         retentionDays: OBSERVABILITY_RETENTION_DAYS,
         totals: { ...totals, franchises: franchises.length, quietFranchises: quiet },
         surfaces,
@@ -302,10 +327,11 @@ export class PlatformObservabilityController {
   @Get('franchises/:id')
   @RequirePermission('platform.audit.read')
   franchise(@Req() req: AuthedRequest, @Param('id') id: string, @Query() query: unknown) {
-    const d = days(singleValued<{ days?: string }>(query, ['days']));
+    const w = windowOf(singleValued<{ days?: string; from?: string; to?: string }>(query, ['days', 'from', 'to']));
+    const d = w.days;
     uuid(id, 'id');
     return this.run(req, async (tx) => {
-      const scope = { tenantId: id, days: d };
+      const scope = { tenantId: id, days: d, from: w.from, until: w.until };
       const t = await tx.query<{ code: string; name: string; status: string }>(`SELECT code, name, status FROM platform.tenant WHERE id = $1`, [id]);
       const f = t.rows[0];
       if (!f) throw new DomainError('NOT_FOUND', 'franchise not found');
@@ -324,7 +350,7 @@ export class PlatformObservabilityController {
           return { userId: u.userId, userName: u.userName, status: 'ACTIVE', usage: u, profile, adoptionLabel: ADOPTION_LABEL[profile.adoption] };
         })
         .sort((a, b) => a.profile.score - b.profile.score);
-      return { days: d, franchise: { id, ...f }, totals, surfaces, daily, pages, issues, users };
+      return { days: d, from: w.from, to: w.until, franchise: { id, ...f }, totals, surfaces, daily, pages, issues, users };
     });
   }
 }

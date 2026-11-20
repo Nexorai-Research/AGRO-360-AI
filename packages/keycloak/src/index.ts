@@ -72,6 +72,10 @@ export class KeycloakAdmin implements IdentityProvider {
   async sendInvite(sub: string): Promise<void> {
     await this.call('PUT', `/users/${sub}/execute-actions-email?lifespan=259200`, ['UPDATE_PASSWORD']); // 72 hours (UC-004 invite validity)
   }
+  /** A one-time password: Keycloak makes the person change it at the first sign-in (the password itself is never logged or echoed). */
+  async setTemporaryPassword(sub: string, password: string): Promise<void> {
+    await this.call('PUT', `/users/${sub}/reset-password`, { type: 'password', value: password, temporary: true });
+  }
   async setEnabled(sub: string, enabled: boolean): Promise<void> {
     const cur = (await this.call('GET', `/users/${sub}`)).data as Json;
     if (cur.enabled !== enabled) await this.call('PUT', `/users/${sub}`, { ...cur, enabled });

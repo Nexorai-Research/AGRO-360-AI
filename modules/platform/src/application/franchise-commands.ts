@@ -21,6 +21,7 @@ interface Row {
   legal_name: string | null;
   business_type: string | null;
   address: string | null;
+  city: string | null;
   state_code: string | null;
   gstin: string | null;
   fn: string | null;
@@ -31,7 +32,7 @@ interface Row {
 async function lockFranchise(tx: PlatformTx, id: string): Promise<Row> {
   if (!UUID_RE.test(id)) throw new DomainError('NOT_FOUND', 'franchise not found');
   const r = await tx.query<Row>(
-    `SELECT t.id, t.version, t.status, t.name, t.legal_name, t.business_type, t.address, t.state_code, t.gstin,
+    `SELECT t.id, t.version, t.status, t.name, t.legal_name, t.business_type, t.address, t.city, t.state_code, t.gstin,
             c.full_name AS fn, c.mobile, c.email
        FROM platform.tenant t LEFT JOIN platform.franchise_contact c ON c.tenant_id = t.id AND c.kind = 'PRIMARY_ADMIN'
       WHERE t.id = $1 FOR UPDATE OF t`,
@@ -84,6 +85,7 @@ export async function updateFranchise(
       apply('name', 'displayName', cur.name, patch.displayName);
       apply('business_type', 'businessType', cur.business_type, patch.businessType);
       apply('address', 'address', cur.address, patch.address);
+      apply('city', 'city', cur.city, patch.city);
       apply('state_code', 'stateCode', cur.state_code, patch.stateCode);
       apply('gstin', 'gstin', cur.gstin, patch.gstin);
 

@@ -72,12 +72,24 @@ export async function franchiseAuditPage(ctx) {
         ),
         table(
           [
-            { title: 'When', render: (x) => fmtDate(x.at) },
-            { title: 'Action', render: (x) => x.action },
-            { title: 'Entity', render: (x) => `${x.targetType}${x.targetId ? ` ${x.targetId.slice(0, 8)}` : ''}` },
-            { title: 'User', render: (x) => (x.actorName ? `${x.actorName} (${x.actorUsername})` : x.actorId ? x.actorId.slice(0, 8) : 'system') },
-            { title: 'Outcome', render: (x) => badge(x.outcome, x.outcome === 'SUCCESS' ? 'ok' : 'bad') },
-            { title: 'Request id', render: (x) => x.correlationId ?? '-' },
+            { title: 'When', hint: 'Time the action happened.', render: (x) => fmtDate(x.at) },
+            { title: 'Action', hint: 'The event or operation that was run, for example identity.user.create.', render: (x) => x.action },
+            {
+              title: 'Entity',
+              hint: 'The record the action was done to: its type and the start of its id.',
+              render: (x) => `${x.targetType}${x.targetId ? ` ${x.targetId.slice(0, 8)}` : ''}`,
+            },
+            {
+              title: 'User',
+              hint: 'Who ran the action: the person, or system for a background job.',
+              render: (x) => (x.actorName ? `${x.actorName} (${x.actorUsername})` : x.actorId ? x.actorId.slice(0, 8) : 'system'),
+            },
+            {
+              title: 'Outcome',
+              hint: 'How it ended: Success, or Failed / Denied when it was refused.',
+              render: (x) => badge(x.outcome, x.outcome === 'SUCCESS' ? 'ok' : 'bad'),
+            },
+            { title: 'Request id', hint: 'The reference of the request, to quote when asking for support.', render: (x) => x.correlationId ?? '-' },
           ],
           items,
           'No audit events match.',

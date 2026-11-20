@@ -256,7 +256,12 @@ async function start() {
     h(
       'header',
       { class: 'brandbar' },
-      h('img', { class: 'brand-logo', src: '/src/assets/medhavya-logo.jpg', alt: 'Medhavya Systems', width: 96, height: 64 }),
+      // the logo plays a short entrance and a soft shine every few seconds (CSS only; it stands still for people who ask for less motion)
+      h(
+        'span',
+        { class: 'brand-logo-wrap' },
+        h('img', { class: 'brand-logo', src: '/src/assets/medhavya-logo.jpg', alt: 'Medhavya Systems', width: 96, height: 64 }),
+      ),
       isPlatform ? h('span', { class: 'platform-tag' }, 'Platform console') : null,
       tools,
       signedAs,
