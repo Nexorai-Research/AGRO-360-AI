@@ -2,7 +2,7 @@
 // Rules: never touch another origin, never touch the API or the identity provider, never cache anything but GET. The app's own files are served from the cache and refreshed in the
 // background, so the app opens without a network. Any page navigation falls back to the cached shell (index.html).
 (function () {
-  var VERSION = 'a360-shell-33';
+  var VERSION = 'a360-shell-34';
   function strategyFor(url, method, ownOrigin, mode) {
     if (method !== 'GET') return 'bypass';
     var u = new URL(url);
