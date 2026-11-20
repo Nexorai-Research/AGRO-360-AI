@@ -260,6 +260,13 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
           onInput: (e) => ((needle = e.target.value), (pageNo = 0), view()),
         })
       : null;
+  // opts.bindSearch(set): hands the caller a function that sets this table's search text, so one outside box can search several tables at once
+  if (opts.bindSearch)
+    opts.bindSearch((text) => {
+      needle = String(text ?? '');
+      pageNo = 0;
+      view();
+    });
   // opts.filters: dropdowns drawn on the same row as the search box (left), with the search and the column / CSV buttons after them
   const filters = opts.filters ?? [];
   const compose = (extra) =>
@@ -544,28 +551,40 @@ export const viewDialog = (title, pairs) =>
     ),
   });
 /**
- * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }].
+ * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }]; a filter with `type: 'date'` is a date box (no options) whose test(row, 'YYYY-MM-DD') runs when a day is picked.
  * Changing a filter redraws the table.
  */
-export function filteredTable({ columns, rows, empty, name, filters = [] }) {
+export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder }) {
   const holder = h('div');
   const state = filters.map(() => '');
   const sels = filters.map((f, i) =>
-    h(
-      'select',
-      {
-        'aria-label': f.label,
-        onChange: (e) => {
-          state[i] = e.target.value;
-          draw();
-        },
-      },
-      [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
-    ),
+    f.type === 'date'
+      ? h('input', {
+          type: 'date',
+          'aria-label': f.label,
+          title: f.label,
+          onChange: (e) => {
+            state[i] = e.target.value;
+            draw();
+          },
+        })
+      : h(
+          'select',
+          {
+            'aria-label': f.label,
+            onChange: (e) => {
+              state[i] = e.target.value;
+              draw();
+            },
+          },
+          [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
+        ),
   );
   const draw = () => {
     const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
-    holder.replaceChildren(table(columns, shown, empty, { name, filters: sels, search: true, pager: true }));
+    holder.replaceChildren(
+      table(columns, shown, empty, { name, filters: sels, search: true, pager: true, ...(searchPlaceholder ? { searchPlaceholder } : {}) }),
+    );
   };
   draw();
   return holder;

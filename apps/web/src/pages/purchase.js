@@ -1,7 +1,7 @@
 // M06 Procurement & Suppliers screens (UC-091..110): suppliers with bank accounts and ledger, purchase orders, goods receipts, bills with the three-way match, returns and payments,
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, page, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, filteredTable, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 
@@ -30,8 +30,18 @@ const KIND = {
   SUPERSEDED: 'off',
 };
 const qty = (v) => (v === null || v === undefined ? '-' : String(Number(v)));
-const today = () => new Date().toISOString().slice(0, 10);
-const st = (s) => badge(s.replaceAll('_', ' '), KIND[s]);
+// the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** PART_RECEIVED -> "Part Received": the values stay in capitals for the API, the screen shows Title Case. */
+const titleCase = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+const st = (s) => badge(titleCase(s), KIND[s]);
 const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
 
 let tab = 'orders';
@@ -191,25 +201,17 @@ export async function purchasePage(ctx) {
     if (!o.gstin && v.gstin === '') delete o.gstin;
     return o;
   };
+  /** The supplier's ledger summary, used by the Suppliers tab and by the ageing report. */
+  const supplierLedger = async (s) => {
+    const l = await api('GET', `/procurement/suppliers/${s.id}/ledger`);
+    await viewDialog(`${s.name} - ledger`, [
+      ['Closing balance', `${money(l.closing)} (positive = we owe the supplier)`],
+      ['Open bills', money(l.outstandingBills)],
+      ['Unallocated advance', money(l.unallocatedAdvance)],
+    ]);
+  };
   async function suppliersTab() {
-    const f = { q: '' };
-    const out = h('div');
-    async function load() {
-      const r = await api('GET', `/procurement/suppliers${qs({ q: f.q, limit: 200 })}`);
-      out.replaceChildren(
-        table(
-          [
-            { title: 'Code', render: (s) => s.code },
-            { title: 'Supplier', render: (s) => h('div', {}, h('strong', {}, s.name), h('div', { class: 'muted small' }, s.gstin ?? 'Unregistered')) },
-            { title: 'Credit', render: (s) => `${s.creditDays} days` },
-            { title: 'Status', render: (s) => st(s.status) },
-            { title: '', render: (s) => supplierActions(s) },
-          ],
-          r.items,
-          'No suppliers yet.',
-        ),
-      );
-    }
+    const r = await api('GET', `/procurement/suppliers${qs({ limit: 500 })}`);
     const create = async (s, confirm = false) => {
       const v = await formDialog({
         ...supplierForm(s),
@@ -238,19 +240,9 @@ export async function purchasePage(ctx) {
       });
       if (v) await refresh();
     };
-    const ledger = async (s) => {
-      const l = await api('GET', `/procurement/suppliers/${s.id}/ledger`);
-      await formDialog({
-        title: `${s.name} - ledger`,
-        intro: `Closing balance ${money(l.closing)} (positive = we owe the supplier). Open bills ${money(l.outstandingBills)}, unallocated advance ${money(l.unallocatedAdvance)}.`,
-        fields: [],
-        submitLabel: 'Close',
-        submit: async () => {},
-      });
-    };
     const banks = async (s) => {
       const b = await api('GET', `/procurement/suppliers/${s.id}/banks`);
-      const rows = b.items.map((x) => `${x.accountName} ${x.accountNo} ${x.ifsc} - ${x.status}`).join('\n') || 'No bank accounts yet.';
+      const rows = b.items.map((x) => `${x.accountName} ${x.accountNo} ${x.ifsc} - ${titleCase(x.status)}`).join('\n') || 'No bank accounts yet.';
       const v = await formDialog({
         title: `${s.name} - bank accounts`,
         intro: rows,
@@ -286,27 +278,55 @@ export async function purchasePage(ctx) {
       await api('POST', `/procurement/suppliers/${s.id}/status`, { body: { status, ...(reason.reason ? { reason: reason.reason } : {}) } });
       await refresh();
     };
+    const viewSupplier = (s) =>
+      viewDialog(s.name, [
+        ['Code', s.code],
+        ['Type', titleCase(s.type)],
+        ['Status', `${titleCase(s.status)}${s.statusReason ? ` - ${s.statusReason}` : ''}`],
+        ['GSTIN', s.gstin ?? 'Unregistered'],
+        ['PAN', s.pan],
+        ['GST state code', s.stateCode],
+        ['Address', s.address],
+        ['Credit days', s.creditDays],
+        ['Credit limit', money(s.creditLimit)],
+        ['Payment terms', s.paymentTerms],
+        ['Lead time', s.leadTimeDays === null || s.leadTimeDays === undefined ? null : `${s.leadTimeDays} days`],
+        ['TDS / TCS', `${s.tdsApplicable ? 'TDS' : 'No TDS'} / ${s.tcsApplicable ? 'TCS' : 'No TCS'}`],
+      ]);
     const supplierActions = (s) =>
       h(
         'div',
         { class: 'row-actions' },
-        can('purchase.supplier.ledger.view') ? action('Ledger', () => ledger(s)) : null,
+        action('View', () => viewSupplier(s)),
+        can('purchase.supplier.ledger.view') ? action('Ledger', () => supplierLedger(s)) : null,
         action('Bank', () => banks(s)),
         can('purchase.supplier.manage') ? action('Edit', () => create(s)) : null,
         can('purchase.supplier.manage') && s.status !== 'BLOCKED' ? action('Block', () => setStatus(s, 'BLOCKED')) : null,
         can('purchase.supplier.manage') && s.status !== 'ACTIVE' ? action('Activate', () => setStatus(s, 'ACTIVE')) : null,
       );
-    await load();
     return h(
       'div',
       {},
-      h(
-        'div',
-        { class: 'toolbar' },
-        h('input', { type: 'search', placeholder: 'Search name, code, GSTIN', onChange: (e) => ((f.q = e.target.value.trim()), load()) }),
-        can('purchase.supplier.manage') ? h('button', { class: 'btn primary', onClick: () => create(null) }, 'Add supplier') : null,
-      ),
-      out,
+      can('purchase.supplier.manage')
+        ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => create(null) }, 'Add supplier'))
+        : null,
+      filteredTable({
+        name: 'purchase-suppliers',
+        rows: r.items,
+        empty: 'No suppliers yet.',
+        searchPlaceholder: 'Search name, code, GSTIN',
+        filters: [
+          { label: 'All statuses', options: [...new Set(r.items.map((s) => s.status))].map((s) => [s, titleCase(s)]), test: (s, v) => s.status === v },
+          { label: 'All types', options: [...new Set(r.items.map((s) => s.type))].map((s) => [s, titleCase(s)]), test: (s, v) => s.type === v },
+        ],
+        columns: [
+          { title: 'Code', render: (s) => s.code },
+          { title: 'Supplier', render: (s) => h('div', {}, h('strong', {}, s.name), h('div', { class: 'muted small' }, s.gstin ?? 'Unregistered')) },
+          { title: 'Credit', render: (s) => `${s.creditDays} days` },
+          { title: 'Status', render: (s) => st(s.status) },
+          { heading: 'Actions', render: supplierActions },
+        ],
+      }),
     );
   }
 
@@ -432,90 +452,160 @@ export async function purchasePage(ctx) {
     });
     if (v) await refresh();
   }
+  /** A read-only list inside a dialog. */
+  const vTable = (heads, rows) =>
+    h(
+      'div',
+      { class: 'table-wrap' },
+      h(
+        'table',
+        {},
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            heads.map((t) => h('th', {}, t)),
+          ),
+        ),
+        h(
+          'tbody',
+          {},
+          rows.map((r) =>
+            h(
+              'tr',
+              {},
+              r.map((c) => h('td', {}, c ?? '')),
+            ),
+          ),
+        ),
+      ),
+    );
+  const dateRange = (field) => [
+    { label: 'From date', type: 'date', test: (r, v) => String(r[field] ?? '') >= v },
+    { label: 'To date', type: 'date', test: (r, v) => String(r[field] ?? '') <= v },
+  ];
   async function ordersTab() {
-    const f = { status: '' };
-    const out = h('div');
+    const r = await api('GET', `/procurement/purchase-orders${qs({ limit: 200 })}`);
     const reason = async (title) => formDialog({ title, fields: [{ name: 'reason', label: 'Reason', required: true }], submit: async () => {} });
     const act = (label, fn) => action(label, async () => (await fn(), await refresh()));
+    const viewOrder = async (p) => {
+      const o = await api('GET', `/procurement/purchase-orders/${p.id}`);
+      await viewDialog(`Order ${o.number ?? '(draft)'}`, [
+        ['Status', titleCase(o.status)],
+        ['Supplier', o.supplierName],
+        ['Order date', o.orderDate],
+        ['Expected by', o.expectedDate],
+        ['Revision', o.revision],
+        ['Subtotal', money(o.subtotal)],
+        ['GST', `${money(o.taxTotal)} (${o.intraState ? 'CGST + SGST' : 'IGST'})`],
+        ['Total', money(o.total)],
+        ['Reason', o.reason],
+        [
+          'Items',
+          vTable(
+            ['Product', 'Qty', 'Rate', 'Disc %', 'Pending'],
+            o.lines.map((l) => [`${l.skuCode} ${l.skuName ?? ''}`, qty(l.qty), money(l.rate), qty(l.discountPct), qty(l.pendingQty)]),
+          ),
+        ],
+      ]);
+    };
+    const canDelete = (p) => ['DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED', 'SENT'].includes(p.status) && can('purchase.order.create');
+    const workflow = (p) => [
+      p.status === 'DRAFT' && can('purchase.order.create')
+        ? act('Submit', () => api('POST', `/procurement/purchase-orders/${p.id}/submit`, { body: {} }))
+        : null,
+      p.status === 'SUBMITTED' && can('purchase.order.approve')
+        ? [
+            // maker-checker: the person who raised the order cannot approve it, so do not offer a button that can only answer 403
+            p.createdBy && p.createdBy === ctx.userSub
+              ? h('span', { class: 'muted small' }, 'Another approver must approve this order')
+              : act('Approve', () => api('POST', `/procurement/purchase-orders/${p.id}/approve`, { body: {} })),
+            act('Reject', async () => {
+              const x = await reason('Reject order');
+              if (x) await api('POST', `/procurement/purchase-orders/${p.id}/reject`, { body: { reason: x.reason } });
+            }),
+          ]
+        : null,
+      ['APPROVED', 'SENT'].includes(p.status) && can('purchase.order.send')
+        ? act('Send', () => api('POST', `/procurement/purchase-orders/${p.id}/send`, { body: { channel: 'DOWNLOAD' } }))
+        : null,
+      ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status) && can('purchase.grn.create') ? action('Receive', () => receiveDialog(p)) : null,
+      ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status) && can('purchase.order.create')
+        ? act('Revise', () => api('POST', `/procurement/purchase-orders/${p.id}/revise`))
+        : null,
+      ['PART_RECEIVED', 'RECEIVED'].includes(p.status) && can('purchase.order.create')
+        ? act('Close', async () => {
+            const x = await reason('Close the remaining quantity');
+            if (x) await api('POST', `/procurement/purchase-orders/${p.id}/close`, { body: { reason: x.reason } });
+          })
+        : null,
+    ];
     const rowActions = (p) =>
       h(
         'div',
-        { class: 'row-actions' },
-        p.status === 'DRAFT' && can('purchase.order.create')
-          ? [
-              action('Edit', async () => orderDialog(await api('GET', `/procurement/purchase-orders/${p.id}`))),
-              act('Submit', () => api('POST', `/procurement/purchase-orders/${p.id}/submit`, { body: {} })),
-            ]
-          : null,
-        p.status === 'SUBMITTED' && can('purchase.order.approve')
-          ? [
-              // maker-checker: the person who raised the order cannot approve it, so do not offer a button that can only answer 403
-              p.createdBy && p.createdBy === ctx.userSub
-                ? h('span', { class: 'muted small' }, 'Another approver must approve this order')
-                : act('Approve', () => api('POST', `/procurement/purchase-orders/${p.id}/approve`, { body: {} })),
-              act('Reject', async () => {
-                const r = await reason('Reject order');
-                if (r) await api('POST', `/procurement/purchase-orders/${p.id}/reject`, { body: { reason: r.reason } });
-              }),
-            ]
-          : null,
-        ['APPROVED', 'SENT'].includes(p.status) && can('purchase.order.send')
-          ? act('Send', () => api('POST', `/procurement/purchase-orders/${p.id}/send`, { body: { channel: 'DOWNLOAD' } }))
-          : null,
-        ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status) && can('purchase.grn.create') ? action('Receive', () => receiveDialog(p)) : null,
-        ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status) && can('purchase.order.create')
-          ? act('Revise', () => api('POST', `/procurement/purchase-orders/${p.id}/revise`))
-          : null,
-        ['PART_RECEIVED', 'RECEIVED'].includes(p.status) && can('purchase.order.create')
-          ? act('Close', async () => {
-              const r = await reason('Close the remaining quantity');
-              if (r) await api('POST', `/procurement/purchase-orders/${p.id}/close`, { body: { reason: r.reason } });
-            })
-          : null,
-        ['DRAFT', 'SUBMITTED', 'REJECTED', 'APPROVED', 'SENT'].includes(p.status) && can('purchase.order.create')
-          ? act('Cancel', async () => {
-              const r = await reason('Cancel order');
-              if (r) await api('POST', `/procurement/purchase-orders/${p.id}/cancel`, { body: { reason: r.reason } });
-            })
-          : null,
-      );
-    async function load() {
-      const r = await api('GET', `/procurement/purchase-orders${qs({ status: f.status, limit: 200 })}`);
-      out.replaceChildren(
-        table(
-          [
-            {
-              title: 'Order',
-              render: (p) => h('div', {}, h('strong', {}, p.number ?? 'Draft'), h('div', { class: 'muted small' }, `rev ${p.revision} - ${p.orderDate}`)),
+        { class: 'action-groups' },
+        rowBtns([
+          { label: 'View', run: () => viewOrder(p) },
+          {
+            label: 'Edit',
+            disabled: !(p.status === 'DRAFT' && can('purchase.order.create')),
+            why: 'Only a draft order can be edited. An approved order is changed with Revise.',
+            run: async () => orderDialog(await api('GET', `/procurement/purchase-orders/${p.id}`)),
+          },
+          {
+            label: 'Delete',
+            danger: true,
+            disabled: !canDelete(p),
+            why: 'This order can no longer be deleted (it has stock received, or is closed or already cancelled).',
+            run: async () => {
+              const x = await formDialog({
+                title: `Delete order ${p.number ?? '(draft)'}`,
+                intro: 'The order is cancelled: it stays on record with status Cancelled and can no longer be received against.',
+                fields: [{ name: 'reason', label: 'Reason', required: true }],
+                submitLabel: 'Delete order',
+                submit: async (v) => api('POST', `/procurement/purchase-orders/${p.id}/cancel`, { body: { reason: v.reason } }),
+              });
+              if (x) await refresh();
             },
-            { title: 'Supplier', render: (p) => p.supplierName },
-            { title: 'Total', render: (p) => money(p.total) },
-            { title: 'GST', render: (p) => (p.intraState ? 'CGST+SGST' : 'IGST') },
-            { title: 'Status', render: (p) => st(p.status) },
-            { title: '', render: rowActions },
-          ],
-          r.items,
-          'No purchase orders yet.',
-        ),
+          },
+        ]),
+        h('span', { class: 'row-actions' }, workflow(p)),
       );
-    }
-    await load();
     return h(
       'div',
       {},
       h(
         'div',
         { class: 'toolbar' },
-        h(
-          'select',
-          { onChange: (e) => ((f.status = e.target.value), load()) },
-          ['', 'DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'PART_RECEIVED', 'RECEIVED', 'CLOSED', 'CANCELLED'].map((v) =>
-            h('option', { value: v }, v || 'All statuses'),
-          ),
-        ),
         can('purchase.order.create') ? h('button', { class: 'btn primary', onClick: () => orderDialog(null) }, 'New order') : null,
       ),
-      out,
+      filteredTable({
+        name: 'purchase-orders',
+        rows: r.items,
+        empty: 'No purchase orders yet.',
+        searchPlaceholder: 'Search by order number, supplier, amount...',
+        filters: [
+          {
+            label: 'All statuses',
+            options: ['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'PART_RECEIVED', 'RECEIVED', 'CLOSED', 'CANCELLED'].map((v) => [v, titleCase(v)]),
+            test: (p, v) => p.status === v,
+          },
+          ...dateRange('orderDate'),
+        ],
+        columns: [
+          {
+            title: 'Order',
+            render: (p) => h('div', {}, h('strong', {}, p.number ?? 'Draft'), h('div', { class: 'muted small' }, `rev ${p.revision} - ${p.orderDate}`)),
+          },
+          { title: 'Supplier', render: (p) => p.supplierName },
+          { title: 'Total', render: (p) => money(p.total) },
+          { title: 'GST', render: (p) => (p.intraState ? 'CGST+SGST' : 'IGST') },
+          { title: 'Status', render: (p) => st(p.status) },
+          { heading: 'Actions', render: rowActions },
+        ],
+      }),
     );
   }
 
@@ -524,8 +614,77 @@ export async function purchasePage(ctx) {
     const r = await api('GET', '/procurement/goods-receipts?limit=200');
     const act = (label, fn) => action(label, async () => (await fn(), await refresh()));
     const ask = async (title, label) => formDialog({ title, fields: [{ name: 'reason', label, required: true }], submit: async () => {} });
-    return table(
-      [
+    const viewGrn = async (g) => {
+      const x = await api('GET', `/procurement/goods-receipts/${g.id}`);
+      await viewDialog(`Receipt ${x.number ?? '(draft)'}`, [
+        ['Status', titleCase(x.status)],
+        ['Supplier', x.supplierName],
+        ['Date', x.receiptDate],
+        ['Order', x.poNumber ?? 'No order (direct)'],
+        ['Delivery note no.', x.challanNo],
+        ['Value', money(x.value)],
+        ['Notes', x.notes],
+        [
+          'Items',
+          vTable(
+            ['Product', 'Received', 'Accepted', 'Rejected', 'Batch', 'Expiry'],
+            x.lines.map((l) => [`${l.skuCode} ${l.skuName ?? ''}`, qty(l.receivedQty), qty(l.acceptedQty), qty(l.rejectedQty), l.batchNo, l.expiryDate]),
+          ),
+        ],
+      ]);
+    };
+    const canDelete = (g) => (g.status === 'DRAFT' && can('purchase.grn.create')) || (g.status === 'RECEIVED' && can('purchase.grn.reverse'));
+    const rowActions = (g) =>
+      h(
+        'div',
+        { class: 'action-groups' },
+        rowBtns([
+          { label: 'View', run: () => viewGrn(g) },
+          { label: 'Edit', disabled: true, why: 'A goods receipt cannot be edited. Delete a draft, or reverse a posted receipt, and receive again.' },
+          {
+            label: 'Delete',
+            danger: true,
+            disabled: !canDelete(g),
+            why: g.status === 'RECEIVED' ? 'You need the purchase.grn.reverse permission' : 'Only a draft or a posted receipt can be deleted',
+            run: async () => {
+              if (g.status === 'DRAFT') {
+                if (!(await confirmDialog('Delete draft receipt?', 'The draft is discarded. Nothing was posted to stock.', 'Delete'))) return;
+                await api('POST', `/procurement/goods-receipts/${g.id}/cancel`);
+              } else {
+                const x = await ask(`Delete receipt ${g.number}`, 'Reason');
+                if (!x) return;
+                await api('POST', `/procurement/goods-receipts/${g.id}/reverse`, { body: { reason: x.reason } });
+              }
+              toast('Receipt deleted.');
+              await refresh();
+            },
+          },
+        ]),
+        h(
+          'span',
+          { class: 'row-actions' },
+          g.status === 'RECEIVED' && can('finance.account.view')
+            ? action('Entries', () => showEntries({ sourceType: 'procurement.grn', sourceId: g.id }))
+            : null,
+          g.status === 'DRAFT' && can('purchase.grn.create') ? act('Post', () => api('POST', `/procurement/goods-receipts/${g.id}/receive`)) : null,
+          g.status === 'DRAFT' && can('purchase.grn.approve_exception')
+            ? act('Approve over-receipt', async () => {
+                const x = await ask('Approve over-receipt', 'Reason');
+                if (x) await api('POST', `/procurement/goods-receipts/${g.id}/approve-exception`, { body: { reason: x.reason } });
+              })
+            : null,
+        ),
+      );
+    return filteredTable({
+      name: 'purchase-receipts',
+      rows: r.items,
+      empty: 'No goods receipts yet.',
+      searchPlaceholder: 'Search by receipt number, supplier, delivery note...',
+      filters: [
+        { label: 'All statuses', options: [...new Set(r.items.map((g) => g.status))].map((s) => [s, titleCase(s)]), test: (g, v) => g.status === v },
+        ...dateRange('receiptDate'),
+      ],
+      columns: [
         {
           title: 'Receipt',
           render: (g) =>
@@ -537,41 +696,12 @@ export async function purchasePage(ctx) {
             ),
         },
         { title: 'Supplier', render: (g) => g.supplierName },
+        { title: 'Delivery note', render: (g) => g.challanNo ?? '' },
         { title: 'Value', render: (g) => money(g.value) },
         { title: 'Status', render: (g) => st(g.status) },
-        {
-          title: '',
-          render: (g) =>
-            h(
-              'div',
-              { class: 'row-actions' },
-              g.status === 'RECEIVED' && can('finance.account.view')
-                ? action('Entries', () => showEntries({ sourceType: 'procurement.grn', sourceId: g.id }))
-                : null,
-              g.status === 'DRAFT' && can('purchase.grn.create')
-                ? [
-                    act('Post', () => api('POST', `/procurement/goods-receipts/${g.id}/receive`)),
-                    act('Discard', () => api('POST', `/procurement/goods-receipts/${g.id}/cancel`)),
-                  ]
-                : null,
-              g.status === 'DRAFT' && can('purchase.grn.approve_exception')
-                ? act('Approve over-receipt', async () => {
-                    const x = await ask('Approve over-receipt', 'Reason');
-                    if (x) await api('POST', `/procurement/goods-receipts/${g.id}/approve-exception`, { body: { reason: x.reason } });
-                  })
-                : null,
-              g.status === 'RECEIVED' && can('purchase.grn.reverse')
-                ? act('Reverse', async () => {
-                    const x = await ask('Reverse receipt', 'Reason');
-                    if (x) await api('POST', `/procurement/goods-receipts/${g.id}/reverse`, { body: { reason: x.reason } });
-                  })
-                : null,
-            ),
-        },
+        { heading: 'Actions', render: rowActions },
       ],
-      r.items,
-      'No goods receipts yet.',
-    );
+    });
   }
 
   // ---- bills, returns ----------------------------------------------------------------------------------------------------------------------
@@ -725,6 +855,86 @@ export async function purchasePage(ctx) {
   async function billsTab() {
     const r = await api('GET', '/procurement/purchase-bills?limit=200');
     const act = (label, fn) => action(label, async () => (await fn(), await refresh()));
+    const payState = (b) => (b.status === 'POSTED' ? b.paymentStatus : b.status);
+    const overdue = (b) => b.status === 'POSTED' && Number(b.outstanding) > 0 && (b.dueDate ?? '9999') < today();
+    const viewBill = async (b) => {
+      const x = await api('GET', `/procurement/purchase-bills/${b.id}`);
+      await viewDialog(`Bill ${x.number ?? '(draft)'}`, [
+        ['Status', titleCase(payState(x))],
+        ['Match', titleCase(x.matchStatus)],
+        ['Supplier', x.supplierName],
+        ['Supplier invoice', `${x.supplierInvoiceNo} (${x.invoiceDate})`],
+        ['Due date', x.dueDate],
+        ['Subtotal', money(x.subtotal)],
+        ['GST', `CGST ${money(x.cgst)}, SGST ${money(x.sgst)}, IGST ${money(x.igst)}`],
+        ['Total', money(x.total)],
+        ['Paid', money(x.paid)],
+        ['Returned', money(x.returned)],
+        ['Outstanding', x.status === 'POSTED' ? money(x.outstanding) : null],
+        ['Variance accepted', x.overrideReason],
+        [
+          'Items',
+          vTable(
+            ['Product', 'Qty', 'Rate', 'Tax', 'Total', 'Match'],
+            x.lines.map((l) => [
+              `${l.skuCode} ${l.skuName ?? ''}`,
+              qty(l.qty),
+              money(l.rate),
+              money(l.taxAmount),
+              money(l.lineTotal),
+              titleCase(l.matchStatus),
+            ]),
+          ),
+        ],
+      ]);
+    };
+    const rowActions = (b) =>
+      h(
+        'div',
+        { class: 'action-groups' },
+        rowBtns([
+          { label: 'View', run: () => viewBill(b) },
+          {
+            label: 'Edit',
+            disabled: true,
+            why: 'A bill cannot be edited. Delete a draft and enter it again, or use Return / a credit note for a posted bill.',
+          },
+          {
+            label: 'Delete',
+            danger: true,
+            disabled: !(b.status === 'DRAFT' && can('purchase.bill.create')),
+            why:
+              b.status === 'DRAFT'
+                ? 'You need the purchase.bill.create permission'
+                : 'A posted bill is a record. Use Return, or a credit note under Credit & debit notes.',
+            run: async () => {
+              if (!(await confirmDialog('Delete draft bill?', 'The draft is discarded. Nothing was posted to the books.', 'Delete'))) return;
+              await api('DELETE', `/procurement/purchase-bills/${b.id}`);
+              toast('Bill deleted.');
+              await refresh();
+            },
+          },
+        ]),
+        h(
+          'span',
+          { class: 'row-actions' },
+          b.status === 'POSTED' && can('finance.account.view')
+            ? action('Entries', () => showEntries({ sourceType: 'procurement.bill', sourceId: b.id }))
+            : null,
+          b.status === 'DRAFT' && can('purchase.bill.create') ? act('Post', () => api('POST', `/procurement/purchase-bills/${b.id}/post`)) : null,
+          b.status === 'DRAFT' && b.matchStatus === 'VARIANCE' && !b.overrideBy && can('purchase.bill.override')
+            ? act('Accept variance', async () => {
+                const x = await formDialog({
+                  title: 'Accept price variance',
+                  fields: [{ name: 'reason', label: 'Reason', required: true }],
+                  submit: async () => {},
+                });
+                if (x) await api('POST', `/procurement/purchase-bills/${b.id}/override`, { body: { reason: x.reason } });
+              })
+            : null,
+          b.status === 'POSTED' && b.kind !== 'OPENING' && can('purchase.return.create') ? action('Return', () => returnDialog(b)) : null,
+        ),
+      );
     return h(
       'div',
       {},
@@ -734,8 +944,21 @@ export async function purchasePage(ctx) {
         can('purchase.bill.create') ? h('button', { class: 'btn primary', onClick: billDialog }, 'Enter bill') : null,
         can('purchase.bill.direct') ? h('button', { class: 'btn', onClick: directDialog }, 'Direct purchase') : null,
       ),
-      table(
-        [
+      filteredTable({
+        name: 'purchase-bills',
+        rows: r.items,
+        empty: 'No purchase bills yet.',
+        searchPlaceholder: 'Search by bill number, supplier, invoice...',
+        filters: [
+          {
+            label: 'All statuses',
+            options: [...new Set(r.items.map(payState)), 'OVERDUE'].map((s) => [s, titleCase(s)]),
+            test: (b, v) => (v === 'OVERDUE' ? overdue(b) : payState(b) === v),
+          },
+          { label: 'Any match', options: [...new Set(r.items.map((b) => b.matchStatus))].map((s) => [s, titleCase(s)]), test: (b, v) => b.matchStatus === v },
+          ...dateRange('invoiceDate'),
+        ],
+        columns: [
           {
             title: 'Bill',
             render: (b) => h('div', {}, h('strong', {}, b.number ?? 'Draft'), h('div', { class: 'muted small' }, `${b.supplierInvoiceNo} - ${b.invoiceDate}`)),
@@ -744,39 +967,10 @@ export async function purchasePage(ctx) {
           { title: 'Total', render: (b) => money(b.total) },
           { title: 'Outstanding', render: (b) => (b.status === 'POSTED' ? money(b.outstanding) : '-') },
           { title: 'Match', render: (b) => st(b.matchStatus) },
-          { title: 'Status', render: (b) => (b.status === 'POSTED' ? st(b.paymentStatus) : st(b.status)) },
-          {
-            title: '',
-            render: (b) =>
-              h(
-                'div',
-                { class: 'row-actions' },
-                b.status === 'POSTED' && can('finance.account.view')
-                  ? action('Entries', () => showEntries({ sourceType: 'procurement.bill', sourceId: b.id }))
-                  : null,
-                b.status === 'DRAFT' && can('purchase.bill.create')
-                  ? [
-                      act('Post', () => api('POST', `/procurement/purchase-bills/${b.id}/post`)),
-                      act('Discard', () => api('DELETE', `/procurement/purchase-bills/${b.id}`)),
-                    ]
-                  : null,
-                b.status === 'DRAFT' && b.matchStatus === 'VARIANCE' && !b.overrideBy && can('purchase.bill.override')
-                  ? act('Accept variance', async () => {
-                      const x = await formDialog({
-                        title: 'Accept price variance',
-                        fields: [{ name: 'reason', label: 'Reason', required: true }],
-                        submit: async () => {},
-                      });
-                      if (x) await api('POST', `/procurement/purchase-bills/${b.id}/override`, { body: { reason: x.reason } });
-                    })
-                  : null,
-                b.status === 'POSTED' && b.kind !== 'OPENING' && can('purchase.return.create') ? action('Return', () => returnDialog(b)) : null,
-              ),
-          },
+          { title: 'Status', render: (b) => (overdue(b) ? badge('Overdue', 'bad') : st(payState(b))) },
+          { heading: 'Actions', render: rowActions },
         ],
-        r.items,
-        'No purchase bills yet.',
-      ),
+      }),
     );
   }
 
@@ -818,21 +1012,90 @@ export async function purchasePage(ctx) {
   }
   async function paymentsTab() {
     const r = await api('GET', '/procurement/supplier-payments?limit=200');
+    const viewPayment = async (p) => {
+      const x = await api('GET', `/procurement/supplier-payments/${p.id}`);
+      await viewDialog(`Payment ${x.number}`, [
+        ['Supplier', x.supplierName],
+        ['Date', x.paymentDate],
+        ['Mode', x.modeCode],
+        ['Reference', x.reference],
+        ['Amount', money(x.amount)],
+        ['TDS withheld', Number(x.tdsWithheld) ? money(x.tdsWithheld) : null],
+        ['Allocated to bills', money(x.allocated)],
+        ['Advance (unallocated)', Number(x.advance) > 0 ? money(x.advance) : null],
+        [
+          'Allocations',
+          (x.allocations ?? []).length
+            ? vTable(
+                ['Bill', 'Supplier invoice', 'Amount'],
+                x.allocations.map((a) => [a.billNumber ?? '', a.invoiceNo, money(a.amount)]),
+              )
+            : null,
+        ],
+      ]);
+    };
+    const rowActions = (p) =>
+      rowBtns([
+        { label: 'View', run: () => viewPayment(p) },
+        {
+          label: 'Edit',
+          disabled: !(Number(p.advance) > 0 && can('purchase.payment.create')),
+          why: 'A payment cannot be changed. The only correction is to set an advance against open bills, and this payment has none.',
+          run: async () => {
+            if (
+              !(await confirmDialog(
+                'Allocate advance',
+                `The ${money(p.advance)} advance from ${p.number} will be set against ${p.supplierName}'s oldest open bills.`,
+                'Allocate',
+              ))
+            )
+              return;
+            await api('POST', `/procurement/supplier-payments/${p.id}/allocate`, { body: {} });
+            toast('Advance allocated.');
+            await refresh();
+          },
+        },
+        { label: 'Delete', danger: true, disabled: true, why: 'A payment is a financial record and is never erased.' },
+      ]);
     return h(
       'div',
       {},
       h('div', { class: 'toolbar' }, can('purchase.payment.create') ? h('button', { class: 'btn primary', onClick: payDialog }, 'Pay supplier') : null),
-      table(
-        [
-          { title: 'Payment', render: (p) => h('div', {}, h('strong', {}, p.number), h('div', { class: 'muted small' }, `${p.paymentDate} - ${p.modeCode}`)) },
+      filteredTable({
+        name: 'purchase-payments',
+        rows: r.items,
+        empty: 'No payments yet.',
+        searchPlaceholder: 'Search by payment number, supplier, reference...',
+        filters: [
+          { label: 'All modes', options: [...new Set(r.items.map((p) => p.modeCode))].map((m) => [m, m]), test: (p, v) => p.modeCode === v },
+          {
+            label: 'Any allocation',
+            options: [
+              ['ADVANCE', 'Has an advance'],
+              ['SETTLED', 'Fully allocated'],
+            ],
+            test: (p, v) => (Number(p.advance) > 0 ? 'ADVANCE' : 'SETTLED') === v,
+          },
+          ...dateRange('paymentDate'),
+        ],
+        columns: [
+          {
+            title: 'Payment',
+            render: (p) =>
+              h(
+                'div',
+                {},
+                h('strong', {}, p.number),
+                h('div', { class: 'muted small' }, `${p.paymentDate} - ${p.modeCode}${p.reference ? ` - ${p.reference}` : ''}`),
+              ),
+          },
           { title: 'Supplier', render: (p) => p.supplierName },
           { title: 'Amount', render: (p) => money(p.amount) },
           { title: 'Allocated', render: (p) => money(p.allocated) },
           { title: 'Advance', render: (p) => (Number(p.advance) > 0 ? badge(money(p.advance), 'warn') : '-') },
+          { heading: 'Actions', render: rowActions },
         ],
-        r.items,
-        'No payments yet.',
-      ),
+      }),
     );
   }
 
@@ -953,9 +1216,35 @@ export async function purchasePage(ctx) {
       can('reports.purchase') ? api('GET', '/procurement/reports/purchase-register') : { rows: [], totals: {} },
       api('GET', '/procurement/reports/pending-orders'),
     ]);
+    // one search box above the three reports; each report keeps its own pages
+    const setters = [];
+    const bind = (set) => setters.push(set);
+    const globalSearch = h('input', {
+      type: 'search',
+      class: 'table-search',
+      placeholder: 'Search all reports: supplier, document number, product...',
+      'aria-label': 'Search all reports',
+      autocomplete: 'off',
+      maxlength: 80,
+      onInput: (e) => setters.forEach((set) => set(e.target.value)),
+    });
+    const tax = (x) => Number(x.cgst) + Number(x.sgst) + Number(x.igst);
+    const viewRegister = (x) =>
+      viewDialog(`${titleCase(x.type)} ${x.number ?? ''}`, [
+        ['Date', x.date],
+        ['Supplier', x.supplierName],
+        ['GSTIN', x.gstin ?? 'Unregistered'],
+        ['Taxable amount', money(x.taxable)],
+        ['CGST', money(x.cgst)],
+        ['SGST', money(x.sgst)],
+        ['IGST', money(x.igst)],
+        ['Total tax', money(tax(x))],
+        ['Total', money(x.total)],
+      ]);
     return h(
       'div',
       {},
+      h('div', { class: 'toolbar' }, globalSearch),
       h(
         'section',
         { class: 'card' },
@@ -966,9 +1255,14 @@ export async function purchasePage(ctx) {
             ...['NOT_DUE', '1-30', '31-60', '61-90', '90+'].map((b) => ({ title: b.replace('_', ' '), render: (x) => money(x.buckets[b]) })),
             { title: 'Total', render: (x) => money(x.total) },
             { title: 'Advance', render: (x) => money(x.unallocatedAdvance) },
+            {
+              heading: 'Actions',
+              render: (x) => rowBtns([{ label: 'View', run: () => supplierLedger({ id: x.supplierId, name: x.supplierName }) }]),
+            },
           ],
           aging.rows,
           'Nothing is owed.',
+          { name: 'purchase-ageing', search: false, pager: true, bindSearch: bind },
         ),
       ),
       h(
@@ -983,10 +1277,30 @@ export async function purchasePage(ctx) {
             { title: 'Ordered', render: (x) => qty(x.ordered) },
             { title: 'Received', render: (x) => qty(x.received) },
             { title: 'Pending', render: (x) => qty(x.pending) },
-            { title: 'Due', render: (x) => (x.overdue ? badge(`overdue ${x.expectedDate}`, 'off') : (x.expectedDate ?? '-')) },
+            { title: 'Due', render: (x) => (x.overdue ? badge(`Overdue ${x.expectedDate}`, 'off') : (x.expectedDate ?? '-')) },
+            {
+              heading: 'Actions',
+              render: (x) =>
+                rowBtns([
+                  {
+                    label: 'View',
+                    run: () =>
+                      viewDialog(`Order ${x.number}`, [
+                        ['Supplier', x.supplierName],
+                        ['Product', x.skuCode],
+                        ['Ordered', qty(x.ordered)],
+                        ['Received', qty(x.received)],
+                        ['Pending', qty(x.pending)],
+                        ['Expected by', x.expectedDate],
+                        ['Overdue', x.overdue ? 'Yes' : 'No'],
+                      ]),
+                  },
+                ]),
+            },
           ],
           pend.items,
           'No open orders.',
+          { name: 'purchase-pending', search: false, pager: true, bindSearch: bind },
         ),
       ),
       h(
@@ -996,7 +1310,7 @@ export async function purchasePage(ctx) {
         table(
           [
             { title: 'Date', render: (x) => x.date },
-            { title: 'Document', render: (x) => `${x.type.replace('_', ' ')} ${x.number ?? ''}` },
+            { title: 'Document', render: (x) => `${titleCase(x.type)} ${x.number ?? ''}` },
             { title: 'Supplier', render: (x) => x.supplierName },
             { title: 'GSTIN', render: (x) => x.gstin ?? 'Unregistered' },
             { title: 'Taxable', render: (x) => money(x.taxable) },
@@ -1004,16 +1318,18 @@ export async function purchasePage(ctx) {
             { title: 'SGST', render: (x) => money(x.sgst) },
             { title: 'IGST', render: (x) => money(x.igst) },
             { title: 'Total', render: (x) => money(x.total) },
+            { heading: 'Actions', render: (x) => rowBtns([{ label: 'View', run: () => viewRegister(x) }]) },
           ],
           reg.rows,
           'No purchases in this period.',
+          { name: 'purchase-register', search: false, pager: true, bindSearch: bind },
         ),
         reg.rows.length
-          ? h(
-              'p',
-              { class: 'muted' },
-              `Totals: taxable ${money(reg.totals.taxable)}, GST ${money(Number(reg.totals.cgst) + Number(reg.totals.sgst) + Number(reg.totals.igst))}, total ${money(reg.totals.total)}`,
-            )
+          ? h('div', { class: 'totals-line' }, [
+              h('span', {}, ['Taxable ', h('strong', {}, money(reg.totals.taxable))]),
+              h('span', {}, ['GST ', h('strong', {}, money(tax(reg.totals)))]),
+              h('span', {}, ['Total ', h('strong', {}, money(reg.totals.total))]),
+            ])
           : null,
       ),
     );
