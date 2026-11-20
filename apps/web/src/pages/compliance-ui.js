@@ -1,11 +1,37 @@
 // Small helpers shared by the M11 screens (compliance.js and compliance-agri.js): figures, status badges, a period picker, file download and a generic list tab.
 import { api, qs } from '../api.js';
-import { action, badge, downloadBlob, formDialog, h, table, toast, money as baseMoney } from '../ui.js';
+import { action, badge, downloadBlob, filteredTable, formDialog, h, rowBtns, toast, money as baseMoney } from '../ui.js';
 
 export const money = baseMoney; // the one shared formatter (ui.js), re-exported for the screens that already import it from here
 export const amt = (v) => h('span', { class: 'num' }, money(v));
 export const localDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export const thisMonth = () => localDay().slice(0, 7);
+/** FROZEN_RETURN / receipt -> "Frozen Return" / "Receipt": Title Case for people. */
+export const titleCase = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+/** A quantity without trailing zeros (2.000000 -> 2). */
+export const qtyText = (v) => (v === null || v === undefined || v === '' ? '' : String(Number(v)));
+/** From / To date boxes: neither can be in the future and From can never be after To. `onChange` runs after each valid change. */
+export function dateRange({ from, to, onChange }) {
+  const a = h('input', { type: 'date', value: from, max: localDay(), 'aria-label': 'From date' });
+  const b = h('input', { type: 'date', value: to, max: localDay(), 'aria-label': 'To date' });
+  const link = () => {
+    b.min = a.value || '';
+    a.max = b.value && b.value < localDay() ? b.value : localDay();
+  };
+  link();
+  const changed = () => {
+    link();
+    if (a.value && b.value && a.value > b.value) return; // an impossible range is not sent
+    onChange?.();
+  };
+  a.addEventListener('change', changed);
+  b.addEventListener('change', changed);
+  return { from: a, to: b };
+}
 /** replaceChildren turns a null into the text "null"; leave the holes out. */
 export const put = (host, ...kids) => host.replaceChildren(...kids.filter(Boolean));
 export const plain = (s) =>
@@ -72,9 +98,10 @@ export const ask = (title, fieldLabel, submit, intro) =>
   formDialog({ title, intro, fields: [{ name: 'reason', label: fieldLabel, type: 'textarea', required: true }], submit });
 
 /** A month picker row with a refresh; `render(period)` returns the content. */
-export function periodView(render, { label = 'Month', initial = thisMonth(), extra = [] } = {}) {
+export function periodView(render, { label = 'Month', initial = thisMonth(), extra = [], max = thisMonth() } = {}) {
   const host = h('div');
-  const input = h('input', { type: 'month', value: initial, 'aria-label': label });
+  // a month that has not started cannot be picked (pass max: '' for a screen that plans ahead)
+  const input = h('input', { type: 'month', value: initial, max: max || null, 'aria-label': label });
   const go = async () => {
     host.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
     try {
@@ -102,20 +129,27 @@ export const facts = (rows) =>
   );
 
 /**
- * A generic list tab: GET `path` (answers { items }), a table of `cols`, optional "New" form and per-row actions.
- * row actions: [{ label, show?: (row) => bool, run: (row, reload) => Promise }]
+ * A generic list tab: GET `path` (answers { items }), a table of `cols` with search, filters and pages, an optional "New" form and per-row actions.
+ * filters: [{ label, options: [[value, label]], test(row, value) }]. rowButtons(row, reload): the View / Edit / Delete buttons of a row (see rowBtns in ui.js).
+ * row actions (the workflow buttons): [{ label, show?: (row) => bool, run: (row, reload) => Promise }]
  */
-export async function listTab({ path, query = {}, cols, empty, create, rowActions = [], intro, itemsKey = 'items' }, show) {
+export async function listTab(
+  { path, query = {}, cols, empty, create, rowActions = [], rowButtons, filters = [], searchPlaceholder, intro, itemsKey = 'items', name },
+  show,
+) {
   const r = await api('GET', `${path}${qs(query)}`);
   const rows = Array.isArray(r) ? r : (r[itemsKey] ?? []);
+  const workflow = (row) =>
+    rowActions.length
+      ? h('span', { class: 'row-actions' }, ...rowActions.filter((a) => !a.show || a.show(row)).map((a) => action(a.label, () => a.run(row, show))))
+      : null;
   const columns = [
     ...cols,
-    ...(rowActions.length
+    ...(rowActions.length || rowButtons
       ? [
           {
-            title: '',
-            render: (row) =>
-              h('span', { class: 'row-actions' }, ...rowActions.filter((a) => !a.show || a.show(row)).map((a) => action(a.label, () => a.run(row, show)))),
+            heading: 'Actions',
+            render: (row) => (rowButtons ? h('div', { class: 'action-groups' }, rowBtns(rowButtons(row, show)), workflow(row)) : workflow(row)),
           },
         ]
       : []),
@@ -131,7 +165,14 @@ export async function listTab({ path, query = {}, cols, empty, create, rowAction
           action(create.label, () => formDialog({ ...create.form, submit: (v) => create.form.submit(v) }).then((x) => x && show())),
         )
       : null,
-    table(columns, rows, empty ?? 'Nothing to show yet.', { tools: false }),
+    filteredTable({
+      columns,
+      rows,
+      empty: empty ?? 'Nothing to show yet.',
+      name: name ?? `compliance-${path}`,
+      filters,
+      ...(searchPlaceholder ? { searchPlaceholder } : {}),
+    }),
   );
 }
 

@@ -1,10 +1,27 @@
 // M11 Compliance & Tax, GST side: GSTR-1 / GSTR-3B / HSN summary, input credit (register, GSTR-2B import, reconciliation, blocked credit), reverse charge and TDS / TCS.
 // Every figure comes from the API (built from the sales and purchase registers); nothing here is a return filed with the portal. The agri-compliance screens are in compliance-agri.js.
 import { api, qs } from '../api.js';
-import { action, confirmDialog, formDialog, h, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, section, table, toast, filteredTable, rowBtns, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { agriTabs } from './compliance-agri.js';
-import { amt, ask, facts, localDay, money, modal, periodView, plain, post, printButton, put, saveText, st, textOrNull, thisMonth } from './compliance-ui.js';
+import {
+  amt,
+  ask,
+  dateRange,
+  facts,
+  localDay,
+  money,
+  modal,
+  periodView,
+  plain,
+  post,
+  printButton,
+  put,
+  saveText,
+  st,
+  textOrNull,
+  thisMonth,
+} from './compliance-ui.js';
 
 const TAX_COLS = [
   { title: 'Rate %', render: (r) => r.rate },
@@ -264,9 +281,22 @@ export async function compliancePage(ctx) {
 
   // ---- UC-203 HSN summary ---------------------------------------------------------------------------------------------------------------------------------
   const hsnTab = async () => {
-    const from = h('input', { type: 'date', value: `${thisMonth()}-01` });
-    const to = h('input', { type: 'date', value: localDay() });
     const host = h('div');
+    // neither date can be in the future and From can never be after To; each calendar is brought to the middle of the screen so it opens downward
+    const range = dateRange({ from: `${thisMonth()}-01`, to: localDay(), onChange: () => go() });
+    const { from, to } = range;
+    const viewHsn = (x) =>
+      viewDialog(`HSN ${x.hsn}`, [
+        ['Description', x.description],
+        ['Unit (UQC)', x.uqc],
+        ['Quantity', x.qty],
+        ['Tax rate %', x.rate],
+        ['Taxable value', money(x.taxable)],
+        ['IGST', money(x.igst)],
+        ['CGST', money(x.cgst)],
+        ['SGST', money(x.sgst)],
+        ['Total value', money(x.value)],
+      ]);
     const go = async () => {
       try {
         const r = await api('GET', `/gst/hsn-summary${qs({ from: from.value, to: to.value })}`);
@@ -276,26 +306,47 @@ export async function compliancePage(ctx) {
           r.errors.length
             ? section('Products without an HSN code', h('ul', {}, ...r.errors.map((e) => h('li', {}, `${e.sku} ${e.name} (${e.invoices} invoices)`))))
             : null,
-          table(
-            [
+          filteredTable({
+            name: 'compliance-hsn',
+            rows: r.rows,
+            empty: 'No sales in this period.',
+            searchPlaceholder: 'Search by HSN code or description...',
+            filters: [
+              {
+                label: 'All tax rates',
+                options: [...new Set(r.rows.map((x) => String(x.rate)))].map((v) => [v, `${v}%`]),
+                test: (x, v) => String(x.rate) === v,
+              },
+            ],
+            columns: [
               { title: 'HSN', render: (x) => x.hsn },
               { title: 'UQC', render: (x) => x.uqc },
               { title: 'Description', render: (x) => x.description },
               { title: 'Qty', render: (x) => x.qty },
               ...TAX_COLS,
               { title: 'Value', render: (x) => amt(x.value) },
+              {
+                heading: 'Actions',
+                render: (x) =>
+                  rowBtns([
+                    { label: 'View', run: () => viewHsn(x) },
+                    {
+                      label: 'Edit',
+                      hint: 'The HSN code of a product is changed on Products > Tax mapping',
+                      run: () => {
+                        sessionStorage.setItem('agro360.productTab', 'tax');
+                        location.hash = '#/products';
+                      },
+                    },
+                  ]),
+              },
             ],
-            r.rows,
-            'No sales in this period.',
-            { tools: false },
-          ),
+          }),
         );
       } catch (e) {
         put(host, h('p', { class: 'form-error' }, e.message));
       }
     };
-    from.addEventListener('change', go);
-    to.addEventListener('change', go);
     go();
     return h('div', {}, h('div', { class: 'toolbar' }, h('label', {}, 'From ', from), h('label', {}, 'To ', to), printButton()), host);
   };
@@ -554,8 +605,7 @@ export async function compliancePage(ctx) {
   const tdsTab = async (show) => {
     const [cfg, set] = await Promise.all([api('GET', '/tax/tds-config'), api('GET', '/compliance/settings')]);
     const manage = can('compliance.tds.manage');
-    const from = h('input', { type: 'date', value: `${thisMonth()}-01` });
-    const to = h('input', { type: 'date', value: localDay() });
+    const { from, to } = dateRange({ from: `${thisMonth()}-01`, to: localDay(), onChange: () => loadRep() });
     const rep = h('div');
     const loadRep = async () => {
       try {
@@ -582,8 +632,6 @@ export async function compliancePage(ctx) {
         put(rep, h('p', { class: 'form-error' }, e.message));
       }
     };
-    from.addEventListener('change', loadRep);
-    to.addEventListener('change', loadRep);
     loadRep();
     return h(
       'div',
@@ -671,54 +719,101 @@ export async function compliancePage(ctx) {
 
   const settingsTab = async (show) => {
     const s = await api('GET', '/compliance/settings');
+    // the at-a-glance numbers come from other screens' APIs; one that fails or is not allowed simply shows a dash
+    const [snaps, missing, alerts] = await Promise.all([
+      api('GET', '/gst/snapshots').catch(() => null),
+      api('GET', '/products/missing-hsn').catch(() => null),
+      api('GET', '/compliance/alerts').catch(() => null),
+    ]);
+    const card = (title, value, note, tone) =>
+      h(
+        'div',
+        { class: `metric-card${tone ? ` ${tone}` : ''}` },
+        h('div', { class: 'metric-title' }, title),
+        h('div', { class: 'metric-value' }, value),
+        h('div', { class: 'metric-note muted small' }, note),
+      );
+    const onOff = (v) => badge(v ? 'On' : 'Off', v ? 'ok' : 'off');
+    const latest = snaps?.items?.[0];
+    const missingN = missing?.total ?? null;
+    const openAlerts = alerts?.items ? alerts.items.filter((a) => !a.acknowledgedAt).length : null;
+    const dashboard = h(
+      'div',
+      { class: 'metric-grid' },
+      card(
+        'Frozen returns',
+        snaps ? String(snaps.items.length) : '-',
+        latest ? `Latest: ${latest.returnType} ${latest.period} v${latest.version}` : 'Nothing frozen yet',
+      ),
+      card(
+        'Products without HSN',
+        missingN === null ? '-' : String(missingN),
+        missingN === 0 ? 'Every active product has an HSN or tax category' : 'Fix them on Products > Tax mapping before go-live',
+        missingN ? 'warn' : '',
+      ),
+      card(
+        'Expiry alerts to act on',
+        openAlerts === null ? '-' : String(openAlerts),
+        `Raised ${s.docAlertDays.join(', ')} days before a licence or document expires`,
+        openAlerts ? 'warn' : '',
+      ),
+      card('Reverse charge', onOff(s.rcmEnabled), s.rcmEnabled ? 'Self-invoices can be raised for reverse-charge purchases' : 'Not applied to purchases'),
+      card('TDS / TCS', onOff(s.tdsEnabled), s.tdsEnabled ? 'Deducted or collected as configured on the TDS / TCS tab' : 'Switched off'),
+    );
+    const group = (title, ...rows) => h('section', { class: 'card settings-group' }, h('h3', {}, title), facts(rows));
     return h(
       'div',
       {},
-      facts([
-        ['HSN digits in the summary', s.hsnDigits],
-        ['GSTR-2B match tolerance', money(s.itcTolerance)],
-        ['Large B2C invoice above', money(s.b2cLargeLimit)],
-        ['Reverse charge', s.rcmEnabled ? 'on' : 'off'],
-        ['TDS / TCS', s.tdsEnabled ? 'on' : 'off'],
-        ['Expiry alerts (days before)', s.docAlertDays.join(', ')],
-      ]),
+      dashboard,
+      h(
+        'div',
+        { class: 'settings-groups' },
+        group('GST returns', ['HSN digits in the summary', `${s.hsnDigits} digits`], ['Large B2C invoice above', money(s.b2cLargeLimit)]),
+        group('Input credit', ['GSTR-2B match tolerance', money(s.itcTolerance)]),
+        group('Switches', ['Reverse charge', onOff(s.rcmEnabled)], ['TDS / TCS', onOff(s.tdsEnabled)]),
+        group('Alerts', ['Expiry alerts (days before)', s.docAlertDays.join(', ')]),
+      ),
       can('compliance.settings.manage')
-        ? action('Change', () =>
-            formDialog({
-              title: 'Compliance settings',
-              fields: [
-                {
-                  name: 'hsnDigits',
-                  label: 'HSN digits',
-                  type: 'select',
-                  required: true,
-                  value: String(s.hsnDigits),
-                  options: ['4', '6', '8'].map((d) => ({ value: d, label: `${d} digits` })),
-                },
-                { name: 'itcTolerance', label: 'Match tolerance (amount)', type: 'number', value: s.itcTolerance },
-                { name: 'b2cLargeLimit', label: 'Large B2C limit', type: 'number', value: s.b2cLargeLimit },
-                { name: 'docAlertDays', label: 'Alert lead times in days (comma separated)', value: s.docAlertDays.join(',') },
-                { name: 'rcmEnabled', label: 'Reverse charge on', type: 'checkbox', value: s.rcmEnabled },
-              ],
-              submit: (v) => {
-                const days = String(textOrNull(v.docAlertDays) ?? '60,30,7')
-                  .split(',')
-                  .map((x) => x.trim());
-                // every lead time must be a whole number of days: a stray letter or a trailing comma is an error, not a hidden NaN
-                if (days.some((x) => !/^[1-9][0-9]{0,3}$/.test(x)))
-                  throw new Error('Alert lead times must be whole numbers of days separated by commas, for example 60,30,7');
-                return api('PUT', '/compliance/settings', {
-                  version: s.version,
-                  body: {
-                    hsnDigits: Number(v.hsnDigits),
-                    itcTolerance: v.itcTolerance,
-                    b2cLargeLimit: v.b2cLargeLimit,
-                    docAlertDays: days.map(Number),
-                    rcmEnabled: v.rcmEnabled,
+        ? h(
+            'div',
+            { class: 'toolbar' },
+            action('Change settings', () =>
+              formDialog({
+                title: 'Compliance settings',
+                fields: [
+                  {
+                    name: 'hsnDigits',
+                    label: 'HSN digits',
+                    type: 'select',
+                    required: true,
+                    value: String(s.hsnDigits),
+                    options: ['4', '6', '8'].map((d) => ({ value: d, label: `${d} digits` })),
                   },
-                }).then(() => toast('Settings saved'));
-              },
-            }).then((x) => x && show()),
+                  { name: 'itcTolerance', label: 'Match tolerance (amount)', type: 'number', value: s.itcTolerance },
+                  { name: 'b2cLargeLimit', label: 'Large B2C limit', type: 'number', value: s.b2cLargeLimit },
+                  { name: 'docAlertDays', label: 'Alert lead times in days (comma separated)', value: s.docAlertDays.join(',') },
+                  { name: 'rcmEnabled', label: 'Reverse charge on', type: 'checkbox', value: s.rcmEnabled },
+                ],
+                submit: (v) => {
+                  const days = String(textOrNull(v.docAlertDays) ?? '60,30,7')
+                    .split(',')
+                    .map((x) => x.trim());
+                  // every lead time must be a whole number of days: a stray letter or a trailing comma is an error, not a hidden NaN
+                  if (days.some((x) => !/^[1-9][0-9]{0,3}$/.test(x)))
+                    throw new Error('Alert lead times must be whole numbers of days separated by commas, for example 60,30,7');
+                  return api('PUT', '/compliance/settings', {
+                    version: s.version,
+                    body: {
+                      hsnDigits: Number(v.hsnDigits),
+                      itcTolerance: v.itcTolerance,
+                      b2cLargeLimit: v.b2cLargeLimit,
+                      docAlertDays: days.map(Number),
+                      rcmEnabled: v.rcmEnabled,
+                    },
+                  }).then(() => toast('Settings saved'));
+                },
+              }).then((x) => x && show()),
+            ),
           )
         : null,
     );
@@ -726,28 +821,42 @@ export async function compliancePage(ctx) {
 
   const snapshotsTab = async () => {
     const r = await api('GET', '/gst/snapshots');
-    return table(
-      [
+    const viewSnapshot = async (s) =>
+      modal(
+        `${s.returnType} ${s.period} v${s.version}`,
+        h('pre', { class: 'code' }, JSON.stringify((await api('GET', `/gst/snapshots/${s.id}`)).payload, null, 2).slice(0, 20000)),
+      );
+    return filteredTable({
+      name: 'compliance-snapshots',
+      rows: r.items,
+      empty: 'Nothing frozen yet.',
+      searchPlaceholder: 'Search by return, month or checksum...',
+      filters: [
+        { label: 'All returns', options: [...new Set(r.items.map((s) => s.returnType))].map((v) => [v, v]), test: (s, v) => s.returnType === v },
+        // a month or a day that has not come yet cannot be picked
+        { label: 'Return month', type: 'month', max: thisMonth(), test: (s, v) => s.period === v },
+        { label: 'Frozen on', type: 'date', max: localDay(), test: (s, v) => s.createdAt.slice(0, 10) === v },
+      ],
+      columns: [
         { title: 'Return', render: (s) => s.returnType },
         { title: 'Month', render: (s) => s.period },
         { title: 'Version', render: (s) => s.version },
         { title: 'Frozen on', render: (s) => s.createdAt.slice(0, 10) },
         { title: 'Checksum', render: (s) => s.checksum.slice(0, 12) },
         {
-          title: '',
+          heading: 'Actions',
           render: (s) =>
-            action('View', async () =>
-              modal(
-                `${s.returnType} ${s.period} v${s.version}`,
-                h('pre', { class: 'code' }, JSON.stringify((await api('GET', `/gst/snapshots/${s.id}`)).payload, null, 2).slice(0, 20000)),
-              ),
-            ),
+            rowBtns([
+              { label: 'View', run: () => viewSnapshot(s) },
+              {
+                label: 'Edit',
+                disabled: true,
+                why: 'A frozen return is a fixed record and is never edited. To change the figures, freeze a new version from the GSTR-1 or GSTR-3B tab.',
+              },
+            ]),
         },
       ],
-      r.items,
-      'Nothing frozen yet.',
-      { tools: false },
-    );
+    });
   };
 
   return tabbed(

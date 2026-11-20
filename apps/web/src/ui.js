@@ -558,9 +558,10 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
   const holder = h('div');
   const state = filters.map(() => '');
   const sels = filters.map((f, i) =>
-    f.type === 'date'
+    f.type === 'date' || f.type === 'month'
       ? h('input', {
-          type: 'date',
+          type: f.type,
+          max: f.max || null,
           'aria-label': f.label,
           title: f.label,
           onChange: (e) => {
@@ -618,6 +619,18 @@ export function mobileProblem(v, required = false) {
   if (d.length < 10) return `${10 - d.length} more digit${10 - d.length === 1 ? '' : 's'} needed (10 digits)`;
   return null;
 }
+
+// The browser opens a calendar above its box when there is little room below it. A date or month box on the page (not in a dialog, which scrolls itself) is brought to the
+// middle of the window when it is used, so the calendar opens downward and never covers the menu.
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement && (t.type === 'date' || t.type === 'month') && !t.closest('dialog')) t.scrollIntoView({ block: 'center' });
+    },
+    true,
+  );
 
 // A number box must never change because the page was scrolled over it: the mouse wheel / touchpad would otherwise step the focused box's value.
 // Leaving the box on a wheel turn makes the browser scroll the page instead; typing and the - / + buttons are the only ways to change a value.
@@ -864,6 +877,22 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       let control = input;
       if (f.type === 'file') control = fileControl(input, { maxMb: f.maxMb });
       let live = null;
+      // a date with a limit says so in words as soon as a date outside it is typed or picked (the browser's own tooltip only shows on save)
+      if (f.type === 'date') {
+        const dateLive = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+        const check = () => {
+          const v = input.value;
+          let msg = '';
+          if (v && input.max && v > input.max) msg = `The date cannot be after ${input.max}`;
+          else if (v && input.min && v < input.min) msg = `The date cannot be before ${input.min}`;
+          dateLive.textContent = msg;
+          dateLive.className = msg ? 'live-hint bad' : 'live-hint';
+          input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+        };
+        input.addEventListener('input', check);
+        input.addEventListener('change', check);
+        live = dateLive;
+      }
       // a long list (villages, products) gets a search box with a list that stays inside the dialog; pass `searchable: false` to keep the browser's own drop-down
       if (f.type === 'select' && !f.multiple && f.searchable !== false && (f.searchable === true || (f.options ?? []).length > 15))
         control = searchableSelect(input).box;
@@ -894,6 +923,18 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         f.hint ? h('small', {}, f.hint) : null,
       );
     });
+    // `notBefore: 'otherField'` keeps a date from going earlier than another date in the same form (Valid to after Valid from)
+    for (const f of fields) {
+      const src = f.notBefore ? inputs[f.notBefore] : null;
+      if (!src || !inputs[f.name]) continue;
+      const sync = () => {
+        inputs[f.name].min = src.value || '';
+        inputs[f.name].dispatchEvent(new Event('change'));
+      };
+      src.addEventListener('change', sync);
+      src.addEventListener('input', sync);
+      sync();
+    }
     const read = () => {
       const v = {};
       for (const f of fields) {

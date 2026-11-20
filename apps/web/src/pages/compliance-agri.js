@@ -1,8 +1,24 @@
 // M11 Compliance & Tax, agri-input side: registers, restricted ingredients, registrations, authorisations, document vault, rules, evaluations, recalls and trace, cases and incidents, samples,
 // quarantine, authenticity checks and regulator report templates. Each tab shows only when the signed-in role holds its permission (the API checks again).
 import { api, qs } from '../api.js';
-import { action, formDialog, h, section, table, toast } from '../ui.js';
-import { amt, ask, listTab, localDay, modal, periodView, plain, post, printButton, put, saveText, st, textOrNull } from './compliance-ui.js';
+import { action, formDialog, h, section, table, toast, filteredTable, rowBtns, viewDialog } from '../ui.js';
+import {
+  amt,
+  ask,
+  listTab,
+  localDay,
+  modal,
+  periodView,
+  plain,
+  post,
+  printButton,
+  put,
+  qtyText,
+  saveText,
+  st,
+  textOrNull,
+  titleCase,
+} from './compliance-ui.js';
 
 const skuOptions = async () => [
   { value: '', label: '-' },
@@ -30,12 +46,47 @@ export function agriTabs(ctx) {
     const render = async (period) => {
       const r = await api('GET', `${C(path)}${qs({ period })}`);
       const rows = r.rows ?? r.items ?? [];
+      const moved = (x) => [x.receipts, x.sales, x.other].some((v) => Number(v ?? 0) !== 0);
+      const label = (x) => `${x.skuCode ?? x.sku ?? x.product ?? ''}${x.batchNo ? ` / ${x.batchNo}` : ''}`;
+      const viewRow = (x) =>
+        viewDialog(label(x), [
+          ['Register', title],
+          ['Month', period],
+          ['Opening', amt(x.opening)],
+          ['Receipts', amt(x.receipts)],
+          ['Sales', amt(x.sales)],
+          ['Other', amt(x.other ?? 0)],
+          ['Closing', amt(x.closing)],
+          ['Missing capture data', x.missing?.length ? x.missing.join(', ') : 'None'],
+        ]);
       return h(
         'div',
         {},
         h('p', { class: 'muted' }, `${title}, ${period}. Built from stock movements and sales, not typed. Missing capture data is marked.`),
-        table(
-          [
+        filteredTable({
+          name: `compliance-${path}`,
+          rows,
+          empty: 'No movement in this month.',
+          searchPlaceholder: 'Search by product code or batch...',
+          filters: [
+            {
+              label: 'Any activity',
+              options: [
+                ['MOVED', 'With movement'],
+                ['QUIET', 'No movement'],
+              ],
+              test: (x, v) => (moved(x) ? 'MOVED' : 'QUIET') === v,
+            },
+            {
+              label: 'Any capture data',
+              options: [
+                ['MISSING', 'Missing capture data'],
+                ['COMPLETE', 'Complete'],
+              ],
+              test: (x, v) => (x.missing?.length ? 'MISSING' : 'COMPLETE') === v,
+            },
+          ],
+          columns: [
             { title: 'Product', render: (x) => x.skuCode ?? x.sku ?? x.product ?? '' },
             { title: 'Batch', render: (x) => x.batchNo ?? '' },
             { title: 'Opening', render: (x) => amt(x.opening) },
@@ -44,13 +95,23 @@ export function agriTabs(ctx) {
             { title: 'Other', render: (x) => amt(x.other ?? 0) },
             { title: 'Closing', render: (x) => amt(x.closing) },
             { title: 'Missing', render: (x) => (x.missing?.length ? x.missing.join(', ') : '') },
+            {
+              heading: 'Actions',
+              render: (x) =>
+                rowBtns([
+                  { label: 'View', run: () => viewRow(x) },
+                  {
+                    label: 'Edit',
+                    disabled: true,
+                    why: 'A register row is built from stock movements and sales and is not typed. Correct the receipt, sale or stock adjustment it comes from.',
+                  },
+                ]),
+            },
           ],
-          rows,
-          'No movement in this month.',
-          { tools: false },
-        ),
+        }),
       );
     };
+    // a month that has not started cannot be picked
     const v = periodView(render, { extra: [printButton()] });
     return v.el;
   };
@@ -80,8 +141,15 @@ export function agriTabs(ctx) {
                   { name: 'producer', label: 'Producer' },
                   { name: 'lotNo', label: 'Lot number' },
                   { name: 'germinationPct', label: 'Germination % (0-100)', type: 'number', required: true },
-                  { name: 'testDate', label: 'Test date', type: 'date', required: true },
-                  { name: 'validTo', label: 'Valid to', type: 'date', required: true },
+                  {
+                    name: 'testDate',
+                    label: 'Test date',
+                    type: 'date',
+                    required: true,
+                    attrs: { max: localDay() },
+                    hint: 'A test that has already happened: not a future date',
+                  },
+                  { name: 'validTo', label: 'Valid to', type: 'date', required: true, notBefore: 'testDate' },
                 ],
                 submit: (v) =>
                   post(C('seed-lots'), {
@@ -145,7 +213,14 @@ export function agriTabs(ctx) {
                   },
                   { name: 'reference', label: 'Reference (notification, order)', required: true },
                   { name: 'reason', label: 'Reason' },
-                  { name: 'effectiveFrom', label: 'Effective from', type: 'date', value: localDay(), required: true },
+                  {
+                    name: 'effectiveFrom',
+                    label: 'Effective from',
+                    type: 'date',
+                    value: localDay(),
+                    required: true,
+                    hint: 'A future date is allowed: the restriction starts then',
+                  },
                 ],
                 submit: (v) => post(C('restricted-ingredients'), { ...v, reason: textOrNull(v.reason) }),
               },
@@ -210,8 +285,22 @@ export function agriTabs(ctx) {
                   { name: 'skuId', label: 'Product', type: 'select', required: true, options: await skuOptions() },
                   { name: 'regNumber', label: 'Registration number', required: true },
                   { name: 'issuingAuthority', label: 'Issuing authority' },
-                  { name: 'validFrom', label: 'Valid from', type: 'date', required: true },
-                  { name: 'validTo', label: 'Valid to', type: 'date', required: true },
+                  {
+                    name: 'validFrom',
+                    label: 'Valid from (issue date)',
+                    type: 'date',
+                    required: true,
+                    attrs: { max: localDay() },
+                    hint: 'The day it was issued: not a future date',
+                  },
+                  {
+                    name: 'validTo',
+                    label: 'Valid to',
+                    type: 'date',
+                    required: true,
+                    notBefore: 'validFrom',
+                    hint: 'May be a future date, never before the issue date',
+                  },
                   { name: 'documentRef', label: 'Document reference' },
                 ],
                 submit: (v) => post(C('registrations'), { ...v, issuingAuthority: textOrNull(v.issuingAuthority), documentRef: textOrNull(v.documentRef) }),
@@ -472,7 +561,14 @@ export function agriTabs(ctx) {
                 },
                 { name: 'message', label: 'Message shown', required: true },
                 { name: 'overridable', label: 'May be overridden with a reason', type: 'checkbox' },
-                { name: 'effectiveFrom', label: 'Effective from', type: 'date', value: localDay(), required: true },
+                {
+                  name: 'effectiveFrom',
+                  label: 'Effective from',
+                  type: 'date',
+                  value: localDay(),
+                  required: true,
+                  hint: 'A future date is allowed: the rule version starts then',
+                },
               ],
               submit: (v) => {
                 let condition;
@@ -521,7 +617,7 @@ export function agriTabs(ctx) {
 
   // ---- UC-207 / 330 evaluations ------------------------------------------------------------------------------------------------------------------------------
   const evaluationsTab = async () => {
-    const from = h('input', { type: 'date', value: `${localDay().slice(0, 7)}-01` });
+    const from = h('input', { type: 'date', value: `${localDay().slice(0, 7)}-01`, max: localDay(), 'aria-label': 'Since' });
     const host = h('div');
     const go = async () => {
       try {
@@ -761,7 +857,15 @@ export function agriTabs(ctx) {
                       { name: 'severity', label: 'Severity', type: 'select', value: 'LOW', options: SEVERITY },
                       { name: 'batch', label: 'Batch', type: 'select', options: batches },
                       { name: 'location', label: 'Location' },
-                      { name: 'occurredOn', label: 'Date', type: 'date', value: localDay(), required: true },
+                      {
+                        name: 'occurredOn',
+                        label: 'Date',
+                        type: 'date',
+                        value: localDay(),
+                        required: true,
+                        attrs: { max: localDay() },
+                        hint: 'An incident has already happened: not a future date',
+                      },
                       { name: 'peopleAffected', label: 'People affected (number)', type: 'number', value: '0' },
                       { name: 'summary', label: 'Summary', type: 'textarea', required: true },
                     ],
@@ -795,12 +899,41 @@ export function agriTabs(ctx) {
     return listTab(
       {
         path: C('samples'),
+        searchPlaceholder: 'Search by sample number, product, batch...',
+        filters: [
+          { label: 'All purposes', options: ['INTERNAL', 'AUTHORITY'].map((v) => [v, titleCase(v)]), test: (x, v) => x.purpose === v },
+          { label: 'All statuses', options: ['TAKEN', 'RESULT_RECORDED', 'CLOSED'].map((v) => [v, titleCase(v)]), test: (x, v) => x.status === v },
+          { label: 'Taken on', type: 'date', max: localDay(), test: (x, v) => x.takenOn === v },
+        ],
+        rowButtons: (x) => [
+          {
+            label: 'View',
+            run: () =>
+              viewDialog(`Sample ${x.sampleNo}`, [
+                ['Product', x.skuCode],
+                ['Batch', x.batchNo],
+                ['Quantity', qtyText(x.qty)],
+                ['Purpose', titleCase(x.purpose)],
+                ['Authority', x.authority],
+                ['Taken by', x.takenBy],
+                ['Taken on', x.takenOn],
+                ['Status', titleCase(x.status)],
+              ]),
+          },
+          { label: 'Edit', disabled: true, why: 'A sample cannot be edited: its quantity has already left stock. Record the Result or the Custody instead.' },
+          {
+            label: 'Delete',
+            danger: true,
+            disabled: true,
+            why: 'A sample cannot be deleted: it left stock through a recorded adjustment and is part of the custody trail.',
+          },
+        ],
         cols: [
           { title: 'Sample', render: (x) => x.sampleNo },
           { title: 'Product', render: (x) => x.skuCode ?? '' },
           { title: 'Batch', render: (x) => x.batchNo ?? '' },
-          { title: 'Qty', render: (x) => x.qty },
-          { title: 'Purpose', render: (x) => plain(x.purpose) },
+          { title: 'Qty', render: (x) => qtyText(x.qty) },
+          { title: 'Purpose', render: (x) => titleCase(x.purpose) },
           { title: 'Taken', render: (x) => x.takenOn },
           { title: 'Status', render: (x) => st(x.status) },
         ],
@@ -826,7 +959,7 @@ export function agriTabs(ctx) {
                   },
                   { name: 'authority', label: 'Authority' },
                   { name: 'takenBy', label: 'Taken by', required: true },
-                  { name: 'takenOn', label: 'Date', type: 'date', value: localDay(), required: true },
+                  { name: 'takenOn', label: 'Date', type: 'date', value: localDay(), required: true, attrs: { max: localDay() } },
                 ],
                 submit: (v) => {
                   const b = splitBatch(v.batch);
@@ -1010,11 +1143,38 @@ export function agriTabs(ctx) {
       {
         path: C('authenticity-checks'),
         intro: 'Record a manufacturer code or QR check. A failed check puts the batch in quarantine.',
+        searchPlaceholder: 'Search by product, code or date...',
+        filters: [
+          { label: 'Any place', options: ['RECEIPT', 'SALE', 'STOCK', 'OTHER'].map((v) => [v, titleCase(v)]), test: (x, v) => x.context === v },
+          { label: 'Any result', options: ['VERIFIED', 'FAILED', 'UNVERIFIABLE'].map((v) => [v, titleCase(v)]), test: (x, v) => x.outcome === v },
+          { label: 'Checked on', type: 'date', max: localDay(), test: (x, v) => (x.checkedAt ?? '').slice(0, 10) === v },
+        ],
+        rowButtons: (x) => [
+          {
+            label: 'View',
+            run: () =>
+              viewDialog(`Authenticity check ${(x.checkedAt ?? '').slice(0, 10)}`, [
+                ['Product', x.skuCode],
+                ['Batch', x.batchNo],
+                ['Code or QR text', x.codeText],
+                ['Where', titleCase(x.context)],
+                ['Result', titleCase(x.outcome)],
+                ['Note', x.note],
+              ]),
+          },
+          { label: 'Edit', disabled: true, why: 'A check is an audit record and is not edited. Record a new check if the result changed.' },
+          {
+            label: 'Delete',
+            danger: true,
+            disabled: true,
+            why: 'A check is an audit record and is never deleted. A failed check has already put its batch in quarantine.',
+          },
+        ],
         cols: [
           { title: 'Date', render: (x) => (x.checkedAt ?? '').slice(0, 10) },
           { title: 'Product', render: (x) => x.skuCode ?? '' },
           { title: 'Code', render: (x) => x.codeText },
-          { title: 'Where', render: (x) => plain(x.context) },
+          { title: 'Where', render: (x) => titleCase(x.context) },
           { title: 'Result', render: (x) => st(x.outcome) },
         ],
         create: can('compliance.authenticity.manage')

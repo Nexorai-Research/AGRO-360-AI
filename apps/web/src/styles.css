@@ -4052,3 +4052,38 @@ tr.row-alert td:first-child {
   color: var(--danger);
   font-weight: 700;
 }
+
+/* ---- Compliance: summary cards and grouped settings --------------------------------------------------------------------------------------- */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.metric-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--glass-strong);
+}
+.metric-card.warn {
+  border-color: var(--warn);
+  background: rgba(230, 160, 30, 0.12);
+}
+.metric-title {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.metric-value {
+  margin: 4px 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+.settings-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.settings-group h3 {
+  margin: 0 0 8px;
+}
