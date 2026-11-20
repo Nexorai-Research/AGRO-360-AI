@@ -49,7 +49,9 @@ import {
   saveMappings,
   signReconciliation,
   submitBudget,
+  deleteBudget,
   submitExpense,
+  deleteExpense,
   trialBalance,
   balanceSheet,
   unmatch,
@@ -737,4 +739,41 @@ test('cash flow, working capital, consolidation and inter-branch transactions ti
   assert.equal(b1.profit, '800.00', 'branch profit: sales 3000, cost 1800, rent 400');
   const sumAssets = con.columns.reduce((s, c) => s + num(c.assets), 0);
   assert.equal(num(con.consolidated.assets), sumAssets - 2000, 'the inter-branch receivable is eliminated from consolidated assets');
+});
+
+test('budgets: a draft can be deleted with its lines; a submitted or approved budget cannot', async () => {
+  const w = await world('b20');
+  const rent = await addAccount(w, '6010', 'Rent', 'EXPENSE');
+  const lines = [{ accountId: rent, month: '2026-06-01', amount: '500' }];
+  const draft = await run(w, (tx) => createBudget(tx, { name: 'Draft budget', fyLabel: '2026-27', lines }));
+  await run(w, (tx) => deleteBudget(tx, draft.id));
+  await refused(
+    run(w, (tx) => deleteBudget(tx, draft.id)),
+    'NOT_FOUND',
+  );
+  assert.equal(Number((await db.admin.query(`SELECT count(*)::int n FROM finance.budget_line WHERE budget_id = $1`, [draft.id])).rows[0]!.n), 0);
+  // the year is free again: a new draft can be made
+  const again = await run(w, (tx) => createBudget(tx, { name: 'Draft budget 2', fyLabel: '2026-27', lines }));
+  await run(w, (tx) => submitBudget(tx, again.id));
+  await refused(
+    run(w, (tx) => deleteBudget(tx, again.id)),
+    'INVALID_TRANSITION',
+  );
+});
+
+test('expenses: a draft can be deleted; a submitted expense cannot', async () => {
+  const w = await world('b21');
+  const rent = await addAccount(w, '6010', 'Rent', 'EXPENSE');
+  const a = await run(w, (tx) => createExpense(tx, ACCESS, { expenseDate: D, accountId: rent, payee: 'Landlord', amount: '100' }));
+  await run(w, (tx) => deleteExpense(tx, a.id));
+  await refused(
+    run(w, (tx) => deleteExpense(tx, a.id)),
+    'NOT_FOUND',
+  );
+  const b = await run(w, (tx) => createExpense(tx, ACCESS, { expenseDate: D, accountId: rent, payee: 'Landlord two', amount: '100' }));
+  await run(w, (tx) => submitExpense(tx, b.id));
+  await refused(
+    run(w, (tx) => deleteExpense(tx, b.id)),
+    'INVALID_TRANSITION',
+  );
 });

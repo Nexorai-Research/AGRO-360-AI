@@ -1,7 +1,7 @@
 // Franchise-scope M10 slice B API: expenses and their approval, petty cash, bank statements and reconciliation, budgets, the exception queue, year-end closing, accounting export, cash flow,
 // working capital, consolidation, inter-branch transactions and the tax-liability check. Thin adapters over #finance: the tenant comes ONLY from the verified token, every route declares a
 // permission, every mutation requires an Idempotency-Key and runs in one tenant transaction, and a branch-restricted user is limited to their branches in SQL.
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, add, dec, sub, toFixed } from '#kernel';
 import type { Pool } from '#db';
 import { billsDue, purchaseRegister } from '#procurement';
@@ -63,7 +63,9 @@ import {
   setTemplateActive,
   signReconciliation,
   submitBudget,
+  deleteBudget,
   submitExpense,
+  deleteExpense,
   unmatch,
   updateBudget,
   updateExpense,
@@ -131,6 +133,22 @@ export class FinanceOpsController extends CrmBase {
     const b = obj(body);
     const v = this.version(req, b);
     return this.write(req, res, 'finance.expense.update', (tx) => updateExpense(tx, this.access(req), id, this.clean(b), v), { id, v });
+  }
+  @Delete('finance/expenses/:id') @HttpCode(204) @RequirePermission('finance.expense.create') async deleteExp(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    await this.write(
+      req,
+      res,
+      'finance.expense.delete',
+      async (tx) => {
+        await deleteExpense(tx, id);
+        return null;
+      },
+      { id },
+    );
   }
   @Post('finance/expenses/:id/submit') @HttpCode(200) @RequirePermission('finance.expense.create') submitExp(
     @Req() req: AuthedRequest,
@@ -393,6 +411,22 @@ export class FinanceOpsController extends CrmBase {
     @Res({ passthrough: true }) res: Res,
   ) {
     return this.write(req, res, 'finance.budget.update', (tx) => updateBudget(tx, id, body), { id });
+  }
+  @Delete('finance/budgets/:id') @HttpCode(204) @RequirePermission('finance.budget.manage') async deleteBudgetRoute(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    await this.write(
+      req,
+      res,
+      'finance.budget.delete',
+      async (tx) => {
+        await deleteBudget(tx, id);
+        return null;
+      },
+      { id },
+    );
   }
   @Post('finance/budgets/:id/submit') @HttpCode(200) @RequirePermission('finance.budget.manage') submitBudgetRoute(
     @Req() req: AuthedRequest,

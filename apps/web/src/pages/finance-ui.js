@@ -8,6 +8,41 @@ export const localDay = (d = new Date()) => new Date(d.getTime() - d.getTimezone
 /** replaceChildren turns a null into the text "null"; leave the holes out. */
 export const put = (host, ...kids) => host.replaceChildren(...kids.filter(Boolean));
 export const plain = (s) => String(s).replace(/_/g, ' ').toLowerCase();
+/** FINALIZED -> "Finalized", PENDING_APPROVAL -> "Pending Approval": Title Case for people. */
+export const titleCase = (s) =>
+  String(s ?? '')
+    .toLowerCase()
+    .replaceAll('_', ' ')
+    .replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase());
+/** Summary cards: [{ title, value, note?, tone? ('warn' | 'bad' | 'ok') }]. */
+export const kpiGrid = (cards) =>
+  h(
+    'div',
+    { class: 'kpi-grid' },
+    cards.map((c) =>
+      h(
+        'div',
+        { class: `kpi-card${c.tone ? ` ${c.tone}` : ''}` },
+        h('div', { class: 'kpi-title' }, c.title),
+        h('div', { class: 'kpi-value' }, c.value),
+        c.note ? h('div', { class: 'kpi-note muted small' }, c.note) : null,
+      ),
+    ),
+  );
+/** From / To date boxes that can never be in the future, with From never after To. onChange runs after each valid change. */
+export function dateRangeInputs({ from, to, onChange }) {
+  const a = h('input', { type: 'date', value: from, max: to || localDay(), 'aria-label': 'From date' });
+  const b = h('input', { type: 'date', value: to, min: from || null, max: localDay(), 'aria-label': 'To date' });
+  a.addEventListener('change', () => {
+    b.min = a.value || '';
+    onChange?.(a.value, b.value);
+  });
+  b.addEventListener('change', () => {
+    a.max = b.value && b.value < localDay() ? b.value : localDay();
+    onChange?.(a.value, b.value);
+  });
+  return { from: a, to: b };
+}
 const KIND = {
   POSTED: 'ok',
   APPROVED: 'ok',
