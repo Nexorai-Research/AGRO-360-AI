@@ -68,11 +68,8 @@
     "e2e:foundation": "node scripts/env/e2e-foundation.ts",
     "env:directory": "node scripts/env/seed-directory.ts",
     "web:dev": "node scripts/dev/web-serve.ts",
-    "ci:standards": "node scripts/ci/standards.ts",
-    "ci:audit": "node scripts/ci/audit.ts",
     "e2e:live": "node e2e/run.mjs",
     "docs:progress": "node scripts/docs/progress.ts",
-    "docs:check": "node scripts/docs/progress.ts --check",
     "web:vendor": "node scripts/dev/vendor-three.mjs"
   },
   "dependencies": {
@@ -102,7 +99,6 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
-    "js-yaml": "^5.5.0",
     "prettier": "^3.9.10",
     "three": "^0.187.0",
     "typescript": "^5.8.3",
