@@ -26,6 +26,7 @@ export interface FranchiseListItem {
   franchiseId: string;
   code: string;
   displayName: string;
+  city: string | null;
   stateCode: string | null;
   status: FranchiseStatus;
   plan: { code: string; versionNo: number } | null;
@@ -151,7 +152,7 @@ export async function listFranchises(pool: Pool, ctx: PlatformContext, query: Li
   if (errs.length) throw validationError(errs);
 
   const sql = `
-    SELECT t.id, t.franchise_id, t.code, t.name, t.state_code, t.status, t.version, t.created_at, ${sort.col}::text AS sort_val,
+    SELECT t.id, t.franchise_id, t.code, t.name, t.city, t.state_code, t.status, t.version, t.created_at, ${sort.col}::text AS sort_val,
            s.plan_code, s.version_no, c.full_name, c.mobile, c.email
       FROM platform.tenant t
       LEFT JOIN LATERAL (SELECT plan_code, version_no FROM platform.subscription WHERE tenant_id = t.id AND effective_from <= now()
@@ -166,6 +167,7 @@ export async function listFranchises(pool: Pool, ctx: PlatformContext, query: Li
       franchise_id: string;
       code: string;
       name: string;
+      city: string | null;
       state_code: string | null;
       status: FranchiseStatus;
       version: number;
@@ -187,6 +189,7 @@ export async function listFranchises(pool: Pool, ctx: PlatformContext, query: Li
       franchiseId: r.franchise_id,
       code: r.code,
       displayName: r.name,
+      city: r.city,
       stateCode: r.state_code,
       status: r.status,
       plan: r.plan_code && r.version_no !== null ? { code: r.plan_code, versionNo: r.version_no } : null,
@@ -209,6 +212,7 @@ export interface FranchiseDetail {
   legalName: string | null;
   businessType: string | null;
   address: string | null;
+  city: string | null;
   stateCode: string | null;
   gstin: string | null;
   status: FranchiseStatus;
@@ -252,6 +256,7 @@ export async function getFranchise(
       legal_name: string | null;
       business_type: string | null;
       address: string | null;
+      city: string | null;
       state_code: string | null;
       gstin: string | null;
       status: FranchiseStatus;
@@ -261,7 +266,7 @@ export async function getFranchise(
       created_at: Date;
       updated_at: Date;
     }>(
-      `SELECT id, franchise_id, code, name, legal_name, business_type, address, state_code, gstin, status, status_reason, status_changed_at, version, created_at, updated_at
+      `SELECT id, franchise_id, code, name, legal_name, business_type, address, city, state_code, gstin, status, status_reason, status_changed_at, version, created_at, updated_at
          FROM platform.tenant WHERE id = $1`,
       [id],
     );
@@ -311,6 +316,7 @@ export async function getFranchise(
       legalName: r.legal_name,
       businessType: r.business_type,
       address: r.address,
+      city: r.city,
       stateCode: r.state_code,
       gstin: r.gstin,
       status: r.status,

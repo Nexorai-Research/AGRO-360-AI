@@ -17,6 +17,8 @@ export interface IdentityProvider {
   createUser(u: { username: string; email: string | null; fullName: string; mobile: string; tenantId: string }): Promise<{ sub: string }>;
   /** Sends the "set your password" invitation (IdP-side required action). */
   sendInvite(sub: string): Promise<void>;
+  /** Sets a one-time password the person must change at the first sign-in (used when the platform console hands the first admin their login). */
+  setTemporaryPassword?(sub: string, password: string): Promise<void>;
   setEnabled(sub: string, enabled: boolean): Promise<void>;
   revokeSessions(sub: string): Promise<void>;
   listSessions(sub: string): Promise<IdpSession[]>;

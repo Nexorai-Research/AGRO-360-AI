@@ -2,7 +2,6 @@
 // the path a user took through the system and a performance profile to prepare a conversation with a specific user. Franchise administrators see their own franchise; the platform
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { api, qs } from '../api.js';
-import { skyline } from '../scene.js';
 import { action, badge, h, liveSearch, page, table, toast } from '../ui.js';
 import { ico } from '../icons.js';
 
@@ -35,15 +34,35 @@ const SURFACE = {
 const adoptionBadge = (a) => badge(ADOPTION_LABEL[a] ?? a, ADOPTION_KIND[a] ?? 'off');
 const sevKind = { info: 'off', warn: 'warn', bad: 'bad' };
 
-let remembered = { days: 30 };
+// the period on screen: the last N days, or a chosen range (from / to, inclusive calendar days)
+let remembered = { days: 30, from: null, to: null };
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const isCustom = () => Boolean(remembered.from && remembered.to);
+/** The query the API takes for the period on screen. */
+const windowQs = () => (isCustom() ? { from: remembered.from, to: remembered.to } : { days: remembered.days });
+/** "in 30 days" / "from 2026-11-01 to 2026-11-20", for the notes under the cards. */
+const periodText = (o) => (o.from ? `from ${o.from} to ${o.to}` : `in ${o.days} days`);
+const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: 'short', day: '2-digit' });
+const longDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
-function tile(label, value, note, kind) {
-  return h(
-    'div',
-    { class: `tile obs-tile${kind ? ` ${kind}` : ''}` },
-    h('span', { class: 'tile-label' }, label),
+function tile(label, value, note, kind, { onClick, hint, active } = {}) {
+  const kids = [
+    h('span', { class: 'tile-label' }, label, onClick ? h('span', { class: 'tile-go', 'aria-hidden': 'true' }, ' \u203a') : null),
     h('span', { class: 'tile-value num' }, String(value)),
     note ? h('span', { class: 'muted small' }, note) : null,
+  ];
+  if (!onClick) return h('div', { class: `tile obs-tile${kind ? ` ${kind}` : ''}` }, ...kids);
+  // a card that does something is a button: it can be reached with the keyboard and says what it will do
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: `tile obs-tile interactive${kind ? ` ${kind}` : ''}${active ? ' selected' : ''}`,
+      title: hint ?? null,
+      'aria-pressed': active ? 'true' : 'false',
+      onClick,
+    },
+    ...kids,
   );
 }
 
@@ -66,7 +85,23 @@ function bars(rows, { empty = 'Nothing yet.' } = {}) {
   );
 }
 
-function rangeBar(onChange, extra) {
+/** onChange({ days, from, to }): from / to are set for a chosen range and null for "the last N days". */
+function rangeBar(onChange, extra, { custom: allowCustom = true } = {}) {
+  const custom = allowCustom && isCustom();
+  const today = localDay();
+  const earliest = localDay(new Date(Date.now() - 89 * 86_400_000));
+  const from = h('input', { type: 'date', value: remembered.from ?? earliest, min: earliest, max: today, 'aria-label': 'From date' });
+  const to = h('input', { type: 'date', value: remembered.to ?? today, min: earliest, max: today, 'aria-label': 'To date' });
+  const apply = h('button', { type: 'button', class: 'btn small primary' }, 'Apply');
+  const box = h('span', { class: 'obs-custom', hidden: !custom || null }, h('label', {}, 'From ', from), h('label', {}, 'To ', to), apply);
+  // From never after To, neither in the future
+  from.addEventListener('change', () => (to.min = from.value || earliest));
+  to.addEventListener('change', () => (from.max = to.value || today));
+  apply.addEventListener('click', () => {
+    if (!from.value || !to.value) return toast('Choose both dates', 'err');
+    if (from.value > to.value) return toast('The start date cannot be after the end date', 'err');
+    onChange({ days: remembered.days, from: from.value, to: to.value });
+  });
   return h(
     'div',
     { class: 'toolbar obs-toolbar' },
@@ -76,10 +111,19 @@ function rangeBar(onChange, extra) {
       h('span', { class: 'muted small' }, 'Period'),
       h(
         'select',
-        { 'aria-label': 'Period', onChange: (e) => onChange(Number(e.target.value)) },
-        DAY_CHOICES.map((d) => h('option', { value: d, selected: d === remembered.days || null }, `Last ${d} days`)),
+        {
+          'aria-label': 'Period',
+          onChange: (e) => {
+            if (e.target.value === 'custom') return (box.hidden = false);
+            box.hidden = true;
+            onChange({ days: Number(e.target.value), from: null, to: null });
+          },
+        },
+        DAY_CHOICES.map((d) => h('option', { value: d, selected: (!custom && d === remembered.days) || null }, `Last ${d} days`)),
+        allowCustom ? h('option', { value: 'custom', selected: custom || null }, 'Custom range...') : null,
       ),
     ),
+    box,
     extra,
   );
 }
@@ -144,19 +188,137 @@ function issuesTable(issues) {
   );
 }
 
-let live = null; // the skyline on screen, so its graphics are released when the screen is replaced
-function drawSkyline(daily) {
-  live?.cleanup?.();
-  live = skyline(daily);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined && v !== false) el.setAttribute(k, String(v));
+  for (const c of kids.flat()) if (c) el.append(c);
+  return el;
+}
+const niceMax = (v) => {
+  const p = 10 ** Math.floor(Math.log10(Math.max(1, v)));
+  const m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+};
+/**
+ * One column per day: its height is everything done that day, a red cap on top is that day's errors (and an amber cap its warnings). A date under the columns, a scale on the left,
+ * a tooltip with the day's figures on hover or focus, and a click on a column shows only that day. `daily` = [{ day, events, users, errors, warnings }].
+ */
+function activityChart(daily, { onPick, picked }) {
+  if (!daily.length) return h('p', { class: 'empty' }, 'No activity yet.');
+  const W = 760;
+  const H = 250;
+  const L = 46;
+  const T = 14;
+  const B = 34;
+  const max = niceMax(Math.max(1, ...daily.map((d) => d.events)));
+  const plotW = W - L - 10;
+  const plotH = H - T - B;
+  const bw = plotW / daily.length;
+  const bar = Math.max(4, Math.min(48, bw * 0.7));
+  const y = (v) => T + plotH - (v / max) * plotH;
+  const every = Math.max(1, Math.ceil(daily.length / 8));
+  const tip = h('div', { class: 'obs-tip', hidden: true, role: 'tooltip' });
+  const wrap = h('div', { class: 'obs-chart-wrap' });
+  const show = (d, x) => {
+    tip.replaceChildren(
+      h('strong', {}, longDay(d.day)),
+      h('div', {}, `Total events: ${num(d.events)}`),
+      h('div', {}, `Active users: ${num(d.users)}`),
+      h('div', { class: d.errors ? 'obs-tip-bad' : '' }, `Errors: ${num(d.errors)}`),
+      h('div', { class: d.warnings ? 'obs-tip-warn' : '' }, `Warnings: ${num(d.warnings)}`),
+      h('div', { class: 'muted small' }, picked === d.day ? 'Click to show the whole period again' : 'Click to show only this day'),
+    );
+    tip.hidden = false;
+    const left = (x / W) * wrap.clientWidth;
+    tip.style.left = `${Math.min(Math.max(8, left - tip.offsetWidth / 2), Math.max(8, wrap.clientWidth - tip.offsetWidth - 8))}px`;
+  };
+  const chart = svg(
+    'svg',
+    { viewBox: `0 0 ${W} ${H}`, class: 'obs-chart', role: 'group', 'aria-label': 'Activity per day' },
+    // scale: three lines and their values
+    [0, 0.5, 1].map((f) => {
+      const v = Math.round(max * f);
+      return svg(
+        'g',
+        { class: 'obs-grid' },
+        svg('line', { x1: L, x2: W - 10, y1: y(v), y2: y(v) }),
+        svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, nf.format(v)),
+      );
+    }),
+    daily.map((d, i) => {
+      const cx = L + bw * i + bw / 2;
+      const bx = cx - bar / 2;
+      const top = y(d.events);
+      const base = y(0);
+      const errH = d.errors ? Math.max(6, Math.min(plotH * 0.5, (d.errors / max) * plotH)) : 0;
+      const warnH = d.warnings ? Math.max(4, Math.min(plotH * 0.3, (d.warnings / max) * plotH)) : 0;
+      const g = svg(
+        'g',
+        {
+          class: `obs-day${picked === d.day ? ' picked' : ''}`,
+          tabindex: 0,
+          role: 'button',
+          'aria-pressed': picked === d.day ? 'true' : 'false',
+          'aria-label': `${longDay(d.day)}: ${num(d.events)} events, ${num(d.users)} users, ${num(d.errors)} errors, ${num(d.warnings)} warnings. Press to ${picked === d.day ? 'show the whole period' : 'show only this day'}`,
+        },
+        svg('rect', { class: 'obs-hit', x: L + bw * i, y: T, width: bw, height: plotH + B - 6 }),
+        svg('rect', { class: 'obs-bar', x: bx, y: Math.min(top, base - 2), width: bar, height: Math.max(2, base - top), rx: 2 }),
+        warnH ? svg('rect', { class: 'obs-cap-warn', x: bx, y: Math.min(top, base - 2) - warnH - (errH ? errH : 0), width: bar, height: warnH, rx: 2 }) : null,
+        errH ? svg('rect', { class: 'obs-cap-err', x: bx, y: Math.min(top, base - 2) - errH, width: bar, height: errH, rx: 2 }) : null,
+        i % every === 0 || i === daily.length - 1 ? svg('text', { class: 'obs-xlabel', x: cx, y: H - 12, 'text-anchor': 'middle' }, shortDay(d.day)) : null,
+      );
+      g.addEventListener('pointerenter', () => show(d, cx));
+      g.addEventListener('focus', () => show(d, cx));
+      g.addEventListener('pointerleave', () => (tip.hidden = true));
+      g.addEventListener('blur', () => (tip.hidden = true));
+      g.addEventListener('click', () => onPick?.(picked === d.day ? null : d.day));
+      g.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick?.(picked === d.day ? null : d.day)));
+      return g;
+    }),
+  );
+  wrap.append(chart, tip);
+  return wrap;
+}
+
+/** The activity card. `onPick(day | null)`: a click on a day shows only that day (the period becomes that one day); the same day again goes back. */
+function drawSkyline(daily, onPick) {
+  const picked = isCustom() && remembered.from === remembered.to ? remembered.from : null;
   return h(
     'section',
     { class: 'card obs-hero' },
     h('h2', {}, 'Activity skyline'),
-    h('p', { class: 'muted small' }, 'One block per day: its height is the number of things people did that day; a red cap shows that day’s errors.'),
-    live,
+    h(
+      'p',
+      { class: 'muted small' },
+      'One column per day: its height is the number of things people did that day. A red cap on top is that day’s errors, an amber cap its warnings.',
+    ),
+    h(
+      'div',
+      { class: 'obs-legend small' },
+      h('span', {}, h('i', { class: 'sw sw-bar' }), ' Activity'),
+      h('span', {}, h('i', { class: 'sw sw-warn' }), ' Warnings'),
+      h('span', {}, h('i', { class: 'sw sw-err' }), ' Errors'),
+      h('span', { class: 'muted' }, 'Hover a day for its figures; click it to show only that day.'),
+    ),
+    picked
+      ? h(
+          'div',
+          { class: 'obs-chip' },
+          `Showing only ${longDay(picked)}`,
+          h('button', { type: 'button', class: 'btn small', onClick: () => onPick?.(null) }, 'Show the whole period'),
+        )
+      : null,
+    activityChart(daily, { onPick, picked }),
     dailyTable(daily),
   );
 }
+/** A click on a day: that single day becomes the period; the same day again returns to the last 30 days. */
+const pickDay = (reload) => (day) => {
+  if (day) Object.assign(remembered, { from: day, to: day });
+  else Object.assign(remembered, { from: null, to: null });
+  reload();
+};
 
 // ---- a franchise's own view ---------------------------------------------------------------------------------------------------------------------------------
 
@@ -167,7 +329,7 @@ export async function observabilityPage(ctx) {
 
   async function load() {
     root.replaceChildren(h('p', { class: 'muted' }, 'Loading'));
-    const o = await api('GET', `/observability/overview${qs({ days: remembered.days })}`);
+    const o = await api('GET', `/observability/overview${qs(windowQs())}`);
     const tabs = [
       ['overview', 'Overview'],
       ['users', `Users (${o.users.length})`],
@@ -191,7 +353,7 @@ export async function observabilityPage(ctx) {
         OBSERVABILITY_NAME,
         `How your people use the application: website, APIs, background jobs and mobile. Activity is kept for ${o.retentionDays} days.`,
         rangeBar(
-          (d) => ((remembered.days = d), load().catch(fail)),
+          (w) => (Object.assign(remembered, w), load().catch(fail)),
           h('button', { type: 'button', class: 'btn', onClick: () => load().catch(fail) }, ico('refresh'), ' Refresh'),
         ),
         h(
@@ -226,14 +388,17 @@ export async function observabilityPage(ctx) {
         'div',
         { class: 'tiles' },
         tile('Active users', `${num(t.activeUsers)} / ${num(t.accounts)}`, 'who used the application, of all accounts'),
-        tile('Activity', num(t.events), `things done in ${o.days} days`),
+        tile('Activity', num(t.events), `things done ${periodText(o)}`),
         tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
         tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
         tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
         tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster'),
         tile('Need training', num(t.trainingNeeded), 'people the signals point to', t.trainingNeeded ? 'warn' : ''),
       ),
-      drawSkyline(o.daily),
+      drawSkyline(
+        o.daily,
+        pickDay(() => load().catch(fail)),
+      ),
       h('section', { class: 'card' }, h('h2', {}, 'Where the activity comes from'), surfaceCards(o.surfaces)),
       h(
         'div',
@@ -416,7 +581,7 @@ async function userPage(ctx, userId) {
         'div',
         { class: 'toolbar' },
         h('a', { class: 'btn', href: '#/observability' }, '← All users'),
-        rangeBar((d) => ((remembered.days = d), ctx.sub && observabilityPage(ctx).catch((e) => toast(e.message, 'err')))),
+        rangeBar((w) => (Object.assign(remembered, w), ctx.sub && observabilityPage(ctx).catch((e) => toast(e.message, 'err'))), null, { custom: false }),
       ),
       h(
         'div',
@@ -494,39 +659,94 @@ async function userPage(ctx, userId) {
 export async function platformObservabilityPage(ctx) {
   if (ctx.sub?.[0]) return franchisePage(ctx, ctx.sub[0]);
   const root = h('div');
-  const state = { q: '' };
+  const state = { q: '', focus: '' };
   const fail = (e) => root.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, e.message));
+  // what a card shows when it is clicked: the franchises it is about
+  const FOCUS = {
+    quiet: ['Franchises that have gone quiet', (f) => f.status === 'ACTIVE' && f.events === 0],
+    active: ['Franchises with active users', (f) => f.activeUsers > 0],
+    activity: ['Franchises with activity', (f) => f.events > 0],
+    errors: ['Franchises with errors', (f) => f.errors > 0],
+    slow: ['Franchises with slow answers', (f) => f.slow > 0],
+  };
+  const focusOn = (k) => () => {
+    state.focus = state.focus === k ? '' : k;
+    load()
+      .then(() => document.getElementById('obs-franchise-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+      .catch(fail);
+  };
 
   async function load() {
     root.replaceChildren(h('p', { class: 'muted' }, 'Loading'));
-    const o = await api('GET', `/platform/observability/overview${qs({ days: remembered.days })}`);
+    const o = await api('GET', `/platform/observability/overview${qs(windowQs())}`);
     const t = o.totals;
-    const list = o.franchises.filter((f) => !state.q || `${f.name} ${f.code}`.toLowerCase().includes(state.q.toLowerCase()));
+    const list = o.franchises.filter(
+      (f) => (!state.q || `${f.name} ${f.code}`.toLowerCase().includes(state.q.toLowerCase())) && (!state.focus || FOCUS[state.focus][1](f)),
+    );
     root.replaceChildren(
       page(
         OBSERVABILITY_NAME,
         `Usage of the product, franchise by franchise. Activity is kept for ${o.retentionDays} days.`,
         rangeBar(
-          (d) => ((remembered.days = d), load().catch(fail)),
+          (w) => (Object.assign(remembered, w), load().catch(fail)),
           h('button', { type: 'button', class: 'btn', onClick: () => load().catch(fail) }, ico('refresh'), ' Refresh'),
         ),
         h(
           'div',
           { class: 'tiles' },
-          tile('Franchises', num(t.franchises), 'on the platform'),
-          tile('Gone quiet', num(t.quietFranchises), `active franchises with no activity in ${o.days} days`, t.quietFranchises ? 'warn' : ''),
-          tile('Active users', num(t.activeUsers), 'across all franchises'),
-          tile('Activity', num(t.events), `things done in ${o.days} days`),
-          tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
-          tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
-          tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster'),
+          tile('Franchises', num(t.franchises), 'on the platform', '', {
+            onClick: focusOn(''),
+            hint: 'Show every franchise in the table below',
+            active: !state.focus,
+          }),
+          tile('Gone quiet', num(t.quietFranchises), `active franchises with no activity ${periodText(o)}`, t.quietFranchises ? 'warn' : '', {
+            onClick: focusOn('quiet'),
+            hint: 'Show only the franchises that have gone quiet',
+            active: state.focus === 'quiet',
+          }),
+          tile('Active users', num(t.activeUsers), 'across all franchises', '', {
+            onClick: focusOn('active'),
+            hint: 'Show only the franchises with active users',
+            active: state.focus === 'active',
+          }),
+          tile('Activity', num(t.events), `things done ${periodText(o)}`, '', {
+            onClick: focusOn('activity'),
+            hint: 'Show only the franchises that did something',
+            active: state.focus === 'activity',
+          }),
+          tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : '', {
+            onClick: focusOn('errors'),
+            hint: 'Show only the franchises that had errors',
+            active: state.focus === 'errors',
+          }),
+          tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : '', {
+            onClick: focusOn('slow'),
+            hint: 'Show only the franchises with slow answers',
+            active: state.focus === 'slow',
+          }),
+          tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster', '', {
+            onClick: focusOn('slow'),
+            hint: 'Show the franchises with slow answers',
+            active: state.focus === 'slow',
+          }),
         ),
-        drawSkyline(o.daily),
+        drawSkyline(
+          o.daily,
+          pickDay(() => load().catch(fail)),
+        ),
         h('section', { class: 'card' }, h('h2', {}, 'Where the activity comes from'), surfaceCards(o.surfaces)),
         h(
           'section',
-          { class: 'card' },
+          { class: 'card', id: 'obs-franchise-table' },
           h('h2', {}, 'Franchise-wise usage'),
+          state.focus
+            ? h(
+                'div',
+                { class: 'obs-chip' },
+                `Showing: ${FOCUS[state.focus][0]} (${list.length})`,
+                h('button', { type: 'button', class: 'btn small', onClick: focusOn(state.focus) }, 'Show all'),
+              )
+            : null,
           h(
             'div',
             { class: 'toolbar' },
@@ -585,24 +805,27 @@ export async function platformObservabilityPage(ctx) {
 
 async function franchisePage(ctx, id) {
   const root = h('div');
-  const o = await api('GET', `/platform/observability/franchises/${encodeURIComponent(id)}${qs({ days: remembered.days })}`);
+  const o = await api('GET', `/platform/observability/franchises/${encodeURIComponent(id)}${qs(windowQs())}`);
   const t = o.totals;
   root.append(
     page(
       o.franchise.name,
-      `${o.franchise.code} · ${o.franchise.status} · last ${o.days} days`,
+      `${o.franchise.code} · ${o.franchise.status} · ${o.from ? `${o.from} to ${o.to}` : `last ${o.days} days`}`,
       h('div', { class: 'toolbar' }, h('a', { class: 'btn', href: '#/observability' }, '← All franchises')),
       h(
         'div',
         { class: 'tiles' },
         tile('Active users', num(t.activeUsers), 'who used the application'),
-        tile('Activity', num(t.events), `things done in ${o.days} days`),
+        tile('Activity', num(t.events), `things done ${periodText(o)}`),
         tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
         tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
         tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
         tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster'),
       ),
-      drawSkyline(o.daily),
+      drawSkyline(
+        o.daily,
+        pickDay(() => franchisePage(ctx, id)),
+      ),
       h('section', { class: 'card' }, h('h2', {}, 'Where the activity comes from'), surfaceCards(o.surfaces)),
       h(
         'section',

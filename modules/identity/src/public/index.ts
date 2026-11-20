@@ -4,7 +4,18 @@
 
 export { resolveSubjectAccess, identityProvisioner } from '../application/access.ts';
 export type { BranchDirectory, SubjectAccess } from '../application/access.ts';
-export { createUser, updateUser, deactivateUser, reactivateUser, linkIdentity, getUser, listUsers, getIdpSubject } from '../application/users.ts';
+export {
+  createFirstAdmin,
+  findPrimaryAdmin,
+  createUser,
+  updateUser,
+  deactivateUser,
+  reactivateUser,
+  linkIdentity,
+  getUser,
+  listUsers,
+  getIdpSubject,
+} from '../application/users.ts';
 export type { UserView, Deps as UserDeps } from '../application/users.ts';
 export { listRoles, listPermissions, createRole, renameRole, deleteRole, setRolePermissions, setRoleLimits, getEffectiveLimit } from '../application/roles.ts';
 export type { RoleView } from '../application/roles.ts';

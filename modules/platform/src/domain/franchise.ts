@@ -36,6 +36,8 @@ export interface FranchiseProfile {
   displayName: string;
   businessType: string;
   address: string | null;
+  /** The city or district the franchise operates from (shown as its Location). */
+  city: string | null;
   stateCode: string;
   gstin: string | null;
   contact: { fullName: string; mobile: string; email: string };
@@ -110,6 +112,7 @@ export function parseCreateFranchise(body: unknown): CreateFranchiseInput {
   const displayName = str(body, 'displayName', errs, { min: 2, max: 120 });
   const businessType = str(body, 'businessType', errs, { min: 2, max: 60 });
   const address = str(body, 'address', errs, { min: 2, max: 500, optional: true });
+  const city = str(body, 'city', errs, { min: 2, max: 80, optional: true });
   const stateCode = str(body, 'stateCode', errs, { min: 2, max: 2 });
   if (stateCode !== null && !STATE_RE.test(stateCode)) errs.push({ field: 'stateCode', message: 'must be a 2-digit state code' });
   let gstin = str(body, 'gstin', errs, { min: 15, max: 15, optional: true });
@@ -127,7 +130,7 @@ export function parseCreateFranchise(body: unknown): CreateFranchiseInput {
   if (!UUID_RE.test(planVersionId)) errs.push({ field: 'planVersionId', message: 'must be a plan version id (uuid)' });
   const contact = parseContact(body.contact, errs, false);
   // Mass-assignment guard (AB-11): anything outside the allow-list is rejected, never silently stored (tenant id, status, version, ids...).
-  const allowed = new Set(['legalName', 'displayName', 'businessType', 'address', 'stateCode', 'gstin', 'code', 'planVersionId', 'contact']);
+  const allowed = new Set(['legalName', 'displayName', 'businessType', 'address', 'city', 'stateCode', 'gstin', 'code', 'planVersionId', 'contact']);
   for (const k of Object.keys(body)) if (!allowed.has(k)) errs.push({ field: k, message: 'is not an accepted field' });
   if (errs.length) throw validationError(errs);
   return {
@@ -135,6 +138,7 @@ export function parseCreateFranchise(body: unknown): CreateFranchiseInput {
     displayName: displayName!,
     businessType: businessType!,
     address,
+    city,
     stateCode: stateCode!,
     gstin,
     code,
@@ -148,6 +152,7 @@ export interface FranchisePatch {
   displayName?: string;
   businessType?: string;
   address?: string | null;
+  city?: string | null;
   stateCode?: string;
   gstin?: string | null;
   contact?: { fullName?: string; mobile?: string; email?: string };
@@ -158,7 +163,7 @@ export function parsePatchFranchise(body: unknown, current: { stateCode: string 
   const errs: FieldError[] = [];
   if (!isObj(body)) throw validationError([{ field: 'body', message: 'must be a JSON object' }]);
   const patch: FranchisePatch = {};
-  const allowed = new Set(['legalName', 'displayName', 'businessType', 'address', 'stateCode', 'gstin', 'contact', 'expectedVersion']);
+  const allowed = new Set(['legalName', 'displayName', 'businessType', 'address', 'city', 'stateCode', 'gstin', 'contact', 'expectedVersion']);
   for (const k of Object.keys(body))
     if (!allowed.has(k)) errs.push({ field: k, message: k === 'code' || k === 'id' || k === 'franchiseId' ? 'is immutable' : 'is not an accepted field' });
   if (body.legalName !== undefined) {
@@ -174,6 +179,7 @@ export function parsePatchFranchise(body: unknown, current: { stateCode: string 
     if (v !== null) patch.businessType = v;
   }
   if (body.address !== undefined) patch.address = body.address === null ? null : str(body, 'address', errs, { min: 2, max: 500 });
+  if (body.city !== undefined) patch.city = body.city === null ? null : str(body, 'city', errs, { min: 2, max: 80 });
   if (body.stateCode !== undefined) {
     const v = str(body, 'stateCode', errs, { min: 2, max: 2 });
     if (v !== null && !STATE_RE.test(v)) errs.push({ field: 'stateCode', message: 'must be a 2-digit state code' });
