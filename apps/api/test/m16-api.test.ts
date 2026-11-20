@@ -189,7 +189,7 @@ test('jobs: the list shows every job; settings are validated; run now records a 
   const jobs = (await call('GET', '/integration/jobs', A.admin)).body.items as { key: string; enabled: boolean }[];
   assert.deepEqual(
     jobs.map((j) => j.key),
-    ['crm.pass', 'webhooks.fanout', 'webhooks.deliver', 'health.sample', 'integrity.check', 'backup.run', 'retention.purge'],
+    ['crm.pass', 'sales.dayend', 'webhooks.fanout', 'webhooks.deliver', 'health.sample', 'integrity.check', 'backup.run', 'retention.purge'],
   );
   assert.equal((await call('PUT', '/integration/jobs/health.sample', A.admin, { intervalMinutes: 1 }, key())).status, 400);
   assert.equal((await call('PUT', '/integration/jobs/health.sample', A.admin, { intervalMinutes: 30 }, key())).status, 200);
