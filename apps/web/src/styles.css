@@ -4010,3 +4010,33 @@ button.btn:disabled[title] {
   gap: 6px;
   color: var(--muted);
 }
+
+/* ---- Sales: action groups, day-end countdown, register totals ------------------------------------------------------------------------------ */
+.action-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+.dayend-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn);
+  border-radius: 12px;
+  background: rgba(230, 160, 30, 0.16);
+}
+.totals-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-top: 2px solid var(--line-strong);
+  font-variant-numeric: tabular-nums;
+}

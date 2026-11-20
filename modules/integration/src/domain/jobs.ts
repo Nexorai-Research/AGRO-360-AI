@@ -18,6 +18,7 @@ export interface JobDef {
 /** The jobs the platform timer knows. The work itself is registered by the API layer (the modules do not know about M16). */
 export const JOB_DEFS: readonly JobDef[] = [
   { key: 'crm.pass', title: 'CRM, collections, stock, compliance, finance and AI daily pass', defaultIntervalMinutes: 5, owner: 'M08/M09/M05/M11/M10/M15' },
+  { key: 'sales.dayend', title: 'Close the day automatically at the branch closing time', defaultIntervalMinutes: 5, owner: 'M07', quiet: true },
   { key: 'webhooks.fanout', title: 'Turn new business events into webhook deliveries', defaultIntervalMinutes: 5, owner: 'M16', quiet: true },
   { key: 'webhooks.deliver', title: 'Send due webhook deliveries', defaultIntervalMinutes: 5, owner: 'M16', quiet: true },
   { key: 'health.sample', title: 'Record service health samples', defaultIntervalMinutes: 5, owner: 'M16' },

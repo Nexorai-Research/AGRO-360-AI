@@ -10,8 +10,13 @@ import {
   FULL_SALES_ACCESS,
   NO_SALES_ACCESS,
   cancelInvoice,
+  autoCloseDue,
   closeDay,
   closeShift,
+  listDayEndSchedules,
+  listDayEnds,
+  postponeDayEnd,
+  setDayEndSchedule,
   createSalesReturn,
   finalizeInvoice,
   getInvoice,
@@ -651,4 +656,54 @@ test('UC-043 the invoice is also available as a real PDF with the same figures a
   assert.match(text, /PEST\/2026\/0077/);
   const inv = await run(w, (tx) => getInvoice(tx, a.invoiceId));
   assert.ok(text.includes(inv.number), 'the invoice number is on the page');
+});
+
+test('automatic day-end: schedule per branch, postpone by a manager, closes by itself after the cut-off, waits for open shifts, records AUTO', async () => {
+  const w = await world('sd1');
+  const manager = uuidv7();
+  const cashier = uuidv7();
+  const before = (await run(w, (tx) => listDayEndSchedules(tx))).find((b) => b.branchId === w.branchId)!;
+  assert.deepEqual([before.enabled, before.closeTime, before.reminderMinutes, before.autoClose, before.closedToday], [false, '21:00', 15, true, false]);
+  // a time of 00:00 is always behind us, so the cut-off has passed
+  const set = await run(w, (tx) => setDayEndSchedule(tx, w.branchId, { enabled: true, closeTime: '00:00', reminderMinutes: 10, autoClose: true }), manager);
+  assert.deepEqual([set.enabled, set.closeTime, set.reminderMinutes], [true, '00:00', 10]);
+  assert.ok(set.minutesToClose <= 0);
+  await refused(
+    run(w, (tx) => setDayEndSchedule(tx, w.branchId, { closeTime: '25:99' }), manager),
+    'VALIDATION_FAILED',
+  );
+  // an open shift blocks the close, and the branch says why
+  const sh = await run(w, (tx) => openShift(tx, { branchId: w.branchId, openingCash: '0' }), cashier);
+  assert.deepEqual(await run(w, (tx) => autoCloseDue(tx), manager), { closed: 0, blocked: 1 });
+  const blockedRow = (await run(w, (tx) => listDayEndSchedules(tx))).find((b) => b.branchId === w.branchId)!;
+  assert.match(blockedRow.lastResult ?? '', /shift/);
+  await run(w, (tx) => closeShift(tx, sh.id, { countedCash: '0' }, { isManager: true }), manager);
+  // a postpone holds the close back
+  const held = await run(w, (tx) => postponeDayEnd(tx, w.branchId, { minutes: 30 }), manager);
+  assert.ok(held.postponedUntil && Date.parse(held.postponedUntil) > Date.now());
+  assert.deepEqual(await run(w, (tx) => autoCloseDue(tx), manager), { closed: 0, blocked: 0 });
+  await refused(
+    run(w, (tx) => postponeDayEnd(tx, w.branchId, { minutes: 1 }), manager),
+    'VALIDATION_FAILED',
+  );
+  // changing the schedule clears the postpone; the next pass closes the day, on behalf of the person who set it up
+  await run(w, (tx) => setDayEndSchedule(tx, w.branchId, { reminderMinutes: 5 }), manager);
+  assert.deepEqual(await run(w, (tx) => autoCloseDue(tx), manager), { closed: 1, blocked: 0 });
+  const days = await run(w, (tx) => listDayEnds(tx, w.branchId));
+  assert.equal(days.length, 1);
+  assert.deepEqual([days[0]!.source, days[0]!.closedBy], ['AUTO', manager]);
+  assert.equal((await run(w, (tx) => listDayEndSchedules(tx))).find((b) => b.branchId === w.branchId)!.closedToday, true);
+  assert.deepEqual(await run(w, (tx) => autoCloseDue(tx), manager), { closed: 0, blocked: 0 }); // already closed: nothing more
+  await refused(
+    run(w, (tx) => postponeDayEnd(tx, w.branchId, { minutes: 30 }), manager),
+    'DAY_ALREADY_CLOSED',
+  );
+  // "only remind" never closes
+  const w2 = await world('sd2');
+  await run(w2, (tx) => setDayEndSchedule(tx, w2.branchId, { enabled: true, closeTime: '00:00', autoClose: false }), manager);
+  assert.deepEqual(await run(w2, (tx) => autoCloseDue(tx), manager), { closed: 0, blocked: 0 });
+  assert.equal((await run(w2, (tx) => listDayEnds(tx, w2.branchId))).length, 0);
+  // a manual close is recorded as MANUAL
+  await run(w2, (tx) => closeDay(tx, { branchId: w2.branchId, businessDate: D }), manager);
+  assert.equal((await run(w2, (tx) => listDayEnds(tx, w2.branchId)))[0]!.source, 'MANUAL');
 });

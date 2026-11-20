@@ -505,6 +505,71 @@ export function rowActions({ view, edit, remove, after, removeLabel = 'Delete', 
   );
 }
 
+/** View / Edit / Delete buttons for a row. A button that cannot be used right now stays visible but disabled, with the reason as its tooltip, so every row looks the same. */
+export function rowBtns(items) {
+  return h(
+    'span',
+    { class: 'row-actions' },
+    items.filter(Boolean).map((b) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: `btn small${b.danger ? ' danger' : ''}`,
+          disabled: b.disabled ? true : null,
+          title: b.disabled ? b.why : null,
+          'aria-label': b.label,
+          onClick: async () => {
+            try {
+              await b.run();
+            } catch (e) {
+              toast(e.message, 'err');
+            }
+          },
+        },
+        b.label,
+      ),
+    ),
+  );
+}
+/** Read-only details in a dialog: pairs of [label, value]. */
+export const viewDialog = (title, pairs) =>
+  formDialog({
+    title,
+    submitLabel: 'Close',
+    intro: h(
+      'dl',
+      { class: 'kv' },
+      pairs.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v === null || v === undefined || v === '' ? '-' : v)]),
+    ),
+  });
+/**
+ * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }].
+ * Changing a filter redraws the table.
+ */
+export function filteredTable({ columns, rows, empty, name, filters = [] }) {
+  const holder = h('div');
+  const state = filters.map(() => '');
+  const sels = filters.map((f, i) =>
+    h(
+      'select',
+      {
+        'aria-label': f.label,
+        onChange: (e) => {
+          state[i] = e.target.value;
+          draw();
+        },
+      },
+      [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
+    ),
+  );
+  const draw = () => {
+    const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
+    holder.replaceChildren(table(columns, shown, empty, { name, filters: sels, search: true, pager: true }));
+  };
+  draw();
+  return holder;
+}
 /** Pure: the slice of `items` on page `page` (0-based) with `size` rows per page, and the numbers the pager prints. */
 export function pageSlice(items, page, size) {
   const pages = Math.max(1, Math.ceil(items.length / size));

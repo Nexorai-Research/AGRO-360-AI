@@ -296,7 +296,8 @@ export async function dayEndSummary(tx: Tx, branchId: string, date: string, scop
     cashDeposits: String(dep.count),
   };
 }
-export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[]) {
+/** `opts.auto`: the scheduled close (dayend-schedule.ts) - the day is recorded as closed automatically, on behalf of the person who set the schedule up. */
+export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[], opts: { auto?: { actorId: string } } = {}) {
   const r = new Reader(body, ['branchId', 'businessDate', 'note']);
   const branchId = r.uuid('branchId', { required: true });
   const businessDate = r.date('businessDate', { required: true });
@@ -311,8 +312,8 @@ export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[])
   const summary = await dayEndSummary(tx, branchId!, businessDate!);
   const id = uuidv7();
   await tx.query(
-    `INSERT INTO sales.day_end (tenant_id, id, branch_id, business_date, summary, note, closed_by) VALUES (shared.current_tenant(), $1,$2,$3::date,$4::jsonb,$5,$6)`,
-    [id, branchId, businessDate, JSON.stringify(summary), note ?? null, tx.ctx.actorId],
+    `INSERT INTO sales.day_end (tenant_id, id, branch_id, business_date, summary, note, closed_by, source) VALUES (shared.current_tenant(), $1,$2,$3::date,$4::jsonb,$5,$6,$7)`,
+    [id, branchId, businessDate, JSON.stringify(summary), note ?? null, opts.auto?.actorId ?? tx.ctx.actorId, opts.auto ? 'AUTO' : 'MANUAL'],
   );
   await writeAudit(tx, { action: 'pos.dayend', targetType: 'sales.day_end', targetId: id, detail: { branchId, businessDate } });
   await writeOutbox(tx, { aggregateType: 'DayEnd', aggregateId: id, eventType: 'DayClosed', payload: { branchId, businessDate } });
@@ -321,7 +322,17 @@ export async function closeDay(tx: Tx, body: unknown, scope?: readonly string[])
 /** Day-end summaries stored before the keys were unified carry snake_case names; every reader gets the camelCase ones. */
 const camelKeys = (o: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase()), v]));
-export async function listDayEnds(tx: Tx, branchId?: string, scope?: readonly string[]) {
+export interface DayEndRow {
+  id: string;
+  branchId: string;
+  businessDate: string;
+  summary: Record<string, unknown>;
+  note: string | null;
+  closedBy: string;
+  closedAt: Date;
+  source: 'MANUAL' | 'AUTO';
+}
+export async function listDayEnds(tx: Tx, branchId?: string, scope?: readonly string[]): Promise<DayEndRow[]> {
   const p: unknown[] = [];
   let where = 'WHERE true';
   if (scope && scope.length) {
@@ -333,8 +344,8 @@ export async function listDayEnds(tx: Tx, branchId?: string, scope?: readonly st
     where += ` AND branch_id::text = $${p.length}`;
   }
   return (
-    await tx.query(
-      `SELECT id::text, branch_id::text AS "branchId", to_char(business_date,'YYYY-MM-DD') AS "businessDate", summary, note, closed_by::text AS "closedBy", closed_at AS "closedAt" FROM sales.day_end ${where} ORDER BY business_date DESC LIMIT 100`,
+    await tx.query<DayEndRow>(
+      `SELECT id::text, branch_id::text AS "branchId", to_char(business_date,'YYYY-MM-DD') AS "businessDate", summary, note, closed_by::text AS "closedBy", closed_at AS "closedAt", source FROM sales.day_end ${where} ORDER BY business_date DESC LIMIT 100`,
       p,
     )
   ).rows.map((r) => ({ ...r, summary: camelKeys(r.summary as Record<string, unknown>) }));

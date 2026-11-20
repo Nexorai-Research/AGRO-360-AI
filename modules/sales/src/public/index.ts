@@ -20,6 +20,8 @@ export {
   resumeHeldCart,
 } from '../application/pos.ts';
 export type { SalesSettings, ShiftView } from '../application/pos.ts';
+export { autoCloseDue, listDayEndSchedules, postponeDayEnd, setDayEndSchedule } from '../application/dayend-schedule.ts';
+export type { ScheduleView as DayEndScheduleView } from '../application/dayend-schedule.ts';
 export {
   getInvoice,
   listInvoices,
