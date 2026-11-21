@@ -5741,3 +5741,170 @@ dialog.modal.fullscreen:not([open]) {
 .drill-headline {
   align-items: flex-start;
 }
+
+/* ---- Home: analytics charts, search window, pages, quick actions on top ------------------------------------------------------------------------------------------ */
+.pd-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 860px) {
+  .pd-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pd-trend {
+  margin: 0 0 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.pd-trend.up {
+  color: var(--c-green);
+}
+.pd-trend.down {
+  color: var(--c-red);
+}
+.pd-chart .pd-dot {
+  fill: var(--card);
+  stroke: var(--c-green);
+  stroke-width: 3;
+}
+.pd-chart .due-bar {
+  fill: var(--c-blue);
+}
+.pd-chart .due-bar.ok {
+  fill: var(--c-green);
+}
+.pd-chart .due-bar.info {
+  fill: var(--c-blue);
+}
+.pd-chart .due-bar.warn {
+  fill: var(--c-orange);
+}
+.pd-chart .due-bar.warn2 {
+  fill: #d96a00;
+}
+.pd-chart .due-bar.bad,
+.pd-chart .due-bar.bad2 {
+  fill: var(--c-red);
+}
+.pd-bar.tone-red i {
+  background: var(--c-red);
+}
+.pd-bar.tone-orange i {
+  background: var(--c-orange);
+}
+.pd-bar.tone-purple i {
+  background: var(--c-purple);
+}
+.pd-due {
+  font-weight: 700;
+  color: var(--c-red);
+}
+.pd-paged {
+  display: grid;
+  gap: 8px;
+}
+.pd-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.pd-pager-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pd-pager-ctl select {
+  width: auto;
+  padding: 4px 8px;
+}
+.pd-table {
+  width: 100%;
+}
+.pd-search {
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow), var(--inner);
+}
+.pd-search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pd-search-box .ico,
+.pd-search-box svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--muted);
+}
+.pd-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 1rem;
+  outline: none;
+}
+.pd-search-out {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+.pd-search-out:not(:empty) {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pd-search-out h3 {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.pd-search-out ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.pd-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.pd-hit:hover,
+.pd-hit:focus-visible {
+  background: var(--soft);
+  border-color: var(--c-green);
+}
+.pd-hit small {
+  color: var(--muted);
+}
+.pd-chart .spark-area {
+  fill: rgba(21, 153, 87, 0.16);
+  stroke: none;
+}
+.pd-chart .spark-line {
+  stroke: var(--c-green);
+}
+.pd-actions {
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
