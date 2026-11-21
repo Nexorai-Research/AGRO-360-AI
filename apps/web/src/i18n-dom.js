@@ -35,18 +35,21 @@ export function makeTranslator(dict) {
 
   // A value that fills a hole is a name, a number or a short word - never part of a sentence. Without this check a short pattern such as "{0} from {1}" would match (and
   // scramble) any long sentence that happens to contain the word "from".
-  const plausible = (v) => v.length <= 48 && !/[.!?;:]s/.test(v) && v.split(/s+/).length <= 6;
+  // A value is not a sentence: a phrase such as "{0} for {1}" must never take a whole English sentence apart. A value that starts with a small letter and has three words or more is a
+  // sentence fragment, and a short pattern (little text around its holes) only takes values that look like data: a number, a capitalised name, or a phrase that has its own translation.
+  const plausible = (v) => v.length <= 48 && !/[.!?;:]\s/.test(v) && v.split(/\s+/).length <= 6 && !(/^[a-z]/.test(v) && v.split(/\s+/).length >= 3);
+  const dataLike = (v) => /\d/.test(v) || /^[A-Z]/.test(v) || v.charCodeAt(0) > 127 || exact.has(v) || v.split(/\s+/).length === 1;
 
   const lookup = (core) => {
     const hit = exact.get(core);
     if (hit !== undefined) return hit;
-    if (core === core.toUpperCase() || core === core.toLowerCase()) {
+    {
       const l = loose.get(core.toLowerCase().replace(/_/g, ' '));
       if (l !== undefined) return l;
     }
     for (const p of patterns) {
       const m = p.re.exec(core);
-      if (m && m.slice(1).every(plausible))
+      if (m && m.slice(1).every(plausible) && (p.weight >= 8 || (core.length <= 40 && m.slice(1).every(dataLike))))
         return p.tr.replace(/\{(\d+)\}/g, (_, n) => {
           const i = p.order.indexOf(Number(n));
           const v = i >= 0 ? m[i + 1] : '';
@@ -54,6 +57,26 @@ export function makeTranslator(dict) {
         });
     }
     return undefined;
+  };
+
+  // A text made of parts with no phrase of its own is translated part by part: sentences ("... due out. 0% of ..."), "code - name" / "a - b" / "a · b", and "1010 Cash in hand" (a code, then a name).
+  const pieces = (core) => {
+    let changed = false;
+    const one = (s) => {
+      const hit = lookup(s.trim());
+      if (hit !== undefined) changed = true;
+      return hit ?? s;
+    };
+    let out;
+    const sentences = core.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+    if (sentences.length > 1) out = sentences.map((s) => lookup(s) ?? pieces(s) ?? s).join(' ');
+    else {
+      const sep = [' - ', ' · '].find((x) => core.includes(x));
+      const code = /^([A-Z]*[0-9][A-Z0-9-/]*)\s+([A-Z].*)$/.exec(core);
+      if (sep) out = core.split(sep).map(one).join(sep);
+      else if (code) out = `${code[1]} ${one(code[2])}`;
+    }
+    return changed || (out !== undefined && out !== core) ? out : undefined;
   };
 
   /** The translation of `text`, or null when there is none. Spaces around the text are kept. */
@@ -79,6 +102,7 @@ export function makeTranslator(dict) {
         .join('; ');
       if (!changed) out = undefined;
     }
+    if (out === undefined) out = pieces(core);
     return out === undefined || out === core ? null : lead + out + trail;
   };
   return { tr, size: exact.size + patterns.length };

@@ -1,6 +1,7 @@
 // User Application Observability: how each franchise and each user really uses the application (web screens, API calls, background jobs, mobile devices), where it is slow or failing,
 // the path a user took through the system and a performance profile to prepare a conversation with a specific user. Franchise administrators see their own franchise; the platform
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
+import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
 import { action, badge, h, liveSearch, page, table, toast } from '../ui.js';
 import { ico } from '../icons.js';
@@ -8,9 +9,9 @@ import { ico } from '../icons.js';
 const nf = new Intl.NumberFormat();
 const num = (v) => (v === null || v === undefined ? '-' : nf.format(v));
 const ms = (v) => (v === null || v === undefined ? '-' : `${nf.format(v)} ms`);
-const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '-');
-const dayOf = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-const hm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const when = (iso) => (iso ? new Date(iso).toLocaleString(dateLocales(), { dateStyle: 'medium', timeStyle: 'short' }) : '-');
+const dayOf = (iso) => new Date(iso).toLocaleDateString(dateLocales(), { weekday: 'short', day: 'numeric', month: 'short' });
+const hm = (iso) => new Date(iso).toLocaleTimeString(dateLocales(), { hour: '2-digit', minute: '2-digit' });
 function ago(iso) {
   if (!iso) return 'never';
   const d = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
@@ -40,10 +41,8 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 const isCustom = () => Boolean(remembered.from && remembered.to);
 /** The query the API takes for the period on screen. */
 const windowQs = () => (isCustom() ? { from: remembered.from, to: remembered.to } : { days: remembered.days });
-/** "in 30 days" / "from 2026-11-01 to 2026-11-20", for the notes under the cards. */
-const periodText = (o) => (o.from ? `from ${o.from} to ${o.to}` : `in ${o.days} days`);
-const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { month: 'short', day: '2-digit' });
-const longDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(dateLocales(), { month: 'short', day: '2-digit' });
+const longDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(dateLocales(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 
 function tile(label, value, note, kind, { onClick, hint, active } = {}) {
   const kids = [
@@ -388,7 +387,7 @@ export async function observabilityPage(ctx) {
         'div',
         { class: 'tiles' },
         tile('Active users', `${num(t.activeUsers)} / ${num(t.accounts)}`, 'who used the application, of all accounts'),
-        tile('Activity', num(t.events), `things done ${periodText(o)}`),
+        tile('Activity', num(t.events), o.from ? `things done from ${o.from} to ${o.to}` : `things done in ${o.days} days`),
         tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
         tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
         tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
@@ -699,17 +698,23 @@ export async function platformObservabilityPage(ctx) {
             hint: 'Show every franchise in the table below',
             active: !state.focus,
           }),
-          tile('Gone quiet', num(t.quietFranchises), `active franchises with no activity ${periodText(o)}`, t.quietFranchises ? 'warn' : '', {
-            onClick: focusOn('quiet'),
-            hint: 'Show only the franchises that have gone quiet',
-            active: state.focus === 'quiet',
-          }),
+          tile(
+            'Gone quiet',
+            num(t.quietFranchises),
+            o.from ? `active franchises with no activity from ${o.from} to ${o.to}` : `active franchises with no activity in ${o.days} days`,
+            t.quietFranchises ? 'warn' : '',
+            {
+              onClick: focusOn('quiet'),
+              hint: 'Show only the franchises that have gone quiet',
+              active: state.focus === 'quiet',
+            },
+          ),
           tile('Active users', num(t.activeUsers), 'across all franchises', '', {
             onClick: focusOn('active'),
             hint: 'Show only the franchises with active users',
             active: state.focus === 'active',
           }),
-          tile('Activity', num(t.events), `things done ${periodText(o)}`, '', {
+          tile('Activity', num(t.events), o.from ? `things done from ${o.from} to ${o.to}` : `things done in ${o.days} days`, '', {
             onClick: focusOn('activity'),
             hint: 'Show only the franchises that did something',
             active: state.focus === 'activity',
@@ -816,7 +821,7 @@ async function franchisePage(ctx, id) {
         'div',
         { class: 'tiles' },
         tile('Active users', num(t.activeUsers), 'who used the application'),
-        tile('Activity', num(t.events), `things done ${periodText(o)}`),
+        tile('Activity', num(t.events), o.from ? `things done from ${o.from} to ${o.to}` : `things done in ${o.days} days`),
         tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
         tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
         tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),

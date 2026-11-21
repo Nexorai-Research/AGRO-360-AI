@@ -1,6 +1,7 @@
 // M07 Sales, POS & Billing screens (UC-111..139) with the M08 customer and M09 receipt screens they need: the counter (cart, customer, split payment, live totals from the server),
 // invoices (print, share, return, cancel), customers, receipts and ageing, shifts and day-end. The API authorises every call; this only hides what the user may not do.
 // These screens have not been exercised in a real browser yet - see the M07 tracker (CR-48); API behaviour is covered by tests.
+import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
@@ -109,7 +110,7 @@ export async function salesPage(ctx) {
         const minutes = Math.ceil((Date.parse(s.closeAt) - now) / 60000);
         const held = s.postponedUntil && Date.parse(s.postponedUntil) > now;
         const text = held
-          ? `Day-end for ${s.branchName} is postponed until ${new Date(s.postponedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`
+          ? `Day-end for ${s.branchName} is postponed until ${new Date(s.postponedUntil).toLocaleTimeString(dateLocales(), { hour: '2-digit', minute: '2-digit' })}.`
           : minutes > 0
             ? `Day-end for ${s.branchName} at ${s.closeTime} - ${minutes} minute${minutes === 1 ? '' : 's'} left. Finish the bills on the counter.`
             : s.autoClose
@@ -1169,7 +1170,9 @@ export async function salesPage(ctx) {
                     s.closedToday
                       ? 'Closed'
                       : [
-                          s.postponedUntil ? `Postponed to ${new Date(s.postponedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : null,
+                          s.postponedUntil
+                            ? `Postponed to ${new Date(s.postponedUntil).toLocaleTimeString(dateLocales(), { hour: '2-digit', minute: '2-digit' })}`
+                            : null,
                           s.lastResult,
                         ]
                           .filter(Boolean)
