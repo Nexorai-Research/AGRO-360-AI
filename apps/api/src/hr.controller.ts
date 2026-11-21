@@ -2,7 +2,7 @@
 // Thin adapters over #hr: the tenant comes ONLY from the verified token, every route declares a permission, every mutation requires an Idempotency-Key and runs in one tenant transaction. Salary and
 // bank figures need hr.salary.view; an employee sees only their own attendance, leave and payslips (the link is hr.employee.user_id = the signed-in user). Sales and collection facts for incentives
 // are read here through the M07 / M09 ports and passed in as plain rows, because M12 may not import them.
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError } from '#kernel';
 import type { Pool } from '#db';
 import {
@@ -83,6 +83,9 @@ import {
   updateEmployee,
   updateHrSettings,
   updateLeaveType,
+  deleteEmployee,
+  deleteRun,
+  updateRun,
 } from '#hr';
 import type { HrAccess } from '#hr';
 import { RequirePermission, singleValued } from './http.ts';
@@ -170,6 +173,13 @@ export class HrController extends CrmBase {
     const b = obj(body);
     const v = this.version(req, b);
     return this.write(req, res, 'hr.employee.update', (tx) => updateEmployee(tx, this.access(req), this.cipher, id, this.clean(b), v), { id, v });
+  }
+  @Delete('hr/employees/:id') @HttpCode(200) @RequirePermission('hr.employee.manage') removeEmployee(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'hr.employee.delete', (tx) => deleteEmployee(tx, this.access(req), id), { id });
   }
   @Post('hr/employees/:id/exit') @HttpCode(200) @RequirePermission('hr.employee.manage') exit(
     @Req() req: AuthedRequest,
@@ -516,7 +526,7 @@ export class HrController extends CrmBase {
          FROM sales.invoice i JOIN hr.employee e ON e.tenant_id = i.tenant_id AND e.user_id = i.finalized_by
          JOIN sales.invoice_line l ON l.tenant_id = i.tenant_id AND l.invoice_id = i.id JOIN catalogue.sku s ON s.tenant_id = l.tenant_id AND s.id = l.sku_id
         WHERE i.status <> 'CANCELLED' AND i.invoice_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR i.branch_id = ANY($3::uuid[]))
-        GROUP BY e.id, i.id, s.category_id`,
+        GROUP BY e.id, i.id, i.number, i.invoice_date, s.category_id`,
       [from, to, sc],
     );
     for (const r of sales.rows)
@@ -526,7 +536,7 @@ export class HrController extends CrmBase {
          FROM sales.sales_return r JOIN sales.invoice i ON i.tenant_id = r.tenant_id AND i.id = r.invoice_id JOIN hr.employee e ON e.tenant_id = i.tenant_id AND e.user_id = i.finalized_by
          JOIN sales.sales_return_line rl ON rl.tenant_id = r.tenant_id AND rl.return_id = r.id JOIN catalogue.sku s ON s.tenant_id = rl.tenant_id AND s.id = rl.sku_id
         WHERE r.return_date BETWEEN $1::date AND $2::date AND ($3::uuid[] IS NULL OR r.branch_id = ANY($3::uuid[]))
-        GROUP BY e.id, r.id, s.category_id`,
+        GROUP BY e.id, r.id, r.number, r.return_date, s.category_id`,
       [from, to, sc],
     );
     for (const r of back.rows)
@@ -559,6 +569,21 @@ export class HrController extends CrmBase {
   }
   @Get('hr/payroll-runs/:id') @RequirePermission('hr.payroll.prepare') run(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getRun(tx, this.access(req), id));
+  }
+  @Patch('hr/payroll-runs/:id') @RequirePermission('hr.payroll.prepare') patchRun(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'hr.payroll_run.update', (tx) => updateRun(tx, this.access(req), id, this.clean(obj(body))), { id });
+  }
+  @Delete('hr/payroll-runs/:id') @HttpCode(200) @RequirePermission('hr.payroll.prepare') removeRun(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res: Res,
+  ) {
+    return this.write(req, res, 'hr.payroll_run.delete', (tx) => deleteRun(tx, this.access(req), id), { id });
   }
   @Post('hr/payroll-runs/:id/calculate') @HttpCode(200) @RequirePermission('hr.payroll.prepare') calc(
     @Req() req: AuthedRequest,

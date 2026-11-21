@@ -1,7 +1,7 @@
 // M12 Workforce & Payroll: employees, attendance (check-in), leave, salary structures, advances, field visits and the staff performance report. The payroll screens are in hr-payroll.js.
 // Salary and bank details are restricted personal data: the API only sends them to people who hold the salary permission, and the bank number always arrives masked.
 import { api, qs } from '../api.js';
-import { action, formDialog, h, table, toast } from '../ui.js';
+import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { amt, ask, listTab, localDay, modal, periodView, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { payrollTabs } from './hr-payroll.js';
@@ -56,57 +56,130 @@ export async function hrPage(ctx) {
   const employeesTab = async () => {
     const branch = h('select', { 'aria-label': 'Branch' }, ...(await branchOptions(true)).map((o) => h('option', { value: o.value }, o.label)));
     const body = h('div');
+    const showBank = can('hr.salary.view');
+    const viewEmployee = async (e) => {
+      const f = await api('GET', `/hr/employees/${e.id}`);
+      await viewDialog(`${f.code} - ${f.name}`, [
+        ['Code', f.code],
+        ['Name', f.name],
+        ['Status', plain(f.status)],
+        ['Branch', f.branchName ?? e.branchName],
+        ['Designation', f.designation],
+        ['Department', f.department],
+        ['Employment type', plain(f.employmentType)],
+        ['Joined', f.joinDate],
+        ['Last working day', f.exitDate],
+        ['Exit reason', f.exitReason],
+        ['Mobile', f.mobile],
+        ['Emergency contact', [f.emergencyName, f.emergencyMobile].filter(Boolean).join(' - ')],
+        ...(showBank
+          ? [
+              ['Bank', f.bank?.name],
+              ['IFSC', f.bank?.ifsc],
+              ['Account holder', f.bank?.holder],
+              ['Account number', f.bank?.accountMasked],
+            ]
+          : []),
+      ]);
+    };
     const load = async () => {
       const r = await api('GET', `/hr/employees${qs({ branchId: branch.value })}`);
+      const rows = r.items ?? [];
+      const designations = [...new Set(rows.map((e) => e.designation).filter(Boolean))].sort().map((d) => [d, d]);
       put(
         body,
-        table(
-          [
+        filteredTable({
+          name: 'hr-employees',
+          columns: [
             { title: 'Code', render: (e) => e.code },
             { title: 'Name', render: (e) => e.name },
             { title: 'Designation', render: (e) => e.designation ?? '' },
             { title: 'Branch', render: (e) => e.branchName ?? '' },
             { title: 'Joined', render: (e) => e.joinDate },
             { title: 'Status', render: (e) => hrst(e.status) },
-            ...(can('hr.salary.view') ? [{ title: 'Bank', render: (e) => e.bank?.accountMasked ?? '' }] : []),
+            // an empty bank cell says so in words instead of looking like a missing value
+            ...(showBank
+              ? [
+                  {
+                    title: 'Bank',
+                    render: (e) =>
+                      e.bank?.accountMasked ? `${e.bank.name ? `${e.bank.name} ` : ''}${e.bank.accountMasked}` : h('span', { class: 'muted' }, 'Not added'),
+                  },
+                ]
+              : []),
             {
-              title: '',
+              title: 'Actions',
               render: (e) =>
-                can('hr.employee.manage')
-                  ? h(
-                      'span',
-                      {},
-                      action('Edit', async () => {
-                        const full = await api('GET', `/hr/employees/${e.id}`);
-                        const ok = await formDialog({
-                          title: `Edit ${e.name}`,
-                          fields: await employeeFields(full),
-                          submit: (v) => api('PATCH', `/hr/employees/${e.id}`, { version: full.version, body: employeeBody(v) }).then(() => toast('Saved')),
-                        });
-                        if (ok) load();
-                      }),
-                      e.status !== 'EXITED'
-                        ? action('Exit', async () => {
-                            const ok = await formDialog({
-                              title: `Exit ${e.name}`,
-                              intro: 'Sets the last working day and switches off the linked login.',
-                              fields: [
-                                { name: 'lastWorkingDay', label: 'Last working day', type: 'date', required: true, value: localDay() },
-                                { name: 'reason', label: 'Reason', type: 'textarea', required: true },
-                              ],
-                              submit: (v) => post(`/hr/employees/${e.id}/exit`, { lastWorkingDay: v.lastWorkingDay, reason: v.reason }, 'Exit recorded'),
-                            });
-                            if (ok) load();
-                          })
-                        : null,
-                    )
-                  : '',
+                h(
+                  'div',
+                  { class: 'action-groups' },
+                  rowActions({
+                    view: () => viewEmployee(e),
+                    edit: can('hr.employee.manage')
+                      ? async () => {
+                          const full = await api('GET', `/hr/employees/${e.id}`);
+                          await formDialog({
+                            title: `Edit ${e.name}`,
+                            fields: await employeeFields(full),
+                            submit: (v) => api('PATCH', `/hr/employees/${e.id}`, { version: full.version, body: employeeBody(v) }).then(() => toast('Saved')),
+                          });
+                        }
+                      : undefined,
+                    remove: can('hr.employee.manage') ? () => api('DELETE', `/hr/employees/${e.id}`).then(() => toast('Employee deleted')) : undefined,
+                    what: `${e.code} ${e.name} will be removed. Only an employee with no attendance, leave, salary or payslips can be deleted; otherwise use Exit.`,
+                    after: load,
+                  }),
+                  can('hr.employee.manage') && e.status !== 'EXITED'
+                    ? h(
+                        'span',
+                        { class: 'row-actions' },
+                        action('Exit', async () => {
+                          const ok = await formDialog({
+                            title: `Exit ${e.name}`,
+                            intro: 'Sets the last working day and switches off the linked login.',
+                            fields: [
+                              { name: 'lastWorkingDay', label: 'Last working day', type: 'date', required: true, value: localDay() },
+                              { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                            ],
+                            submit: (v) => post(`/hr/employees/${e.id}/exit`, { lastWorkingDay: v.lastWorkingDay, reason: v.reason }, 'Exit recorded'),
+                          });
+                          if (ok) load();
+                        }),
+                      )
+                    : null,
+                ),
             },
           ],
-          r.items ?? [],
-          'No employees yet.',
-          { tools: false },
-        ),
+          rows,
+          empty: 'No employees yet.',
+          searchPlaceholder: 'Search by name, code or designation',
+          filters: [
+            {
+              key: 'status',
+              label: 'Status',
+              options: [
+                ['ACTIVE', 'Active'],
+                ['ON_LEAVE', 'On leave'],
+                ['EXITED', 'Exited'],
+              ],
+              test: (e, v) => e.status === v,
+            },
+            { key: 'designation', label: 'Designation', options: designations, test: (e, v) => e.designation === v },
+            ...(showBank
+              ? [
+                  {
+                    key: 'bank',
+                    label: 'Bank details',
+                    options: [
+                      ['ADDED', 'Added'],
+                      ['MISSING', 'Not added'],
+                    ],
+                    test: (e, v) => (v === 'ADDED' ? !!e.bank?.accountMasked : !e.bank?.accountMasked),
+                  },
+                ]
+              : []),
+          ],
+        }),
       );
     };
     branch.addEventListener('change', load);
@@ -215,6 +288,28 @@ export async function hrPage(ctx) {
   const leaveTab = async (show) => {
     const types = await api('GET', '/hr/leave-types');
     const opts = (types.items ?? []).map((t) => ({ value: t.id, label: t.name }));
+    const newLeaveType = () =>
+      formDialog({
+        title: 'New leave type',
+        fields: [
+          { name: 'code', label: 'Code', required: true },
+          { name: 'name', label: 'Name', required: true },
+          { name: 'yearlyQuota', label: 'Days per year', type: 'number', required: true },
+          { name: 'paid', label: 'Paid leave', type: 'checkbox', value: true },
+          { name: 'carryForward', label: 'Carry forward unused days', type: 'checkbox' },
+        ],
+        submit: (v) =>
+          post('/hr/leave-types', { code: v.code, name: v.name, yearlyQuota: String(v.yearlyQuota), paid: v.paid, carryForward: v.carryForward }, 'Saved'),
+      }).then((x) => x && show());
+    // with no leave type there is nothing to pick: say so and, for someone who may, offer to create one instead of opening a form that cannot be sent
+    const noTypes = async () => {
+      if (opts.length) return true;
+      if (can('hr.leave.approve')) {
+        if (await confirmDialog('No leave types yet', 'A leave request needs a leave type (Casual, Sick...). Create the first one now?', 'New leave type'))
+          await newLeaveType();
+      } else toast('No leave types are set up yet. Ask your manager to add one before applying for leave.', 'err');
+      return false;
+    };
     const requests = await listTab(
       {
         path: '/hr/leaves',
@@ -230,6 +325,7 @@ export async function hrPage(ctx) {
           can('hr.leave.self') || can('hr.leave.approve')
             ? {
                 label: 'Apply for leave',
+                guard: noTypes,
                 form: {
                   title: 'Apply for leave',
                   fields: [
@@ -298,30 +394,7 @@ export async function hrPage(ctx) {
       {},
       requests,
       h('h3', {}, 'Leave types'),
-      can('hr.leave.approve')
-        ? h(
-            'div',
-            { class: 'toolbar' },
-            action('New leave type', () =>
-              formDialog({
-                title: 'New leave type',
-                fields: [
-                  { name: 'code', label: 'Code', required: true },
-                  { name: 'name', label: 'Name', required: true },
-                  { name: 'yearlyQuota', label: 'Days per year', type: 'number', required: true },
-                  { name: 'paid', label: 'Paid leave', type: 'checkbox', value: true },
-                  { name: 'carryForward', label: 'Carry forward unused days', type: 'checkbox' },
-                ],
-                submit: (v) =>
-                  post(
-                    '/hr/leave-types',
-                    { code: v.code, name: v.name, yearlyQuota: String(v.yearlyQuota), paid: v.paid, carryForward: v.carryForward },
-                    'Saved',
-                  ),
-              }).then((x) => x && show()),
-            ),
-          )
-        : null,
+      can('hr.leave.approve') ? h('div', { class: 'toolbar' }, action('New leave type', newLeaveType)) : null,
       typeTable,
     );
   };

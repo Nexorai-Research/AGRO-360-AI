@@ -245,3 +245,64 @@ test('tenant isolation: another franchise sees none of these employees, runs or 
   assert.deepEqual(list.body.items, []);
   assert.deepEqual((await call('GET', '/hr/payroll-runs', B.admin)).body.items, []);
 });
+
+test('employee delete: a record with no history is removed; one with history is refused and must be exited; another franchise cannot delete it', async () => {
+  const fresh = await call('POST', '/hr/employees', A.hr, employee(A, { name: 'Test Delete', mobile: '9876500010' }), key());
+  assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
+  assert.equal((await call('DELETE', `/hr/employees/${fresh.body.id}`, A.cashier, undefined, key())).status, 403, 'a cashier cannot delete');
+  assert.equal((await call('DELETE', `/hr/employees/${fresh.body.id}`, B.admin, undefined, key())).status, 404, 'not another franchise');
+  assert.equal((await call('DELETE', `/hr/employees/${fresh.body.id}`, A.hr, undefined, key())).status, 200);
+  assert.equal((await call('GET', `/hr/employees/${fresh.body.id}`, A.hr)).status, 404, 'it is gone');
+  const used = await call('POST', '/hr/employees', A.hr, employee(A, { name: 'Has History', mobile: '9876500011' }), key());
+  assert.equal(used.status, 201, JSON.stringify(used.body));
+  const mark = await call(
+    'POST',
+    '/hr/attendance/mark',
+    A.hr,
+    { employeeId: used.body.id, date: '2026-05-04', status: 'PRESENT', reason: 'test entry' },
+    key(),
+  );
+  assert.equal(mark.status, 200, JSON.stringify(mark.body));
+  const refused = await call('DELETE', `/hr/employees/${used.body.id}`, A.hr, undefined, key());
+  assert.ok(refused.status >= 400 && refused.status < 500, JSON.stringify(refused.body));
+  assert.equal((await call('GET', `/hr/employees/${used.body.id}`, A.hr)).status, 200, 'the record with history stays');
+});
+
+test('payroll run: a draft run can be moved to another month or deleted; the month cannot clash with another run', async () => {
+  const a = await call('POST', '/hr/payroll-runs', A.admin, { period: '2026-07' }, key());
+  assert.equal(a.status, 201, JSON.stringify(a.body));
+  const b = await call('POST', '/hr/payroll-runs', A.admin, { period: '2026-08' }, key());
+  assert.equal(b.status, 201, JSON.stringify(b.body));
+  assert.equal((await call('PATCH', `/hr/payroll-runs/${a.body.id}`, A.admin, { period: '2026-08' }, key())).status, 409, 'August already has a run');
+  const moved = await call('PATCH', `/hr/payroll-runs/${a.body.id}`, A.admin, { period: '2026-09' }, key());
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  assert.equal(moved.body.period, '2026-09');
+  assert.equal((await call('PATCH', `/hr/payroll-runs/${a.body.id}`, B.admin, { period: '2026-10' }, key())).status, 404);
+  assert.equal((await call('DELETE', `/hr/payroll-runs/${a.body.id}`, A.cashier, undefined, key())).status, 403);
+  assert.equal((await call('DELETE', `/hr/payroll-runs/${a.body.id}`, A.admin, undefined, key())).status, 200);
+  assert.equal((await call('GET', `/hr/payroll-runs/${a.body.id}`, A.admin)).status, 404);
+  assert.equal((await call('POST', '/hr/payroll-runs', A.admin, { period: '2026-09' }, key())).status, 201, 'the month is free again');
+});
+
+test('incentives: a rule may start on a future date; the rule list, the month list and the preview all answer without an error', async () => {
+  const future = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+  const rule = await call(
+    'POST',
+    '/hr/incentive-rules',
+    A.admin,
+    { code: 'FUT1', name: 'Next campaign', basis: 'SALES', ratePct: '2.5', effectiveFrom: future },
+    key(),
+  );
+  assert.equal(rule.status, 201, JSON.stringify(rule.body));
+  assert.equal(rule.body.effectiveFrom, future);
+  const rules = await call('GET', '/hr/incentive-rules', A.admin);
+  assert.equal(rules.status, 200, JSON.stringify(rules.body));
+  assert.ok(rules.body.items.some((r: { code: string }) => r.code === 'FUT1'));
+  const month = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 7);
+  const list = await call('GET', `/hr/incentives?period=${month}`, A.admin);
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  const prev = await call('POST', '/hr/incentives/calculate', A.admin, { period: month, save: false }, key());
+  assert.equal(prev.status, 200, JSON.stringify(prev.body));
+  const saved = await call('POST', '/hr/incentives/calculate', A.admin, { period: month, save: true }, key());
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+});

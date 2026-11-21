@@ -17,6 +17,8 @@ export {
   getIdpSubject,
 } from '../application/users.ts';
 export type { UserView, Deps as UserDeps } from '../application/users.ts';
+export { getUserAccess, setUserAccess, deactivateOwnAccount, findOwnerAccount } from '../application/user-access.ts';
+export type { UserAccessView } from '../application/user-access.ts';
 export { listRoles, listPermissions, createRole, renameRole, deleteRole, setRolePermissions, setRoleLimits, getEffectiveLimit } from '../application/roles.ts';
 export type { RoleView } from '../application/roles.ts';
 export { requestApproval, decideApproval, getApproval, listApprovals } from '../application/approvals.ts';

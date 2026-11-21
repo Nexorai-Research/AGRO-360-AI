@@ -43,7 +43,8 @@ export interface FranchiseProfile {
   contact: { fullName: string; mobile: string; email: string };
 }
 export interface CreateFranchiseInput extends FranchiseProfile {
-  planVersionId: string;
+  /** Plans are no longer chosen when a franchise is made (what it may use is set on the Access control screen); null = the default plan, which has every module. */
+  planVersionId: string | null;
   code: string | null;
 }
 
@@ -126,8 +127,9 @@ export function parseCreateFranchise(body: unknown): CreateFranchiseInput {
     code = code.toUpperCase();
     if (!CODE_RE.test(code)) errs.push({ field: 'code', message: 'must be 3-12 uppercase letters or digits' });
   }
-  const planVersionId = typeof body.planVersionId === 'string' ? body.planVersionId : '';
-  if (!UUID_RE.test(planVersionId)) errs.push({ field: 'planVersionId', message: 'must be a plan version id (uuid)' });
+  const planGiven = typeof body.planVersionId === 'string' && body.planVersionId !== '';
+  const planVersionId = planGiven ? (body.planVersionId as string) : null;
+  if (planGiven && !UUID_RE.test(planVersionId!)) errs.push({ field: 'planVersionId', message: 'must be a plan version id (uuid)' });
   const contact = parseContact(body.contact, errs, false);
   // Mass-assignment guard (AB-11): anything outside the allow-list is rejected, never silently stored (tenant id, status, version, ids...).
   const allowed = new Set(['legalName', 'displayName', 'businessType', 'address', 'city', 'stateCode', 'gstin', 'code', 'planVersionId', 'contact']);

@@ -11,7 +11,9 @@ import {
   addIncidentNote,
   assignIncident,
   createIncident,
+  deactivateOwnAccount,
   getIdpSubject,
+  idpUsername,
   getIncident,
   getPreferences,
   getSecurityPolicy,
@@ -190,6 +192,38 @@ export class SecurityController {
    * The web app calls this once after it boots. It records one sign-in per interactive login (told apart by the token's auth_time), so the security centre and the
    * audit trail show when people signed in. The IdP does not push these events to us in this release.
    */
+  /**
+   * A Franchise Admin switches their own account off (the web asks three times first, with a different message each time; all three must be answered). The platform console sees the
+   * account as deactivated and can switch it back on; the same login id and password then work again. The login stops at once: the identity provider disables it and ends its sessions.
+   */
+  @Post('me/deactivate-account')
+  @HttpCode(200)
+  @RequirePermission('identity.session.view')
+  async deactivateAccount(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Res, @Body() body: unknown) {
+    const b = obj(body);
+    if (b.confirmations !== 3)
+      throw new DomainError('VALIDATION_FAILED', 'confirmations: all three confirmations are required', {
+        errors: [{ field: 'confirmations', message: 'all three confirmations are required' }],
+      });
+    const out = await this.write(req, res, 'identity.user.self_deactivate', async (tx) => {
+      const { userId } = await this.self(tx, req);
+      const r = await deactivateOwnAccount(tx, userId);
+      const code = (await tx.query<{ code: string }>(`SELECT code FROM platform.tenant WHERE id = shared.current_tenant()`)).rows[0]?.code ?? '';
+      // the platform console reads this to show that the owner switched the account off
+      await tx.query(
+        `INSERT INTO platform.franchise_admin_login (tenant_id, login_id, state, state_changed_at, state_by) VALUES (shared.current_tenant(), $1, 'DEACTIVATED_BY_OWNER', now(), $2)
+         ON CONFLICT (tenant_id) DO UPDATE SET state = 'DEACTIVATED_BY_OWNER', state_changed_at = now(), state_by = $2, updated_at = now()`,
+        [idpUsername(r.username, code), userId],
+      );
+      return r;
+    });
+    if (out.sub && this.idp) {
+      await this.idp.setEnabled(out.sub, false).catch(() => undefined);
+      await this.idp.revokeSessions(out.sub).catch(() => undefined);
+    }
+    return { deactivated: true };
+  }
+
   @Post('me/sign-in-seen')
   @HttpCode(200)
   @RequirePermission('identity.session.view')

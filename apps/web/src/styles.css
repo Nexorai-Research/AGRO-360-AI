@@ -4101,14 +4101,14 @@ tr.row-alert td:first-child {
   border-radius: 14px;
   background: var(--glass-strong);
 }
-.kpi-card.tone-ok {
+.kpi-card.ok {
   border-color: var(--ok);
 }
-.kpi-card.tone-warn {
+.kpi-card.warn {
   border-color: var(--warn);
   background: rgba(230, 160, 30, 0.12);
 }
-.kpi-card.tone-bad {
+.kpi-card.bad {
   border-color: var(--danger);
   background: rgba(220, 60, 70, 0.1);
 }
@@ -5103,6 +5103,276 @@ button.obs-surface.interactive:focus-visible {
   }
 }
 
+/* ---- platform franchises: the owner's login ---------------------------------------------------------------------------------------------------- */
+.login-cell {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.login-cell code,
+.owner-login code {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.owner-login {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--glass-strong);
+}
+.owner-login p {
+  margin: 0;
+}
+.owner-login-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---- Access control: the people on the left, what the chosen person can use on the right ------------------------------------------------------ */
+.ac {
+  display: grid;
+  grid-template-columns: minmax(230px, 290px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.ac-side {
+  position: sticky;
+  top: 12px;
+}
+.ac-side h2 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+.ac-people {
+  display: grid;
+  gap: 4px;
+  max-height: 64vh;
+  margin: 10px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.ac-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.ac-person:hover,
+.ac-person:focus-visible {
+  background: var(--hover);
+}
+.ac-person.on {
+  border-color: var(--brand);
+  background: var(--soft);
+}
+.ac-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+  font-weight: 700;
+}
+.ac-person-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.ac-person-text strong,
+.ac-person-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-main {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.ac-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ac-head h2,
+.ac-head p {
+  margin: 0;
+}
+.ac-note {
+  margin: 0;
+}
+.ac-empty {
+  display: grid;
+  gap: 6px;
+  padding: 48px 24px;
+  text-align: center;
+}
+.ac-modules {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+.ac-module {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass-strong);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease;
+}
+.ac-module:hover,
+.ac-module:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--brand);
+}
+.ac-module.on {
+  border-color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand);
+  background: var(--soft);
+}
+.ac-module.none .ac-module-name {
+  opacity: 0.6;
+}
+.ac-module-name {
+  font-weight: 700;
+}
+.ac-module-count {
+  grid-column: 1;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.ac-module-sw {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+.ac-origin {
+  justify-self: start;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-style: normal;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+.ac-origin.plus {
+  color: #1a7f4b;
+  border-color: #1a7f4b;
+}
+.ac-origin.minus {
+  color: #b3261e;
+  border-color: #b3261e;
+}
+.rp-item.changed {
+  background: rgba(40, 170, 90, 0.1);
+}
+@media (max-width: 860px) {
+  .ac {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-side {
+    position: static;
+  }
+  .ac-people {
+    max-height: 14rem;
+  }
+}
+
+/* ---- Staff & payroll polish: toasts at the top, a header that never clips, room above the floating Ask AI button ------------------------------ */
+/* Notifications sit at the top right, under the menu bar, so the Ask AI button (bottom right) can never cover them and the text is never cut at the edge. */
+#toasts {
+  top: 64px;
+  right: 16px;
+  bottom: auto;
+  left: auto;
+  align-items: flex-end;
+  width: min(420px, calc(100vw - 32px));
+  z-index: 1000;
+  pointer-events: none;
+}
+#toasts .toast {
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  #toasts {
+    top: 56px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+/* the company logo and the blue strip above it keep their full height */
+.brandbar {
+  min-height: 84px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  overflow: visible;
+}
+.brandbar .brand-logo {
+  max-height: 60px;
+  margin: 2px 0;
+}
+/* many menus: tighter on a narrow screen, and the bar keeps its own height instead of covering the page trail underneath */
+.navbar {
+  align-items: stretch;
+}
+.topnav a,
+.topnav .nav-top {
+  padding: 14px clamp(8px, 0.8vw, 14px);
+  white-space: nowrap;
+}
+.topshell .content {
+  padding-top: 20px;
+  padding-bottom: 96px; /* the Ask AI button floats here: the last rows and their buttons stay reachable */
+}
+.topshell .crumbs {
+  margin: 0 8px 12px;
+  line-height: 1.5;
+  position: relative;
+  z-index: 1;
+}
+/* the toolbar of a tab: controls line up on one row and wrap cleanly */
+.toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ---- Reports & analytics: grouped KPI cards, full-screen chart view, breakdown cards ------------------------------------------------------------------------------------ */
 /* a date or month box on the page is scrolled to just under the menu bar when used, so the calendar always has room to open downward */
 input[type='date']:not(dialog input),
@@ -5125,30 +5395,30 @@ input[type='month']:not(dialog input) {
 .scroll-x table {
   min-width: 640px;
 }
-.kpi-section {
+.rsection {
   margin: 1.1rem 0 1.4rem;
 }
-.kpi-section-head {
+.rsection-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.5rem 1rem;
   margin-bottom: 0.6rem;
 }
-.kpi-section-head h3 {
+.rsection-head h3 {
   margin: 0;
   font-size: 1.05rem;
 }
-.kpi-section-head p {
+.rsection-head p {
   margin: 0;
   font-size: 0.85rem;
 }
-.kpi-cards {
+.rcards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 0.8rem;
 }
-.kpi-card {
+.rcard {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -5163,33 +5433,33 @@ input[type='month']:not(dialog input) {
   border-left-width: 4px;
   border-radius: 0.8rem;
 }
-.kpi-card.clickable {
+.rcard.clickable {
   cursor: pointer;
 }
-.kpi-card.clickable:hover,
-.kpi-card.clickable:focus-visible {
+.rcard.clickable:hover,
+.rcard.clickable:focus-visible {
   border-color: var(--brand);
   box-shadow: var(--shadow);
 }
-.kpi-card.warn {
+.rcard.warn {
   border-left-color: #c77700;
 }
-.kpi-card.bad {
+.rcard.bad {
   border-left-color: var(--danger);
 }
-.kpi-card.ok {
+.rcard.ok {
   border-left-color: var(--ok);
 }
-.kpi-label {
+.rcard-label {
   font-size: 0.82rem;
   color: var(--muted);
 }
-.kpi-value {
+.rcard-value {
   font-size: 1.55rem;
   font-weight: 650;
   line-height: 1.15;
 }
-.kpi-hint {
+.rcard-hint {
   font-size: 0.78rem;
 }
 .chip {
@@ -5462,8 +5732,8 @@ dialog.modal.fullscreen:not([open]) {
   }
 }
 
-.kpi-card .kpi-value,
-.kpi-card .kpi-label,
+.rcard .rcard-value,
+.rcard .rcard-label,
 .drill-headline strong {
   text-align: left;
   align-self: flex-start;

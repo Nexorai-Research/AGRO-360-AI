@@ -186,15 +186,15 @@ export function openDrill(cfg) {
 /** One KPI card. cfg: label, value (text), hint, badge, delta (percent number), tone (ok | warn | bad), drill (function) */
 export function kpiCard(cfg) {
   const kids = [
-    h('span', { class: 'kpi-label' }, cfg.label),
-    h('span', { class: 'kpi-value num' }, cfg.value),
+    h('span', { class: 'rcard-label' }, cfg.label),
+    h('span', { class: 'rcard-value num' }, cfg.value),
     cfg.badge ? chip(cfg.badge, cfg.badgeTone ?? 'off') : null,
     cfg.delta !== null && cfg.delta !== undefined && cfg.delta !== ''
       ? h('span', { class: Number(cfg.delta) >= 0 ? 'tile-up' : 'tile-down' }, `${Number(cfg.delta) >= 0 ? '+' : ''}${cfg.delta}% vs before`)
       : null,
-    cfg.hint ? h('span', { class: 'kpi-hint muted' }, cfg.hint) : null,
+    cfg.hint ? h('span', { class: 'rcard-hint muted' }, cfg.hint) : null,
   ];
-  const cls = `kpi-card${cfg.tone ? ` tone-${cfg.tone}` : ''}`;
+  const cls = `rcard${cfg.tone ? ` tone-${cfg.tone}` : ''}`;
   // every card opens a full-screen view; one with no breakdown behind it shows its figure and what it means
   const drill =
     cfg.drill ??
@@ -233,9 +233,9 @@ export const kpiSection = (title, help, cards) =>
   cards.length
     ? h(
         'section',
-        { class: 'kpi-section' },
-        h('div', { class: 'kpi-section-head' }, h('h3', {}, title), help ? h('p', { class: 'muted' }, help) : null),
-        h('div', { class: 'kpi-cards' }, ...cards),
+        { class: 'rsection' },
+        h('div', { class: 'rsection-head' }, h('h3', {}, title), help ? h('p', { class: 'muted' }, help) : null),
+        h('div', { class: 'rcards' }, ...cards),
       )
     : null;
 

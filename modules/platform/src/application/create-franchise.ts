@@ -94,7 +94,17 @@ async function createDraft(tx: PlatformTx, input: CreateFranchiseInput): Promise
     input.contact.mobile,
     input.contact.email,
   ]);
-  const sub = await insertSubscription(tx, { tenantId, planVersionId: input.planVersionId, effectiveFrom: null, reason: 'initial plan at onboarding' });
+  // no plan is chosen any more: the default plan has every module, and what the franchise may use is set on the Access control screen
+  let planVersionId = input.planVersionId;
+  if (planVersionId === null) {
+    const d = await tx.query<{ id: string }>(
+      `SELECT v.id FROM platform.plan_version v JOIN platform.plan p ON p.id = v.plan_id
+        WHERE v.status = 'PUBLISHED' AND p.code = 'ENTERPRISE' ORDER BY v.version_no DESC LIMIT 1`,
+    );
+    if (!d.rows[0]) throw new DomainError('DEFAULT_PLAN_MISSING', 'the default plan (ENTERPRISE) is not published; publish it first');
+    planVersionId = d.rows[0].id;
+  }
+  const sub = await insertSubscription(tx, { tenantId, planVersionId, effectiveFrom: null, reason: 'default plan at onboarding' });
   await writePlatformAudit(tx, {
     action: 'platform.franchise.create',
     tenantId,

@@ -1,9 +1,10 @@
 // M12 payroll side: payroll runs (prepare, calculate, review, approve by someone else, pay, reverse), payslips, salary payments, incentives. Salary figures only reach people holding the salary permissions;
 // the API decides what each user may see, this file only draws what it is given.
 import { api, qs } from '../api.js';
-import { action, formDialog, h, table } from '../ui.js';
-import { amt, ask, facts, listTab, modal, periodView, plain, post, printButton, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
-import { hrst } from './hr-ui.js';
+import { action, confirmDialog, formDialog, h, table, toast } from '../ui.js';
+import { kpiGrid } from './finance-ui.js';
+import { amt, ask, facts, listTab, modal, periodView, plain, post, localDay, printButton, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { branchOptions, hrst } from './hr-ui.js';
 
 const PAY_MODES = ['BANK_TRANSFER', 'CASH', 'UPI', 'CHEQUE'].map((v) => ({ value: v, label: plain(v) }));
 const due = (s) => (Number(s.net) - Number(s.paidAmount ?? 0)).toFixed(2);
@@ -134,8 +135,10 @@ export function payrollTabs(ctx) {
     );
   }
 
-  const runsTab = async (show) =>
-    listTab(
+  const runsTab = async (show) => {
+    const branches = await branchOptions(false).catch(() => []);
+    const branchName = (id) => branches.find((b) => b.value === id)?.label ?? '';
+    return listTab(
       {
         path: '/hr/payroll-runs',
         intro: 'Prepare, calculate and review a month. A different person approves it; the approval posts one journal and the run can no longer change.',
@@ -148,6 +151,78 @@ export function payrollTabs(ctx) {
           { title: 'Status', render: (r) => hrst(r.status) },
           { title: 'To review', render: (r) => r.exceptions?.length ?? 0 },
         ],
+        name: 'hr-payroll-runs',
+        searchPlaceholder: 'Search by run number, month or status',
+        header: (rows) => {
+          const live = rows.filter((r) => r.status !== 'REVERSED');
+          const sum = (k) => live.reduce((t, r) => t + Number(r[k] ?? 0), 0);
+          return kpiGrid([
+            { title: 'Payroll runs', value: String(rows.length) },
+            { title: 'Employees paid', value: String(live.reduce((t, r) => t + Number(r.employeeCount ?? 0), 0)) },
+            { title: 'Gross', value: amt(sum('grossTotal')) },
+            { title: 'Net', value: amt(sum('netTotal')) },
+            { title: 'Draft runs', value: String(rows.filter((r) => r.status === 'DRAFT').length) },
+            {
+              title: 'To review',
+              value: String(live.reduce((t, r) => t + (r.exceptions?.length ?? 0), 0)),
+              ...(live.some((r) => r.exceptions?.length) ? { tone: 'warn' } : {}),
+            },
+          ]);
+        },
+        filters: [
+          {
+            key: 'status',
+            label: 'Status',
+            options: ['DRAFT', 'CALCULATED', 'APPROVED', 'PAID', 'REVERSED'].map((v) => [v, plain(v).replace(/^./, (c) => c.toUpperCase())]),
+            test: (r, v) => r.status === v,
+          },
+          { key: 'month', label: 'Month', type: 'month', test: (r, v) => r.period === v },
+          ...(branches.length > 1
+            ? [{ key: 'branch', label: 'Branch', options: branches.map((b) => [b.value, b.label]), test: (r, v) => r.branchId === v }]
+            : []),
+        ],
+        rowButtons: (r, reload) => [
+          { label: 'View', run: () => openRun(r.id, reload) },
+          ...(can('hr.payroll.prepare')
+            ? [
+                {
+                  label: 'Edit',
+                  disabled: r.status !== 'DRAFT',
+                  why: 'Only a draft run can be edited. Reopen a calculated run first.',
+                  run: async () => {
+                    const ok = await formDialog({
+                      title: `Edit ${r.runNo}`,
+                      intro: r.branchId
+                        ? `Branch: ${branchName(r.branchId)}. Payslips already drawn are cleared; calculate again after changing the month.`
+                        : 'Payslips already drawn are cleared; calculate again after changing the month.',
+                      fields: [{ name: 'period', label: 'Month', type: 'month', required: true, value: r.period }],
+                      submit: (v) => api('PATCH', `/hr/payroll-runs/${r.id}`, { body: { period: v.period } }).then(() => toast('Run updated')),
+                    });
+                    if (ok) reload();
+                  },
+                },
+                {
+                  label: 'Delete',
+                  danger: true,
+                  disabled: r.status !== 'DRAFT',
+                  why: 'Only a draft run can be deleted. An approved run is reversed instead.',
+                  run: async () => {
+                    if (
+                      !(await confirmDialog(
+                        `Delete ${r.runNo}?`,
+                        `The draft run for ${r.period} and its draft payslips will be removed. This cannot be undone.`,
+                        'Delete',
+                      ))
+                    )
+                      return;
+                    await api('DELETE', `/hr/payroll-runs/${r.id}`);
+                    toast('Run deleted');
+                    reload();
+                  },
+                },
+              ]
+            : []),
+        ],
         create: can('hr.payroll.prepare')
           ? {
               label: 'New payroll run',
@@ -159,7 +234,6 @@ export function payrollTabs(ctx) {
             }
           : undefined,
         rowActions: [
-          { label: 'Open', run: (r, s) => openRun(r.id, s) },
           {
             label: 'Calculate',
             show: (r) => can('hr.payroll.prepare') && ['DRAFT', 'CALCULATED'].includes(r.status),
@@ -190,6 +264,7 @@ export function payrollTabs(ctx) {
       },
       show,
     );
+  };
 
   // ---- UC-218 payslips -------------------------------------------------------------------------------------------------------------------------------------
   const payslipsTab = async (show) =>
@@ -260,7 +335,8 @@ export function payrollTabs(ctx) {
                     ],
                   },
                   { name: 'ratePct', label: 'Percent', type: 'number', required: true },
-                  { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: new Date().toISOString().slice(0, 10) },
+                  // a rule may start today or on any later date (a coming campaign); only the start of the range is the person's choice
+                  { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: localDay(), attrs: { min: null, max: null } },
                 ],
                 submit: (v) =>
                   post(
