@@ -215,7 +215,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
   const SIZES = [10, 25, 50, 100];
   let size = SIZES.includes(opts.pageSize) ? opts.pageSize : 25;
   let pageNo = 0;
-  let needle = '';
+  let needle = opts.initialSearch ?? '';
   const rowText = new WeakMap();
   let matched = new Set(); // the rows the current search matches, on every page
   const info = h('span', { class: 'pager-info', 'aria-live': 'polite' });
@@ -261,6 +261,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       ? h('input', {
           type: 'search',
           class: 'table-search',
+          value: needle,
           placeholder: opts.searchPlaceholder ?? 'Search in this list\u2026',
           'aria-label': opts.searchPlaceholder ?? 'Search in this list',
           autocomplete: 'off',
@@ -562,9 +563,37 @@ export const viewDialog = (title, pairs) =>
  * A list with a search box and pages (from table()) plus dropdown filters beside the search. filters: [{ label, options: [[value, label]], test(row, value) }]; a filter with `type: 'date'` is a date box (no options) whose test(row, 'YYYY-MM-DD') runs when a day is picked.
  * Changing a filter redraws the table.
  */
+/**
+ * The Home dashboard sends a click to another screen with a starting search and filter: it saves { route, tab, q, filters } under HANDOFF_KEY and goes to #/<route>. The first list drawn
+ * there uses `q` and `filters` once (a filter is matched by its `key`); `route` keeps a list on some other screen from picking it up.
+ */
+export const HANDOFF_KEY = 'agro360.handoff';
+export const sendHandoff = (x) => {
+  try {
+    sessionStorage.setItem(HANDOFF_KEY, JSON.stringify(x));
+  } catch {
+    /* the screen still opens, just unfiltered */
+  }
+  location.hash = `#/${x.route}`;
+};
+export const peekHandoff = () => {
+  try {
+    const x = JSON.parse(sessionStorage.getItem(HANDOFF_KEY) ?? 'null');
+    return x && location.hash.startsWith(`#/${x.route}`) ? x : null;
+  } catch {
+    return null;
+  }
+};
+const takeHandoff = () => {
+  const x = peekHandoff();
+  if (x) sessionStorage.removeItem(HANDOFF_KEY);
+  return x;
+};
 export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder, rowClass }) {
   const holder = h('div');
-  const state = filters.map(() => '');
+  const hand = takeHandoff();
+  let firstSearch = hand?.q ?? '';
+  const state = filters.map((f) => hand?.filters?.[f.key] ?? '');
   const sels = filters.map((f, i) =>
     f.type === 'date' || f.type === 'month'
       ? h('input', {
@@ -586,14 +615,17 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
               draw();
             },
           },
-          [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v }, l)),
+          [['', f.label], ...f.options].map(([v, l]) => h('option', { value: v, selected: v === state[i] || null }, l)),
         ),
   );
   const draw = () => {
     const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
+    const q0 = firstSearch;
+    firstSearch = '';
     holder.replaceChildren(
       table(columns, shown, empty, {
         name,
+        initialSearch: q0,
         filters: sels,
         search: true,
         pager: true,
