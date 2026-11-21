@@ -359,7 +359,7 @@ export async function staffProductivity(tx: Tx, a: ReportAccess, f: { from?: str
     from: r.from,
     to: r.to,
     rows,
-    notes: ['Average billing time needs the time a bill was started; the invoice does not store it yet (M07), so it is not shown.'],
+    notes: ['Average billing time needs the time a bill was started; the invoice does not store it yet, so it is not shown.'],
     asOf: new Date().toISOString(),
   };
 }
