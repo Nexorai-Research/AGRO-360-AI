@@ -209,7 +209,12 @@ async function start() {
   const nav = h('nav', { 'aria-label': 'Main', class: 'topnav' });
   const main = h('main', { id: 'main', tabindex: '-1' });
   const crumbs = h('div', { class: 'crumbs-slot' });
-  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
+  // a screen that changes the language (My account > Preferences) asks the shell to switch: the choice is remembered on this device and the shell is painted again in that language
+  const applyLanguage = (l) => {
+    setLang(l);
+    return start().catch((e) => signInScreen(e.message));
+  };
+  const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, applyLanguage, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
   const go = (r) => {
     location.hash = `#/${r.path}`;
   };

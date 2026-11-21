@@ -1,6 +1,7 @@
 // M02 UC-031 sessions, UC-033 preferences, UC-398 devices: everything a signed-in person manages about themselves.
 import { api } from '../api.js';
 import { logout } from '../auth.js';
+import { getLang, LANGS } from '../i18n.js';
 import { action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
 
 export async function accountPage(ctx) {
@@ -31,14 +32,8 @@ export async function accountPage(ctx) {
       field(
         'language',
         'Language',
-        sel(
-          [
-            ['en', 'English'],
-            ['hi', 'Hindi'],
-            ['mr', 'Marathi'],
-          ],
-          prefs.language,
-        ),
+        // every language the header offers, with the one in use now selected: the header and this list always agree
+        sel(LANGS, getLang()),
       ),
       field(
         'dateFormat',
@@ -81,6 +76,8 @@ export async function accountPage(ctx) {
               const saved = await api('PUT', '/me/preferences', { body });
               ctx.applyTheme(saved.theme);
               setDatePrefs({ dateFormat: saved.dateFormat });
+              // a new language is applied at once: the whole screen, the menu and the header selector change, and it stays after a reload
+              if (saved.language && saved.language !== getLang()) await ctx.applyLanguage(saved.language);
               toast('Preferences saved');
             },
             { cls: 'btn primary', after: load },
