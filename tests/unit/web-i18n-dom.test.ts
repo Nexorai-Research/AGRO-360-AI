@@ -56,3 +56,23 @@ test('a short pattern never rewrites a long sentence that merely contains its wo
   assert.equal(t.tr('Here is how the shop is doing. Everything below is live from your own data.'), null);
   assert.equal(t.tr('Rice from Punjab'), 'Punjab कडल्यान Rice', 'a real "X from Y" still matches');
 });
+
+test('a short pattern does not take a lower-case sentence fragment as its value', () => {
+  const t = mod.makeTranslator({ '{0} for {1}': '{1} साठी {0}' });
+  assert.equal(t.tr('See AI recommendations for the branches you may see'), null, 'a sentence is left for its own phrase');
+  assert.equal(t.tr('Invoice for Ravi Patil'), 'Ravi Patil साठी Invoice', 'names and numbers still fill the holes');
+});
+
+test('a text made of parts is translated part by part when the whole has no phrase', () => {
+  const t = mod.makeTranslator({
+    'Cash in hand': 'हातातील रोख',
+    'Projected {0} after {1} in.': 'अंदाज {0}, {1} येण्यानंतर.',
+    'Almost done.': 'जवळजवळ झाले.',
+    'Bill of supply': 'पुरवठा बिल',
+  });
+  assert.equal(t.tr('1010 - Cash in hand'), '1010 - हातातील रोख');
+  assert.equal(t.tr('5010 Cash in hand'), '5010 हातातील रोख');
+  assert.equal(t.tr('Projected -5 after 3 in. Almost done.'), 'अंदाज -5, 3 येण्यानंतर. जवळजवळ झाले.');
+  assert.equal(t.tr('Bill Of Supply'), 'पुरवठा बिल', 'capital letters do not matter');
+  assert.equal(t.tr('Something unknown - Nothing here'), null);
+});

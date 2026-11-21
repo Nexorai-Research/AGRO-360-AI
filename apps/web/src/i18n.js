@@ -24,3 +24,6 @@ export function setLang(l) {
   }
 }
 export const t = (s) => TRANSLATIONS[lang]?.[s] ?? s;
+// Month and day names in the chosen language, only for the languages the browser has a calendar for (for the others it would print things like "M11 8", so the browser's own is used).
+const DATE_LANGS = new Set(['hi', 'bn', 'te', 'mr', 'ta', 'ur', 'gu', 'kn', 'ml', 'or', 'pa', 'as', 'ne']);
+export const dateLocales = () => (DATE_LANGS.has(lang) ? [`${lang}-IN-u-nu-latn`, 'en-IN'] : []);

@@ -2,7 +2,7 @@
 // Like the rest of the web app this only shapes the screen - the API authorises every call itself.
 import { h } from './ui.js';
 import { ico } from './icons.js';
-import { t } from './i18n.js';
+import { dateLocales, t } from './i18n.js';
 
 const COLLAPSE_KEY = 'agro360.sidebar';
 export const sidebarCollapsed = () => {
@@ -292,9 +292,9 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme }) {
   const tick = () => {
     const fmt = { hour: '2-digit', minute: '2-digit' };
     try {
-      clock.textContent = new Date().toLocaleTimeString([], { ...fmt, timeZone: timezone || undefined });
+      clock.textContent = new Date().toLocaleTimeString(dateLocales(), { ...fmt, timeZone: timezone || undefined });
     } catch {
-      clock.textContent = new Date().toLocaleTimeString([], fmt); // unknown timezone name
+      clock.textContent = new Date().toLocaleTimeString(dateLocales(), fmt); // unknown timezone name
     }
   };
   tick();

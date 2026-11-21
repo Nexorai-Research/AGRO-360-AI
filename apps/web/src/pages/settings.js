@@ -1248,7 +1248,7 @@ export async function settingsPage(ctx) {
       b.disabled = true;
       b.classList.add('is-unavailable');
       b.title = why;
-      b.setAttribute('aria-label', `${label} (not available: ${why})`);
+      b.setAttribute('aria-label', `${label} (not available)`); // the reason is the button's title, read out with it
     }
     return b;
   };
