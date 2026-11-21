@@ -19,6 +19,8 @@ export interface IdentityProvider {
   sendInvite(sub: string): Promise<void>;
   /** Sets a one-time password the person must change at the first sign-in (used when the platform console hands the first admin their login). */
   setTemporaryPassword?(sub: string, password: string): Promise<void>;
+  /** When the person's current password was set (null = unknown). Used to tell that the owner has chosen their own password. */
+  passwordSetAt?(sub: string): Promise<Date | null>;
   setEnabled(sub: string, enabled: boolean): Promise<void>;
   revokeSessions(sub: string): Promise<void>;
   listSessions(sub: string): Promise<IdpSession[]>;

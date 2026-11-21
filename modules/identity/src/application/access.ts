@@ -38,6 +38,14 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
        JOIN identity.role_permission rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id WHERE ur.user_id = $1 ORDER BY 1`,
     [row.id],
   );
+  // per-person access: a grant adds a permission the roles do not give, a deny takes one away (set on the Access control screen)
+  const over = await tx.query<{ permission_code: string; effect: 'GRANT' | 'DENY' }>(
+    `SELECT permission_code, effect FROM identity.user_permission_override WHERE user_id = $1`,
+    [row.id],
+  );
+  const effective = new Set(perms.rows.map((p) => p.permission_code));
+  for (const o of over.rows) if (o.effect === 'GRANT') effective.add(o.permission_code);
+  for (const o of over.rows) if (o.effect === 'DENY') effective.delete(o.permission_code);
   const branches = await tx.query<{ branch_id: string }>(`SELECT branch_id FROM identity.user_branch WHERE user_id = $1`, [row.id]);
   // the policy row may not exist yet: the source default (franchise_admin, accountant) applies then, as the Settings screen shows
   const mfa = await tx.query<{ required: boolean }>(
@@ -50,7 +58,7 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
   return {
     userId: row.id,
     status: row.status,
-    permissions: perms.rows.map((p) => p.permission_code),
+    permissions: [...effective].sort(),
     branchScope: scope,
     allBranches: row.all_branches,
     defaultBranchId: row.default_branch_id,

@@ -37,6 +37,7 @@ const ICONS = {
   home: 'home',
   account: 'user',
   users: 'users',
+  access: 'shield',
   roles: 'shield',
   security: 'lock',
   'audit-log': 'file',

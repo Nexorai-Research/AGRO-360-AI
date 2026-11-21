@@ -116,6 +116,18 @@ export async function accountPage(ctx) {
             { cls: 'btn danger' },
           ),
         ),
+        // only a Franchise Admin (who can manage roles) sees this: it switches their own login off, and the platform console can switch it back on
+        ctx.perms.includes('identity.role.manage')
+          ? section(
+              'Deactivate my account',
+              h(
+                'p',
+                { class: 'muted' },
+                'Switches your own login off. You are signed out at once and cannot sign in again until the platform administrator activates your account. Your franchise data is not deleted.',
+              ),
+              action('Deactivate my account', deactivateMe, { cls: 'btn danger' }),
+            )
+          : null,
         section(
           'My devices',
           h('p', { class: 'muted' }, 'A registered device identifies a till or phone. Revoking is permanent: register it again to use it later.'),
@@ -153,6 +165,23 @@ export async function accountPage(ctx) {
         ),
       ),
     );
+  }
+
+  /** Three confirmations in a row, each with its own message; stopping at any of them leaves the account as it is. */
+  async function deactivateMe() {
+    const steps = [
+      ['Deactivate your account?', 'This switches your login off. You will be signed out and will not be able to sign in again on your own.', 'Continue'],
+      [
+        'Are you really sure?',
+        'While your account is off nobody in your franchise can use the admin screens (users, roles, settings). Only the platform administrator can switch it on again.',
+        'Yes, I am sure',
+      ],
+      ['Last confirmation', 'Press the red button to deactivate your account now. You will be signed out immediately.', 'Deactivate my account'],
+    ];
+    for (const [title, text, label] of steps) if (!(await confirmDialog(title, text, label))) return;
+    await api('POST', '/me/deactivate-account', { body: { confirmations: 3 } });
+    toast('Your account is deactivated');
+    setTimeout(() => logout(), 900);
   }
 
   async function registerDevice() {

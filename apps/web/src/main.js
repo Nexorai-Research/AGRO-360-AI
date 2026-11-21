@@ -18,6 +18,7 @@ import { productsPage } from './pages/products.js';
 import { purchasePage } from './pages/purchase.js';
 import { salesPage } from './pages/sales.js';
 import { rolesPage } from './pages/roles.js';
+import { accessPage } from './pages/access.js';
 import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
 import { franchiseAuditPage } from './pages/audit.js';
@@ -44,6 +45,7 @@ const TENANT_ROUTES = [
   { group: 'General', path: 'account', label: 'My account', page: accountPage, need: null },
   { group: 'Administration', path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
   { group: 'Administration', path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
+  { group: 'Administration', path: 'access', label: 'Access control', page: accessPage, need: 'identity.user.manage' },
   { group: 'Administration', path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'observability', label: OBSERVABILITY_NAME, page: observabilityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'audit-log', label: 'Audit trail', page: franchiseAuditPage, need: 'identity.security.manage' },

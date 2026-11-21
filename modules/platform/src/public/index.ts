@@ -23,6 +23,15 @@ export type { ResolvedEntitlement, EntitlementValue, StoredEntitlement, StoredOv
 
 export { createFranchise } from '../application/create-franchise.ts';
 export { recordAdminCredentialsIssued } from '../application/admin-credentials.ts';
+export {
+  saveAdminLogin,
+  adminLoginsFor,
+  revealAdminPassword,
+  markOwnerPasswordChanged,
+  adminPasswordIssuedAt,
+  setAdminLoginState,
+} from '../application/admin-login.ts';
+export type { AdminLoginView, Sealer } from '../application/admin-login.ts';
 export type { CreateResult, CreatedFranchise } from '../application/create-franchise.ts';
 export { runProvisioning } from '../application/provisioning.ts';
 export { listFranchises, getFranchise } from '../application/franchise-queries.ts';
