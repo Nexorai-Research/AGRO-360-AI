@@ -3,13 +3,19 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import type { PlatformContext } from '#kernel';
-import { createFirstAdmin, findPrimaryAdmin, idpUsername, linkIdentity } from '#identity';
+import { createFirstAdmin, findOwnerAccount, findPrimaryAdmin, idpUsername, linkIdentity, listPermissions, reactivateUser } from '#identity';
 import type { IdentityProvider } from '#identity';
 import { decide } from '#authz';
 import { toPlatformContext } from '#auth';
 import type { Pool } from '#db';
 import {
+  adminLoginsFor,
+  adminPasswordIssuedAt,
   assignSubscription,
+  markOwnerPasswordChanged,
+  revealAdminPassword,
+  saveAdminLogin,
+  setAdminLoginState,
   createAnnouncement,
   endSupportAccess,
   listAnnouncements,
@@ -20,6 +26,8 @@ import {
   useSupportAccess,
   withdrawAnnouncement,
   createFranchise,
+  getFranchiseFeatures,
+  setFranchiseFeatures,
   createPlan,
   createVersion,
   getFranchise,
@@ -40,13 +48,14 @@ import {
   updateDraftVersion,
   updateFranchise,
 } from '#platform';
-import type { AuditQuery, ListQuery, ProvisionerRegistry } from '#platform';
+import type { AuditQuery, ListQuery, ProvisionerRegistry, Sealer } from '#platform';
 import { RequirePermission, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
 import { readIdempotencyKey, requestHash } from './idempotency.ts';
 import type { TenantGate } from './tenant-gate.ts';
 import { temporaryPassword } from './temp-password.ts';
-import { IDP, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+import type { AccessResolver } from './access-resolver.ts';
+import { ACCESS_RESOLVER, IDP, KYC_CIPHER, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
 
 interface Res {
   status(n: number): unknown;
@@ -67,13 +76,20 @@ export class PlatformController {
   private readonly registry: ProvisionerRegistry;
   private readonly idp: IdentityProvider | null;
   private readonly gate: TenantGate;
+  /** Seals the issued one-time password of a franchise's first admin (same key as the other sealed data); null = the password is not kept. */
+  private readonly vault: Sealer | null;
+  private readonly access: AccessResolver;
   constructor(
     @Inject(PLATFORM_POOL) platform: Pool,
     @Inject(PG_POOL) app: Pool,
     @Inject(PROVISIONERS) registry: ProvisionerRegistry,
     @Inject(TENANT_GATE) gate: TenantGate,
     @Inject(IDP) idp: IdentityProvider | null,
+    @Inject(KYC_CIPHER) vault: Sealer | null,
+    @Inject(ACCESS_RESOLVER) access: AccessResolver,
   ) {
+    this.access = access;
+    this.vault = vault;
     this.idp = idp;
     this.platform = platform;
     this.app = app;
@@ -108,6 +124,12 @@ export class PlatformController {
     const input = parseCreateFranchise(body);
     const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry);
     this.replay(res, r.replayed);
+    // A new franchise starts with the Administration menu (users, roles, security, documents) and the Settings screen, where its admin finds Access control for their own staff: the platform administrator then gives it the rest on the Access control screen.
+    if (!r.replayed && r.provisioning.status === 'READY') {
+      const cat = await withTenant(this.app, { tenantId: r.created.tenantId, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+      const start = cat.filter((p) => p.code.startsWith('identity.') || p.code.startsWith('org.document.') || p.code === 'org.config.view').map((p) => p.code);
+      await setFranchiseFeatures(this.platform, ctx, r.created.tenantId, start, new Set(cat.map((p) => p.code)));
+    }
     // The first admin gets a login right away: an id and a one-time password, returned once so the console can show them. A replay never shows it again.
     const adminCredentials =
       !r.replayed && r.provisioning.status === 'READY' ? await this.issueAdminLogin(ctx, r.created.tenantId, r.created.code, input.contact, 'CREATED') : null;
@@ -152,7 +174,8 @@ export class PlatformController {
       }
       const password = temporaryPassword();
       await idp.setTemporaryPassword(sub, password);
-      await recordAdminCredentialsIssued(this.platform, ctx, tenantId, how, { loginId });
+      await saveAdminLogin(this.platform, ctx, tenantId, loginId, password, this.vault);
+      await recordAdminCredentialsIssued(this.platform, ctx, tenantId, how, { loginId, stored: this.vault !== null });
       return { status: 'READY', loginId, temporaryPassword: password, mustChangePassword: true };
     } catch (e) {
       const reason = e instanceof Error ? e.message.slice(0, 200) : 'unknown error';
@@ -177,20 +200,125 @@ export class PlatformController {
     return this.issueAdminLogin(ctx, f.id, f.code, { fullName: f.contact.fullName, mobile: f.contact.mobile, email: f.contact.email ?? '' }, 'REISSUED');
   }
 
+  /**
+   * Asks the identity provider whether the owner has chosen their own password since the console issued one; if so the issued password is wiped and only the date is kept.
+   * Never throws into a page: an identity provider that is down simply leaves things as they were.
+   */
+  private async syncOwnerPassword(ctx: PlatformContext, tenantId: string): Promise<void> {
+    const idp = this.idp;
+    if (!idp?.passwordSetAt) return;
+    const issued = await adminPasswordIssuedAt(this.platform, ctx, tenantId);
+    if (!issued || issued.changed) return;
+    const owner = await withTenant(this.app, { tenantId, actorId: null, correlationId: ctx.correlationId }, (tx) => findOwnerAccount(tx));
+    if (!owner?.sub) return;
+    const setAt = await idp.passwordSetAt(owner.sub);
+    if (setAt && setAt.getTime() > issued.issuedAt.getTime() + 2000) await markOwnerPasswordChanged(this.platform, ctx, tenantId, setAt);
+  }
+
+  /** Shows the owner's login id and the password the console issued (until the owner chooses their own). Needs the permission that unmasks franchise contact data; every look is audited. */
+  @Get('franchises/:id/admin-login')
+  @RequirePermission('platform.franchise.pii')
+  async adminLoginRoute(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const ctx = this.ctx(req);
+    await getFranchise(this.platform, ctx, id, this.registry, { pii: false }); // 404 for an unknown franchise
+    await this.syncOwnerPassword(ctx, id).catch(() => undefined);
+    const r = await revealAdminPassword(this.platform, ctx, id, this.vault);
+    return { adminLogin: r.login, password: r.password, vaultOn: this.vault !== null };
+  }
+
+  /** The owner switched their own account off; the console switches it back on. The same login id and password work again. */
+  @Post('franchises/:id\\:activate-admin')
+  @HttpCode(200)
+  @RequirePermission('platform.franchise.update')
+  async activateAdminRoute(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const ctx = this.ctx(req);
+    const f = await getFranchise(this.platform, ctx, id, this.registry, { pii: false });
+    if (f.status !== 'ACTIVE' && f.status !== 'SUSPENDED')
+      throw new DomainError('INVALID_TRANSITION', 'the admin account can only be switched on for an active or suspended franchise');
+    const tctx = { tenantId: id, actorId: null, correlationId: ctx.correlationId };
+    const owner = await withTenant(this.app, tctx, (tx) => findOwnerAccount(tx));
+    if (!owner) throw new DomainError('NOT_FOUND', 'this franchise has no admin account');
+    if (owner.status !== 'DEACTIVATED') throw new DomainError('INVALID_TRANSITION', 'the admin account is not deactivated');
+    await withTenant(this.app, tctx, (tx) => reactivateUser(tx, owner.userId));
+    if (owner.sub && this.idp) await this.idp.setEnabled(owner.sub, true);
+    await setAdminLoginState(this.platform, ctx, id, 'ACTIVE');
+    return { adminLogin: (await adminLoginsFor(this.platform, ctx, [id])).get(id) ?? null };
+  }
+
+  /**
+   * What the franchise may use: the permission catalogue and the codes allowed. A franchise nobody has restricted yet is shown as allowed everything (that is what it has).
+   * This is the replacement for choosing a plan: the people of the franchise only ever see, and can only ever do, what is ticked here.
+   */
+  @Get('franchises/:id/access')
+  @RequirePermission('platform.franchise.read')
+  async franchiseAccess(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const ctx = this.ctx(req);
+    const f = await getFranchise(this.platform, ctx, id, this.registry, { pii: false });
+    const cat = await withTenant(this.app, { tenantId: id, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+    const feats = await getFranchiseFeatures(this.platform, ctx, id);
+    return {
+      franchise: { id: f.id, displayName: f.displayName, code: f.code, status: f.status },
+      restricted: feats.restricted,
+      allowed: feats.restricted ? feats.allowed : cat.map((p) => p.code),
+      catalogue: cat.map((p) => ({ code: p.code, module: p.module, description: p.description, enabled: true })),
+    };
+  }
+
+  @Put('franchises/:id/access')
+  @RequirePermission('platform.franchise.update')
+  async setFranchiseAccess(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown) {
+    const ctx = this.ctx(req);
+    await getFranchise(this.platform, ctx, id, this.registry, { pii: false });
+    const wanted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).permissions : undefined;
+    if (!Array.isArray(wanted) || wanted.some((c) => typeof c !== 'string'))
+      throw new DomainError('VALIDATION_FAILED', 'permissions: must be a list of permission codes', {
+        errors: [{ field: 'permissions', message: 'must be a list of permission codes' }],
+      });
+    const cat = await withTenant(this.app, { tenantId: id, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+    const known = new Set(cat.map((p) => p.code));
+    const bad = (wanted as string[]).filter((c) => !known.has(c));
+    if (bad.length)
+      throw new DomainError('VALIDATION_FAILED', `permissions: unknown ${bad[0]}`, {
+        errors: bad.map((c) => ({ field: 'permissions', message: `unknown permission ${c}` })),
+      });
+    const r = await setFranchiseFeatures(this.platform, ctx, id, wanted as string[], known);
+    this.access.invalidateTenant(id); // the franchise's people see the change on their next request
+    return { restricted: r.restricted, allowed: r.allowed };
+  }
+
   @Get('franchises')
   @RequirePermission('platform.franchise.read')
   async list(@Req() req: AuthedRequest, @Query() query: ListQuery) {
-    return listFranchises(this.platform, this.ctx(req), singleValued<ListQuery>(query, ['status', 'plan', 'state', 'q', 'sort', 'limit', 'cursor']), {
+    const ctx = this.ctx(req);
+    const list = await listFranchises(this.platform, ctx, singleValued<ListQuery>(query, ['status', 'plan', 'state', 'q', 'sort', 'limit', 'cursor']), {
       pii: this.pii(req),
     });
+    // has an owner chosen their own password since? (looked at for the rows still showing an issued one, a few at a time)
+    let logins = await adminLoginsFor(
+      this.platform,
+      ctx,
+      list.items.map((i) => i.id),
+    );
+    const waiting = list.items.filter((i) => logins.get(i.id)?.passwordStatus === 'TEMPORARY').slice(0, 20);
+    if (waiting.length) {
+      await Promise.allSettled(waiting.map((i) => this.syncOwnerPassword(ctx, i.id)));
+      logins = await adminLoginsFor(
+        this.platform,
+        ctx,
+        list.items.map((i) => i.id),
+      );
+    }
+    return { ...list, items: list.items.map((i) => ({ ...i, adminLogin: logins.get(i.id) ?? null })) };
   }
 
   @Get('franchises/:id')
   @RequirePermission('platform.franchise.read')
   async detail(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
-    const d = await getFranchise(this.platform, this.ctx(req), id, this.registry, { pii: this.pii(req) });
+    const ctx = this.ctx(req);
+    const d = await getFranchise(this.platform, ctx, id, this.registry, { pii: this.pii(req) });
     res.setHeader('ETag', `"${d.version}"`);
-    return d;
+    await this.syncOwnerPassword(ctx, id).catch(() => undefined);
+    return { ...d, adminLogin: (await adminLoginsFor(this.platform, ctx, [id])).get(id) ?? null };
   }
 
   /** UC-007. Optimistic locking is mandatory: send the version you read as `If-Match` (or `expectedVersion` in the body). */

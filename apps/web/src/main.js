@@ -10,7 +10,8 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { accountPage } from './pages/account.js';
-import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
+import { auditPage, franchisesPage } from './pages/platform.js';
+import { franchiseAccessPage } from './pages/franchise-access.js';
 import { inventoryPage } from './pages/inventory.js';
 import { homePage } from './pages/home.js';
 import { landing } from './pages/landing.js';
@@ -110,7 +111,7 @@ const TENANT_ROUTES = [
 const PLATFORM_ROUTES = [
   { group: 'Platform', path: 'dashboard', label: 'Dashboard', page: platformDashboardPage, need: null },
   { group: 'Platform', path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
-  { group: 'Platform', path: 'plans', label: 'Plans', page: plansPage, need: null },
+  { group: 'Platform', path: 'franchise-access', label: 'Access control', page: franchiseAccessPage, need: null },
   { group: 'Platform', path: 'observability', label: OBSERVABILITY_NAME, page: platformObservabilityPage, need: null },
   { group: 'Platform', path: 'audit', label: 'Audit trail', page: auditPage, need: null },
 ];
@@ -310,7 +311,7 @@ async function start() {
     const home = routes[0];
     const known = allRoutes.find((x) => x.path === key);
     // an address that is no screen (or extra path parts on a screen that takes none) is "not found", not Home under the wrong URL
-    if (routes.length && (!known || (rest.length && key !== 'customers' && key !== 'observability'))) {
+    if (routes.length && (!known || (rest.length && key !== 'customers' && key !== 'observability' && key !== 'franchise-access'))) {
       renderNav(nav, routes, null);
       crumbs.replaceChildren(h('span', {}, t('Page not found')));
       return main.replaceChildren(notFound(home));

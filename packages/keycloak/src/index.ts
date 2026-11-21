@@ -76,6 +76,11 @@ export class KeycloakAdmin implements IdentityProvider {
   async setTemporaryPassword(sub: string, password: string): Promise<void> {
     await this.call('PUT', `/users/${sub}/reset-password`, { type: 'password', value: password, temporary: true });
   }
+  async passwordSetAt(sub: string): Promise<Date | null> {
+    const creds = (await this.call('GET', `/users/${sub}/credentials`)).data as Json[];
+    const pw = (Array.isArray(creds) ? creds : []).find((c) => c.type === 'password');
+    return typeof pw?.createdDate === 'number' ? new Date(pw.createdDate) : null;
+  }
   async setEnabled(sub: string, enabled: boolean): Promise<void> {
     const cur = (await this.call('GET', `/users/${sub}`)).data as Json;
     if (cur.enabled !== enabled) await this.call('PUT', `/users/${sub}`, { ...cur, enabled });

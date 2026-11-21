@@ -139,7 +139,7 @@ export async function rolesPage(ctx) {
       role.isSystem
         ? 'System roles cannot be changed. Clone the role to make your own.'
         : !p.enabled
-          ? 'This module is not in your plan'
+          ? 'The platform has not enabled this for your franchise'
           : !have.has(p.code) && !ctx.perms.includes(p.code)
             ? 'You do not hold this permission yourself, so you cannot grant it'
             : null;
@@ -325,7 +325,7 @@ export async function rolesPage(ctx) {
                   'span',
                   { class: 'rp-item-text' },
                   h('strong', {}, permName(p.code)),
-                  h('small', { class: 'muted' }, p.description ? (p.enabled ? p.description : `${p.description} (module not in your plan)`) : p.code),
+                  h('small', { class: 'muted' }, p.description ? (p.enabled ? p.description : `${p.description} (not enabled for your franchise)`) : p.code),
                 ),
                 box,
               ),

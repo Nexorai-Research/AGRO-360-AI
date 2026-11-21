@@ -16,7 +16,9 @@ import {
   listApprovals,
   listPermissions,
   listRoles,
+  getUserAccess,
   listUsers,
+  setUserAccess,
   reactivateUser,
   renameRole,
   setRoleLimits,
@@ -95,6 +97,23 @@ export class IdentityController {
   @RequirePermission('identity.user.manage')
   user(@Req() req: AuthedRequest, @Param('id') id: string) {
     return this.read(req, (tx) => getUser(tx, id));
+  }
+  /** What one person can do: the role's permissions plus the extra grants and removals set for this person (the Access control screen). */
+  @Get('users/:id/access')
+  @RequirePermission('identity.user.manage')
+  userAccess(@Req() req: AuthedRequest, @Param('id') id: string) {
+    return this.read(req, (tx) => getUserAccess(tx, id));
+  }
+  /** Sets what one person can do. `permissions` is the wanted set; the server stores only the difference from the role. */
+  @Put('users/:id/access')
+  @RequirePermission('identity.user.manage')
+  setAccess(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown, @Res({ passthrough: true }) res: Res) {
+    readIdempotencyKey(req.headers);
+    const wanted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).permissions : undefined;
+    return this.write(req, res, 'identity.user.access', async (tx) => {
+      const me = await tx.query<{ id: string }>(`SELECT id FROM identity.user_account WHERE keycloak_sub::text = $1`, [req.subject!.userId]);
+      return setUserAccess(tx, this.actor(req), me.rows[0]?.id ?? null, id, wanted);
+    });
   }
   @Post('users')
   @RequirePermission('identity.user.manage')

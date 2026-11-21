@@ -23,6 +23,16 @@ export interface SubjectAccess {
   mfaRequired: boolean;
 }
 
+/** Permissions that every person of every franchise keeps (their own profile and sessions), whatever the platform allows. */
+export const BASELINE_PERMISSIONS: readonly string[] = ['identity.session.view'];
+
+/** The permissions the platform allows the current franchise to use; null = the franchise is not restricted. */
+export async function franchiseCeiling(tx: Tx): Promise<Set<string> | null> {
+  const r = await tx.query<{ permission_code: string }>(`SELECT permission_code FROM platform.franchise_feature`);
+  if (!r.rows.length) return null;
+  return new Set([...r.rows.map((x) => x.permission_code), ...BASELINE_PERMISSIONS]);
+}
+
 /** Looks the token subject up in the directory of the CURRENT tenant (RLS). Null = no directory entry (transitional path, CR-025). */
 export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<SubjectAccess | null> {
   const u = await tx.query<{ id: string; status: SubjectAccess['status']; all_branches: boolean; default_branch_id: string | null }>(
@@ -38,6 +48,17 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
        JOIN identity.role_permission rp ON rp.tenant_id = ur.tenant_id AND rp.role_id = ur.role_id WHERE ur.user_id = $1 ORDER BY 1`,
     [row.id],
   );
+  // per-person access: a grant adds a permission the roles do not give, a deny takes one away (set on the Access control screen)
+  const over = await tx.query<{ permission_code: string; effect: 'GRANT' | 'DENY' }>(
+    `SELECT permission_code, effect FROM identity.user_permission_override WHERE user_id = $1`,
+    [row.id],
+  );
+  const effective = new Set(perms.rows.map((p) => p.permission_code));
+  for (const o of over.rows) if (o.effect === 'GRANT') effective.add(o.permission_code);
+  for (const o of over.rows) if (o.effect === 'DENY') effective.delete(o.permission_code);
+  // what the platform allows this franchise to use: a franchise the platform has restricted can never hold a permission outside its list (see migration 0095)
+  const ceiling = await franchiseCeiling(tx);
+  if (ceiling) for (const c of [...effective]) if (!ceiling.has(c)) effective.delete(c);
   const branches = await tx.query<{ branch_id: string }>(`SELECT branch_id FROM identity.user_branch WHERE user_id = $1`, [row.id]);
   // the policy row may not exist yet: the source default (franchise_admin, accountant) applies then, as the Settings screen shows
   const mfa = await tx.query<{ required: boolean }>(
@@ -50,7 +71,7 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
   return {
     userId: row.id,
     status: row.status,
-    permissions: perms.rows.map((p) => p.permission_code),
+    permissions: [...effective].sort(),
     branchScope: scope,
     allBranches: row.all_branches,
     defaultBranchId: row.default_branch_id,

@@ -1,5 +1,6 @@
 // M03 Organisation & Configuration screens (UC-036..045). One page with tabs; each tab is a small, independent section. The server enforces every rule
 // (permissions, branch scope, locks, validation); this file only collects input and shows what the API answers.
+import { accessSection } from './access.js';
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
 
@@ -14,6 +15,7 @@ const TABS = [
   ['print', 'Print'],
   ['payments', 'Payment modes'],
   ['general', 'General'],
+  ['access', 'Access control'],
 ];
 const STATE_KIND = {
   VALID: 'ok',
@@ -100,7 +102,7 @@ function liveNote(input, check) {
 export async function settingsPage(ctx) {
   const perms = new Set(ctx.perms ?? []);
   const root = h('div');
-  const tabs = TABS.filter(([k]) => k !== 'company' || perms.has('org.company.manage'));
+  const tabs = TABS.filter(([k]) => (k !== 'company' || perms.has('org.company.manage')) && (k !== 'access' || perms.has('identity.user.manage')));
   let tab = sessionStorageGet('agro360.settingsTab') || tabs[0]?.[0];
   if (!tabs.some(([k]) => k === tab)) tab = tabs[0]?.[0];
   const body = h('div');
@@ -108,6 +110,7 @@ export async function settingsPage(ctx) {
 
   let branchNames = new Map();
   const sections = {
+    access: () => accessSection(ctx),
     company: async () => {
       if (!can('org.company.manage')) return h('p', { class: 'empty' }, 'You do not have permission to view the company profile.');
       const c = await api('GET', '/settings/company');

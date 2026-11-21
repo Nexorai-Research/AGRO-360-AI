@@ -97,11 +97,6 @@ function planDetails(entitlements) {
     .map(([k, n]) => [n, limitText(k, entitlements[`limit.${k}`])]);
   return { on, off, limits };
 }
-const planLine = (entitlements) => {
-  const d = planDetails(entitlements);
-  const users = d.limits.find(([n]) => n === 'Users')?.[1];
-  return `${d.on.length} modules${users ? `, ${users} users` : ''}`;
-};
 function planCard(entitlements) {
   const d = planDetails(entitlements);
   return h(
@@ -117,6 +112,15 @@ function planCard(entitlements) {
   );
 }
 /** The one-time login of a new franchise admin. Shown once; the password is not stored anywhere the console can read it again. */
+/** One line about the owner's account: a switched-off account says so first, then what is known about the password. */
+function loginState(a) {
+  if (!a) return h('span', { class: 'muted' }, 'No login recorded');
+  if (a.state === 'DEACTIVATED_BY_OWNER') return badge('Deactivated by the owner', 'bad');
+  if (a.passwordStatus === 'CHANGED') return badge('Owner set their own password', 'ok');
+  if (a.passwordStatus === 'TEMPORARY') return badge('Issued password in use', 'warn');
+  return badge('Active', 'ok');
+}
+
 function showCredentials(c, franchiseName) {
   const dlg = h('dialog', { class: 'modal' });
   const done = () => (dlg.close(), dlg.remove());
@@ -141,7 +145,7 @@ function showCredentials(c, franchiseName) {
       ),
     );
   dlg.append(
-    h('h2', {}, c.status === 'READY' ? 'Login created' : 'Login not created'),
+    h('h2', {}, c.status !== 'READY' ? 'Login not created' : c.again ? 'Owner login' : 'Login created'),
     c.status === 'READY'
       ? h(
           'div',
@@ -153,7 +157,17 @@ function showCredentials(c, franchiseName) {
           ),
           row('Login ID', c.loginId, 'Login ID'),
           row('Temporary password', c.temporaryPassword, 'Password'),
-          h('p', { class: 'form-error' }, 'This password is shown only now. Copy it before closing. If it is lost, use "Issue a new login" on the franchise.'),
+          c.again
+            ? h(
+                'p',
+                { class: 'muted small' },
+                'This is the password issued at creation. It stops being shown when the owner chooses their own. Every look is recorded in the audit trail.',
+              )
+            : h(
+                'p',
+                { class: 'form-error' },
+                'Copy it before closing. You can also see it again later from the franchise list (Show) until the owner chooses their own password.',
+              ),
           h(
             'button',
             {
@@ -211,7 +225,6 @@ export async function franchisesPage(ctx) {
               title: 'Franchise',
               render: (f) => h('div', {}, h('strong', {}, f.displayName), h('div', { class: 'muted small' }, `${f.franchiseId} / ${f.code}`)),
             },
-            { title: 'Plan', render: (f) => (f.plan ? `${f.plan.code} v${f.plan.versionNo}` : 'None') },
             { title: 'Location', render: (f) => f.city ?? h('span', { class: 'muted' }, 'Not set') },
             { title: 'State', render: (f) => stateName(f.stateCode) },
             {
@@ -222,8 +235,30 @@ export async function franchisesPage(ctx) {
                   ? h('div', { class: 'contact-cell' }, h('strong', {}, f.contact.fullName ?? '-'), h('div', { class: 'muted small' }, f.contact.mobile ?? ''))
                   : '-',
             },
+            {
+              title: 'Admin login',
+              hint: 'The sign-in id of the franchise owner, and whether they are using the issued password, have set their own, or have switched their account off.',
+              render: (f) =>
+                f.adminLogin
+                  ? h('div', { class: 'login-cell' }, h('code', {}, f.adminLogin.loginId), loginState(f.adminLogin))
+                  : h('span', { class: 'muted' }, 'Not recorded'),
+            },
+            {
+              title: 'Password',
+              hint: 'The one-time password issued at creation, shown on request until the owner chooses their own. What an owner chooses is never visible.',
+              render: (f) => passwordCell(f),
+            },
             { title: 'Status', render: (f) => badge(f.status, STATUS_KIND[f.status]) },
-            { title: '', render: (f) => action('Open', () => detail(f.id)) },
+            {
+              title: '',
+              render: (f) =>
+                h(
+                  'span',
+                  { class: 'row-actions' },
+                  action('Open', () => detail(f.id)),
+                  f.adminLogin?.state === 'DEACTIVATED_BY_OWNER' ? action('Activate admin', () => activateAdmin(f), { cls: 'btn small primary' }) : null,
+                ),
+            },
           ],
           list.items,
           'No franchises yet.',
@@ -235,18 +270,57 @@ export async function franchisesPage(ctx) {
     );
   }
 
+  /** The password column: a Show button that opens a dialog (the password is never in the list itself). */
+  function passwordCell(f) {
+    const a = f.adminLogin;
+    if (!a) return h('span', { class: 'muted' }, '-');
+    if (a.passwordStatus === 'CHANGED')
+      return h('span', { class: 'muted small', title: 'The owner chose their own password; nobody can see it.' }, `Changed ${fmtDate(a.passwordChangedAt)}`);
+    if (a.passwordStatus === 'NOT_STORED')
+      return h(
+        'span',
+        { class: 'muted small', title: 'The password is not kept (no key is set up) or was never recorded. Use "Issue a new login".' },
+        'Not kept',
+      );
+    return action('Show', () => showStored(f.id, f.displayName), { cls: 'btn small' });
+  }
+
+  /** Shows the login id and the issued password of one franchise (the look is audited by the server). */
+  async function showStored(id, name) {
+    const r = await api('GET', `/platform/franchises/${id}/admin-login`);
+    if (!r.adminLogin) return toast('No login is recorded for this franchise yet. Use "Issue a new login".', 'err');
+    if (r.password === null) {
+      toast(
+        r.adminLogin.passwordStatus === 'CHANGED'
+          ? 'The owner has chosen their own password: it cannot be shown.'
+          : 'The issued password is not kept for this franchise.',
+        'err',
+      );
+      return;
+    }
+    showCredentials({ status: 'READY', loginId: r.adminLogin.loginId, temporaryPassword: r.password, mustChangePassword: true, again: true }, name);
+  }
+
+  async function activateAdmin(f) {
+    const ok = await confirmDialog(
+      'Activate the admin account?',
+      `${f.displayName} - the owner switched their own account off. Activating it lets them sign in again with the same login id and password.`,
+      'Activate',
+    );
+    if (!ok) return false;
+    await api('POST', `/platform/franchises/${f.id}:activate-admin`, { body: {} });
+    toast('The admin account is active again');
+    await load();
+    return true;
+  }
+
   async function create() {
-    const plans = await api('GET', '/platform/plans');
-    const published = plans.items.flatMap((p) => p.versions.filter((v) => v.status === 'PUBLISHED').map((v) => ({ plan: p, v })));
-    const versions = published.map(({ plan, v }) => ({ value: v.id, label: `${plan.name} v${v.versionNo} - ${planLine(v.entitlements)}` }));
-    if (!versions.length) return toast('Publish a plan version first (Plans).', 'err');
     let result = null;
     await formDialog({
       title: 'New franchise',
       intro:
-        'Creates the franchise and its day-one defaults, and a login for the first admin: a login ID and a one-time password are shown once when it is done.',
+        'Creates the franchise and a login for the first admin (a login ID and a one-time password). The franchise starts with the Administration menu and Settings only: afterwards open Access control and tick the menus and features it should get.',
       submitLabel: 'Create franchise',
-      onOpen: ({ inputs, rows }) => planHint(inputs.planVersionId, rows.planVersionId, published),
       fields: [
         { name: 'legalName', label: 'Legal name', required: true },
         { name: 'displayName', label: 'Display name', required: true },
@@ -255,7 +329,6 @@ export async function franchisesPage(ctx) {
         { name: 'city', label: 'Location (city or district)', hint: 'Where the store operates, e.g. Pune' },
         { name: 'gstin', label: 'GSTIN (optional)' },
         { name: 'code', label: 'Franchise code (optional, 3-12 letters/digits)', hint: 'Cannot be changed later' },
-        { name: 'planVersionId', label: 'Plan', type: 'select', options: versions, required: true, hint: 'What the plan includes is shown below the list' },
         { name: 'contactName', label: 'Admin full name', required: true },
         { name: 'contactMobile', label: 'Admin mobile', required: true },
         { name: 'contactEmail', label: 'Admin email', type: 'email', required: true },
@@ -266,7 +339,6 @@ export async function franchisesPage(ctx) {
           displayName: v.displayName,
           businessType: v.businessType,
           stateCode: v.stateCode,
-          planVersionId: v.planVersionId,
           contact: { fullName: v.contactName, mobile: v.contactMobile, email: v.contactEmail },
         };
         if (v.gstin) body.gstin = v.gstin;
@@ -285,18 +357,6 @@ export async function franchisesPage(ctx) {
       await load();
       if (result.adminCredentials) showCredentials(result.adminCredentials, result.displayName);
     }
-  }
-
-  /** Under a plan list: what the chosen version includes (modules and limits). */
-  function planHint(select, row, published) {
-    const box = h('div', { class: 'plan-hint' });
-    row.append(box);
-    const update = () => {
-      const x = published.find((p) => p.v.id === select.value);
-      box.replaceChildren(x ? planCard(x.v.entitlements) : '');
-    };
-    select.addEventListener('change', update);
-    update();
   }
 
   async function detail(id) {
@@ -319,10 +379,11 @@ export async function franchisesPage(ctx) {
         ['Business type', d.businessType],
         ['Location', d.city ?? 'Not set'],
         ['State / GSTIN', `${stateName(d.stateCode)} / ${d.gstin ?? '-'}`],
-        ['Plan', d.subscription ? `${d.subscription.planCode} v${d.subscription.versionNo} (from ${fmtDate(d.subscription.effectiveFrom)})` : 'None'],
         ['Admin contact', d.contact ? `${d.contact.fullName ?? '-'} ${d.contact.mobile ?? ''} ${d.contact.email ?? ''}` : '-'],
         ['Created', fmtDate(d.createdAt)],
       ]),
+      h('h3', {}, 'Owner login'),
+      ownerLogin(d),
       h('h3', {}, 'Day-one setup'),
       table(
         [
@@ -333,19 +394,9 @@ export async function franchisesPage(ctx) {
         d.provisioning.steps ?? [],
         'No setup steps recorded.',
       ),
-      h('h3', {}, 'Entitlements'),
-      table(
-        [
-          { title: 'Key', render: (e) => e.key },
-          {
-            title: 'Value',
-            render: (e) => (e.kind === 'LIMIT' ? (e.limit === null || e.limit === undefined ? 'Unlimited' : String(e.limit)) : e.enabled ? 'Enabled' : 'Off'),
-          },
-          { title: 'Source', render: (e) => e.source ?? '-' },
-        ],
-        d.entitlements,
-        'No entitlements (everything is denied).',
-      ),
+      h('h3', {}, 'What this franchise can use'),
+      h('p', { class: 'muted' }, 'Which menus, pages and features the franchise and its people can see and use is set on the Access control screen.'),
+      h('p', {}, h('a', { class: 'btn', href: `#/franchise-access/${d.id}` }, 'Open access control')),
       h('p', { class: 'muted small' }, d.usage.reason),
       h('h3', {}, 'Recent activity'),
       table(
@@ -379,7 +430,6 @@ export async function franchisesPage(ctx) {
         d.status === 'DRAFT' || d.provisioning.status !== 'READY'
           ? action('Retry setup', () => api('POST', `/platform/franchises/${id}:reprovision`).then(() => (toast('Setup re-run'), reload())))
           : null,
-        d.status === 'ACTIVE' || d.status === 'SUSPENDED' ? action('Change plan', () => changePlan(id, reload)) : null,
         d.status !== 'TERMINATED' ? action('Edit', () => editFranchise(d, reload)) : null,
         d.status === 'ACTIVE' || d.status === 'SUSPENDED'
           ? action('Issue a new login', async () => {
@@ -399,6 +449,40 @@ export async function franchisesPage(ctx) {
     );
     document.body.append(dlg);
     dlg.showModal();
+  }
+
+  /** The owner's login in the detail dialog: id, account state, password status and the buttons that fit. */
+  function ownerLogin(d) {
+    const a = d.adminLogin;
+    if (!a) return h('p', { class: 'muted' }, 'No login is recorded for this franchise. Use "Issue a new login".');
+    const note =
+      a.state === 'DEACTIVATED_BY_OWNER'
+        ? `The owner switched their own account off on ${fmtDate(a.stateChangedAt)}. They cannot sign in until you activate it.`
+        : a.passwordStatus === 'CHANGED'
+          ? `The owner chose their own password on ${fmtDate(a.passwordChangedAt)}. It cannot be shown; use "Issue a new login" if they are locked out.`
+          : a.passwordStatus === 'TEMPORARY'
+            ? `The password issued on ${fmtDate(a.passwordIssuedAt)} is still in use. The owner must choose their own at the first sign-in.`
+            : 'The issued password is not kept for this franchise.';
+    return h(
+      'div',
+      { class: 'owner-login' },
+      h('div', { class: 'owner-login-row' }, h('span', { class: 'muted small' }, 'Login id'), h('code', {}, a.loginId), loginState(a)),
+      h('p', { class: 'muted small' }, note),
+      h(
+        'div',
+        { class: 'row-actions' },
+        a.passwordStatus === 'TEMPORARY' ? action('Show password', () => showStored(d.id, d.displayName)) : null,
+        a.state === 'DEACTIVATED_BY_OWNER'
+          ? action('Activate admin account', async () => ((await activateAdmin({ id: d.id, displayName: d.displayName })) ? reopenDetail(d.id) : null), {
+              cls: 'btn small primary',
+            })
+          : null,
+      ),
+    );
+  }
+  async function reopenDetail(id) {
+    document.querySelector('dialog.modal.wide[open]')?.remove();
+    await detail(id);
   }
 
   async function editFranchise(d, after) {
@@ -442,25 +526,6 @@ export async function franchisesPage(ctx) {
     });
     if (r) {
       toast('Done');
-      await after();
-    }
-  }
-
-  async function changePlan(id, after) {
-    const plans = await api('GET', '/platform/plans');
-    const published = plans.items.flatMap((p) => p.versions.filter((v) => v.status === 'PUBLISHED').map((v) => ({ plan: p, v })));
-    const versions = published.map(({ plan, v }) => ({ value: v.id, label: `${plan.name} v${v.versionNo} - ${planLine(v.entitlements)}` }));
-    const r = await formDialog({
-      title: 'Change plan',
-      onOpen: ({ inputs, rows }) => planHint(inputs.planVersionId, rows.planVersionId, published),
-      fields: [
-        { name: 'planVersionId', label: 'New plan version', type: 'select', options: versions, required: true },
-        { name: 'reason', label: 'Reason', type: 'textarea', required: true, hint: '10-500 characters' },
-      ],
-      submit: (v) => api('PUT', `/platform/franchises/${id}/subscription`, { body: { planVersionId: v.planVersionId, reason: v.reason } }),
-    });
-    if (r) {
-      toast('Plan changed');
       await after();
     }
   }
