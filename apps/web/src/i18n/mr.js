@@ -4149,6 +4149,7 @@ export const D = {
  "module \"{0}\" is not enabled for this franchise": "या फ्रँचायझीसाठी मॉड्यूल \"{0}\" सक्षम केलेले नाही",
  "Modules": "मॉड्यूल्स",
  "MODULES": "मॉड्यूल्स",
+ "modules across the agro-retail chain": "कृषी-किरकोळ साखळीतील मॉड्यूल्स",
  "Modules included:": "मॉड्यूल समाविष्ट:",
  "MOISTURE": "ओलावा",
  "Money arrives": "पैसे येतात",
