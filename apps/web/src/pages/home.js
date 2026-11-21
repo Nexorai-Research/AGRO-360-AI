@@ -187,7 +187,7 @@ function rankList(items, { warm = false, tip, pick, label }) {
         'li',
         {},
         h('div', {}, h('span', {}, r.name), h('b', {}, r.shown)),
-        h('span', { class: `pd-bar${warm ? ' warm' : ''}` }, fill),
+        h('span', { class: `pd-bar${warm ? ' warm' : ''}${r.tone ? ` ${r.tone}` : ''}` }, fill),
         r.note ? h('small', { class: 'late' }, r.note) : null,
       );
       const [title, rows, hint] = tip(r);
@@ -313,6 +313,347 @@ const AGE_BUCKETS = [
 ];
 const DIGITAL = /(upi|card|bank|neft|rtgs|imps|wallet|online|qr|cheque)/i;
 
+/** Pages through a list that is already in memory: the range on screen, a page size, previous and next. A short list shows no controls. */
+function pager(items, render, { sizes = [5, 10, 20], size = 5 } = {}) {
+  const host = h('div', { class: 'pd-paged' });
+  let page = 0;
+  let per = size;
+  const draw = () => {
+    const pages = Math.max(1, Math.ceil(items.length / per));
+    page = Math.min(page, pages - 1);
+    const from = page * per;
+    const slice = items.slice(from, from + per);
+    const nav =
+      items.length > sizes[0]
+        ? h(
+            'div',
+            { class: 'pd-pager' },
+            h('small', {}, fill('{0}–{1} of {2}', from + 1, from + slice.length, items.length)),
+            h(
+              'span',
+              { class: 'pd-pager-ctl' },
+              h(
+                'select',
+                {
+                  'aria-label': 'Rows per page',
+                  onChange: (e) => {
+                    per = Number(e.target.value);
+                    page = 0;
+                    draw();
+                  },
+                },
+                sizes.map((n) => h('option', { value: n, selected: n === per || null }, fill('{0} per page', n))),
+              ),
+              h(
+                'button',
+                { type: 'button', class: 'btn small', disabled: page === 0 || null, 'aria-label': 'Previous page', onClick: () => ((page -= 1), draw()) },
+                '‹',
+              ),
+              h('small', {}, fill('Page {0} of {1}', page + 1, pages)),
+              h(
+                'button',
+                { type: 'button', class: 'btn small', disabled: page >= pages - 1 || null, 'aria-label': 'Next page', onClick: () => ((page += 1), draw()) },
+                '›',
+              ),
+            ),
+          )
+        : null;
+    host.replaceChildren(render(slice), nav);
+  };
+  draw();
+  return host;
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/** Wires the pointer and keyboard of one chart hit area to a tooltip. */
+function tipOn(hit, t, show) {
+  hit.addEventListener('pointerenter', show);
+  hit.addEventListener('pointermove', show);
+  hit.addEventListener('pointerleave', t.hide);
+  hit.addEventListener('focus', () => show(null));
+  hit.addEventListener('blur', t.hide);
+}
+
+/** Today's sales by hour: one column per hour, the busiest hour highlighted, a tooltip with the time, the bills and the total. */
+function hourChart(hours) {
+  const nowH = new Date().getHours();
+  const active = hours.filter((x) => x.total > 0 || x.bills > 0).map((x) => x.hour);
+  const lo = Math.max(0, Math.min(8, ...(active.length ? active : [8])));
+  const hi = Math.min(23, Math.max(19, nowH, ...(active.length ? active : [0])));
+  const rows = hours.filter((x) => x.hour >= lo && x.hour <= hi);
+  const W = 560;
+  const H = 200;
+  const padB = 26;
+  const padT = 18;
+  const max = Math.max(...rows.map((r) => r.total), 1);
+  const peak = rows.reduce((a, r) => (r.total > a.total ? r : a), rows[0]);
+  const slot = (W - 16) / rows.length;
+  const bw = Math.min(30, slot * 0.66);
+  const chart = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    class: 'pd-chart',
+    role: 'img',
+    'aria-label': "Today's sales by hour. Move over a column for the details.",
+  });
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + ((H - padT - padB) * g) / 3;
+    chart.append(svg('line', { x1: 8, x2: W - 8, y1: y, y2: y, class: 'grid-line' }));
+  }
+  const wrap = h('div', { class: 'pd-chart-wrap' }, chart);
+  const t = hoverTip(wrap);
+  rows.forEach((r, i) => {
+    const bh = Math.max(r.total > 0 ? 3 : 0, (r.total / max) * (H - padT - padB));
+    const x = 8 + slot * i + (slot - bw) / 2;
+    const isPeak = r.total > 0 && r === peak;
+    chart.append(svg('rect', { x, y: H - padB - bh, width: bw, height: bh, rx: 4, class: isPeak ? 'bar bar-today' : 'bar' }));
+    chart.append(svgText({ x: x + bw / 2, y: H - 8, 'text-anchor': 'middle', class: 'bar-lbl' }, pad2(r.hour)));
+    const hit = svg('rect', {
+      x: 8 + slot * i,
+      y: 0,
+      width: slot,
+      height: H,
+      class: 'bar-hit',
+      tabindex: 0,
+      'aria-label': `${pad2(r.hour)}:00: ${inr(r.total)} from ${r.bills} bills`,
+    });
+    tipOn(hit, t, (e) =>
+      t.show(
+        `${pad2(r.hour)}:00 – ${pad2((r.hour + 1) % 24)}:00`,
+        [
+          ['Sales', inr(r.total)],
+          ['Bills', String(r.bills)],
+        ],
+        e,
+        hit,
+        isPeak ? 'Busiest hour today' : undefined,
+      ),
+    );
+    chart.append(hit);
+  });
+  return h(
+    'div',
+    {},
+    peak && peak.total > 0 ? h('p', { class: 'pd-trend' }, fill('Busiest hour: {0}:00 with {1}', pad2(peak.hour), inr(peak.total))) : null,
+    wrap,
+  );
+}
+
+/** Sales for the last seven days as a line with points; the trend compares the last three days with the three before. */
+function lineChart(days) {
+  const W = 560;
+  const H = 200;
+  const padL = 14;
+  const padB = 26;
+  const padT = 20;
+  const max = Math.max(...days.map((d) => d.total), 1);
+  const step = (W - padL * 2) / Math.max(days.length - 1, 1);
+  const pts = days.map((d, i) => [padL + step * i, H - padB - (d.total / max) * (H - padT - padB)]);
+  const chart = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    class: 'pd-chart',
+    role: 'img',
+    'aria-label': 'Sales for the last seven days as a line. Move over a point for the details.',
+  });
+  for (let g = 0; g <= 3; g++) {
+    const y = padT + ((H - padT - padB) * g) / 3;
+    chart.append(svg('line', { x1: padL, x2: W - padL, y1: y, y2: y, class: 'grid-line' }));
+  }
+  const line = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  chart.append(svg('path', { d: `${line} L${pts[pts.length - 1][0]} ${H - padB} L${pts[0][0]} ${H - padB} Z`, class: 'spark-area' }));
+  chart.append(svg('path', { d: line, class: 'spark-line', fill: 'none', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  const wrap = h('div', { class: 'pd-chart-wrap' }, chart);
+  const t = hoverTip(wrap);
+  days.forEach((d, i) => {
+    const [x, y] = pts[i];
+    chart.append(svg('circle', { cx: x, cy: y, r: i === days.length - 1 ? 5 : 4, class: 'pd-dot' }));
+    chart.append(svgText({ x, y: H - 8, 'text-anchor': 'middle', class: 'bar-lbl' }, d.label));
+    const hit = svg('rect', {
+      x: x - step / 2,
+      y: 0,
+      width: step,
+      height: H,
+      class: 'bar-hit',
+      tabindex: 0,
+      'aria-label': `${d.label}: ${inr(d.total)} from ${d.count} bills`,
+    });
+    const when = new Date(`${d.key}T12:00:00`).toLocaleDateString(locales(), { weekday: 'long', day: 'numeric', month: 'short' });
+    tipOn(hit, t, (e) =>
+      t.show(
+        when,
+        [
+          ['Sales', inr(d.total)],
+          ['Bills', String(d.count)],
+        ],
+        e,
+        hit,
+      ),
+    );
+    chart.append(hit);
+  });
+  const last3 = days.slice(-3).reduce((a, d) => a + d.total, 0);
+  const prev3 = days.slice(-6, -3).reduce((a, d) => a + d.total, 0);
+  const trend = prev3 > 0 ? Math.round((last3 / prev3 - 1) * 100) : null;
+  return h(
+    'div',
+    {},
+    trend === null
+      ? h('p', { class: 'pd-trend' }, last3 > 0 ? 'Sales picked up in the last 3 days.' : 'No earlier days to compare with yet.')
+      : h(
+          'p',
+          { class: `pd-trend ${trend >= 0 ? 'up' : 'down'}` },
+          fill(trend >= 0 ? '▲ {0}% against the 3 days before' : '▼ {0}% against the 3 days before', Math.abs(trend)),
+        ),
+    wrap,
+  );
+}
+
+/** Customer dues by how overdue they are: one column per age group, a tooltip with the amount, a click that opens Collections. */
+function dueChart(totals) {
+  const W = 560;
+  const H = 190;
+  const padB = 26;
+  const padT = 20;
+  const max = Math.max(...AGE_BUCKETS.map(([k]) => num(totals[k])), 1);
+  const slot = (W - 16) / AGE_BUCKETS.length;
+  const bw = Math.min(56, slot * 0.6);
+  const total = AGE_BUCKETS.reduce((a, [k]) => a + num(totals[k]), 0);
+  const chart = svg('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    class: 'pd-chart',
+    role: 'img',
+    'aria-label': 'Customer dues by age. Click a column to open Collections.',
+  });
+  for (let g = 0; g <= 2; g++) {
+    const y = padT + ((H - padT - padB) * g) / 2;
+    chart.append(svg('line', { x1: 8, x2: W - 8, y1: y, y2: y, class: 'grid-line' }));
+  }
+  const wrap = h('div', { class: 'pd-chart-wrap' }, chart);
+  const t = hoverTip(wrap);
+  const open = () => (location.hash = '#/collections');
+  AGE_BUCKETS.forEach(([k, label, tone], i) => {
+    const v = num(totals[k]);
+    const bh = Math.max(v > 0 ? 4 : 0, (v / max) * (H - padT - padB));
+    const x = 8 + slot * i + (slot - bw) / 2;
+    chart.append(svg('rect', { x, y: H - padB - bh, width: bw, height: bh, rx: 5, class: `due-bar ${tone}` }));
+    if (v > 0) chart.append(svgText({ x: x + bw / 2, y: H - padB - bh - 5, 'text-anchor': 'middle', class: 'bar-val' }, inrShort(v).replace('₹', '')));
+    chart.append(svgText({ x: x + bw / 2, y: H - 8, 'text-anchor': 'middle', class: 'bar-lbl' }, label.replace(' days', 'd').replace('Over ', '>')));
+    const hit = svg('rect', {
+      x: 8 + slot * i,
+      y: 0,
+      width: slot,
+      height: H,
+      class: 'bar-hit',
+      tabindex: 0,
+      role: 'link',
+      'aria-label': `${label}: ${inr(v)} due. Open Collections`,
+    });
+    tipOn(hit, t, (e) =>
+      t.show(
+        label,
+        [
+          ['Due', inr(v)],
+          ['Share', total ? `${Math.round((v / total) * 100)}%` : '0%'],
+        ],
+        e,
+        hit,
+        'Click to open Collections',
+      ),
+    );
+    hit.addEventListener('click', open);
+    hit.addEventListener('keydown', (e) => (e.key === 'Enter' ? open() : null));
+    chart.append(hit);
+  });
+  return wrap;
+}
+
+/** A search window on the dashboard: customers, products and batches, and bills, with results that open the matching record. */
+function searchWindow(can) {
+  const input = h('input', {
+    type: 'search',
+    class: 'pd-search-input',
+    placeholder: 'Search a customer, product, batch or bill',
+    'aria-label': 'Search customers, products, batches and bills',
+    autocomplete: 'off',
+  });
+  const out = h('div', { class: 'pd-search-out', 'aria-live': 'polite' });
+  let timer = null;
+  let seq = 0;
+  const group = (title, rows) =>
+    rows.length
+      ? h(
+          'section',
+          {},
+          h('h3', {}, fill('{0} ({1})', title, rows.length)),
+          h(
+            'ul',
+            {},
+            rows.map((r) =>
+              h('li', {}, h('button', { type: 'button', class: 'pd-hit', onClick: r.open }, h('strong', {}, r.title), h('small', {}, r.sub ?? ''))),
+            ),
+          ),
+        )
+      : null;
+  const run = async () => {
+    const q = input.value.trim();
+    const mine = ++seq;
+    if (q.length < 2) return out.replaceChildren();
+    out.replaceChildren(h('p', { class: 'muted' }, 'Searching...'));
+    const ask = (ok, path) =>
+      ok
+        ? api('GET', path)
+            .then((r) => r.items ?? r.rows ?? [])
+            .catch(() => [])
+        : Promise.resolve([]);
+    const e = encodeURIComponent(q);
+    const [cust, stock, bills] = await Promise.all([
+      ask(can('customer.view'), `/customers?q=${e}&limit=6`),
+      ask(can('inventory.view'), `/inventory/stock?q=${e}&limit=8`),
+      ask(can('sales.view'), `/sales/invoices?q=${e}&limit=6`),
+    ]);
+    if (mine !== seq) return; // a newer search is on its way
+    const customers = cust.slice(0, 6).map((c) => ({
+      title: c.name ?? c.customerName ?? '—',
+      sub: [c.village ?? c.villageName, c.mobile].filter(Boolean).join(' · '),
+      open: () => (location.hash = `#/customers/${c.id}`),
+    }));
+    const seen = new Set();
+    const products = stock
+      .filter((r) => {
+        const k = `${r.skuName ?? r.name}|${r.batchNo ?? ''}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .slice(0, 8)
+      .map((r) => ({
+        title: r.skuName ?? r.name ?? '—',
+        sub: r.batchNo ? fill('Batch {0}', r.batchNo) : (r.skuCode ?? ''),
+        open: () => sendHandoff({ route: 'inventory', tab: 'stock', q: r.batchNo || r.skuName || r.name }),
+      }));
+    const invoices = bills.slice(0, 6).map((r) => ({
+      title: r.number,
+      sub: [r.customerName ?? 'Walk-in', r.invoiceDate, inr(r.total)].join(' · '),
+      open: () => sendHandoff({ route: 'sales', tab: 'invoices', q: r.number, openNumber: r.number }),
+    }));
+    const blocks = [group('Customers', customers), group('Products and batches', products), group('Bills', invoices)].filter(Boolean);
+    out.replaceChildren(
+      ...(blocks.length ? blocks : [h('p', { class: 'empty' }, fill('Nothing matches “{0}”. Check the spelling or try a shorter word.', q))]),
+    );
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 300);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      input.value = '';
+      out.replaceChildren();
+    }
+  });
+  return h('section', { class: 'pd-search' }, h('div', { class: 'pd-search-box' }, ico('search'), input), out);
+}
+
 export async function homePage(ctx, who = 'there') {
   const can = (p) => p === null || ctx.perms.includes(p);
   const root = h('div', { class: 'pd' });
@@ -343,6 +684,21 @@ export async function homePage(ctx, who = 'there') {
       return days;
     })();
     weekly.catch(() => {});
+    // sales by hour for today: the hours of every branch the person may see, added together (one call per branch, at most eight)
+    const hourly = (async () => {
+      if (!can('reports.sales')) throw new Error('not allowed');
+      const branches = (await list('/branches')).slice(0, 8);
+      const days = await Promise.all(branches.map((b) => api('GET', `/reports/dashboard/branch?branchId=${b.id}`).catch(() => null)));
+      const hours = Array.from({ length: 24 }, (_, i) => ({ hour: i, total: 0, bills: 0 }));
+      for (const d of days)
+        for (const x of d?.salesByHour ?? [])
+          if (hours[x.hour]) {
+            hours[x.hour].total += num(x.total);
+            hours[x.hour].bills += num(x.bills);
+          }
+      return hours;
+    })();
+    hourly.catch(() => {});
     // each of these is asked for only when the role may read it; otherwise it is a rejected promise the cards already handle (no request, no 403 in the console)
     const denied = () => Promise.reject(new Error('not allowed'));
     const valuation = can('inventory.value.view') ? api('GET', '/inventory/valuation') : denied();
@@ -500,48 +856,59 @@ export async function homePage(ctx, who = 'there') {
         cls: 'span-2',
         title: 'Latest bills',
         link: 'sales',
-        load: async () => (await list('/sales/invoices?limit=6')).slice(0, 6),
-        draw: (rows) =>
-          rows.length
-            ? h(
-                'table',
-                { class: 'pd-table' },
+        load: async () => {
+          const bills = (await list('/sales/invoices?limit=30')).slice(0, 30);
+          const book = await aging.catch(() => null);
+          return { bills, due: new Map((book?.rows ?? []).map((r) => [r.customerId, num(r.total)])), known: !!book };
+        },
+        draw: ({ bills, due, known }) =>
+          bills.length
+            ? pager(bills, (rows) =>
                 h(
-                  'thead',
-                  {},
+                  'table',
+                  { class: 'pd-table' },
                   h(
-                    'tr',
+                    'thead',
                     {},
-                    ['Bill', 'Date', 'Customer', 'Paid by', 'Amount'].map((c, i) => h('th', { class: i === 4 ? 'r' : '' }, c)),
-                  ),
-                ),
-                h(
-                  'tbody',
-                  {},
-                  rows.map((r) =>
                     h(
                       'tr',
                       {},
+                      ['Bill', 'Date', 'Customer', 'Customer dues', 'Paid by', 'Amount'].map((c, i) => h('th', { class: i === 3 || i === 5 ? 'r' : '' }, c)),
+                    ),
+                  ),
+                  h(
+                    'tbody',
+                    {},
+                    rows.map((r) =>
                       h(
-                        'td',
+                        'tr',
                         {},
                         h(
-                          'a',
-                          {
-                            href: '#/sales',
-                            title: `Open bill ${r.number}`,
-                            onClick: (e) => {
-                              e.preventDefault();
-                              sendHandoff({ route: 'sales', tab: 'invoices', q: r.number, openNumber: r.number });
+                          'td',
+                          {},
+                          h(
+                            'a',
+                            {
+                              href: '#/sales',
+                              title: `Open bill ${r.number}`,
+                              onClick: (e) => {
+                                e.preventDefault();
+                                sendHandoff({ route: 'sales', tab: 'invoices', q: r.number, openNumber: r.number });
+                              },
                             },
-                          },
-                          r.number,
+                            r.number,
+                          ),
                         ),
+                        h('td', {}, r.invoiceDate),
+                        h('td', {}, r.customerName ?? 'Walk-in'),
+                        h(
+                          'td',
+                          { class: 'r' },
+                          !r.customerId || !known ? '—' : due.get(r.customerId) ? h('span', { class: 'pd-due' }, inr(due.get(r.customerId))) : inr(0),
+                        ),
+                        h('td', {}, h('span', { class: 'pd-tag' }, num(r.creditAmount) > 0 ? 'CREDIT' : (r.tenderMode ?? '—'))),
+                        h('td', { class: 'r' }, inr(r.total)),
                       ),
-                      h('td', {}, r.invoiceDate),
-                      h('td', {}, r.customerName ?? 'Walk-in'),
-                      h('td', {}, h('span', { class: 'pd-tag' }, num(r.creditAmount) > 0 ? 'CREDIT' : (r.tenderMode ?? '—'))),
-                      h('td', { class: 'r' }, inr(r.total)),
                     ),
                   ),
                 ),
@@ -559,15 +926,7 @@ export async function homePage(ctx, who = 'there') {
           return h(
             'div',
             { class: 'pd-aging' },
-            h(
-              'div',
-              { class: 'pd-stack', role: 'img', 'aria-label': 'Dues by age' },
-              AGE_BUCKETS.filter(([k]) => num(totals[k]) > 0).map(([k, , tone]) => {
-                const seg = h('span', { class: `seg ${tone}`, title: `${k}: ${inr(totals[k])}` });
-                seg.style.flexGrow = String(num(totals[k]));
-                return seg;
-              }),
-            ),
+            dueChart(totals),
             h(
               'ul',
               {},
@@ -585,26 +944,27 @@ export async function homePage(ctx, who = 'there') {
           [...((await aging).rows ?? [])]
             .map((r) => ({ id: r.customerId, name: r.customerName, total: num(r.total), late: num(r.total) - num(r.buckets?.NOT_DUE) }))
             .filter((r) => r.total > 0)
-            .sort((a, b) => b.total - a.total)
-            .slice(0, 5),
-        draw: (rows) => {
-          if (!rows.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
-          return rankList(
-            rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null })),
-            {
-              warm: true,
-              label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,
-              tip: (r) => [
-                r.name,
-                [
-                  ['Total due', inr(r.total)],
-                  r.late > 0 ? ['Overdue', inr(r.late)] : ['Status', 'Not yet due'],
-                  ...(r.late > 0 && r.total > r.late ? [['Not yet due', inr(r.total - r.late)]] : []),
+            .sort((a, b) => b.total - a.total),
+        draw: (all) => {
+          if (!all.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
+          return pager(all, (rows) =>
+            rankList(
+              rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null })),
+              {
+                warm: true,
+                label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,
+                tip: (r) => [
+                  r.name,
+                  [
+                    ['Total due', inr(r.total)],
+                    r.late > 0 ? ['Overdue', inr(r.late)] : ['Status', 'Not yet due'],
+                    ...(r.late > 0 && r.total > r.late ? [['Not yet due', inr(r.total - r.late)]] : []),
+                  ],
+                  'Click to open the customer',
                 ],
-                'Click to open the customer',
-              ],
-              pick: (r) => r.id && (location.hash = `#/customers/${r.id}`),
-            },
+                pick: (r) => r.id && (location.hash = `#/customers/${r.id}`),
+              },
+            ),
           );
         },
       });
@@ -614,45 +974,43 @@ export async function homePage(ctx, who = 'there') {
         title: 'Expiring soon',
         sub: 'Batches that expire within 60 days',
         link: 'inventory',
-        load: async () =>
-          [...(await expiring)]
-            .filter((b) => num(b.onHand) > 0)
-            .sort((a, b) => num(a.daysToExpiry) - num(b.daysToExpiry))
-            .slice(0, 5),
+        load: async () => [...(await expiring)].filter((b) => num(b.onHand) > 0).sort((a, b) => num(a.daysToExpiry) - num(b.daysToExpiry)),
         draw: (rows) => {
           if (!rows.length) return h('p', { class: 'empty' }, 'Nothing expires in the next 60 days.');
           const wrap = h('div', { class: 'pd-chart-wrap' });
           const t = hoverTip(wrap);
           wrap.append(
-            h(
-              'ul',
-              { class: 'pd-expiry' },
-              rows.map((b) => {
-                const qty = num(b.onHand).toLocaleString('en-IN', { maximumFractionDigits: 0 });
-                const li = h(
-                  'li',
-                  {},
-                  h('div', {}, h('strong', {}, b.skuName), h('small', {}, fill('Batch {0} · {1} in stock', b.batchNo, qty))),
-                  h('span', { class: `pd-days ${num(b.daysToExpiry) <= 15 ? 'hot' : num(b.daysToExpiry) <= 30 ? 'warm' : ''}` }, `${b.daysToExpiry}d`),
-                );
-                return interactive(li, {
-                  label: `${b.skuName}, batch ${b.batchNo}, expires in ${b.daysToExpiry} days. Open this stock`,
-                  onPick: () => sendHandoff({ route: 'inventory', tab: 'stock', q: b.batchNo || b.skuName }),
-                  onShow: (e) =>
-                    t.show(
-                      b.skuName,
-                      [
-                        ['Batch', String(b.batchNo ?? '—')],
-                        ['In stock', qty],
-                        ['Expires in', `${b.daysToExpiry} days`],
-                      ],
-                      e,
-                      li,
-                      'Click to open this batch in Stock',
-                    ),
-                  onHide: t.hide,
-                });
-              }),
+            pager(rows, (page) =>
+              h(
+                'ul',
+                { class: 'pd-expiry' },
+                page.map((b) => {
+                  const qty = num(b.onHand).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+                  const li = h(
+                    'li',
+                    {},
+                    h('div', {}, h('strong', {}, b.skuName), h('small', {}, fill('Batch {0} · {1} in stock', b.batchNo, qty))),
+                    h('span', { class: `pd-days ${num(b.daysToExpiry) <= 15 ? 'hot' : num(b.daysToExpiry) <= 30 ? 'warm' : ''}` }, `${b.daysToExpiry}d`),
+                  );
+                  return interactive(li, {
+                    label: `${b.skuName}, batch ${b.batchNo}, expires in ${b.daysToExpiry} days. Open this stock`,
+                    onPick: () => sendHandoff({ route: 'inventory', tab: 'stock', q: b.batchNo || b.skuName }),
+                    onShow: (e) =>
+                      t.show(
+                        b.skuName,
+                        [
+                          ['Batch', String(b.batchNo ?? '—')],
+                          ['In stock', qty],
+                          ['Expires in', `${b.daysToExpiry} days`],
+                        ],
+                        e,
+                        li,
+                        'Click to open this batch in Stock',
+                      ),
+                    onHide: t.hide,
+                  });
+                }),
+              ),
             ),
           );
           return wrap;
@@ -742,6 +1100,25 @@ export async function homePage(ctx, who = 'there') {
         const rows = (await expiring).filter((b) => num(b.onHand) > 0);
         if (!rows.length) return [{ icon: 'package', tone: 'green', text: 'No stock expires in the next 60 days.' }];
         const risk = rows.reduce((a, b) => a + num(b.valueAtRisk), 0);
+        // a role without the stock-value permission gets no value; say how many units are in those batches instead of a misleading zero
+        if (!risk) {
+          const units = rows.reduce((a, b) => a + num(b.onHand), 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+          return [
+            {
+              icon: 'alert',
+              tone: 'red',
+              text: fill(
+                sel(
+                  rows.length,
+                  '1 batch expires within 60 days, {1} units still in stock. Sell or return it first.',
+                  '{0} batches expire within 60 days, {1} units still in stock. Sell or return them first.',
+                ),
+                rows.length,
+                units,
+              ),
+            },
+          ];
+        }
         return [
           {
             icon: 'alert',
@@ -878,6 +1255,95 @@ export async function homePage(ctx, who = 'there') {
           ),
       });
 
+    // ---- four analytics charts under the headline numbers ----
+    const C = [];
+    if (can('sales.view') && can('reports.sales')) {
+      C.push(
+        widget({
+          cls: 'pd-chartcard',
+          title: "Today's sales by hour",
+          sub: 'Every branch you may see',
+          link: 'sales',
+          load: () => hourly,
+          draw: (hours) => (hours.some((x) => x.total > 0) ? hourChart(hours) : h('p', { class: 'empty' }, 'No sales data available for today yet.')),
+        }),
+        widget({
+          cls: 'pd-chartcard',
+          title: 'Last 7 days',
+          sub: 'Daily sales, today included',
+          link: 'sales',
+          load: () => weekly,
+          draw: (days) => (days.some((d) => d.total > 0) ? lineChart(days) : h('p', { class: 'empty' }, 'No sales data available for the last 7 days.')),
+        }),
+      );
+    }
+    if (can('inventory.view')) {
+      C.push(
+        widget({
+          cls: 'pd-chartcard',
+          title: 'Stock alerts',
+          sub: 'Open alerts by kind',
+          link: 'inventory',
+          load: async () => (await api('GET', '/alerts?status=OPEN&limit=500')).items ?? [],
+          draw: (items) => {
+            const out = items.filter((a) => a.type === 'LOW_STOCK' && num(a.qty) <= 0).length;
+            const low = items.filter((a) => a.type === 'LOW_STOCK' && num(a.qty) > 0).length;
+            const near = items.filter((a) => a.type === 'NEAR_EXPIRY').length;
+            if (!out && !low && !near) return h('p', { class: 'empty' }, 'No stock alerts. All clear.');
+            const rows = [
+              { name: 'Out of stock', total: out, shown: String(out), tone: 'tone-red', hint: 'Nothing left to sell' },
+              { name: 'Low stock', total: low, shown: String(low), tone: 'tone-orange', hint: 'At or below the reorder level' },
+              { name: 'Near expiry', total: near, shown: String(near), tone: 'tone-purple', hint: 'Expires soon' },
+            ];
+            return rankList(rows, {
+              label: (r) => `${r.name}: ${r.total} products. Open Stock`,
+              tip: (r) => [
+                r.name,
+                [
+                  ['Products', String(r.total)],
+                  ['Meaning', r.hint],
+                ],
+                'Click to open Stock',
+              ],
+              pick: () => (location.hash = '#/inventory'),
+            });
+          },
+        }),
+      );
+    }
+    if (can('sales.view') || can('customer.view')) {
+      C.push(
+        widget({
+          cls: 'pd-chartcard',
+          title: 'To collect',
+          sub: 'Customers who owe the most',
+          link: 'collections',
+          load: async () =>
+            [...((await aging).rows ?? [])]
+              .map((r) => ({ id: r.customerId, name: r.customerName, total: num(r.total), late: num(r.total) - num(r.buckets?.NOT_DUE) }))
+              .filter((r) => r.total > 0)
+              .sort((a, b) => b.total - a.total)
+              .slice(0, 8),
+          draw: (rows) => {
+            if (!rows.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
+            return rankList(
+              rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null, tone: r.late > 0 ? 'tone-red' : '' })),
+              {
+                warm: true,
+                label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,
+                tip: (r) => [
+                  r.name,
+                  [['Outstanding', inr(r.total)], r.late > 0 ? ['Overdue', inr(r.late)] : ['Status', 'Not yet due']],
+                  'Click to open the customer',
+                ],
+                pick: (r) => r.id && (location.hash = `#/customers/${r.id}`),
+              },
+            );
+          },
+        }),
+      );
+    }
+
     const wide = [W.week, W.mix, W.bills, W.attention, W.insights, W.dues, W.expiring, W.weather, W.stock, W.debtors].filter(Boolean);
     const actions = ACTIONS.filter((a) => can(a.need)).map((a) =>
       h(
@@ -887,7 +1353,7 @@ export async function homePage(ctx, who = 'there') {
         h('div', {}, h('strong', {}, a.title), h('small', {}, a.text)),
       ),
     );
-    return { kpis, wide, actions, weekly };
+    return { kpis, charts: C, wide, actions, weekly };
   };
 
   /** Today's sales against a goal the owner sets (kept on this device). */
@@ -952,7 +1418,7 @@ export async function homePage(ctx, who = 'there') {
 
   const draw = () => {
     const now = new Date();
-    const { kpis, wide, actions, weekly } = paint(now);
+    const { kpis, charts, wide, actions, weekly } = paint(now);
     const stamp = h('span', { class: 'pd-updated' }, fill('Updated {0}', now.toLocaleTimeString(locales(), { hour: '2-digit', minute: '2-digit' })));
     const banner = h(
       'div',
@@ -975,10 +1441,12 @@ export async function homePage(ctx, who = 'there') {
     root.replaceChildren(
       banner,
       setupHost,
+      actions.length ? h('h2', { class: 'pd-h' }, 'Quick actions') : null,
+      actions.length ? h('div', { class: 'pd-actions' }, actions) : null,
+      searchWindow(can),
       kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
+      charts.length ? h('div', { class: 'pd-charts' }, charts) : null,
       wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
-      h('h2', { class: 'pd-h' }, 'Quick actions'),
-      h('div', { class: 'pd-actions' }, actions),
     );
   };
 
