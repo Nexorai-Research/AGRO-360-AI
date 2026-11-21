@@ -32,6 +32,8 @@ export {
   setAdminLoginState,
 } from '../application/admin-login.ts';
 export type { AdminLoginView, Sealer } from '../application/admin-login.ts';
+export { getFranchiseFeatures, setFranchiseFeatures } from '../application/franchise-features.ts';
+export type { FranchiseFeatures } from '../application/franchise-features.ts';
 export type { CreateResult, CreatedFranchise } from '../application/create-franchise.ts';
 export { runProvisioning } from '../application/provisioning.ts';
 export { listFranchises, getFranchise } from '../application/franchise-queries.ts';

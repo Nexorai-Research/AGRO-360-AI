@@ -3,7 +3,7 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import type { PlatformContext } from '#kernel';
-import { createFirstAdmin, findOwnerAccount, findPrimaryAdmin, idpUsername, linkIdentity, reactivateUser } from '#identity';
+import { createFirstAdmin, findOwnerAccount, findPrimaryAdmin, idpUsername, linkIdentity, listPermissions, reactivateUser } from '#identity';
 import type { IdentityProvider } from '#identity';
 import { decide } from '#authz';
 import { toPlatformContext } from '#auth';
@@ -26,6 +26,8 @@ import {
   useSupportAccess,
   withdrawAnnouncement,
   createFranchise,
+  getFranchiseFeatures,
+  setFranchiseFeatures,
   createPlan,
   createVersion,
   getFranchise,
@@ -52,7 +54,8 @@ import type { AuthedRequest } from './http.ts';
 import { readIdempotencyKey, requestHash } from './idempotency.ts';
 import type { TenantGate } from './tenant-gate.ts';
 import { temporaryPassword } from './temp-password.ts';
-import { IDP, KYC_CIPHER, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
+import type { AccessResolver } from './access-resolver.ts';
+import { ACCESS_RESOLVER, IDP, KYC_CIPHER, PG_POOL, PLATFORM_POOL, PROVISIONERS, TENANT_GATE } from './tokens.ts';
 
 interface Res {
   status(n: number): unknown;
@@ -75,6 +78,7 @@ export class PlatformController {
   private readonly gate: TenantGate;
   /** Seals the issued one-time password of a franchise's first admin (same key as the other sealed data); null = the password is not kept. */
   private readonly vault: Sealer | null;
+  private readonly access: AccessResolver;
   constructor(
     @Inject(PLATFORM_POOL) platform: Pool,
     @Inject(PG_POOL) app: Pool,
@@ -82,7 +86,9 @@ export class PlatformController {
     @Inject(TENANT_GATE) gate: TenantGate,
     @Inject(IDP) idp: IdentityProvider | null,
     @Inject(KYC_CIPHER) vault: Sealer | null,
+    @Inject(ACCESS_RESOLVER) access: AccessResolver,
   ) {
+    this.access = access;
     this.vault = vault;
     this.idp = idp;
     this.platform = platform;
@@ -118,6 +124,12 @@ export class PlatformController {
     const input = parseCreateFranchise(body);
     const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry);
     this.replay(res, r.replayed);
+    // A new franchise starts with the Administration menu (users, roles, security, documents) and the Settings screen, where its admin finds Access control for their own staff: the platform administrator then gives it the rest on the Access control screen.
+    if (!r.replayed && r.provisioning.status === 'READY') {
+      const cat = await withTenant(this.app, { tenantId: r.created.tenantId, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+      const start = cat.filter((p) => p.code.startsWith('identity.') || p.code.startsWith('org.document.') || p.code === 'org.config.view').map((p) => p.code);
+      await setFranchiseFeatures(this.platform, ctx, r.created.tenantId, start, new Set(cat.map((p) => p.code)));
+    }
     // The first admin gets a login right away: an id and a one-time password, returned once so the console can show them. A replay never shows it again.
     const adminCredentials =
       !r.replayed && r.provisioning.status === 'READY' ? await this.issueAdminLogin(ctx, r.created.tenantId, r.created.code, input.contact, 'CREATED') : null;
@@ -231,6 +243,47 @@ export class PlatformController {
     if (owner.sub && this.idp) await this.idp.setEnabled(owner.sub, true);
     await setAdminLoginState(this.platform, ctx, id, 'ACTIVE');
     return { adminLogin: (await adminLoginsFor(this.platform, ctx, [id])).get(id) ?? null };
+  }
+
+  /**
+   * What the franchise may use: the permission catalogue and the codes allowed. A franchise nobody has restricted yet is shown as allowed everything (that is what it has).
+   * This is the replacement for choosing a plan: the people of the franchise only ever see, and can only ever do, what is ticked here.
+   */
+  @Get('franchises/:id/access')
+  @RequirePermission('platform.franchise.read')
+  async franchiseAccess(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const ctx = this.ctx(req);
+    const f = await getFranchise(this.platform, ctx, id, this.registry, { pii: false });
+    const cat = await withTenant(this.app, { tenantId: id, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+    const feats = await getFranchiseFeatures(this.platform, ctx, id);
+    return {
+      franchise: { id: f.id, displayName: f.displayName, code: f.code, status: f.status },
+      restricted: feats.restricted,
+      allowed: feats.restricted ? feats.allowed : cat.map((p) => p.code),
+      catalogue: cat.map((p) => ({ code: p.code, module: p.module, description: p.description, enabled: true })),
+    };
+  }
+
+  @Put('franchises/:id/access')
+  @RequirePermission('platform.franchise.update')
+  async setFranchiseAccess(@Req() req: AuthedRequest, @Param('id') id: string, @Body() body: unknown) {
+    const ctx = this.ctx(req);
+    await getFranchise(this.platform, ctx, id, this.registry, { pii: false });
+    const wanted = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).permissions : undefined;
+    if (!Array.isArray(wanted) || wanted.some((c) => typeof c !== 'string'))
+      throw new DomainError('VALIDATION_FAILED', 'permissions: must be a list of permission codes', {
+        errors: [{ field: 'permissions', message: 'must be a list of permission codes' }],
+      });
+    const cat = await withTenant(this.app, { tenantId: id, actorId: null, correlationId: ctx.correlationId }, (tx) => listPermissions(tx));
+    const known = new Set(cat.map((p) => p.code));
+    const bad = (wanted as string[]).filter((c) => !known.has(c));
+    if (bad.length)
+      throw new DomainError('VALIDATION_FAILED', `permissions: unknown ${bad[0]}`, {
+        errors: bad.map((c) => ({ field: 'permissions', message: `unknown permission ${c}` })),
+      });
+    const r = await setFranchiseFeatures(this.platform, ctx, id, wanted as string[], known);
+    this.access.invalidateTenant(id); // the franchise's people see the change on their next request
+    return { restricted: r.restricted, allowed: r.allowed };
   }
 
   @Get('franchises')

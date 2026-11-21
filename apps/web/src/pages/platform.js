@@ -97,11 +97,6 @@ function planDetails(entitlements) {
     .map(([k, n]) => [n, limitText(k, entitlements[`limit.${k}`])]);
   return { on, off, limits };
 }
-const planLine = (entitlements) => {
-  const d = planDetails(entitlements);
-  const users = d.limits.find(([n]) => n === 'Users')?.[1];
-  return `${d.on.length} modules${users ? `, ${users} users` : ''}`;
-};
 function planCard(entitlements) {
   const d = planDetails(entitlements);
   return h(
@@ -230,7 +225,6 @@ export async function franchisesPage(ctx) {
               title: 'Franchise',
               render: (f) => h('div', {}, h('strong', {}, f.displayName), h('div', { class: 'muted small' }, `${f.franchiseId} / ${f.code}`)),
             },
-            { title: 'Plan', render: (f) => (f.plan ? `${f.plan.code} v${f.plan.versionNo}` : 'None') },
             { title: 'Location', render: (f) => f.city ?? h('span', { class: 'muted' }, 'Not set') },
             { title: 'State', render: (f) => stateName(f.stateCode) },
             {
@@ -321,17 +315,12 @@ export async function franchisesPage(ctx) {
   }
 
   async function create() {
-    const plans = await api('GET', '/platform/plans');
-    const published = plans.items.flatMap((p) => p.versions.filter((v) => v.status === 'PUBLISHED').map((v) => ({ plan: p, v })));
-    const versions = published.map(({ plan, v }) => ({ value: v.id, label: `${plan.name} v${v.versionNo} - ${planLine(v.entitlements)}` }));
-    if (!versions.length) return toast('Publish a plan version first (Plans).', 'err');
     let result = null;
     await formDialog({
       title: 'New franchise',
       intro:
-        'Creates the franchise and its day-one defaults, and a login for the first admin: a login ID and a one-time password are shown once when it is done.',
+        'Creates the franchise and a login for the first admin (a login ID and a one-time password). The franchise starts with the Administration menu and Settings only: afterwards open Access control and tick the menus and features it should get.',
       submitLabel: 'Create franchise',
-      onOpen: ({ inputs, rows }) => planHint(inputs.planVersionId, rows.planVersionId, published),
       fields: [
         { name: 'legalName', label: 'Legal name', required: true },
         { name: 'displayName', label: 'Display name', required: true },
@@ -340,7 +329,6 @@ export async function franchisesPage(ctx) {
         { name: 'city', label: 'Location (city or district)', hint: 'Where the store operates, e.g. Pune' },
         { name: 'gstin', label: 'GSTIN (optional)' },
         { name: 'code', label: 'Franchise code (optional, 3-12 letters/digits)', hint: 'Cannot be changed later' },
-        { name: 'planVersionId', label: 'Plan', type: 'select', options: versions, required: true, hint: 'What the plan includes is shown below the list' },
         { name: 'contactName', label: 'Admin full name', required: true },
         { name: 'contactMobile', label: 'Admin mobile', required: true },
         { name: 'contactEmail', label: 'Admin email', type: 'email', required: true },
@@ -351,7 +339,6 @@ export async function franchisesPage(ctx) {
           displayName: v.displayName,
           businessType: v.businessType,
           stateCode: v.stateCode,
-          planVersionId: v.planVersionId,
           contact: { fullName: v.contactName, mobile: v.contactMobile, email: v.contactEmail },
         };
         if (v.gstin) body.gstin = v.gstin;
@@ -370,18 +357,6 @@ export async function franchisesPage(ctx) {
       await load();
       if (result.adminCredentials) showCredentials(result.adminCredentials, result.displayName);
     }
-  }
-
-  /** Under a plan list: what the chosen version includes (modules and limits). */
-  function planHint(select, row, published) {
-    const box = h('div', { class: 'plan-hint' });
-    row.append(box);
-    const update = () => {
-      const x = published.find((p) => p.v.id === select.value);
-      box.replaceChildren(x ? planCard(x.v.entitlements) : '');
-    };
-    select.addEventListener('change', update);
-    update();
   }
 
   async function detail(id) {
@@ -404,7 +379,6 @@ export async function franchisesPage(ctx) {
         ['Business type', d.businessType],
         ['Location', d.city ?? 'Not set'],
         ['State / GSTIN', `${stateName(d.stateCode)} / ${d.gstin ?? '-'}`],
-        ['Plan', d.subscription ? `${d.subscription.planCode} v${d.subscription.versionNo} (from ${fmtDate(d.subscription.effectiveFrom)})` : 'None'],
         ['Admin contact', d.contact ? `${d.contact.fullName ?? '-'} ${d.contact.mobile ?? ''} ${d.contact.email ?? ''}` : '-'],
         ['Created', fmtDate(d.createdAt)],
       ]),
@@ -420,19 +394,9 @@ export async function franchisesPage(ctx) {
         d.provisioning.steps ?? [],
         'No setup steps recorded.',
       ),
-      h('h3', {}, 'Entitlements'),
-      table(
-        [
-          { title: 'Key', render: (e) => e.key },
-          {
-            title: 'Value',
-            render: (e) => (e.kind === 'LIMIT' ? (e.limit === null || e.limit === undefined ? 'Unlimited' : String(e.limit)) : e.enabled ? 'Enabled' : 'Off'),
-          },
-          { title: 'Source', render: (e) => e.source ?? '-' },
-        ],
-        d.entitlements,
-        'No entitlements (everything is denied).',
-      ),
+      h('h3', {}, 'What this franchise can use'),
+      h('p', { class: 'muted' }, 'Which menus, pages and features the franchise and its people can see and use is set on the Access control screen.'),
+      h('p', {}, h('a', { class: 'btn', href: `#/franchise-access/${d.id}` }, 'Open access control')),
       h('p', { class: 'muted small' }, d.usage.reason),
       h('h3', {}, 'Recent activity'),
       table(
@@ -466,7 +430,6 @@ export async function franchisesPage(ctx) {
         d.status === 'DRAFT' || d.provisioning.status !== 'READY'
           ? action('Retry setup', () => api('POST', `/platform/franchises/${id}:reprovision`).then(() => (toast('Setup re-run'), reload())))
           : null,
-        d.status === 'ACTIVE' || d.status === 'SUSPENDED' ? action('Change plan', () => changePlan(id, reload)) : null,
         d.status !== 'TERMINATED' ? action('Edit', () => editFranchise(d, reload)) : null,
         d.status === 'ACTIVE' || d.status === 'SUSPENDED'
           ? action('Issue a new login', async () => {
@@ -563,25 +526,6 @@ export async function franchisesPage(ctx) {
     });
     if (r) {
       toast('Done');
-      await after();
-    }
-  }
-
-  async function changePlan(id, after) {
-    const plans = await api('GET', '/platform/plans');
-    const published = plans.items.flatMap((p) => p.versions.filter((v) => v.status === 'PUBLISHED').map((v) => ({ plan: p, v })));
-    const versions = published.map(({ plan, v }) => ({ value: v.id, label: `${plan.name} v${v.versionNo} - ${planLine(v.entitlements)}` }));
-    const r = await formDialog({
-      title: 'Change plan',
-      onOpen: ({ inputs, rows }) => planHint(inputs.planVersionId, rows.planVersionId, published),
-      fields: [
-        { name: 'planVersionId', label: 'New plan version', type: 'select', options: versions, required: true },
-        { name: 'reason', label: 'Reason', type: 'textarea', required: true, hint: '10-500 characters' },
-      ],
-      submit: (v) => api('PUT', `/platform/franchises/${id}/subscription`, { body: { planVersionId: v.planVersionId, reason: v.reason } }),
-    });
-    if (r) {
-      toast('Plan changed');
       await after();
     }
   }

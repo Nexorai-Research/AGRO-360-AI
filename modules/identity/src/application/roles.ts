@@ -3,6 +3,7 @@ import type { Tx } from '#kernel';
 import { loadEntitlements } from '#platform';
 import { LIMIT_KEYS, parseLimits, parsePermissionCodes, parseRoleName, validationError } from '../domain/identity.ts';
 import type { LimitKey } from '../domain/identity.ts';
+import { franchiseCeiling } from './access.ts';
 
 // UC-028 custom roles, UC-029 permission matrix, UC-034 role limits. System roles are immutable (clone to customise). Delegation: an actor can never put a
 // permission into a role that the actor does not hold himself (no privilege escalation, spec UC-028 §7). Callers pass the actor's resolved permissions.
@@ -60,7 +61,8 @@ export async function listPermissions(tx: Tx): Promise<{ code: string; module: s
     `SELECT code, module, description FROM identity.permission ORDER BY module, code`,
   );
   const ent = (await loadEntitlements(tx, tx.ctx.tenantId)).entitlements;
-  return cat.rows.map((p) => ({ ...p, enabled: ent.get(`module.${p.module}`)?.enabled === true }));
+  const ceiling = await franchiseCeiling(tx); // what the platform allows this franchise to use
+  return cat.rows.map((p) => ({ ...p, enabled: ent.get(`module.${p.module}`)?.enabled === true && (ceiling === null || ceiling.has(p.code)) }));
 }
 
 async function validateCodes(tx: Tx, codes: readonly string[], alreadyHeld: ReadonlySet<string>): Promise<void> {

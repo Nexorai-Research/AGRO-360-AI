@@ -10,7 +10,8 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { accountPage } from './pages/account.js';
-import { auditPage, franchisesPage, plansPage } from './pages/platform.js';
+import { auditPage, franchisesPage } from './pages/platform.js';
+import { franchiseAccessPage } from './pages/franchise-access.js';
 import { inventoryPage } from './pages/inventory.js';
 import { homePage } from './pages/home.js';
 import { landing } from './pages/landing.js';
@@ -18,7 +19,6 @@ import { productsPage } from './pages/products.js';
 import { purchasePage } from './pages/purchase.js';
 import { salesPage } from './pages/sales.js';
 import { rolesPage } from './pages/roles.js';
-import { accessPage } from './pages/access.js';
 import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
 import { franchiseAuditPage } from './pages/audit.js';
@@ -45,7 +45,6 @@ const TENANT_ROUTES = [
   { group: 'General', path: 'account', label: 'My account', page: accountPage, need: null },
   { group: 'Administration', path: 'users', label: 'Users', page: usersPage, need: 'identity.user.manage' },
   { group: 'Administration', path: 'roles', label: 'Roles & permissions', page: rolesPage, need: 'identity.role.manage' },
-  { group: 'Administration', path: 'access', label: 'Access control', page: accessPage, need: 'identity.user.manage' },
   { group: 'Administration', path: 'security', label: 'Security centre', page: securityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'observability', label: OBSERVABILITY_NAME, page: observabilityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'audit-log', label: 'Audit trail', page: franchiseAuditPage, need: 'identity.security.manage' },
@@ -112,7 +111,7 @@ const TENANT_ROUTES = [
 const PLATFORM_ROUTES = [
   { group: 'Platform', path: 'dashboard', label: 'Dashboard', page: platformDashboardPage, need: null },
   { group: 'Platform', path: 'franchises', label: 'Franchises', page: franchisesPage, need: null },
-  { group: 'Platform', path: 'plans', label: 'Plans', page: plansPage, need: null },
+  { group: 'Platform', path: 'franchise-access', label: 'Access control', page: franchiseAccessPage, need: null },
   { group: 'Platform', path: 'observability', label: OBSERVABILITY_NAME, page: platformObservabilityPage, need: null },
   { group: 'Platform', path: 'audit', label: 'Audit trail', page: auditPage, need: null },
 ];
@@ -312,7 +311,7 @@ async function start() {
     const home = routes[0];
     const known = allRoutes.find((x) => x.path === key);
     // an address that is no screen (or extra path parts on a screen that takes none) is "not found", not Home under the wrong URL
-    if (routes.length && (!known || (rest.length && key !== 'customers' && key !== 'observability'))) {
+    if (routes.length && (!known || (rest.length && key !== 'customers' && key !== 'observability' && key !== 'franchise-access'))) {
       renderNav(nav, routes, null);
       crumbs.replaceChildren(h('span', {}, t('Page not found')));
       return main.replaceChildren(notFound(home));

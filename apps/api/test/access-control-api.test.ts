@@ -97,7 +97,7 @@ const key = () => ({ 'Idempotency-Key': `key-${uuidv7()}` });
 let seq = 0;
 
 /** A franchise made the way the console makes one: returns its id, the owner's login id and the owner's token. */
-async function newFranchise() {
+async function newFranchise(openAll = true) {
   seq++;
   const r = await call(
     'POST',
@@ -108,7 +108,6 @@ async function newFranchise() {
       displayName: `Access ${seq}`,
       businessType: 'Agro input retailer',
       stateCode: '27',
-      planVersionId,
       contact: { fullName: 'Asha Owner', mobile: `98765432${String(10 + seq)}`, email: `own${seq}@example.test` },
     },
     key(),
@@ -116,6 +115,12 @@ async function newFranchise() {
   assert.equal(r.status, 201, JSON.stringify(r.body));
   const c = r.body.adminCredentials;
   const ownerSub = [...idp.users].find(([, u]) => u.username === c.loginId)![0];
+  // a new franchise starts with the Administration menu only; the tests that need the rest ask for it
+  if (openAll) {
+    const acc = await call('GET', `/platform/franchises/${r.body.id}/access`, opTok);
+    const put = await call('PUT', `/platform/franchises/${r.body.id}/access`, opTok, { permissions: acc.body.catalogue.map((p: { code: string }) => p.code) });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+  }
   return {
     id: r.body.id as string,
     loginId: c.loginId as string,
@@ -256,4 +261,43 @@ test('access control per person: a grant adds, a deny removes, the owner keeps f
   const mTok = await tok({ tid: f.id, roles: ['branch_manager'] }, mSub);
   const escalate = await call('PUT', `/users/${u.id}/access`, mTok, { permissions: [...view.body.fromRole, 'finance.account.manage'] }, key());
   assert.equal(escalate.status, 403, JSON.stringify(escalate.body));
+});
+
+test('no plan is chosen: a new franchise starts with Administration only, and the platform decides what else its people can use (menus, pages, single features)', async () => {
+  const f = await newFranchise(false);
+  const start = await call('GET', `/platform/franchises/${f.id}/access`, opTok);
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  assert.equal(start.body.restricted, true);
+  assert.ok(start.body.allowed.includes('identity.user.manage') && !start.body.allowed.includes('sales.view'));
+  assert.ok(start.body.catalogue.length > 200 && !('plan' in start.body));
+  // the owner has the role's permissions, but only inside what the platform allows
+  const mine = (await call('GET', '/me', f.ownerTok)).body;
+  assert.ok(mine.permissions.includes('identity.user.manage'));
+  assert.ok(!mine.permissions.includes('sales.view'), 'sales is not allowed yet');
+  assert.equal((await call('GET', '/sales/invoices?limit=1', f.ownerTok)).status, 403);
+  // the franchise cannot hand out what it does not have: the catalogue it sees marks the rest as not enabled
+  const seen = (await call('GET', '/permissions', f.ownerTok)).body.items as { code: string; enabled: boolean }[];
+  assert.equal(seen.find((p) => p.code === 'sales.view')!.enabled, false);
+  assert.equal(seen.find((p) => p.code === 'identity.user.manage')!.enabled, true);
+  // only the platform changes it, with the right permission
+  assert.equal((await call('PUT', `/platform/franchises/${f.id}/access`, supportTok, { permissions: ['sales.view'] }, key())).status, 403);
+  assert.equal((await call('PUT', `/platform/franchises/${f.id}/access`, opTok, { permissions: ['nope.nothing'] }, key())).status, 400);
+  assert.equal((await call('PUT', `/franchise-access`, f.ownerTok, { permissions: ['sales.view'] }, key())).status, 404);
+  // give the sales menu: the owner sees it on the next request
+  const sales = start.body.catalogue
+    .filter((p: { code: string }) => /^(sales|pos|receipt)\./.test(p.code) || p.code === 'inventory.view')
+    .map((p: { code: string }) => p.code);
+  const put = await call('PUT', `/platform/franchises/${f.id}/access`, opTok, { permissions: [...start.body.allowed, ...sales] }, key());
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.ok((await call('GET', '/me', f.ownerTok)).body.permissions.includes('sales.view'));
+  assert.equal((await call('GET', '/sales/invoices?limit=1', f.ownerTok)).status, 200);
+  // take everything but the baseline away: nothing is left to use
+  assert.equal((await call('PUT', `/platform/franchises/${f.id}/access`, opTok, { permissions: [] }, key())).status, 200);
+  const none = (await call('GET', '/me', f.ownerTok)).body.permissions as string[];
+  assert.deepEqual(none, ['identity.session.view']);
+  const audit = await db.admin.query(
+    `SELECT count(*)::int AS n FROM platform.audit_event WHERE tenant_id = $1 AND action = 'platform.franchise.access.update'`,
+    [f.id],
+  );
+  assert.ok(audit.rows[0].n >= 3);
 });
