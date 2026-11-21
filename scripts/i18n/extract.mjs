@@ -126,6 +126,10 @@ for (const f of listFiles(path.join(ROOT, 'apps', 'web', 'src'), ['.js'], (p) =>
 
 // Words that the screens show in capitals or build at run time from API enums (statuses, kinds, payment modes ...): added by hand so they get a translation too.
 const WORDS = [
+  'Fertilisers',
+  'Pesticides',
+  'Cattle feed',
+  'Farm tools',
   'Quarantine in',
   'Quarantine out',
   'In app',
