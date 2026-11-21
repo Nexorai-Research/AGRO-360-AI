@@ -90,6 +90,8 @@ async function ensureRealmSecurity(t: string): Promise<void> {
     accessTokenLifespan: 900,
     ssoSessionMaxLifespan: 7 * 24 * 3600,
     ssoSessionIdleTimeout: 7 * 24 * 3600,
+    // the sign-in screens in the product's look (infra/keycloak/themes/agro360, mounted into the Keycloak container)
+    loginTheme: 'agro360',
     revokeRefreshToken: true,
     refreshTokenMaxReuse: 0,
     bruteForceProtected: true,

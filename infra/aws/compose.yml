@@ -59,7 +59,7 @@ services:
       KC_PROXY_HEADERS: xforwarded
       JAVA_OPTS_KC_HEAP: '-Xms128m -Xmx448m'
     ports: ['127.0.0.1:8081:8080']
-    volumes: ['kcdata:/opt/keycloak/data']
+    volumes: ['kcdata:/opt/keycloak/data', '../keycloak/themes/agro360:/opt/keycloak/themes/agro360:ro']
     healthcheck:
       test:
         [

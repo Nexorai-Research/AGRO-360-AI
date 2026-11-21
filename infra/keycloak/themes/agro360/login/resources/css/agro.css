@@ -1,0 +1,445 @@
+/* AGRO 360 AI sign-in: the same dark forest surface as the landing page, whatever the browser's colour scheme. Loaded after the Keycloak v2 styles. */
+:root,
+html,
+html.pf-v5-theme-dark {
+  color-scheme: dark;
+  --agro-bg: #06130c;
+  --agro-ink: #eaf3ec;
+  --agro-ink-2: #9db4a4;
+  --agro-line: rgba(190, 255, 210, 0.14);
+  --agro-lime: #d9f26b;
+  --agro-lime-ink: #16240a;
+  --pf-v5-global--primary-color--100: #d9f26b;
+  --pf-v5-global--primary-color--200: #c4e34f;
+  --pf-v5-global--link--Color: #d9f26b;
+  --pf-v5-global--link--Color--hover: #eaff9a;
+  --pf-v5-global--Color--100: #eaf3ec;
+  --pf-v5-global--Color--200: #9db4a4;
+  --pf-v5-global--BorderColor--100: rgba(190, 255, 210, 0.2);
+}
+
+body,
+body#keycloak-bg,
+.pf-v5-c-login {
+  min-height: 100vh;
+  color: var(--agro-ink);
+  background:
+    radial-gradient(900px circle at 10% 6%, rgba(31, 138, 76, 0.6), transparent 60%),
+    radial-gradient(700px circle at 94% 20%, rgba(182, 217, 58, 0.3), transparent 60%),
+    radial-gradient(900px circle at 50% 115%, rgba(15, 110, 106, 0.55), transparent 60%), var(--agro-bg) !important;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI Variable',
+    'Segoe UI',
+    Roboto,
+    Arial,
+    sans-serif;
+}
+/* the faint grid of the landing page */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: linear-gradient(var(--agro-line) 1px, transparent 1px), linear-gradient(90deg, var(--agro-line) 1px, transparent 1px);
+  background-size: 64px 64px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 25%, #000 0%, transparent 70%);
+  mask-image: radial-gradient(ellipse at 50% 25%, #000 0%, transparent 70%);
+  opacity: 0.5;
+}
+.pf-v5-c-login__container {
+  position: relative;
+  grid-template-columns: minmax(0, 30rem);
+  justify-content: center;
+}
+
+/* ---- the brand above the card: logo, name, one line ---------------------------------------------------------------------------------------- */
+.pf-v5-c-login__header {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding-bottom: 0.5rem;
+}
+#kc-header-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  font-size: 0 !important; /* the realm's own display name is replaced by the brand below */
+  letter-spacing: 0;
+}
+#kc-header-wrapper::before {
+  content: '';
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: url('../img/logo.svg') center / contain no-repeat;
+  box-shadow:
+    0 0 0 1px rgba(217, 242, 107, 0.35),
+    0 0 40px rgba(217, 242, 107, 0.25);
+}
+#kc-header-wrapper::after {
+  content: 'AGRO 360 AI';
+  font-size: 1.7rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+.pf-v5-c-login__header::after {
+  content: 'Run your agro shop, from seed to shelf.';
+  font-size: 0.95rem;
+  color: var(--agro-ink-2);
+  text-align: center;
+}
+
+/* ---- the card -------------------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-login__main {
+  color: var(--agro-ink);
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid var(--agro-line);
+  border-radius: 26px;
+  box-shadow:
+    0 40px 100px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(217, 242, 107, 0.04) inset;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  overflow: visible;
+}
+.pf-v5-c-login__main-header {
+  border: 0;
+}
+.pf-v5-c-login__main-header-desc,
+.pf-v5-c-title,
+#kc-page-title {
+  color: #fff;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.pf-v5-c-form__label-text,
+.pf-v5-c-form__label,
+label,
+.pf-v5-c-check__label {
+  color: var(--agro-ink);
+  font-weight: 600;
+}
+.pf-v5-c-helper-text__item-text,
+.subtitle,
+#kc-info-message,
+.pf-v5-c-login__main-footer-band-item {
+  color: var(--agro-ink-2);
+}
+
+/* ---- fields ---------------------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-form-control,
+.pf-v5-c-form-control input,
+.pf-v5-c-form-control select,
+select {
+  color: var(--agro-ink) !important;
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  border-radius: 12px;
+  --pf-v5-c-form-control--BorderColor: var(--agro-line);
+}
+.pf-v5-c-form-control {
+  border: 1px solid var(--agro-line) !important;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.pf-v5-c-form-control:focus-within,
+.pf-v5-c-form-control:focus {
+  border-color: var(--agro-lime) !important;
+  box-shadow: 0 0 0 3px rgba(217, 242, 107, 0.2);
+}
+.pf-v5-c-form-control::after,
+.pf-v5-c-form-control:focus-within::after {
+  display: none;
+}
+.pf-v5-c-form-control input {
+  background: transparent !important;
+}
+input:-webkit-autofill {
+  -webkit-text-fill-color: var(--agro-ink);
+  -webkit-box-shadow: 0 0 0 40px #12301f inset;
+}
+.pf-v5-c-form-control.pf-m-error,
+.pf-v5-c-form-control[aria-invalid='true'] {
+  border-color: #ff6b5e !important;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  color: var(--agro-ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--agro-line);
+  border-radius: 12px;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+select option {
+  color: #111;
+}
+
+/* ---- buttons and links ---------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--Color: var(--agro-lime-ink);
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--agro-lime);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: #e6ff7a;
+  --pf-v5-c-button--m-primary--hover--Color: var(--agro-lime-ink);
+  min-height: 48px;
+  border-radius: 999px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  color: var(--agro-lime-ink);
+  background-color: var(--agro-lime);
+  box-shadow: 0 12px 34px rgba(217, 242, 107, 0.25);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.pf-v5-c-button.pf-m-primary:hover,
+.pf-v5-c-button.pf-m-primary:focus {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 40px rgba(217, 242, 107, 0.4);
+}
+.pf-v5-c-button.pf-m-secondary,
+.pf-v5-c-button.pf-m-tertiary {
+  color: var(--agro-ink);
+  border-radius: 999px;
+  border-color: var(--agro-line);
+  background: transparent;
+}
+a,
+.pf-v5-c-button.pf-m-link {
+  color: var(--agro-lime);
+}
+a:hover {
+  color: #eaff9a;
+}
+a:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--agro-lime);
+  outline-offset: 2px;
+}
+.pf-v5-c-check__input:checked {
+  accent-color: var(--agro-lime);
+}
+
+/* ---- messages -------------------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-alert {
+  color: var(--agro-ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--agro-line);
+  border-radius: 14px;
+}
+.pf-v5-c-alert.pf-m-danger {
+  border-color: rgba(255, 107, 94, 0.55);
+  background: rgba(255, 107, 94, 0.1);
+}
+.pf-v5-c-alert.pf-m-success {
+  border-color: rgba(78, 227, 160, 0.5);
+}
+.pf-v5-c-alert.pf-m-warning {
+  border-color: rgba(255, 181, 71, 0.55);
+}
+.pf-v5-c-alert__title {
+  color: var(--agro-ink);
+}
+.pf-v5-c-login__footer,
+.pf-v5-c-login__footer a {
+  color: var(--agro-ink-2);
+}
+
+@media (max-width: 520px) {
+  .pf-v5-c-login__main {
+    border-radius: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+
+/* ---- polish: one-line title, one focus ring, even fields ----------------------------------------------------------------------------------------- */
+.pf-v5-c-login__container {
+  grid-template-columns: minmax(0, 32rem);
+  gap: 18px;
+}
+.pf-v5-c-login__main-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 2.2rem 2.2rem 0;
+}
+.pf-v5-c-login__main-header-utilities {
+  justify-self: start;
+}
+#kc-page-title {
+  font-size: 1.7rem;
+  line-height: 1.2;
+  white-space: normal;
+}
+.pf-v5-c-login__main-body {
+  padding: 1rem 2.2rem 0.6rem;
+}
+.pf-v5-c-login__main-footer {
+  padding: 0 2.2rem 1.6rem;
+}
+.pf-v5-c-form__group {
+  gap: 8px;
+}
+/* only the field box shows focus: the bare input inside it must not draw a second ring */
+.pf-v5-c-form-control input,
+.pf-v5-c-form-control input:focus,
+.pf-v5-c-form-control input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  min-height: 44px;
+}
+.pf-v5-c-form-control {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+}
+.pf-v5-c-input-group {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.pf-v5-c-input-group__item.pf-m-fill {
+  flex: 1;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  height: 100%;
+  min-width: 46px;
+}
+#forgot-password-link,
+.pf-v5-c-login__main-body a[href*='reset-credentials'] {
+  font-size: 0.9rem;
+}
+#kc-form-buttons {
+  margin-top: 1.4rem;
+}
+.pf-v5-c-login__header::after {
+  margin-bottom: 4px;
+}
+/* a thin line of help under the card */
+.pf-v5-c-login__main::after {
+  content: 'Trouble signing in? Ask your franchise admin to reset your password.';
+  display: block;
+  padding: 0 2.2rem 1.6rem;
+  font-size: 0.82rem;
+  color: var(--agro-ink-2);
+}
+
+/* PatternFly draws its own 1px frame with ::before / ::after; ours replaces it, so the two never show as stray corner lines */
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::before,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+  border: 0 !important;
+  display: none !important;
+}
+.pf-v5-c-input-group__item .pf-v5-c-form-control,
+.pf-v5-c-input-group__item .pf-v5-c-form-control input {
+  border-radius: 12px !important;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  border: 1px solid var(--agro-line) !important;
+  border-radius: 12px !important;
+}
+
+/* the reason a sign-in failed is read at a glance */
+.pf-v5-c-helper-text__item.pf-m-error,
+.pf-v5-c-helper-text__item-text.pf-m-error,
+.kc-feedback-text {
+  color: #ff8f85 !important;
+}
+.pf-v5-c-form-control__utilities {
+  margin-left: auto;
+  padding-right: 12px;
+}
+
+/* ---- fits one screen: no scrolling to reach the button ------------------------------------------------------------------------------------------ */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body,
+body#keycloak-bg,
+.pf-v5-c-login {
+  min-height: 100dvh;
+}
+.pf-v5-c-login {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+.pf-v5-c-login__container {
+  width: 100%;
+  gap: 10px;
+  padding: 0;
+}
+#kc-header-wrapper {
+  gap: 8px;
+}
+#kc-header-wrapper::before {
+  width: 52px;
+  height: 52px;
+}
+#kc-header-wrapper::after {
+  font-size: 1.4rem;
+}
+.pf-v5-c-login__header::after {
+  font-size: 0.85rem;
+  margin: 0;
+}
+.pf-v5-c-login__main-header {
+  padding: 1.4rem 1.8rem 0;
+}
+#kc-page-title {
+  font-size: 1.45rem;
+}
+.pf-v5-c-login__main-body {
+  padding: 0.6rem 1.8rem 0.2rem;
+}
+.pf-v5-c-login__main-footer {
+  padding: 0 1.8rem 0.6rem;
+}
+.pf-v5-c-form__group {
+  margin: 0;
+}
+.pf-v5-c-form {
+  --pf-v5-c-form--GridGap: 14px;
+  gap: 14px;
+}
+#kc-form-buttons {
+  margin-top: 0.8rem;
+}
+.pf-v5-c-button.pf-m-primary {
+  min-height: 44px;
+}
+.pf-v5-c-login__main::after {
+  padding: 0 1.8rem 1.2rem;
+  font-size: 0.78rem;
+}
+@media (max-height: 690px) {
+  .pf-v5-c-login__header::after,
+  .pf-v5-c-login__main::after {
+    display: none;
+  }
+  #kc-header-wrapper::before {
+    width: 42px;
+    height: 42px;
+  }
+}
+@media (max-height: 560px) {
+  #kc-header-wrapper::before {
+    display: none;
+  }
+}
