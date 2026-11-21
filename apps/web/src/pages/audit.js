@@ -1,6 +1,6 @@
 // Franchise audit trail: who did what and when in this franchise. Read-only; the API only ever returns this franchise's events.
 import { api, qs } from '../api.js';
-import { badge, fmtDate, h, liveSearch, page, table, toast } from '../ui.js';
+import { badge, fmtDate, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 
 /** Start of a local day as an ISO instant; for an end date, the start of the next day (the API's `to` is exclusive). */
 const day = (v, end) => new Date(new Date(`${v}T00:00:00`).getTime() + (end ? 86_400_000 : 0)).toISOString();
@@ -55,6 +55,16 @@ export async function franchiseAuditPage(ctx) {
       }),
     );
   const show = (e) => toast(e.message, 'err');
+  // the technical reference of the request is not in the table; it is here, to quote when asking for support
+  const details = (x) =>
+    viewDialog('Audit event', [
+      ['When', fmtDate(x.at)],
+      ['Action', x.action],
+      ['Entity', `${x.targetType}${x.targetId ? ` ${x.targetId}` : ''}`],
+      ['User', x.actorName ? `${x.actorName} (${x.actorUsername})` : (x.actorId ?? 'system')],
+      ['Outcome', badge(x.outcome, x.outcome === 'SUCCESS' ? 'ok' : 'bad')],
+      ['Request id (for support)', x.correlationId ?? '-'],
+    ]);
 
   function draw() {
     root.replaceChildren(
@@ -89,11 +99,15 @@ export async function franchiseAuditPage(ctx) {
               hint: 'How it ended: Success, or Failed / Denied when it was refused.',
               render: (x) => badge(x.outcome, x.outcome === 'SUCCESS' ? 'ok' : 'bad'),
             },
-            { title: 'Request id', hint: 'The reference of the request, to quote when asking for support.', render: (x) => x.correlationId ?? '-' },
+            {
+              title: '',
+              heading: 'Details',
+              render: (x) => h('button', { type: 'button', class: 'btn small', onClick: () => details(x) }, 'Details'),
+            },
           ],
           items,
           'No audit events match.',
-          { tools: true, name: 'franchise-audit' },
+          { tools: true, name: 'franchise-audit', onRow: details },
         ),
         more ? h('button', { class: 'btn', onClick: () => load(more).catch(show) }, 'Load more') : null,
       ),

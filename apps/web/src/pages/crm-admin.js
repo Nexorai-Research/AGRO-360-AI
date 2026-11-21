@@ -651,7 +651,7 @@ export async function customerToolsPage(ctx) {
                 type: 'select',
                 multiple: true,
                 options: cust.filter((c) => !inGroup.has(c.value)),
-                hint: 'Hold Ctrl / Cmd to pick more than one',
+                hint: 'Pick as many as you need',
               },
               {
                 name: 'remove',

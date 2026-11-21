@@ -89,7 +89,7 @@ export class IdentityController {
   @Get('users')
   @RequirePermission('identity.user.manage')
   users(@Req() req: AuthedRequest, @Query() q: unknown) {
-    return this.read(req, (tx) => listUsers(tx, singleValued(q, ['status', 'q', 'limit', 'cursor'])));
+    return this.read(req, (tx) => listUsers(tx, singleValued(q, ['status', 'q', 'limit', 'cursor', 'order'])));
   }
   @Get('users/:id')
   @RequirePermission('identity.user.manage')

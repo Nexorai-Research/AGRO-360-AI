@@ -288,6 +288,30 @@ test('document library: upload, duplicate refusal, content checks, versions, dea
     assert.ok(actions.has(a), a);
 });
 
+test('documents can be deleted for good: manage permission only, file and versions gone, nothing else touched, audited without the file', async () => {
+  const mine = await call('POST', '/documents', A.adminTok, { title: 'To delete', ...pdf('delete-me-one') }, key());
+  assert.equal(mine.status, 201, JSON.stringify(mine.body));
+  assert.equal((await call('POST', `/documents/${mine.body.id}/versions`, A.adminTok, pdf('delete-me-two'), key())).status, 201);
+  const keep = await call('POST', '/documents', A.adminTok, { title: 'Keep me', ...pdf('keep-me') }, key());
+  const theirs = await call('POST', '/documents', B.adminTok, { title: 'Other franchise', ...pdf('their-own') }, key());
+  assert.equal((await call('DELETE', `/documents/${mine.body.id}`, A.managerTok, undefined, key())).status, 403, 'view alone cannot delete');
+  assert.equal((await call('DELETE', `/documents/${mine.body.id}`, B.adminTok, undefined, key())).status, 404, 'another franchise cannot even tell it exists');
+  assert.equal((await call('DELETE', `/documents/${mine.body.id}`, A.adminTok, undefined, key())).status, 200);
+  assert.equal((await call('GET', `/documents/${mine.body.id}`, A.adminTok)).status, 404);
+  assert.equal((await call('GET', `/documents/${mine.body.id}/content`, A.adminTok)).status, 404);
+  assert.equal((await call('DELETE', `/documents/${mine.body.id}`, A.adminTok, undefined, key())).status, 404, 'a second delete finds nothing');
+  const left = await db.admin.query(`SELECT count(*)::int AS n FROM org.document_version WHERE document_id = $1`, [mine.body.id]);
+  assert.equal(left.rows[0].n, 0, 'every version is gone');
+  assert.equal((await call('GET', `/documents/${keep.body.id}`, A.adminTok)).status, 200, 'other documents stay');
+  assert.equal((await call('GET', `/documents/${theirs.body.id}`, B.adminTok)).status, 200);
+  const audit = await db.admin.query(`SELECT detail::text AS d FROM shared.audit_event WHERE tenant_id = $1 AND action = 'org.document.delete'`, [A.id]);
+  assert.equal(audit.rowCount, 1);
+  assert.ok(audit.rows[0].d.includes('To delete') && !audit.rows[0].d.includes('contentBase64'));
+  // the tables still refuse any other delete or update
+  await assert.rejects(db.admin.query(`DELETE FROM org.document WHERE id = $1`, [keep.body.id]), /IMMUTABLE_RECORD/);
+  await assert.rejects(db.admin.query(`UPDATE org.document_version SET filename = 'x.pdf' WHERE document_id = $1`, [keep.body.id]), /IMMUTABLE_RECORD/);
+});
+
 test('import history: lists bulk product imports of this franchise only, admin-only, paged', async () => {
   assert.equal((await call('GET', '/products/import-jobs', A.cashierTok)).status, 403);
   const empty = await call('GET', '/products/import-jobs', A.adminTok);

@@ -32,6 +32,7 @@ import { parseExpectedVersion } from '#platform';
 import type { AccessResolver } from './access-resolver.ts';
 import { RequirePermission, requireFreshAuth, singleValued } from './http.ts';
 import type { AuthedRequest } from './http.ts';
+import { withLocations } from './geo.ts';
 import { runIdempotent } from './idempotency.ts';
 import { ACCESS_RESOLVER, IDP, PG_POOL } from './tokens.ts';
 
@@ -108,7 +109,7 @@ export class SecurityController {
   @RequirePermission('identity.session.view')
   async sessions(@Req() req: AuthedRequest) {
     const idp = this.provider();
-    return { items: (await idp.listSessions(req.subject!.userId)).map((s) => ({ ...s, ip: maskSession(s.ip) })) };
+    return { items: (await withLocations(await idp.listSessions(req.subject!.userId))).map((s) => ({ ...s, ip: maskSession(s.ip) })) };
   }
   @Delete('auth/sessions/:id')
   @HttpCode(204)
@@ -129,7 +130,7 @@ export class SecurityController {
   async userSessions(@Req() req: AuthedRequest, @Param('id') id: string) {
     const sub = await this.read(req, (tx) => getIdpSubject(tx, id));
     if (!sub) throw new DomainError('USER_NOT_LINKED', 'this user has not signed in yet');
-    return { items: (await this.provider().listSessions(sub)).map((s) => ({ ...s, ip: maskSession(s.ip) })) };
+    return { items: (await withLocations(await this.provider().listSessions(sub))).map((s) => ({ ...s, ip: maskSession(s.ip) })) };
   }
   @Delete('users/:id/sessions/:sid')
   @HttpCode(204)
@@ -292,7 +293,10 @@ export class SecurityController {
   @Get('security/events')
   @RequirePermission('identity.security.manage')
   async events(@Req() req: AuthedRequest, @Query() q: unknown) {
-    return { items: await this.read(req, (tx) => listSecurityEvents(tx, singleValued(q, ['type', 'userId', 'limit']))) };
+    const rows = await this.read(req, (tx) => listSecurityEvents(tx, singleValued(q, ['type', 'userId', 'limit'])));
+    // the place comes from the full address; only the masked address and the place leave the server
+    const located = await withLocations(rows.map((e) => ({ ...e, ip: e.ipFull })));
+    return { items: located.map(({ ipFull: _full, ...e }, i) => ({ ...e, ip: rows[i]!.ip })) };
   }
   /** Ingestion point for IdP / gateway signals (service identity will replace the admin permission when the adapter runs unattended). Runs the anomaly rules. */
   @Post('security/events')

@@ -30,9 +30,14 @@ export interface SecurityEventView {
   id: string;
   type: string;
   userId: string | null;
+  /** What a person sees for the user: a fixed "001-" and the first 8 characters of the id (the full id stays in userId for filters). */
+  userRef: string | null;
   ip: string | null;
+  /** The full address, for the API layer to look up a place from; it is removed before anything is sent to a browser. */
+  ipFull: string | null;
   at: string;
 }
+export const userRefOf = (id: string | null): string | null => (id ? `001-${id.slice(0, 8)}` : null);
 
 export interface SecurityEventInput {
   type: string;
@@ -111,7 +116,15 @@ export async function listSecurityEvents(tx: Tx, f: { type?: string; userId?: st
     `SELECT id, type, user_id, ip, at FROM identity.security_event ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY at DESC, id DESC LIMIT $${p.length}`,
     p,
   );
-  return r.rows.map((e) => ({ id: e.id, type: e.type, userId: e.user_id, ip: maskIp(e.ip), at: e.at.toISOString() }));
+  return r.rows.map((e) => ({
+    id: e.id,
+    type: e.type,
+    userId: e.user_id,
+    userRef: userRefOf(e.user_id),
+    ip: maskIp(e.ip),
+    ipFull: e.ip,
+    at: e.at.toISOString(),
+  }));
 }
 
 // ---- incidents (UC-403) ------------------------------------------------------------------------------------------------------------------

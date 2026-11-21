@@ -1,7 +1,7 @@
 // Franchise-scope Organisation & Configuration API (M03): company profile, licences, branches, warehouses, financial years, tax, numbering, print templates,
 // payment modes and business policies. Thin adapters over #org; the tenant comes ONLY from the verified token, every route declares a permission, every mutation
 // requires an Idempotency-Key and runs in one tenant transaction (audit + outbox included). Branch-scoped users only ever see and touch their own branches (UC-030).
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
 import { toRequestContext } from '#auth';
@@ -19,6 +19,7 @@ import {
   saveFieldConfig,
   saveMenuConfig,
   setDocumentActive,
+  deleteDocument,
   uploadDocument,
   createBin,
   createBranch,
@@ -525,6 +526,13 @@ export class OrgController {
   @RequirePermission('org.document.manage')
   deactivateDoc(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
     return this.write(req, res, 'org.document.deactivate', (tx) => setDocumentActive(tx, id, false), { id });
+  }
+  /** Deletes the document and every version for good. Needs org.document.manage (franchise admins by default). */
+  @Delete('documents/:id')
+  @HttpCode(200)
+  @RequirePermission('org.document.manage')
+  deleteDoc(@Req() req: AuthedRequest, @Param('id') id: string, @Res({ passthrough: true }) res: Res) {
+    return this.write(req, res, 'org.document.delete', (tx) => deleteDocument(tx, id), { id });
   }
   @Post('documents/:id\\:restore')
   @HttpCode(200)
