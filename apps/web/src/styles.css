@@ -5307,3 +5307,68 @@ button.obs-surface.interactive:focus-visible {
     max-height: 14rem;
   }
 }
+
+/* ---- Staff & payroll polish: toasts at the top, a header that never clips, room above the floating Ask AI button ------------------------------ */
+/* Notifications sit at the top right, under the menu bar, so the Ask AI button (bottom right) can never cover them and the text is never cut at the edge. */
+#toasts {
+  top: 64px;
+  right: 16px;
+  bottom: auto;
+  left: auto;
+  align-items: flex-end;
+  width: min(420px, calc(100vw - 32px));
+  z-index: 1000;
+  pointer-events: none;
+}
+#toasts .toast {
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  #toasts {
+    top: 56px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+/* the company logo and the blue strip above it keep their full height */
+.brandbar {
+  min-height: 84px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  overflow: visible;
+}
+.brandbar .brand-logo {
+  max-height: 60px;
+  margin: 2px 0;
+}
+/* many menus: tighter on a narrow screen, and the bar keeps its own height instead of covering the page trail underneath */
+.navbar {
+  align-items: stretch;
+}
+.topnav a,
+.topnav .nav-top {
+  padding: 14px clamp(8px, 0.8vw, 14px);
+  white-space: nowrap;
+}
+.topshell .content {
+  padding-top: 20px;
+  padding-bottom: 96px; /* the Ask AI button floats here: the last rows and their buttons stay reachable */
+}
+.topshell .crumbs {
+  margin: 0 8px 12px;
+  line-height: 1.5;
+  position: relative;
+  z-index: 1;
+}
+/* the toolbar of a tab: controls line up on one row and wrap cleanly */
+.toolbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

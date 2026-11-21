@@ -140,7 +140,7 @@ export async function calculateIncentives(
   const sc = scopeSql('e.branch_id', 1, a.scope);
   const emps = (
     await tx.query(
-      `SELECT e.id::text, e.code, e.name, e.designation FROM hr.employee e WHERE e.status <> 'EXITED' OR e.exit_date >= '${from}'::date${sc.sql ? ` AND true${sc.sql}` : ''}`,
+      `SELECT e.id::text, e.code, e.name, e.designation FROM hr.employee e WHERE (e.status <> 'EXITED' OR e.exit_date >= '${from}'::date)${sc.sql}`,
       sc.params,
     )
   ).rows as {

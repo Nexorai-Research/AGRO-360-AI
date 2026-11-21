@@ -339,3 +339,33 @@ export const bankFingerprint = (ifsc: string, account: string): string =>
   createHash('sha256')
     .update(`${ifsc}:${account.replace(/\s+/g, '')}`)
     .digest('hex');
+
+/**
+ * Delete an employee record that was made by mistake or for a test. Only a person with no history may go: attendance, leave, salary, advances, payslips, incentives and field work are the
+ * company's records and stay (the person is exited instead). The linked login, if any, is left alone.
+ */
+export async function deleteEmployee(tx: Tx, a: HrAccess, id: string): Promise<{ id: string; code: string; deleted: true }> {
+  const cur = await getEmployee(tx, a, id);
+  if (cur.userId && cur.userId === a.userId) throw new DomainError('INVALID_STATE', 'you cannot delete your own employee record');
+  const used = await tx.query(
+    `SELECT (SELECT count(*) FROM hr.attendance WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.leave_request WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.leave_balance WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.employee_salary WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.employee_advance WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.payslip WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.incentive_calc WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.beat_plan WHERE employee_id = $1)
+          + (SELECT count(*) FROM hr.field_visit WHERE employee_id = $1) AS n`,
+    [id],
+  );
+  if (Number(used.rows[0]?.n ?? 0) > 0)
+    throw new DomainError(
+      'EMPLOYEE_HAS_HISTORY',
+      `${cur.code} has attendance, leave, salary or other history and cannot be deleted. Use Exit to end the employment instead.`,
+    );
+  await tx.query(`DELETE FROM hr.employee WHERE id = $1`, [id]);
+  await audit(tx, 'hr.employee.delete', 'hr.employee', id, { code: cur.code });
+  await emit(tx, 'hr.employee', id, 'EmployeeDeleted', { employeeId: id, code: cur.code });
+  return { id, code: cur.code, deleted: true };
+}

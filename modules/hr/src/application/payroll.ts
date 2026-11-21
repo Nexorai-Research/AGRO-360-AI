@@ -160,6 +160,40 @@ export async function createRun(tx: Tx, a: HrAccess, body: unknown): Promise<Run
   return view(await loadRun(tx, id));
 }
 
+/** Change the month of a run that has not been calculated for approval yet. Payslips already drawn for the old month are removed; calculate again to draw them. */
+export async function updateRun(tx: Tx, a: HrAccess, id: string, body: unknown): Promise<RunView> {
+  const run = await loadRun(tx, id, true);
+  assertRunInScope(a, run);
+  if (run.status !== 'DRAFT') throw new DomainError('INVALID_STATE', 'only a draft run can be edited (reopen a calculated run first)');
+  const r = new Reader(body, ['period', 'version']);
+  const period = r.str('period', { min: 7, max: 7, required: true, pattern: /^[0-9]{4}-(0[1-9]|1[0-2])$/, msg: 'must be a month as YYYY-MM' });
+  r.done();
+  if (period === run.period) return view(run);
+  const dup = await tx.query(
+    `SELECT run_no FROM hr.payroll_run WHERE id <> $3 AND period = $1 AND coalesce(branch_id, '00000000-0000-0000-0000-000000000000') = coalesce($2::uuid, '00000000-0000-0000-0000-000000000000') AND status <> 'REVERSED'`,
+    [period, (run.branch_id as string | null) ?? null, id],
+  );
+  if (dup.rows[0]) throw new DomainError('RUN_EXISTS', `payroll run ${dup.rows[0].run_no} already covers ${period} for this scope`);
+  await tx.query(`DELETE FROM hr.payslip WHERE run_id = $1`, [id]);
+  await tx.query(
+    `UPDATE hr.payroll_run SET period = $2, employee_count = 0, gross_total = 0, deduction_total = 0, net_total = 0, advance_total = 0, incentive_total = 0, exceptions = '[]', calculated_at = NULL, version = version + 1 WHERE id = $1`,
+    [id, period],
+  );
+  await audit(tx, 'hr.payroll.update', 'hr.payroll_run', id, { from: run.period, to: period });
+  return view(await loadRun(tx, id));
+}
+
+/** Delete a draft run (and any draft payslips). A run that was approved, paid or reversed is a financial record and is never deleted. */
+export async function deleteRun(tx: Tx, a: HrAccess, id: string): Promise<{ id: string; runNo: string; deleted: true }> {
+  const run = await loadRun(tx, id, true);
+  assertRunInScope(a, run);
+  if (run.status !== 'DRAFT') throw new DomainError('INVALID_STATE', 'only a draft run can be deleted; an approved run is reversed instead');
+  await tx.query(`DELETE FROM hr.payslip WHERE run_id = $1`, [id]);
+  await tx.query(`DELETE FROM hr.payroll_run WHERE id = $1`, [id]);
+  await audit(tx, 'hr.payroll.delete', 'hr.payroll_run', id, { runNo: run.run_no, period: run.period });
+  return { id, runNo: run.run_no as string, deleted: true };
+}
+
 interface Emp {
   id: string;
   code: string;

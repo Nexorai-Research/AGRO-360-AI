@@ -1,6 +1,5 @@
 import { withPlatform } from '#kernel';
-import type { PlatformContext } from '#kernel';
-import type { Pool } from '#db';
+import type { PlatformContext, Pool } from '#kernel';
 import { writePlatformAudit } from './infra.ts';
 
 /**
