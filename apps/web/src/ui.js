@@ -679,14 +679,14 @@ export function mobileProblem(v, required = false) {
   return null;
 }
 
-// The browser opens a calendar above its box when there is little room below it. A date or month box on the page (not in a dialog, which scrolls itself) is brought to the
-// middle of the window when it is used, so the calendar opens downward and never covers the menu.
+// The browser opens a calendar above its box when there is little room below it. A date or month box on the page (not in a dialog, which scrolls itself) is brought just under
+// the menu bar when it is used (scroll-margin-top in styles.css), so the calendar opens downward and never covers the menu.
 if (typeof document !== 'undefined')
   document.addEventListener(
     'focusin',
     (e) => {
       const t = e.target;
-      if (t instanceof HTMLInputElement && (t.type === 'date' || t.type === 'month') && !t.closest('dialog')) t.scrollIntoView({ block: 'center' });
+      if (t instanceof HTMLInputElement && (t.type === 'date' || t.type === 'month') && !t.closest('dialog')) t.scrollIntoView({ block: 'start' });
     },
     true,
   );
