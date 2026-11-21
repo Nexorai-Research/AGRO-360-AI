@@ -131,10 +131,11 @@ export const facts = (rows) =>
 /**
  * A generic list tab: GET `path` (answers { items }), a table of `cols` with search, filters and pages, an optional "New" form and per-row actions.
  * filters: [{ label, options: [[value, label]], test(row, value) }]. rowButtons(row, reload): the View / Edit / Delete buttons of a row (see rowBtns in ui.js).
+ * header(rows): a node drawn above the toolbar (summary cards). create.guard(): runs before the form opens; return false to stop.
  * row actions (the workflow buttons): [{ label, show?: (row) => bool, run: (row, reload) => Promise }]
  */
 export async function listTab(
-  { path, query = {}, cols, empty, create, rowActions = [], rowButtons, filters = [], searchPlaceholder, intro, itemsKey = 'items', name },
+  { path, query = {}, cols, empty, create, rowActions = [], rowButtons, filters = [], searchPlaceholder, intro, header, itemsKey = 'items', name },
   show,
 ) {
   const r = await api('GET', `${path}${qs(query)}`);
@@ -158,11 +159,16 @@ export async function listTab(
     'div',
     {},
     intro ? h('p', { class: 'muted' }, intro) : null,
+    header ? header(rows) : null,
     create
       ? h(
           'div',
           { class: 'toolbar' },
-          action(create.label, () => formDialog({ ...create.form, submit: (v) => create.form.submit(v) }).then((x) => x && show())),
+          action(create.label, async () => {
+            if (create.guard && !(await create.guard())) return;
+            const x = await formDialog({ ...create.form, submit: (v) => create.form.submit(v) });
+            if (x) show();
+          }),
         )
       : null,
     filteredTable({

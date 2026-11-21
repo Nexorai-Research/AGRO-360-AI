@@ -1,6 +1,5 @@
 import { withPlatform } from '#kernel';
-import type { PlatformContext } from '#kernel';
-import type { Pool } from '#db';
+import type { PlatformContext, Pool } from '#kernel';
 import { writePlatformAudit } from './infra.ts';
 
 // What a franchise may use, chosen by the platform administrator (menus, pages and single features). See migration 0095: no rows = unrestricted; once there are rows, only those

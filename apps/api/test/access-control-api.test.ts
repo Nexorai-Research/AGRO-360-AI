@@ -51,7 +51,6 @@ let db: TestDb;
 let app: Awaited<ReturnType<typeof createApp>>;
 let base: string;
 let priv: CryptoKey;
-let planVersionId: string;
 const idp = new FakeIdp();
 const tok = (claims: Record<string, unknown>, sub: string) =>
   new SignJWT(claims).setProtectedHeader({ alg: 'RS256' }).setIssuer(ISS).setAudience(AUD).setSubject(sub).setIssuedAt().setExpirationTime('5m').sign(priv);
@@ -60,7 +59,7 @@ let supportTok: string;
 
 before(async () => {
   db = await createTestDb();
-  planVersionId = (await publishedPlan(db, 'ACC', fullEntitlements())).versionId;
+  await publishedPlan(db, 'ACC', fullEntitlements());
   const pair = await generateKeyPair('RS256');
   priv = pair.privateKey;
   app = await createApp({

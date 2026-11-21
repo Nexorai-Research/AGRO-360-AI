@@ -1,6 +1,5 @@
 import { withPlatform } from '#kernel';
-import type { PlatformContext } from '#kernel';
-import type { Pool } from '#db';
+import type { PlatformContext, Pool } from '#kernel';
 import { writePlatformAudit } from './infra.ts';
 
 // The first franchise admin's login as the platform console sees it: the login id, the one-time password the console issued, and whether the owner has switched their own account off.
