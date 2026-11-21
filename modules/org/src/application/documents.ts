@@ -102,6 +102,22 @@ export async function setDocumentActive(tx: Tx, id: string, active: boolean): Pr
   return getDocument(tx, id);
 }
 
+/**
+ * Deletes a document for good: the file and every version. The audit trail keeps what it was (title, file name, versions) but not the file. The tables refuse any delete unless the
+ * transaction names this very document (agro.purge_document), see migration 0093.
+ */
+export async function deleteDocument(tx: Tx, id: string): Promise<{ id: string; deleted: true }> {
+  if (!UUID_RE.test(id)) throw notFound('document');
+  const doc = await getDocument(tx, id); // 404 when it is not this franchise's
+  const versions = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM org.document_version WHERE document_id = $1`, [id])).rows[0]!.n;
+  await tx.query(`SELECT set_config('agro.purge_document', $1, true)`, [id]);
+  await tx.query(`DELETE FROM org.document_version WHERE document_id = $1`, [id]);
+  await tx.query(`DELETE FROM org.document WHERE id = $1`, [id]);
+  await tx.query(`SELECT set_config('agro.purge_document', '', true)`);
+  await audit(tx, 'org.document.delete', 'org.document', id, { title: doc.title, filename: doc.filename, category: doc.category, versions });
+  return { id, deleted: true };
+}
+
 export async function getDocument(tx: Tx, id: string): Promise<DocumentView> {
   if (!UUID_RE.test(id)) throw notFound('document');
   const r = (await tx.query(`SELECT ${COLS} FROM ${FROM} WHERE d.id = $1`, [id])).rows[0];

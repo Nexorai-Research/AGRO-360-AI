@@ -1,7 +1,7 @@
-// Document library (M03): upload, find, preview/download, replace (keeps every version), deactivate and restore. The server checks the file's real content and
+// Document library (M03): upload, find, preview/download, replace (keeps every version), deactivate, restore and delete. The server checks the file's real content and
 // refuses a file already in the library.
 import { api, qs } from '../api.js';
-import { action, badge, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
 
 const STATUS = { ACTIVE: ['Active', 'ok'], EXPIRING_SOON: ['Expiring soon', 'warn'], EXPIRED: ['Expired', 'bad'], INACTIVE: ['Inactive', 'off'] };
 const CATEGORIES = ['GENERAL', 'LICENCE', 'CERTIFICATE', 'CONTRACT', 'INVOICE', 'COMPLIANCE', 'OTHER'];
@@ -117,6 +117,23 @@ export async function documentsPage(ctx) {
               cls: 'btn small danger',
             })
           : action('Restore', () => api('POST', `/documents/${d.id}:restore`).then(() => toast('Document restored')), { after: () => load() }),
+      );
+      // the same permission that uploads and replaces may delete; the server checks it again
+      wrap.append(
+        action(
+          'Delete',
+          async () => {
+            const ok = await confirmDialog(
+              'Delete document',
+              `Are you sure you want to delete "${d.title}"? The file and all ${d.currentVersion} version${d.currentVersion === 1 ? '' : 's'} are removed for good and cannot be brought back. To keep the file but stop using it, choose Deactivate instead.`,
+              'Delete',
+            );
+            if (!ok) return;
+            await api('DELETE', `/documents/${d.id}`);
+            toast('Document deleted');
+          },
+          { after: () => load(), cls: 'btn small danger' },
+        ),
       );
     }
     return wrap;

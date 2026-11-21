@@ -3,7 +3,7 @@
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
-import { action, badge, h, liveSearch, page, table, toast } from '../ui.js';
+import { action, badge, formDialog, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
 
 const nf = new Intl.NumberFormat();
@@ -66,7 +66,7 @@ function tile(label, value, note, kind, { onClick, hint, active } = {}) {
 }
 
 /** Horizontal bars from one common zero. `rows` = [{ label, value, note }]. Built from <progress> so no inline style is needed (strict CSP). */
-function bars(rows, { empty = 'Nothing yet.' } = {}) {
+function bars(rows, { empty = 'Nothing yet.', onPick, hint } = {}) {
   if (!rows.length) return h('p', { class: 'empty' }, empty);
   const max = Math.max(1, ...rows.map((r) => r.value));
   return h(
@@ -75,7 +75,18 @@ function bars(rows, { empty = 'Nothing yet.' } = {}) {
     rows.map((r) =>
       h(
         'div',
-        { class: 'bar-row' },
+        {
+          class: `bar-row${onPick ? ' clickable' : ''}`,
+          ...(onPick
+            ? {
+                role: 'button',
+                tabindex: 0,
+                title: hint ? hint(r) : null,
+                onClick: () => onPick(r),
+                onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(r)),
+              }
+            : {}),
+        },
         h('span', { class: 'bar-label', title: r.label }, r.label),
         h('progress', { max, value: r.value, 'aria-label': `${r.label}: ${r.value}` }),
         h('span', { class: 'bar-val num' }, r.note ?? num(r.value)),
@@ -84,9 +95,213 @@ function bars(rows, { empty = 'Nothing yet.' } = {}) {
   );
 }
 
-/** onChange({ days, from, to }): from / to are set for a chosen range and null for "the last N days". */
+const monthStart = (iso) => `${iso.slice(0, 8)}01`;
+const addDays = (iso, n) => localDay(new Date(new Date(`${iso}T00:00:00`).getTime() + n * 86_400_000));
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** What the period button says: "Last 30 days", or the chosen dates. */
+const periodLabel = () =>
+  isCustom()
+    ? remembered.from === remembered.to
+      ? longDay(remembered.from)
+      : `${shortDay(remembered.from)} – ${longDay(remembered.to)}`
+    : `Last ${remembered.days} days`;
+
+/**
+ * The period chooser: a button that opens a panel with quick choices (today, last 7 / 30 / 90 days, this month, last month), a calendar to click a start and an end day on, and two date
+ * boxes to type them. Only the days the activity is kept for (90 days up to today) can be chosen. onChange({ days, from, to }): from / to are set for a chosen range and null for
+ * "the last N days".
+ */
+function rangePicker(onChange) {
+  const today = localDay();
+  const earliest = addDays(today, -89);
+  let start = isCustom() ? remembered.from : null;
+  let end = isCustom() ? remembered.to : null;
+  let hover = null;
+  let shown = new Date(`${monthStart(end ?? today)}T00:00:00`);
+  const btn = h(
+    'button',
+    { type: 'button', class: 'btn obs-picker-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' },
+    ico('calendar'),
+    h('span', {}, periodLabel()),
+    h('span', { 'aria-hidden': 'true' }, '\u25be'),
+  );
+  const panel = h('div', { class: 'obs-picker-panel', role: 'dialog', 'aria-label': 'Choose a period', hidden: true });
+  const box = h('div', { class: 'obs-picker' }, btn, panel);
+
+  const lastMonthEnd = addDays(monthStart(today), -1);
+  const PRESETS = [
+    ['Today', { from: today, to: today }],
+    ['Last 7 days', { days: 7 }],
+    ['Last 30 days', { days: 30 }],
+    ['Last 90 days', { days: 90 }],
+    ['This month', { from: monthStart(today), to: today }],
+    ['Last month', { from: monthStart(lastMonthEnd) < earliest ? earliest : monthStart(lastMonthEnd), to: lastMonthEnd }],
+  ].filter(([, w]) => !w.to || w.to >= earliest);
+  const isPreset = ([, w]) => (w.days ? !isCustom() && remembered.days === w.days : isCustom() && remembered.from === w.from && remembered.to === w.to);
+  const choose = (w) => {
+    close();
+    onChange({ days: w.days ?? remembered.days, from: w.from ?? null, to: w.to ?? null });
+  };
+  const inRange = (d) => {
+    const hi = end ?? hover;
+    return start && hi ? (d >= start && d <= hi) || (d >= hi && d <= start) : d === start;
+  };
+  const pickDay = (d) => {
+    if (!start || end) [start, end] = [d, null];
+    else if (d < start) [start, end] = [d, start];
+    else end = d;
+    paint();
+  };
+  function paint() {
+    const y = shown.getFullYear();
+    const m = shown.getMonth();
+    const lead = new Date(y, m, 1).getDay();
+    const count = new Date(y, m + 1, 0).getDate();
+    const cells = [
+      ...Array.from({ length: lead }, () => h('span', { class: 'cal-blank' })),
+      ...Array.from({ length: count }, (_, i) => {
+        const d = localDay(new Date(y, m, i + 1));
+        const off = d < earliest || d > today;
+        return h(
+          'button',
+          {
+            type: 'button',
+            class: `cal-day${inRange(d) ? ' in' : ''}${d === start || d === end ? ' edge' : ''}${d === today ? ' today' : ''}`,
+            disabled: off ? true : null,
+            'aria-pressed': d === start || d === end ? 'true' : 'false',
+            'aria-label': longDay(d),
+            onClick: () => pickDay(d),
+            onPointerenter: () => start && !end && !off && ((hover = d), paintRange()),
+          },
+          String(i + 1),
+        );
+      }),
+    ];
+    const first = h('input', {
+      type: 'date',
+      value: start ?? '',
+      min: earliest,
+      max: today,
+      'aria-label': 'From date',
+      onChange: (e) => (
+        (start = e.target.value || null),
+        end && start && start > end && (end = start),
+        (shown = start ? new Date(`${monthStart(start)}T00:00:00`) : shown),
+        paint()
+      ),
+    });
+    const last = h('input', {
+      type: 'date',
+      value: end ?? '',
+      min: earliest,
+      max: today,
+      'aria-label': 'To date',
+      onChange: (e) => ((end = e.target.value || null), start && end && end < start && (start = end), paint()),
+    });
+    panel.replaceChildren(
+      h(
+        'div',
+        { class: 'obs-picker-body' },
+        h(
+          'ul',
+          { class: 'obs-presets' },
+          PRESETS.map((pr) => h('li', {}, h('button', { type: 'button', class: isPreset(pr) ? 'on' : '', onClick: () => choose(pr[1]) }, pr[0]))),
+        ),
+        h(
+          'div',
+          { class: 'cal' },
+          h(
+            'div',
+            { class: 'cal-head' },
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn small',
+                'aria-label': 'Previous month',
+                disabled: new Date(y, m, 1) <= new Date(`${monthStart(earliest)}T00:00:00`) ? true : null,
+                onClick: () => ((shown = new Date(y, m - 1, 1)), paint()),
+              },
+              '\u2039',
+            ),
+            h('strong', {}, `${MONTH_NAMES[m]} ${y}`),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn small',
+                'aria-label': 'Next month',
+                disabled: new Date(y, m + 1, 1) > new Date(`${monthStart(today)}T00:00:00`) ? true : null,
+                onClick: () => ((shown = new Date(y, m + 1, 1)), paint()),
+              },
+              '\u203a',
+            ),
+          ),
+          h(
+            'div',
+            { class: 'cal-week' },
+            ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => h('span', {}, d)),
+          ),
+          h('div', { class: 'cal-grid' }, cells),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'obs-picker-foot' },
+        h('label', {}, 'From ', first),
+        h('label', {}, 'To ', last),
+        h(
+          'span',
+          { class: 'obs-picker-actions' },
+          h('button', { type: 'button', class: 'btn small', onClick: close }, 'Cancel'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn small primary',
+              onClick: () => {
+                if (!start) return toast('Pick a start day on the calendar, or choose one of the quick choices', 'err');
+                choose({ from: start, to: end ?? start });
+              },
+            },
+            'Apply',
+          ),
+        ),
+      ),
+    );
+  }
+  // the highlight follows the pointer between two clicks without redrawing the whole panel (which would drop the hover)
+  function paintRange() {
+    panel.querySelectorAll('.cal-day').forEach((b) => {
+      const d = localDay(new Date(shown.getFullYear(), shown.getMonth(), Number(b.textContent)));
+      b.classList.toggle('in', Boolean(inRange(d)));
+    });
+  }
+  const away = (e) => !box.contains(e.target) && close();
+  const key = (e) => e.key === 'Escape' && (close(), btn.focus());
+  function close() {
+    panel.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', away);
+    document.removeEventListener('keydown', key);
+  }
+  btn.addEventListener('click', () => {
+    if (!panel.hidden) return close();
+    [start, end, hover] = [isCustom() ? remembered.from : null, isCustom() ? remembered.to : null, null];
+    shown = new Date(`${monthStart(end ?? today)}T00:00:00`);
+    paint();
+    panel.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', key);
+  });
+  return box;
+}
+
+/** onChange({ days, from, to }): from / to are set for a chosen range and null for "the last N days". `custom: false` keeps the plain "last N days" list (one person's page only knows days). */
 function rangeBar(onChange, extra, { custom: allowCustom = true } = {}) {
-  const custom = allowCustom && isCustom();
+  if (allowCustom) return h('div', { class: 'toolbar obs-toolbar' }, rangePicker(onChange), extra);
+  const custom = false;
   const today = localDay();
   const earliest = localDay(new Date(Date.now() - 89 * 86_400_000));
   const from = h('input', { type: 'date', value: remembered.from ?? earliest, min: earliest, max: today, 'aria-label': 'From date' });
@@ -127,7 +342,7 @@ function rangeBar(onChange, extra, { custom: allowCustom = true } = {}) {
   );
 }
 
-function surfaceCards(surfaces) {
+function surfaceCards(surfaces, onPick) {
   const by = new Map(surfaces.map((s) => [s.surface, s]));
   return h(
     'div',
@@ -135,8 +350,11 @@ function surfaceCards(surfaces) {
     ['WEB', 'API', 'WORKER', 'MOBILE'].map((k) => {
       const s = by.get(k);
       return h(
-        'div',
-        { class: `obs-surface${s ? '' : ' idle'}` },
+        onPick ? 'button' : 'div',
+        {
+          class: `obs-surface${s ? '' : ' idle'}${onPick ? ' interactive' : ''}`,
+          ...(onPick ? { type: 'button', title: `Show the people who use ${SURFACE[k].label}`, onClick: () => onPick(k) } : {}),
+        },
         h('strong', {}, SURFACE[k].label),
         h('span', { class: 'num obs-big' }, s ? num(s.events) : '0'),
         h(
@@ -150,11 +368,12 @@ function surfaceCards(surfaces) {
   );
 }
 
-function dailyTable(daily) {
+function dailyTable(daily, onDay) {
   return h(
     'details',
     { class: 'obs-details' },
     h('summary', {}, 'Show the daily figures as a table'),
+    onDay ? h('p', { class: 'muted small' }, 'Click a day for its breakdown.') : null,
     table(
       [
         { title: 'Day', render: (d) => d.day },
@@ -165,7 +384,7 @@ function dailyTable(daily) {
       ],
       [...daily].reverse(),
       'No activity yet.',
-      { tools: false },
+      { tools: false, pager: true, pageSize: 10, ...(onDay ? { onRow: (d) => onDay(d) } : {}) },
     ),
   );
 }
@@ -280,13 +499,39 @@ function activityChart(daily, { onPick, picked }) {
   return wrap;
 }
 
+/** One day's breakdown: its figures against the whole period, and a way to look at the whole page for that day. */
+function dayDialog(daily, d, onPick) {
+  const total = daily.reduce((a, x) => a + x.events, 0) || 1;
+  const share = Math.round((d.events / total) * 100);
+  const busiest = daily.every((x) => x.events <= d.events) && d.events > 0;
+  const pairs = [
+    ['Things done', num(d.events)],
+    ['Share of the period', `${share}%${busiest ? ' (the busiest day)' : ''}`],
+    ['People active', num(d.users)],
+    ['Errors', d.errors ? badge(num(d.errors), 'bad') : '0'],
+    ['Warnings', d.warnings ? badge(num(d.warnings), 'warn') : '0'],
+    ['Average per active person', d.users ? num(Math.round(d.events / d.users)) : '-'],
+  ];
+  return formDialog({
+    title: longDay(d.day),
+    submitLabel: 'Close',
+    intro: h(
+      'dl',
+      { class: 'kv' },
+      pairs.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+    ),
+    // look at everything on the page for just this day
+    secondary: { label: 'Show only this day', submit: async () => onPick?.(d.day) },
+  });
+}
+
 /** The activity card. `onPick(day | null)`: a click on a day shows only that day (the period becomes that one day); the same day again goes back. */
 function drawSkyline(daily, onPick) {
   const picked = isCustom() && remembered.from === remembered.to ? remembered.from : null;
   return h(
     'section',
     { class: 'card obs-hero' },
-    h('h2', {}, 'Activity skyline'),
+    h('h2', { id: 'obs-skyline' }, 'Activity skyline'),
     h(
       'p',
       { class: 'muted small' },
@@ -309,7 +554,7 @@ function drawSkyline(daily, onPick) {
         )
       : null,
     activityChart(daily, { onPick, picked }),
-    dailyTable(daily),
+    dailyTable(daily, (d) => dayDialog(daily, d, onPick)),
   );
 }
 /** A click on a day: that single day becomes the period; the same day again returns to the last 30 days. */
@@ -324,7 +569,30 @@ const pickDay = (reload) => (day) => {
 export async function observabilityPage(ctx) {
   if (ctx.sub?.[0]) return userPage(ctx, ctx.sub[0]);
   const root = h('div');
-  const state = { tab: 'overview', adoption: '', q: '' };
+  const state = { tab: 'overview', adoption: '', q: '', usage: '', training: false, surface: '', issue: '' };
+  /** A card, bar or surface that sends the person to a filtered list: set the filters (the rest are cleared), switch the tab, and look at the top of the list. */
+  const go =
+    (tab, patch = {}) =>
+    () => {
+      Object.assign(state, { adoption: '', q: '', usage: '', training: false, surface: '', issue: '' }, patch, { tab });
+      load()
+        .catch(fail)
+        .then(() => document.getElementById('obs-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    };
+  const filtersOn = () =>
+    [
+      state.usage ? 'people who used the application' : '',
+      state.training ? 'people who need training' : '',
+      state.adoption ? `people who are "${ADOPTION_LABEL[state.adoption]}"` : '',
+      state.surface ? `${SURFACE[state.surface].label} only` : '',
+      state.issue ? { errors: 'places with errors', warnings: 'places with warnings', slow: 'places with slow answers' }[state.issue] : '',
+    ].filter(Boolean);
+  const chip = () => {
+    const on = filtersOn();
+    return on.length
+      ? h('div', { class: 'obs-chip' }, `Showing: ${on.join(', ')}`, h('button', { type: 'button', class: 'btn small', onClick: go(state.tab) }, 'Show all'))
+      : null;
+  };
 
   async function load() {
     root.replaceChildren(h('p', { class: 'muted' }, 'Loading'));
@@ -341,10 +609,15 @@ export async function observabilityPage(ctx) {
         : state.tab === 'issues'
           ? h(
               'section',
-              { class: 'card' },
+              { class: 'card', id: 'obs-list' },
               h('h2', {}, 'Where people hit trouble'),
               h('p', { class: 'muted small' }, 'Errors, warnings and slow answers, grouped by screen or API route.'),
-              issuesTable(o.issues),
+              chip(),
+              issuesTable(
+                o.issues
+                  .filter((i) => (!state.surface || i.surface === state.surface) && (!state.issue || i[state.issue] > 0))
+                  .sort((a, b) => (state.issue ? b[state.issue] - a[state.issue] : 0)),
+              ),
             )
           : overviewTab(o, needAttention);
     root.replaceChildren(
@@ -366,7 +639,7 @@ export async function observabilityPage(ctx) {
                 role: 'tab',
                 'aria-selected': String(state.tab === k),
                 class: `tab${state.tab === k ? ' on' : ''}`,
-                onClick: () => ((state.tab = k), load().catch(fail)),
+                onClick: go(k),
               },
               label,
             ),
@@ -386,19 +659,48 @@ export async function observabilityPage(ctx) {
       h(
         'div',
         { class: 'tiles' },
-        tile('Active users', `${num(t.activeUsers)} / ${num(t.accounts)}`, 'who used the application, of all accounts'),
-        tile('Activity', num(t.events), o.from ? `things done from ${o.from} to ${o.to}` : `things done in ${o.days} days`),
-        tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
-        tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
-        tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
-        tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster'),
-        tile('Need training', num(t.trainingNeeded), 'people the signals point to', t.trainingNeeded ? 'warn' : ''),
+        tile('Active users', `${num(t.activeUsers)} / ${num(t.accounts)}`, 'who used the application, of all accounts', '', {
+          onClick: go('users', { usage: 'active' }),
+          hint: 'Open the list of people who used the application in this period',
+        }),
+        tile('Activity', num(t.events), o.from ? `things done from ${o.from} to ${o.to}` : `things done in ${o.days} days`, '', {
+          onClick: () => {
+            document.querySelector('.obs-details')?.setAttribute('open', '');
+            document.getElementById('obs-skyline')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          },
+          hint: 'Go to the activity chart and the figures for each day',
+        }),
+        tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : '', {
+          onClick: go('issues', { issue: 'errors' }),
+          hint: 'Open the places where errors happened',
+        }),
+        tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : '', {
+          onClick: go('issues', { issue: 'warnings' }),
+          hint: 'Open the places where something was refused or rejected',
+        }),
+        tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : '', {
+          onClick: go('issues', { issue: 'slow' }),
+          hint: 'Open the places that answered slowly',
+        }),
+        tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster', '', {
+          onClick: go('issues', { issue: 'slow' }),
+          hint: 'Open the places that answered slowly',
+        }),
+        tile('Need training', num(t.trainingNeeded), 'people the signals point to', t.trainingNeeded ? 'warn' : '', {
+          onClick: go('users', { training: true }),
+          hint: 'Open the people the signals say would benefit from training',
+        }),
       ),
       drawSkyline(
         o.daily,
         pickDay(() => load().catch(fail)),
       ),
-      h('section', { class: 'card' }, h('h2', {}, 'Where the activity comes from'), surfaceCards(o.surfaces)),
+      h(
+        'section',
+        { class: 'card' },
+        h('h2', {}, 'Where the activity comes from'),
+        surfaceCards(o.surfaces, (k) => go('users', { surface: k })()),
+      ),
       h(
         'div',
         { class: 'obs-cols' },
@@ -409,8 +711,12 @@ export async function observabilityPage(ctx) {
           bars(
             ['ACTIVE', 'LIGHT', 'AT_RISK', 'DORMANT', 'NEVER', 'NEW']
               .filter((k) => o.adoption[k])
-              .map((k) => ({ label: ADOPTION_LABEL[k], value: o.adoption[k] })),
-            { empty: 'No accounts yet.' },
+              .map((k) => ({ key: k, label: ADOPTION_LABEL[k], value: o.adoption[k] })),
+            {
+              empty: 'No accounts yet.',
+              onPick: (r) => go('users', { adoption: r.key })(),
+              hint: (r) => `Show the ${r.value} ${r.label.toLowerCase()} account${r.value === 1 ? '' : 's'}`,
+            },
           ),
         ),
         h(
@@ -418,8 +724,8 @@ export async function observabilityPage(ctx) {
           { class: 'card' },
           h('h2', {}, 'Busiest screens'),
           bars(
-            o.pages.map((p) => ({ label: p.route, value: p.views, note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}` })),
-            { empty: 'No screen views yet.' },
+            o.pages.map((p) => ({ page: p, label: p.route, value: p.views, note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}` })),
+            { empty: 'No screen views yet.', onPick: (r) => screenDialog(o, r.page), hint: (r) => `Open the figures for ${r.label}` },
           ),
         ),
       ),
@@ -444,16 +750,43 @@ export async function observabilityPage(ctx) {
     );
   }
 
+  /** What one screen's row stands for: how often it was opened, by how many people, and any trouble recorded there. */
+  function screenDialog(o, pg) {
+    const trouble = o.issues.filter((i) => i.route === pg.route);
+    return viewDialog(pg.route, [
+      ['Times opened', num(pg.views)],
+      ['People who opened it', num(pg.users)],
+      ['Errors here', num(trouble.reduce((a, i) => a + i.errors, 0))],
+      ['Warnings here', num(trouble.reduce((a, i) => a + i.warnings, 0))],
+      ['Slow answers here', num(trouble.reduce((a, i) => a + i.slow, 0))],
+      [
+        'Last trouble seen',
+        trouble.length
+          ? when(
+              trouble
+                .map((i) => i.lastAt)
+                .sort()
+                .at(-1),
+            )
+          : 'None in this period',
+      ],
+    ]);
+  }
+
   function usersTab(o) {
     const list = o.users.filter(
       (u) =>
         (!state.adoption || u.profile.adoption === state.adoption) &&
+        (!state.usage || Boolean(u.usage)) &&
+        (!state.training || u.profile.trainingNeeded) &&
+        (!state.surface || (u.usage?.surfaces ?? []).includes(state.surface)) &&
         (!state.q || `${u.userName ?? ''} ${u.username ?? ''}`.toLowerCase().includes(state.q.toLowerCase())),
     );
     return h(
       'section',
-      { class: 'card' },
+      { class: 'card', id: 'obs-list' },
       h('h2', {}, 'Usage by user'),
+      chip(),
       h(
         'div',
         { class: 'toolbar' },

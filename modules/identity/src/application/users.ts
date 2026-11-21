@@ -76,7 +76,7 @@ export async function getUser(tx: Tx, id: string): Promise<UserView> {
 
 export async function listUsers(
   tx: Tx,
-  q: { status?: string; q?: string; limit?: string; cursor?: string },
+  q: { status?: string; q?: string; limit?: string; cursor?: string; order?: string },
 ): Promise<{ items: UserView[]; next_cursor: string | null }> {
   const errs: FieldError[] = [];
   const where: string[] = [];
@@ -93,6 +93,9 @@ export async function listUsers(
       where.push(`(full_name ILIKE ${p} ESCAPE '\\' OR username ILIKE ${p} ESCAPE '\\' OR mobile LIKE ${p} ESCAPE '\\')`);
     }
   }
+  // oldest first is the long-standing default; `order=newest` puts the people added last at the top (and pages on from there)
+  if (q.order !== undefined && q.order !== 'newest' && q.order !== 'oldest') errs.push({ field: 'order', message: 'must be newest or oldest' });
+  const newest = q.order === 'newest';
   let limit = 50;
   if (q.limit !== undefined) {
     const n = Number(q.limit);
@@ -103,23 +106,25 @@ export async function listUsers(
     try {
       const c = JSON.parse(Buffer.from(q.cursor, 'base64url').toString('utf8')) as { t: string; id: string };
       if (typeof c.t !== 'string' || !UUID_RE.test(c.id)) throw new Error('bad');
-      where.push(`(created_at, id) > (${bind(c.t)}::timestamptz, ${bind(c.id)}::uuid)`);
+      where.push(`(created_at, id) ${newest ? '<' : '>'} (${bind(c.t)}::timestamptz, ${bind(c.id)}::uuid)`);
     } catch {
       errs.push({ field: 'cursor', message: 'is not a valid cursor' });
     }
   }
   if (errs.length) throw validationError(errs);
   const rows = await tx.query<{ id: string; t: string }>(
-    `SELECT id, created_at::text AS t FROM identity.user_account ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at, id LIMIT ${bind(limit + 1)}`,
+    `SELECT id, created_at::text AS t FROM identity.user_account ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at ${newest ? 'DESC' : 'ASC'}, id ${newest ? 'DESC' : 'ASC'} LIMIT ${bind(limit + 1)}`,
     params,
   );
   const page = rows.rows.slice(0, limit);
   const last = page[page.length - 1];
+  const loaded = await load(
+    tx,
+    page.map((r) => r.id),
+  );
+  const at = new Map(page.map((r, i) => [r.id, i]));
   return {
-    items: await load(
-      tx,
-      page.map((r) => r.id),
-    ),
+    items: loaded.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0)), // load() answers oldest first; keep the order asked for
     next_cursor: rows.rows.length > limit && last ? Buffer.from(JSON.stringify({ t: last.t, id: last.id })).toString('base64url') : null,
   };
 }

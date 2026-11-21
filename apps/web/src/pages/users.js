@@ -1,6 +1,6 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
-import { action, badge, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
+import { action, badge, fmtDate, formDialog, h, liveSearch, page, place, table, toast } from '../ui.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', PENDING_INVITE: 'warn', DEACTIVATED: 'off' };
 
@@ -9,9 +9,10 @@ export async function usersPage(ctx) {
   let filter = { q: '', status: '' };
   let more = null; // cursor for the next page of users
   let loaded = [];
+  let justAdded = null; // the person just created: shown at the top, highlighted, until the page is left or reloaded
 
   async function load(cursor) {
-    const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, limit: 50, cursor })}`), api('GET', '/roles')]);
+    const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, order: 'newest', limit: 50, cursor })}`), api('GET', '/roles')]);
     loaded = cursor ? [...loaded, ...users.items] : users.items;
     more = users.next_cursor;
     const roleName = new Map(roles.items.map((r) => [r.id, r.name]));
@@ -29,7 +30,7 @@ export async function usersPage(ctx) {
         ],
         loaded,
         'No users match.',
-        { tools: true, name: 'users' },
+        { tools: true, name: 'users', rowClass: (u) => (u.id === justAdded ? 'row-new' : '') },
       ),
       more ? h('button', { class: 'btn', onClick: () => load(more) }, 'Load more') : null,
     );
@@ -77,7 +78,7 @@ export async function usersPage(ctx) {
       multiple: true,
       value: selected,
       options: items.map((b) => ({ value: b.id, label: b.name })),
-      hint: 'Needed unless "all branches" is ticked. Hold Ctrl / Cmd to pick more than one.',
+      hint: 'Needed unless "all branches" is ticked. Pick as many as you need.',
     };
   }
   const branchIdsOf = (v) =>
@@ -126,13 +127,14 @@ export async function usersPage(ctx) {
           multiple: true,
           required: true,
           options: roleOptions(roles),
-          hint: 'Hold Ctrl / Cmd to pick more than one',
+          hint: 'Pick as many roles as the person needs',
+          placeholder: 'Select roles',
         },
         { name: 'allBranches', label: 'Access to all branches', type: 'checkbox' },
         await branchField(),
       ],
       submit: async (v) => {
-        await api('POST', '/users', {
+        const created = await api('POST', '/users', {
           body: {
             fullName: v.fullName,
             username: v.username,
@@ -143,6 +145,7 @@ export async function usersPage(ctx) {
             branchIds: branchIdsOf(v),
           },
         });
+        justAdded = created?.id ?? null;
         toast(
           v.email
             ? 'User created. The invitation is sent in the background.'
@@ -264,7 +267,7 @@ export async function usersPage(ctx) {
         [
           { title: 'Started', render: (x) => fmtDate(x.startedAt) },
           { title: 'Last active', render: (x) => fmtDate(x.lastAccessAt) },
-          { title: 'IP (masked)', render: (x) => x.ip ?? '-' },
+          { title: 'Location', render: (x) => place(x) },
           { title: 'Browser', render: (x) => x.browser ?? '-' },
           {
             title: '',

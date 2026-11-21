@@ -243,7 +243,16 @@ test('security events and incidents over HTTP: admin-only, anomaly rule opens an
   const inc = (await call('GET', '/security/incidents?status=OPEN', A.admin.tok)).body.items;
   assert.equal(inc.length, 1);
   assert.equal(inc[0].rule, 'login_failed_multi_ip');
-  assert.ok((await call('GET', '/security/events?type=LOGIN_FAILED', A.admin.tok)).body.items.every((e: { ip: string }) => e.ip.endsWith('.*.*')));
+  const evs = (await call('GET', '/security/events?type=LOGIN_FAILED', A.admin.tok)).body.items;
+  assert.ok(evs.every((e: { ip: string }) => e.ip.endsWith('.*.*')));
+  assert.ok(
+    evs.every((e: { location: string; ipFull?: string }) => e.location === 'This computer or local network' && e.ipFull === undefined),
+    'a place, and never the full address',
+  );
+  assert.ok(
+    evs.every((e: { userId: string; userRef: string }) => e.userRef === `001-${e.userId.slice(0, 8)}`),
+    'user ids carry the 001 prefix',
+  );
   const t = await call(
     'POST',
     `/security/incidents/${inc[0].id}:transition`,

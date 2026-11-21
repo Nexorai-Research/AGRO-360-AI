@@ -1,7 +1,7 @@
 // M02 UC-031 sessions, UC-033 preferences, UC-398 devices: everything a signed-in person manages about themselves.
 import { api } from '../api.js';
 import { logout } from '../auth.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
 
 export async function accountPage(ctx) {
   const root = h('div');
@@ -95,7 +95,7 @@ export async function accountPage(ctx) {
             [
               { title: 'Started', render: (s) => fmtDate(s.startedAt) },
               { title: 'Last active', render: (s) => fmtDate(s.lastAccessAt) },
-              { title: 'IP (masked)', render: (s) => s.ip ?? '-' },
+              { title: 'Location', render: (s) => place(s) },
               { title: 'Browser', render: (s) => s.browser ?? '-' },
               {
                 title: '',

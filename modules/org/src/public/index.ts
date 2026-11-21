@@ -86,6 +86,7 @@ export {
   uploadDocument,
   replaceDocument,
   setDocumentActive,
+  deleteDocument,
   getDocument,
   listDocuments,
   listDocumentVersions,

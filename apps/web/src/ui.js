@@ -80,6 +80,11 @@ const layout = (y, m, d) => {
   return datePrefs.dateFormat === 'MM/DD/YYYY' ? `${mm}/${dd}/${y}` : datePrefs.dateFormat === 'YYYY-MM-DD' ? `${y}-${mm}-${dd}` : `${dd}/${mm}/${y}`;
 };
 /** A date (YYYY-MM-DD, no time) or a timestamp -> text in the user's date format. A bare date never shifts with timezones and never shows a time. */
+/** Where a sign-in came from: the place name, with the masked address as its hover text; when no place can be told, a plain note (the address is still in the hover text). */
+export function place(x) {
+  const masked = x.ip ? `IP address (masked): ${x.ip}` : 'No address recorded';
+  return h('span', { title: masked, class: x.location ? '' : 'muted' }, x.location ?? (x.ip ? 'Not available' : '-'));
+}
 export function fmtDate(v) {
   if (!v) return '-';
   const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v));
@@ -184,7 +189,16 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       rows.map((r) =>
         h(
           'tr',
-          { class: opts.rowClass?.(r) || null },
+          {
+            class: `${opts.rowClass?.(r) || ''}${opts.onRow ? ' row-click' : ''}`.trim() || null,
+            ...(opts.onRow
+              ? {
+                  tabindex: 0,
+                  onClick: (e) => !e.target.closest('button, a, input, select, label') && opts.onRow(r),
+                  onKeydown: (e) => e.key === 'Enter' && e.target === e.currentTarget && opts.onRow(r),
+                }
+              : {}),
+          },
           columns.map((c, i) => h('td', { 'data-label': c.title || c.heading, hidden: hidden.has(i) || null }, c.render(r))),
         ),
       ),
@@ -226,14 +240,15 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     { class: 'tool-select', 'aria-label': 'Rows per page', onChange: (e) => ((size = Number(e.target.value)), (pageNo = 0), view()) },
     SIZES.map((n) => h('option', { value: n, selected: n === size || null }, `${n} / page`)),
   );
+  // the page chooser sits between Prev and Next: [Prev] [Page 2 of 5] [Next]
+  const pageSel = h('select', { class: 'tool-select pager-page', 'aria-label': 'Go to page', onChange: (e) => ((pageNo = Number(e.target.value)), view()) });
   const pager = h(
     'div',
     { class: 'pager', hidden: (!opts.pager && rows.length <= SIZES[0]) || null },
     info,
     h('span', { class: 'pager-gap' }),
     sizeSel,
-    prev,
-    next,
+    h('span', { class: 'pager-nav' }, prev, pageSel, next),
   );
   view = () => {
     const all = [...grid.tBodies[0].rows];
@@ -252,6 +267,10 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     const visible = new Set(match.slice(first, first + size));
     for (const tr of all) tr.hidden = !visible.has(tr);
     info.textContent = match.length ? `${first + 1}\u2013${first + visible.size} of ${match.length}` : 'No matching rows';
+    if (pageSel.options.length !== pages)
+      pageSel.replaceChildren(...Array.from({ length: pages }, (_, i) => h('option', { value: i }, `Page ${i + 1} of ${pages}`)));
+    pageSel.value = String(pageNo);
+    pageSel.disabled = pages <= 1;
     prev.disabled = pageNo === 0;
     next.disabled = pageNo >= pages - 1;
     pager.hidden = !q && !opts.pager && rows.length <= SIZES[0];
@@ -772,6 +791,134 @@ export function fileControl(input, { maxMb } = {}) {
   return box;
 }
 
+/**
+ * A many-choice list for a <select multiple>: the choices picked so far sit in the box as removable tags, a search narrows the list, and "Select all" / "Clear all" act on the list.
+ * The native select stays underneath as the value (and is what required-checks and form reading use), so callers need no change.
+ */
+export function tagSelect(select, { placeholder = 'Select one or more' } = {}) {
+  const opts = () => [...select.options].filter((o) => o.value !== '');
+  const label = select.getAttribute('aria-label') ?? select.name;
+  const chips = h('span', { class: 'tag-chips' });
+  const text = h('input', {
+    type: 'text',
+    class: 'tag-input',
+    role: 'combobox',
+    autocomplete: 'off',
+    'aria-expanded': 'false',
+    'aria-label': label,
+  });
+  const field = h('div', { class: 'tag-field', onClick: () => text.focus() }, chips, text);
+  const count = h('span', { class: 'muted small', 'aria-live': 'polite' });
+  const keep = (e) => e.preventDefault(); // pressing a button here must not take focus from the search box (that would close the list first)
+  let shown = [];
+  const selectAll = h('button', { type: 'button', class: 'btn small', onMousedown: keep, onClick: () => setMany(shown, true) }, 'Select all');
+  const clearAll = h('button', { type: 'button', class: 'btn small', onMousedown: keep, onClick: () => setMany(opts(), false) }, 'Clear all');
+  const list = h('ul', { class: 'tag-list', role: 'listbox', 'aria-multiselectable': 'true' });
+  const panel = h('div', { class: 'tag-panel', hidden: true }, h('div', { class: 'tag-bar' }, selectAll, clearAll, count), list);
+  const box = h('div', { class: 'combo tag-select' }, field, panel, select);
+  select.classList.add('combo-value');
+  select.tabIndex = -1;
+  let active = 0;
+  const changed = () => select.dispatchEvent(new Event('change', { bubbles: true }));
+  const paintChips = () => {
+    const picked = opts().filter((o) => o.selected);
+    chips.replaceChildren(
+      ...picked.map((o) =>
+        h(
+          'span',
+          { class: 'tag-chip' },
+          o.textContent.trim(),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'tag-x',
+              'aria-label': `Remove ${o.textContent.trim()}`,
+              onMousedown: keep,
+              onClick: (e) => (e.stopPropagation(), toggle(o)),
+            },
+            '×',
+          ),
+        ),
+      ),
+    );
+    text.placeholder = picked.length ? '' : placeholder;
+    count.textContent = `${picked.length} of ${opts().length} selected`;
+  };
+  const paintList = () => {
+    const needle = text.value.trim().toLowerCase();
+    shown = opts().filter((o) => !needle || o.textContent.toLowerCase().includes(needle));
+    active = Math.max(0, Math.min(active, shown.length - 1));
+    list.replaceChildren(
+      ...shown.map((o, i) =>
+        h(
+          'li',
+          {
+            role: 'option',
+            'aria-selected': o.selected ? 'true' : 'false',
+            class: `${o.selected ? 'selected' : ''}${i === active ? ' active' : ''}`,
+            onMousedown: (e) => (e.preventDefault(), toggle(o)),
+          },
+          h('span', { class: 'tag-check', 'aria-hidden': 'true' }, o.selected ? '✓' : ''),
+          o.textContent.trim(),
+        ),
+      ),
+      ...(shown.length ? [] : [h('li', { class: 'combo-note' }, 'Nothing matches')]),
+    );
+    selectAll.textContent = needle ? `Select ${shown.length} shown` : 'Select all';
+  };
+  const paint = () => (paintChips(), paintList());
+  function toggle(o) {
+    o.selected = !o.selected;
+    changed();
+  }
+  function setMany(items, on) {
+    for (const o of items) o.selected = on;
+    changed();
+  }
+  const open = () => {
+    if (!panel.hidden) return;
+    panel.hidden = false;
+    text.setAttribute('aria-expanded', 'true');
+    paintList();
+    requestAnimationFrame(() => box.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  const close = () => {
+    panel.hidden = true;
+    text.setAttribute('aria-expanded', 'false');
+    text.value = '';
+    paintList();
+  };
+  text.addEventListener('focus', open);
+  text.addEventListener('click', open);
+  text.addEventListener('input', () => (open(), (active = 0), paintList()));
+  text.addEventListener('blur', () => setTimeout(close, 180));
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (panel.hidden) return open();
+      active = Math.max(0, Math.min(active + (e.key === 'ArrowDown' ? 1 : -1), shown.length - 1));
+      paintList();
+      list.children[active]?.scrollIntoView?.({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !panel.hidden) {
+      e.preventDefault();
+      if (shown[active]) toggle(shown[active]);
+    } else if (e.key === 'Escape' && !panel.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'Backspace' && text.value === '') {
+      const last = opts()
+        .filter((o) => o.selected)
+        .pop();
+      if (last) toggle(last);
+    }
+  });
+  select.addEventListener('change', paint);
+  paint();
+  return { box, text };
+}
+
 export function searchableSelect(select, { placeholder = 'Type to search' } = {}) {
   const opts = () => [...select.options];
   const labelOf = () => (select.selectedOptions[0]?.textContent ?? '').trim(); // indent (no-break spaces) is for the list only
@@ -937,6 +1084,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       // a long list (villages, products) gets a search box with a list that stays inside the dialog; pass `searchable: false` to keep the browser's own drop-down
       if (f.type === 'select' && !f.multiple && f.searchable !== false && (f.searchable === true || (f.options ?? []).length > 15))
         control = searchableSelect(input).box;
+      if (f.type === 'select' && f.multiple && f.tags !== false) control = tagSelect(input, f.placeholder ? { placeholder: f.placeholder } : {}).box;
       if (f.type === 'number' && f.stepper !== false) control = stepperInput(input, Number(f.stepBy ?? f.step) > 0 ? Number(f.stepBy ?? f.step) : 1).box;
       // Indian mobile numbers: digits only, 10 of them, first digit 6-9, with a live message under the box
       if (input.tagName === 'INPUT' && /(^|[a-z])mobile$/i.test(String(f.name)) && f.mask !== false) {
@@ -1062,7 +1210,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
     dlg.showModal();
     if (onOpen) onOpen({ form, inputs, rows: Object.fromEntries(fields.map((f, i) => [f.name, rows[i]])) });
     // the first plain box gets the cursor; a searchable list is skipped, because focusing it opens its list and the dialog would shift under the Cancel button
-    form.querySelector('input:not([type=hidden]):not(.combo-input),select:not(.combo-value),textarea')?.focus();
+    form.querySelector('input:not([type=hidden]):not(.combo-input):not(.tag-input),select:not(.combo-value),textarea')?.focus();
   });
 }
 

@@ -126,6 +126,20 @@ test('users API: create -> list -> get; strict input; duplicates are 409 with th
   assert.equal((await call('GET', '/users?foo=1', A.adminTok)).status, 400);
 });
 
+test('users list: oldest first by default, newest first on request, and paging follows the order asked for', async () => {
+  const first = (await call('POST', '/users', A.adminTok, newUser(A), key())).body;
+  const second = (await call('POST', '/users', A.adminTok, newUser(A), key())).body;
+  const oldest = (await call('GET', '/users?limit=200', A.adminTok)).body.items.map((x: { id: string }) => x.id);
+  const newest = (await call('GET', '/users?limit=200&order=newest', A.adminTok)).body.items.map((x: { id: string }) => x.id);
+  assert.deepEqual(newest, [...oldest].reverse());
+  assert.equal(newest[0], second.id, 'the person added last is first');
+  assert.ok(newest.indexOf(second.id) < newest.indexOf(first.id));
+  const p1 = (await call('GET', '/users?limit=1&order=newest', A.adminTok)).body;
+  const p2 = (await call('GET', `/users?limit=1&order=newest&cursor=${p1.next_cursor}`, A.adminTok)).body;
+  assert.deepEqual([p1.items[0].id, p2.items[0].id], newest.slice(0, 2));
+  assert.equal((await call('GET', '/users?order=sideways', A.adminTok)).status, 400);
+});
+
 test('franchise B can never see or change franchise A users (404, indistinguishable from "missing")', async () => {
   const u = (await call('POST', '/users', A.adminTok, newUser(A), key())).body;
   assert.equal((await call('GET', `/users/${u.id}`, B.adminTok)).status, 404);
