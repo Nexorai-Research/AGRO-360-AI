@@ -2,7 +2,7 @@
 // Screens only shape the experience; the API authorises and validates every call. Quantities travel as text so no precision is lost.
 // NOT yet exercised in a real browser (see docs/modules/M05-status.md): API behaviour is covered by tests, the screens are not.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, filteredTable, formDialog, h, page, rowBtns, section, toast, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, filteredTable, formDialog, h, page, peekHandoff, rowBtns, section, toast, viewDialog } from '../ui.js';
 
 const TABS = [
   { key: 'stock', label: 'Stock', need: 'inventory.view' },
@@ -83,6 +83,8 @@ export async function inventoryPage(ctx) {
   const tabs = TABS.filter((t) => has(t.need));
   const root = h('div');
   let current = tabs[0]?.key;
+  const handed = peekHandoff();
+  if (handed?.tab && tabs.some((t) => t.key === handed.tab)) current = handed.tab;
   let lookups = null;
 
   async function load() {

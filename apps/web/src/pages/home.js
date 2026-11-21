@@ -3,7 +3,7 @@
 // Every widget loads on its own from the same API the screens use, shows only what the user's role may see, and disappears quietly (or shows a dash) when its
 // call fails - one slow report never blocks the page. The page refreshes itself every two minutes while it is open.
 import { api } from '../api.js';
-import { h, toast } from '../ui.js';
+import { h, sendHandoff, toast } from '../ui.js';
 import { ico } from '../icons.js';
 import { getLang } from '../i18n.js';
 
@@ -123,6 +123,79 @@ function sparkline(series) {
     svg('path', { d: `${line} L${w} ${hgt} L0 ${hgt} Z`, class: 'spark-area' }),
     svg('path', { d: line, class: 'spark-line', fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
   );
+}
+
+/** A small tooltip that follows the pointer inside `wrap` (which must be position: relative). show(title, [[label, value]], event, element, hint). */
+function hoverTip(wrap) {
+  const tip = h('div', { class: 'pd-tip', role: 'status', hidden: true });
+  wrap.append(tip);
+  return {
+    show(title, rows, e, target, hint) {
+      tip.replaceChildren(
+        h('strong', {}, title),
+        ...rows.map(([k, v]) => h('span', {}, k, ' ', h('b', {}, v))),
+        hint ? h('small', { class: 'tip-hint' }, hint) : null,
+      );
+      tip.hidden = false;
+      const box = wrap.getBoundingClientRect();
+      const t = target?.getBoundingClientRect();
+      const cx = e?.clientX ?? (t ? t.left + t.width / 2 : box.left + box.width / 2);
+      const cy = e?.clientY ?? (t ? t.top : box.top);
+      const w = tip.offsetWidth;
+      tip.style.left = `${Math.max(4, Math.min(box.width - w - 4, cx - box.left - w / 2))}px`;
+      tip.style.top = `${Math.max(4, cy - box.top - tip.offsetHeight - 14)}px`;
+    },
+    hide() {
+      tip.hidden = true;
+    },
+  };
+}
+
+/** Makes an element answer to the pointer, the keyboard and a click: a pointer cursor, a lift, a tooltip, and an action. */
+function interactive(el, { label, onPick, onShow, onHide }) {
+  el.classList.add('pd-hot');
+  el.setAttribute('tabindex', '0');
+  el.setAttribute('role', 'link');
+  el.setAttribute('aria-label', label);
+  el.addEventListener('click', onPick);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onPick();
+    }
+  });
+  el.addEventListener('pointerenter', (e) => onShow(e));
+  el.addEventListener('pointermove', (e) => onShow(e));
+  el.addEventListener('pointerleave', () => onHide());
+  el.addEventListener('focus', () => onShow(null));
+  el.addEventListener('blur', () => onHide());
+  return el;
+}
+
+/** Ranked bars (customers who owe, biggest stock lines): each row is a link with a tooltip. rows: { name, shown, total, note? }. */
+function rankList(items, { warm = false, tip, pick, label }) {
+  const max = Math.max(...items.map((r) => r.total), 1);
+  const wrap = h('div', { class: 'pd-chart-wrap' });
+  const t = hoverTip(wrap);
+  const list = h(
+    'ul',
+    { class: 'pd-rank' },
+    items.map((r) => {
+      const fill = h('i', {});
+      fill.style.width = `${Math.max(4, (r.total / max) * 100)}%`;
+      const li = h(
+        'li',
+        {},
+        h('div', {}, h('span', {}, r.name), h('b', {}, r.shown)),
+        h('span', { class: `pd-bar${warm ? ' warm' : ''}` }, fill),
+        r.note ? h('small', { class: 'late' }, r.note) : null,
+      );
+      const [title, rows, hint] = tip(r);
+      return interactive(li, { label: label(r), onPick: () => pick(r), onShow: (e) => t.show(title, rows, e, li, hint), onHide: t.hide });
+    }),
+  );
+  wrap.append(list);
+  return wrap;
 }
 
 /** A ring from SVG attributes only (the page CSP forbids inline styles): `parts` are [fraction, className]; they are drawn one after another. */
@@ -381,34 +454,46 @@ export async function homePage(ctx, who = 'there') {
           const total = m.cash + m.digital + m.credit;
           if (!total) return h('p', { class: 'empty' }, 'No sales to split yet.');
           const rows = [
-            ['Cash', m.cash, 'ok'],
-            ['UPI / card / bank', m.digital, 'info'],
-            ['On credit', m.credit, 'warn2'],
-          ];
-          return h(
-            'div',
-            { class: 'pd-mix' },
-            ring(
-              rows.map(([, v, cls]) => [v / total, cls]),
-              132,
-              16,
-              inrShort(total).replace('₹', '₹ '),
-            ),
-            h(
-              'ul',
-              {},
-              rows.map(([label, v, cls]) =>
-                h(
-                  'li',
-                  {},
-                  h('i', { class: `dot ${cls}` }),
-                  h('span', {}, label),
-                  h('b', {}, `${Math.round((v / total) * 100)}%`),
-                  h('small', {}, inrShort(v)),
-                ),
-              ),
-            ),
+            { key: 'CASH', label: 'Cash', v: m.cash, cls: 'ok' },
+            { key: 'DIGITAL', label: 'UPI / card / bank', v: m.digital, cls: 'info' },
+            { key: 'CREDIT', label: 'On credit', v: m.credit, cls: 'warn2' },
+          ].map((x) => ({ ...x, pct: Math.round((x.v / total) * 100) }));
+          const wrap = h('div', { class: 'pd-mix pd-chart-wrap' });
+          const t = hoverTip(wrap);
+          const donut = ring(
+            rows.map((x) => [x.v / total, x.cls]),
+            132,
+            16,
+            inrShort(total).replace('₹', '₹ '),
           );
+          const segs = [...donut.querySelectorAll('.ring-seg')]; // the ring leaves out an empty share, so these line up with the shares that have money
+          const live = rows.filter((x) => x.v > 0);
+          const lis = rows.map((x) =>
+            h('li', {}, h('i', { class: `dot ${x.cls}` }), h('span', {}, x.label), h('b', {}, `${x.pct}%`), h('small', {}, inrShort(x.v))),
+          );
+          // the slice (and its row in the list) the pointer is on lifts; everything else fades
+          const light = (key) => {
+            wrap.classList.toggle('dim', key !== null);
+            segs.forEach((el, i) => el.classList.toggle('hot', live[i]?.key === key));
+            lis.forEach((el, i) => el.classList.toggle('hot', rows[i].key === key));
+          };
+          const wire = (el, x) =>
+            interactive(el, {
+              label: `${x.label}: ${inr(x.v)} (${x.pct}%). Open these bills`,
+              onPick: () => sendHandoff({ route: 'sales', tab: 'invoices', filters: { paidBy: x.key } }),
+              onShow: (e) => {
+                light(x.key);
+                t.show(x.label, [['Amount', `${inr(x.v)} (${x.pct}%)`]], e, el, 'Click to see these bills');
+              },
+              onHide: () => {
+                light(null);
+                t.hide();
+              },
+            });
+          segs.forEach((el, i) => wire(el, live[i]));
+          lis.forEach((el, i) => rows[i].v > 0 && wire(el, rows[i]));
+          wrap.append(donut, h('ul', {}, lis));
+          return wrap;
         },
       });
       W.bills = widget({
@@ -437,7 +522,22 @@ export async function homePage(ctx, who = 'there') {
                     h(
                       'tr',
                       {},
-                      h('td', {}, h('a', { href: '#/sales' }, r.number)),
+                      h(
+                        'td',
+                        {},
+                        h(
+                          'a',
+                          {
+                            href: '#/sales',
+                            title: `Open bill ${r.number}`,
+                            onClick: (e) => {
+                              e.preventDefault();
+                              sendHandoff({ route: 'sales', tab: 'invoices', q: r.number, openNumber: r.number });
+                            },
+                          },
+                          r.number,
+                        ),
+                      ),
                       h('td', {}, r.invoiceDate),
                       h('td', {}, r.customerName ?? 'Walk-in'),
                       h('td', {}, h('span', { class: 'pd-tag' }, num(r.creditAmount) > 0 ? 'CREDIT' : (r.tenderMode ?? '—'))),
@@ -489,21 +589,22 @@ export async function homePage(ctx, who = 'there') {
             .slice(0, 5),
         draw: (rows) => {
           if (!rows.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
-          const max = Math.max(...rows.map((r) => r.total), 1);
-          return h(
-            'ul',
-            { class: 'pd-rank' },
-            rows.map((r) => {
-              const fill = h('i', {});
-              fill.style.width = `${Math.max(4, (r.total / max) * 100)}%`;
-              return h(
-                'li',
-                {},
-                h('div', {}, h('span', {}, r.name), h('b', {}, inr(r.total))),
-                h('span', { class: 'pd-bar warm' }, fill),
-                r.late > 0 ? h('small', { class: 'late' }, `${inr(r.late)} overdue`) : null,
-              );
-            }),
+          return rankList(
+            rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null })),
+            {
+              warm: true,
+              label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,
+              tip: (r) => [
+                r.name,
+                [
+                  ['Total due', inr(r.total)],
+                  r.late > 0 ? ['Overdue', inr(r.late)] : ['Status', 'Not yet due'],
+                  ...(r.late > 0 && r.total > r.late ? [['Not yet due', inr(r.total - r.late)]] : []),
+                ],
+                'Click to open the customer',
+              ],
+              pick: (r) => r.id && (location.hash = `#/customers/${r.id}`),
+            },
           );
         },
       });
@@ -518,26 +619,44 @@ export async function homePage(ctx, who = 'there') {
             .filter((b) => num(b.onHand) > 0)
             .sort((a, b) => num(a.daysToExpiry) - num(b.daysToExpiry))
             .slice(0, 5),
-        draw: (rows) =>
-          rows.length
-            ? h(
-                'ul',
-                { class: 'pd-expiry' },
-                rows.map((b) =>
-                  h(
-                    'li',
-                    {},
-                    h(
-                      'div',
-                      {},
-                      h('strong', {}, b.skuName),
-                      h('small', {}, fill('Batch {0} · {1} in stock', b.batchNo, num(b.onHand).toLocaleString('en-IN', { maximumFractionDigits: 0 }))),
+        draw: (rows) => {
+          if (!rows.length) return h('p', { class: 'empty' }, 'Nothing expires in the next 60 days.');
+          const wrap = h('div', { class: 'pd-chart-wrap' });
+          const t = hoverTip(wrap);
+          wrap.append(
+            h(
+              'ul',
+              { class: 'pd-expiry' },
+              rows.map((b) => {
+                const qty = num(b.onHand).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+                const li = h(
+                  'li',
+                  {},
+                  h('div', {}, h('strong', {}, b.skuName), h('small', {}, fill('Batch {0} · {1} in stock', b.batchNo, qty))),
+                  h('span', { class: `pd-days ${num(b.daysToExpiry) <= 15 ? 'hot' : num(b.daysToExpiry) <= 30 ? 'warm' : ''}` }, `${b.daysToExpiry}d`),
+                );
+                return interactive(li, {
+                  label: `${b.skuName}, batch ${b.batchNo}, expires in ${b.daysToExpiry} days. Open this stock`,
+                  onPick: () => sendHandoff({ route: 'inventory', tab: 'stock', q: b.batchNo || b.skuName }),
+                  onShow: (e) =>
+                    t.show(
+                      b.skuName,
+                      [
+                        ['Batch', String(b.batchNo ?? '—')],
+                        ['In stock', qty],
+                        ['Expires in', `${b.daysToExpiry} days`],
+                      ],
+                      e,
+                      li,
+                      'Click to open this batch in Stock',
                     ),
-                    h('span', { class: `pd-days ${num(b.daysToExpiry) <= 15 ? 'hot' : num(b.daysToExpiry) <= 30 ? 'warm' : ''}` }, `${b.daysToExpiry}d`),
-                  ),
-                ),
-              )
-            : h('p', { class: 'empty' }, 'Nothing expires in the next 60 days.'),
+                  onHide: t.hide,
+                });
+              }),
+            ),
+          );
+          return wrap;
+        },
       });
       W.stock = widget({
         cls: 'span-2',
@@ -547,23 +666,32 @@ export async function homePage(ctx, who = 'there') {
         load: async () => {
           const v = await valuation;
           const by = new Map();
-          for (const r of v.rows ?? []) by.set(r.skuName, (by.get(r.skuName) ?? 0) + num(r.value));
-          return [...by].sort((a, b) => b[1] - a[1]).slice(0, 5);
+          for (const r of v.rows ?? []) {
+            const x = by.get(r.skuName) ?? { name: r.skuName, code: r.skuCode, total: 0, qty: 0 };
+            x.total += num(r.value);
+            x.qty += num(r.qty);
+            by.set(r.skuName, x);
+          }
+          return [...by.values()].sort((a, b) => b.total - a.total).slice(0, 5);
         },
-        draw: (rows) => {
-          const max = Math.max(...rows.map((r) => r[1]), 1);
-          return rows.length
-            ? h(
-                'ul',
-                { class: 'pd-rank' },
-                rows.map(([name, val]) => {
-                  const fill = h('i', {});
-                  fill.style.width = `${Math.max(4, (val / max) * 100)}%`;
-                  return h('li', {}, h('div', {}, h('span', {}, name), h('b', {}, inrShort(val))), h('span', { class: 'pd-bar' }, fill));
-                }),
+        draw: (rows) =>
+          rows.length
+            ? rankList(
+                rows.map((r) => ({ ...r, shown: inrShort(r.total) })),
+                {
+                  label: (r) => `${r.name}: ${inr(r.total)} of stock. Open this product in Stock`,
+                  tip: (r) => [
+                    r.name,
+                    [
+                      ['On hand', r.qty.toLocaleString('en-IN', { maximumFractionDigits: 2 })],
+                      ['Stock value', inr(r.total)],
+                    ],
+                    'Click to open this product in Stock',
+                  ],
+                  pick: (r) => sendHandoff({ route: 'inventory', tab: 'stock', q: r.code || r.name }),
+                },
               )
-            : h('p', { class: 'empty' }, 'No stock on hand yet.');
-        },
+            : h('p', { class: 'empty' }, 'No stock on hand yet.'),
       });
     }
 

@@ -4380,3 +4380,78 @@ button.tile.interactive.selected {
       0 0 26px rgba(85, 194, 127, 0.5);
   }
 }
+
+/* ---- Home dashboard: widgets that react (donut slices, ranked bars, expiring batches) ---------------------------------------------------- */
+.pd-hot {
+  cursor: pointer;
+  outline: none;
+}
+.pd-tip {
+  pointer-events: none;
+}
+.pd-tip .tip-hint {
+  margin-top: 4px;
+  opacity: 0.75;
+  font-size: 0.72rem;
+}
+.pd-rank li.pd-hot,
+.pd-expiry li.pd-hot {
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  transition:
+    background 0.15s ease,
+    transform 0.15s ease;
+}
+.pd-rank li.pd-hot:hover,
+.pd-rank li.pd-hot:focus-visible,
+.pd-expiry li.pd-hot:hover,
+.pd-expiry li.pd-hot:focus-visible {
+  background: var(--soft);
+  transform: translateX(3px);
+}
+.pd-rank li.pd-hot:focus-visible,
+.pd-expiry li.pd-hot:focus-visible,
+.pd-mix li.pd-hot:focus-visible {
+  box-shadow: 0 0 0 2px var(--brand);
+}
+.pd-rank .pd-bar i {
+  transition:
+    filter 0.15s ease,
+    width 0.3s ease;
+}
+.pd-rank li.pd-hot:hover .pd-bar i,
+.pd-rank li.pd-hot:focus-visible .pd-bar i {
+  filter: brightness(1.2) saturate(1.1);
+}
+.pd-rank li.pd-hot:hover .pd-bar,
+.pd-rank li.pd-hot:focus-visible .pd-bar {
+  height: 9px;
+}
+.pd-bar {
+  transition: height 0.15s ease;
+}
+.pd-ring {
+  overflow: visible;
+}
+.pd-mix .ring-seg {
+  transition:
+    stroke-width 0.15s ease,
+    opacity 0.15s ease;
+}
+.pd-mix .ring-seg.hot {
+  stroke-width: 21;
+}
+.pd-mix.dim .ring-seg:not(.hot),
+.pd-mix.dim li:not(.hot) {
+  opacity: 0.35;
+}
+.pd-mix li.pd-hot {
+  border-radius: 8px;
+  transition:
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+.pd-mix li.hot {
+  background: var(--soft);
+}

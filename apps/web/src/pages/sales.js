@@ -4,7 +4,7 @@
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
-import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, peekHandoff, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 
@@ -68,6 +68,8 @@ export async function salesPage(ctx) {
     ['shifts', 'Shifts & day-end', can('pos.shift')],
     ['reports', 'Reports', can('reports.sales')],
   ].filter((t) => t[2]);
+  const handed = peekHandoff();
+  if (handed?.tab && tabs.some((t) => t[0] === handed.tab)) tab = handed.tab;
   if (!tabs.some((t) => t[0] === tab)) tab = tabs[0]?.[0] ?? 'invoices';
 
   const view = h('div');
@@ -649,15 +651,42 @@ export async function salesPage(ctx) {
     });
     if (v !== null) toast('Credit note issued.');
   };
+  // how a bill was paid, the same split the Home dashboard's "How customers paid" uses: any credit part, any UPI / card / bank part, and what is left is cash
+  const paidKinds = (i) => {
+    const total = Number(i.total) || 0;
+    const credit = Math.min(Number(i.creditAmount) || 0, total);
+    const digital = /(upi|card|bank|neft|rtgs|imps|wallet|online|qr|cheque)/i.test(String(i.tenderMode ?? ''));
+    const kinds = [];
+    if (credit > 0) kinds.push('CREDIT');
+    if (digital && total - credit > 0) kinds.push('DIGITAL');
+    if (!digital && total - credit > 0) kinds.push('CASH');
+    return kinds;
+  };
+  let autoOpen = handed?.openNumber ?? null; // a click on a bill number on the Home dashboard opens that bill once
   const invoices = async () => {
     if (!lookups.modes) await lookup();
     const r = await api('GET', `/sales/invoices${qs({ limit: 100 })}`);
+    const want = autoOpen && r.items.find((x) => x.number === autoOpen);
+    autoOpen = null;
+    if (want) setTimeout(() => viewInvoice(want).catch((e) => toast(e.message, 'err')), 0);
     return filteredTable({
       name: 'sales-invoices',
       rows: r.items,
       empty: 'No invoices yet.',
       searchPlaceholder: 'Search by number, customer, amount...',
-      filters: [{ label: 'All statuses', options: [...new Set(r.items.map((i) => i.status))].map((s) => [s, titleCase(s)]), test: (i, v) => i.status === v }],
+      filters: [
+        { label: 'All statuses', options: [...new Set(r.items.map((i) => i.status))].map((s) => [s, titleCase(s)]), test: (i, v) => i.status === v },
+        {
+          key: 'paidBy',
+          label: 'Paid by (all)',
+          options: [
+            ['CASH', 'Cash'],
+            ['DIGITAL', 'UPI / card / bank'],
+            ['CREDIT', 'On credit'],
+          ],
+          test: (i, v) => paidKinds(i).includes(v),
+        },
+      ],
       columns: [
         { title: 'Number', render: (i) => i.number },
         { title: 'Date', render: (i) => i.invoiceDate },
