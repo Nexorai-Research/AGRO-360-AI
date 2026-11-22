@@ -389,6 +389,148 @@ function dailyTable(daily, onDay) {
   );
 }
 
+const SCREEN_NAMES = {
+  home: 'Home',
+  account: 'My account',
+  sales: 'Sales',
+  module: 'Modules',
+  products: 'Products',
+  customers: 'Customers',
+  inventory: 'Inventory',
+  collections: 'Collections',
+  documents: 'Documents',
+  'audit-log': 'Audit trail',
+  audit: 'Audit trail',
+  purchase: 'Purchase',
+  users: 'Users',
+  roles: 'Roles & permissions',
+  settings: 'Settings',
+  security: 'Security centre',
+  reports: 'Reports & analytics',
+  observability: 'User application observability',
+  complaints: 'Complaints',
+  'customer-tools': 'Customer tools',
+  finance: 'Finance',
+  compliance: 'Compliance',
+  hr: 'Staff & payroll',
+  ai: 'AI & intelligence',
+};
+/** "/audit-log" -> "Audit trail": a screen is named the way the menu names it; an API route (/sales/invoices) keeps its path. */
+const screenName = (route) => {
+  const slug = String(route ?? '').replace(/^\//, '');
+  if (SCREEN_NAMES[slug]) return SCREEN_NAMES[slug];
+  return slug.includes('/') || slug.includes(':') ? String(route) : slug.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase()) || String(route);
+};
+const HTTP_MEANING = {
+  400: ['Bad request', 'The request had missing or invalid details.', 'Check the values entered on that screen, or the file that was imported.'],
+  401: ['Not signed in', 'The sign-in had expired or was missing.', 'Sign in again.'],
+  403: ['Forbidden', 'The person did not have permission for this action.', 'Check the role, or ask an approver to do it.'],
+  404: ['Not found', 'The record or page asked for does not exist.', 'Check the link or the record.'],
+  409: [
+    'Conflict',
+    'The action clashed with the current state (a duplicate, or the record changed meanwhile).',
+    'Refresh and try again; check for a duplicate record.',
+  ],
+  422: [
+    'Rejected by the rules',
+    'The request arrived but the data or a business rule was refused.',
+    'Read the message shown to the user and correct the entry.',
+  ],
+  429: ['Too many requests', 'Too many calls were made in a short time.', 'Wait a moment and try again.'],
+  500: ['Server error', 'Something unexpected failed on the server while handling the request.', 'Report it to support with the time and screen.'],
+  503: [
+    'Service unavailable',
+    'The server or a service behind it (for example the AI assistant) could not answer just then.',
+    'Try again shortly; if it repeats, report it to support.',
+  ],
+};
+const meaningOf = (i) =>
+  (i.status ? HTTP_MEANING[i.status] : null) ??
+  (i.slow ? ['Slow to appear', 'The screen or call took longer than 2 seconds to answer.', 'Check the connection; report it if it is slow every time.'] : null);
+
+/** Each segment of a ring with its count and share, so a small count (1) next to a big one (58) is still easy to see. rows = [{ key, label, value }] */
+function donut(rows, { onPick, hint }) {
+  const total = rows.reduce((a, r) => a + r.value, 0);
+  if (!total) return h('p', { class: 'empty' }, 'No accounts yet.');
+  const R = 52;
+  const C = 2 * Math.PI * R;
+  const COLORS = { ACTIVE: '#1b7a44', LIGHT: '#e0a100', AT_RISK: '#d9822b', DORMANT: '#c0392b', NEVER: '#8a8f98', NEW: '#2f6fd0' };
+  let acc = 0;
+  const g = svg('svg', {
+    viewBox: '0 0 140 140',
+    class: 'obs-donut',
+    role: 'img',
+    'aria-label': `How people are doing: ${rows.map((r) => `${r.value} ${r.label}`).join(', ')}`,
+  });
+  g.append(svg('circle', { cx: 70, cy: 70, r: R, fill: 'none', stroke: 'currentColor', 'stroke-opacity': 0.08, 'stroke-width': 18 }));
+  for (const r of rows) {
+    const len = Math.max(2, (r.value / total) * C);
+    g.append(
+      svg(
+        'circle',
+        {
+          cx: 70,
+          cy: 70,
+          r: R,
+          fill: 'none',
+          stroke: COLORS[r.key] ?? '#888',
+          'stroke-width': 18,
+          'stroke-dasharray': `${len} ${C - len}`,
+          'stroke-dashoffset': -acc,
+          transform: 'rotate(-90 70 70)',
+        },
+        svg('title', {}, document.createTextNode(`${r.label}: ${r.value} of ${total}`)),
+      ),
+    );
+    acc += (r.value / total) * C;
+  }
+  g.append(
+    svg('text', { x: 70, y: 68, 'text-anchor': 'middle', class: 'obs-donut-n' }, document.createTextNode(String(total))),
+    svg('text', { x: 70, y: 84, 'text-anchor': 'middle', class: 'obs-donut-l' }, document.createTextNode(total === 1 ? 'account' : 'accounts')),
+  );
+  return h(
+    'div',
+    { class: 'obs-donut-wrap' },
+    g,
+    h(
+      'ul',
+      { class: 'obs-legend' },
+      ...rows.map((r) =>
+        h(
+          'li',
+          {},
+          h(
+            'button',
+            { type: 'button', class: 'obs-legend-btn', title: hint?.(r) ?? null, onClick: () => onPick?.(r) },
+            h('i', { class: 'obs-dot', 'data-k': r.key }),
+            h('span', { class: 'obs-legend-label' }, r.label),
+            h('b', { class: 'num' }, String(r.value)),
+            h('span', { class: 'muted small num' }, `${Math.round((r.value / total) * 100)}%`),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function issueDetail(i) {
+  const m = meaningOf(i);
+  return viewDialog(`${screenName(i.route)} - what happened`, [
+    ['Where', `${i.route} (${SURFACE[i.surface]?.label ?? i.surface})`],
+    ['Errors', num(i.errors)],
+    ['Warnings', num(i.warnings)],
+    ['Slow answers', num(i.slow)],
+    ['People hit', num(i.users)],
+    ['Last seen', when(i.lastAt)],
+    [
+      'What it said',
+      i.status ? `HTTP ${i.status}${m ? ` - ${m[0]}` : ''}${i.sample && !/^HTTP \d+$/.test(i.sample) ? `: ${i.sample}` : ''}` : (i.sample ?? '-'),
+    ],
+    ['What it means', m ? m[1] : 'No further explanation is recorded for this one.'],
+    ['What to do', m ? m[2] : '-'],
+  ]);
+}
+
 function issuesTable(issues) {
   return table(
     [
@@ -398,7 +540,15 @@ function issuesTable(issues) {
       { title: 'Slow', render: (i) => (i.slow ? badge(num(i.slow), 'warn') : '0') },
       { title: 'Users hit', render: (i) => num(i.users) },
       { title: 'Last seen', render: (i) => when(i.lastAt) },
-      { title: 'What it said', render: (i) => (i.status ? `HTTP ${i.status}` : '') + (i.sample && !/^HTTP \d+$/.test(i.sample) ? ` ${i.sample}` : '') || '-' },
+      {
+        title: 'What it said',
+        render: (i) => {
+          const m = meaningOf(i);
+          const text = (i.status ? `HTTP ${i.status}` : '') + (i.sample && !/^HTTP \d+$/.test(i.sample) ? ` ${i.sample}` : '') || '-';
+          return h('div', { title: m ? `${m[0]}: ${m[1]}` : null }, h('strong', {}, text), m ? h('div', { class: 'muted small' }, m[0]) : null);
+        },
+      },
+      { title: '', render: (i) => h('button', { type: 'button', class: 'btn small', onClick: () => issueDetail(i) }, 'View') },
     ],
     issues,
     'No errors, warnings or slow answers in this period.',
@@ -613,6 +763,40 @@ export async function observabilityPage(ctx) {
               h('h2', {}, 'Where people hit trouble'),
               h('p', { class: 'muted small' }, 'Errors, warnings and slow answers, grouped by screen or API route.'),
               chip(),
+              h(
+                'div',
+                { class: 'obs-signals' },
+                ...[
+                  ['Errors', num(o.totals.errors), 'errors', o.totals.errors ? 'bad' : ''],
+                  ['Warnings', num(o.totals.warnings), 'warnings', o.totals.warnings ? 'warn' : ''],
+                  ['Slow answers', num(o.totals.slow), 'slow', o.totals.slow ? 'warn' : ''],
+                ].map(([label, v, key, kind]) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: `obs-signal${state.issue === key ? ' selected' : ''}`,
+                      onClick: () => ((state.issue = state.issue === key ? null : key), load().catch(fail)),
+                    },
+                    h('span', { class: 'muted small' }, label),
+                    h('b', { class: kind }, v),
+                  ),
+                ),
+                h(
+                  'div',
+                  { class: 'obs-signal static' },
+                  h('span', { class: 'muted small' }, 'Typical speed'),
+                  h('b', {}, ms(o.totals.p95Ms)),
+                  h('span', { class: 'muted small' }, '9 in 10 calls are faster'),
+                ),
+                h(
+                  'button',
+                  { type: 'button', class: 'obs-signal', onClick: go('users', { training: true }) },
+                  h('span', { class: 'muted small' }, 'Need training'),
+                  h('b', { class: o.totals.trainingNeeded ? 'warn' : '' }, num(o.totals.trainingNeeded)),
+                  h('span', { class: 'muted small' }, 'people - open the list'),
+                ),
+              ),
               issuesTable(
                 o.issues
                   .filter((i) => (!state.surface || i.surface === state.surface) && (!state.issue || i[state.issue] > 0))
@@ -670,26 +854,16 @@ export async function observabilityPage(ctx) {
           },
           hint: 'Go to the activity chart and the figures for each day',
         }),
-        tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : '', {
-          onClick: go('issues', { issue: 'errors' }),
-          hint: 'Open the places where errors happened',
-        }),
-        tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : '', {
-          onClick: go('issues', { issue: 'warnings' }),
-          hint: 'Open the places where something was refused or rejected',
-        }),
-        tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : '', {
-          onClick: go('issues', { issue: 'slow' }),
-          hint: 'Open the places that answered slowly',
-        }),
-        tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster', '', {
-          onClick: go('issues', { issue: 'slow' }),
-          hint: 'Open the places that answered slowly',
-        }),
-        tile('Need training', num(t.trainingNeeded), 'people the signals point to', t.trainingNeeded ? 'warn' : '', {
-          onClick: go('users', { training: true }),
-          hint: 'Open the people the signals say would benefit from training',
-        }),
+        tile(
+          'Issues',
+          num(t.errors + t.warnings + t.slow),
+          `${num(t.errors)} errors, ${num(t.warnings)} warnings, ${num(t.slow)} slow`,
+          t.errors ? 'bad' : t.warnings || t.slow ? 'warn' : '',
+          {
+            onClick: go('issues', { issue: null }),
+            hint: 'Open Issues: the errors, warnings and slow answers, with the speed and training signals',
+          },
+        ),
       ),
       drawSkyline(
         o.daily,
@@ -708,12 +882,11 @@ export async function observabilityPage(ctx) {
           'section',
           { class: 'card' },
           h('h2', {}, 'How people are doing'),
-          bars(
+          donut(
             ['ACTIVE', 'LIGHT', 'AT_RISK', 'DORMANT', 'NEVER', 'NEW']
               .filter((k) => o.adoption[k])
               .map((k) => ({ key: k, label: ADOPTION_LABEL[k], value: o.adoption[k] })),
             {
-              empty: 'No accounts yet.',
               onPick: (r) => go('users', { adoption: r.key })(),
               hint: (r) => `Show the ${r.value} ${r.label.toLowerCase()} account${r.value === 1 ? '' : 's'}`,
             },
@@ -724,8 +897,13 @@ export async function observabilityPage(ctx) {
           { class: 'card' },
           h('h2', {}, 'Busiest screens'),
           bars(
-            o.pages.map((p) => ({ page: p, label: p.route, value: p.views, note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}` })),
-            { empty: 'No screen views yet.', onPick: (r) => screenDialog(o, r.page), hint: (r) => `Open the figures for ${r.label}` },
+            o.pages.map((p) => ({
+              page: p,
+              label: screenName(p.route),
+              value: p.views,
+              note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}`,
+            })),
+            { empty: 'No screen views yet.', onPick: (r) => screenDialog(o, r.page), hint: (r) => `Open the figures for ${r.label} (${r.page.route})` },
           ),
         ),
       ),
@@ -753,7 +931,7 @@ export async function observabilityPage(ctx) {
   /** What one screen's row stands for: how often it was opened, by how many people, and any trouble recorded there. */
   function screenDialog(o, pg) {
     const trouble = o.issues.filter((i) => i.route === pg.route);
-    return viewDialog(pg.route, [
+    return viewDialog(`${screenName(pg.route)} (${pg.route})`, [
       ['Times opened', num(pg.views)],
       ['People who opened it', num(pg.users)],
       ['Errors here', num(trouble.reduce((a, i) => a + i.errors, 0))],
