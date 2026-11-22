@@ -6433,3 +6433,59 @@ td .btn.small {
   flex-wrap: nowrap;
   gap: 6px;
 }
+
+/* ---- accounting polish: deleted accounts, one-row sub-tabs, report filter bar and charts, loss colours, compact page end ---- */
+.row-inactive td {
+  color: var(--muted);
+  background: rgba(120, 120, 120, 0.06);
+}
+/* the accounting sub-tabs (15 of them) stay on one row: tighter, and they scroll sideways on a narrow screen instead of wrapping onto a second row */
+.tabs.tabs-fill {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tabs.tabs-fill .tab {
+  flex: 1 0 auto;
+  padding: 5px clamp(8px, 0.7vw, 14px);
+  font-size: 0.88rem;
+}
+/* report filters (From, To, branch, compare, download): one tidy row with air above and below, wrapping cleanly when it must */
+.topshell .content .toolbar {
+  gap: 10px 14px;
+  margin-top: 6px;
+  margin-bottom: 14px;
+}
+.topshell .content .toolbar input[type='date'] {
+  min-height: 36px;
+}
+.pl-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+  margin: 0 0 14px;
+}
+.pl-charts > .card {
+  margin: 0;
+}
+/* a profit or a loss is told by colour AND words: soft green for a profit, soft red for a loss, never green behind a minus figure */
+.kpi-card.ok {
+  background: rgba(40, 160, 90, 0.1);
+}
+.kpi-card.bad .kpi-value {
+  color: var(--danger);
+}
+.kpi-card.ok .kpi-value {
+  color: var(--ok);
+}
+/* the page ends close under its last card; the floating Ask AI button has its own clear corner (the pager sits left of it) */
+main,
+.topshell .content {
+  padding-bottom: 72px;
+  min-height: 0;
+}
+.pager {
+  margin-right: 140px;
+}

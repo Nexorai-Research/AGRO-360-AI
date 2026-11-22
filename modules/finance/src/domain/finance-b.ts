@@ -616,6 +616,8 @@ export function parseExport(body: unknown): { format: 'GENERIC' | 'TALLY'; from:
   const from = r.date('from', { required: true }) as string | undefined;
   const to = r.date('to', { required: true }) as string | undefined;
   if (from && to && from > to) r.fail('from', 'is after the end date');
+  // an export is of what has happened: a day later than today (one day of slack for the time zone) cannot be exported
+  if (to && to > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)) r.fail('to', 'cannot be in the future');
   r.done();
   return { format: format!, from: from!, to: to! };
 }
