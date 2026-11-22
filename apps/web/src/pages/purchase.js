@@ -92,6 +92,7 @@ export async function purchasePage(ctx) {
             required: f.required,
             step: f.type === 'number' ? 'any' : null,
             'aria-label': f.label,
+            ...f.attrs, // a field can lift the name-based limit (an order may be dated ahead)
           });
         store[f.name] = input;
         return input;
@@ -369,7 +370,15 @@ export async function purchasePage(ctx) {
             (w) => w.name,
           ),
         },
-        { name: 'orderDate', label: 'Order date', type: 'date', required: true, value: po?.orderDate ?? today() },
+        {
+          name: 'orderDate',
+          label: 'Order date',
+          type: 'date',
+          required: true,
+          value: po?.orderDate ?? today(),
+          attrs: { max: '' },
+          hint: 'An order can be dated ahead',
+        },
         { name: 'expectedDate', label: 'Expected by', type: 'date', value: po?.expectedDate ?? '' },
       ],
       line: [

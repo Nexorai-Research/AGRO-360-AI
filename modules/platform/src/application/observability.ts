@@ -1,6 +1,6 @@
 // Application observability storage and reports (platform.app_event). Written by the API on behalf of the signed-in user (never from a client-supplied identity), read by the
 // franchise's own administrators (RLS pins every query to their franchise) and by the platform operator (all franchises, through the platform connection).
-import { uuidv7 } from '#kernel';
+import { DomainError, uuidv7 } from '#kernel';
 import type { PlatformTx, Tx } from '#kernel';
 
 /** Reports only read: they run on a franchise connection (own rows) or on the platform connection (all rows). */
@@ -347,4 +347,55 @@ export async function userJourney(tx: Q, s: Scope, userId: string, maxVisits = 2
     };
   });
   return { visits: visits.reverse(), truncated: all.length > maxVisits };
+}
+
+// ---- what an administrator decided about a trouble spot ---------------------------------------------------------------------------------------------------------
+export const ISSUE_STATUSES = ['ACKNOWLEDGED', 'RESOLVED', 'DISMISSED'] as const;
+export type IssueStatus = (typeof ISSUE_STATUSES)[number];
+export interface IssueState {
+  surface: string;
+  route: string;
+  status: IssueStatus;
+  note: string | null;
+  updatedAt: string;
+}
+const SURFACES = ['WEB', 'API', 'WORKER', 'MOBILE'];
+const bad = (field: string, message: string): DomainError => new DomainError('VALIDATION_FAILED', `${field}: ${message}`, { errors: [{ field, message }] });
+
+/** The administrator's decisions for this franchise (RLS pins the rows to it). */
+export async function listIssueStates(tx: Tx): Promise<IssueState[]> {
+  const r = await tx.query(`SELECT surface, route, status, note, updated_at FROM platform.issue_state`);
+  return r.rows.map((x: Record<string, unknown>) => ({
+    surface: String(x.surface),
+    route: String(x.route),
+    status: x.status as IssueStatus,
+    note: (x.note as string | null) ?? null,
+    updatedAt: new Date(x.updated_at as string | Date).toISOString(),
+  }));
+}
+
+/** Records a decision about one trouble spot (replaces an earlier one). */
+export async function saveIssueState(tx: Tx, input: unknown): Promise<IssueState> {
+  const b = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  for (const k of Object.keys(b)) if (!['surface', 'route', 'status', 'note'].includes(k)) throw bad(k, 'is not a known field');
+  if (typeof b.surface !== 'string' || !SURFACES.includes(b.surface)) throw bad('surface', 'must be WEB, API, WORKER or MOBILE');
+  if (typeof b.route !== 'string' || b.route.length < 1 || b.route.length > 200) throw bad('route', 'must be 1 to 200 characters');
+  if (typeof b.status !== 'string' || !(ISSUE_STATUSES as readonly string[]).includes(b.status)) throw bad('status', 'must be ACKNOWLEDGED, RESOLVED or DISMISSED');
+  const note = b.note === undefined || b.note === null || b.note === '' ? null : b.note;
+  if (note !== null && (typeof note !== 'string' || note.length > 500)) throw bad('note', 'must be at most 500 characters');
+  await tx.query(
+    `INSERT INTO platform.issue_state (tenant_id, surface, route, status, note, updated_by) VALUES (shared.current_tenant(), $1, $2, $3, $4, $5)
+     ON CONFLICT (tenant_id, surface, route) DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [b.surface, b.route, b.status, note, tx.ctx.actorId],
+  );
+  const r = (await listIssueStates(tx)).find((x) => x.surface === b.surface && x.route === b.route);
+  return r!;
+}
+
+/** Forgets the decision: the spot is open again (and listed again if it was dismissed). */
+export async function clearIssueState(tx: Tx, surface: unknown, route: unknown): Promise<{ cleared: boolean }> {
+  if (typeof surface !== 'string' || !SURFACES.includes(surface)) throw bad('surface', 'must be WEB, API, WORKER or MOBILE');
+  if (typeof route !== 'string' || route.length < 1 || route.length > 200) throw bad('route', 'must be 1 to 200 characters');
+  const r = await tx.query(`DELETE FROM platform.issue_state WHERE surface = $1 AND route = $2`, [surface, route]);
+  return { cleared: (r.rowCount ?? 0) > 0 };
 }

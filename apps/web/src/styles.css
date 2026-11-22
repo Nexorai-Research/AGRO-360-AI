@@ -6409,3 +6409,13 @@ td .btn.small {
 .rp-grid > .empty {
   column-span: all;
 }
+
+.obs-dismissed {
+  margin: 0 0 8px;
+}
+.cell-note {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

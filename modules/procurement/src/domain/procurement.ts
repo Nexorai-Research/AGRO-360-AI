@@ -366,8 +366,7 @@ export function parseOrder(body: unknown, mode: 'create' | 'update'): Partial<Or
     const v = r.uuid(k, { required: create });
     if (v) out[k] = v;
   }
-  const od = r.date('orderDate', { required: create });
-  if (od && isFutureDay(od)) r.fail('orderDate', 'cannot be in the future');
+  const od = r.date('orderDate', { required: create }); // an order may be dated ahead (a planned order); receipts, bills and payments record what has happened and may not be
   if (od) out.orderDate = od;
   const ed = r.date('expectedDate', { nullable: true });
   if (ed !== undefined) out.expectedDate = ed;

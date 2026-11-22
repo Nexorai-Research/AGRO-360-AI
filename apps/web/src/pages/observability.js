@@ -3,7 +3,7 @@
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
-import { action, badge, formDialog, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
 
 const nf = new Intl.NumberFormat();
@@ -531,7 +531,56 @@ function issueDetail(i) {
   ]);
 }
 
-function issuesTable(issues) {
+const STATE_LABEL = { ACKNOWLEDGED: 'Acknowledged', RESOLVED: 'Resolved', DISMISSED: 'Dismissed' };
+const STATE_KIND = { ACKNOWLEDGED: 'warn', RESOLVED: 'ok', DISMISSED: 'off' };
+
+/** Edit what is known about one trouble spot (open / acknowledged / resolved, with a note); Delete hides it from the list (it can be shown and restored). */
+async function editIssue(i, reload) {
+  const v = await formDialog({
+    title: `${screenName(i.route)}: update this issue`,
+    intro: 'This only records your own decision. The errors themselves are a log and are never changed.',
+    fields: [
+      {
+        name: 'status',
+        label: 'Status',
+        type: 'select',
+        value: i.state?.status && i.state.status !== 'DISMISSED' ? i.state.status : '',
+        options: [
+          { value: '', label: 'Open (no decision yet)' },
+          { value: 'ACKNOWLEDGED', label: 'Acknowledged (someone is looking)' },
+          { value: 'RESOLVED', label: 'Resolved (fixed)' },
+        ],
+      },
+      { name: 'note', label: 'Note (optional)', type: 'textarea', value: i.state?.note ?? '', attrs: { maxlength: 500 } },
+    ],
+    submit: async (x) => {
+      if (!x.status) await api('POST', '/observability/issues/state:clear', { body: { surface: i.surface, route: i.route } });
+      else await api('POST', '/observability/issues/state', { body: { surface: i.surface, route: i.route, status: x.status, note: x.note || null } });
+      toast('Issue updated');
+    },
+  });
+  if (v !== null) reload();
+}
+async function dismissIssue(i, reload) {
+  if (
+    !(await confirmDialog(
+      'Delete this issue from the list?',
+      `${screenName(i.route)} (${i.route}) will be hidden from Where people hit trouble. The recorded events are kept, and you can show hidden issues and restore it later.`,
+      'Delete',
+    ))
+  )
+    return;
+  await api('POST', '/observability/issues/state', { body: { surface: i.surface, route: i.route, status: 'DISMISSED', note: i.state?.note ?? null } });
+  toast('Issue removed from the list');
+  reload();
+}
+async function restoreIssue(i, reload) {
+  await api('POST', '/observability/issues/state:clear', { body: { surface: i.surface, route: i.route } });
+  toast('Issue restored');
+  reload();
+}
+
+function issuesTable(issues, manage = null) {
   return table(
     [
       { title: 'Where', render: (i) => h('div', {}, h('strong', {}, i.route), h('div', { class: 'muted small' }, SURFACE[i.surface]?.label ?? i.surface)) },
@@ -548,7 +597,49 @@ function issuesTable(issues) {
           return h('div', { title: m ? `${m[0]}: ${m[1]}` : null }, h('strong', {}, text), m ? h('div', { class: 'muted small' }, m[0]) : null);
         },
       },
-      { title: '', render: (i) => h('button', { type: 'button', class: 'btn small', onClick: () => issueDetail(i) }, 'View') },
+      ...(manage
+        ? [
+            {
+              title: 'Status',
+              render: (i) =>
+                i.state
+                  ? h(
+                      'div',
+                      { title: i.state.note ?? null },
+                      badge(STATE_LABEL[i.state.status] ?? i.state.status, STATE_KIND[i.state.status] ?? 'off'),
+                      i.state.note ? h('div', { class: 'muted small cell-note' }, i.state.note) : null,
+                    )
+                  : badge('Open', 'bad'),
+            },
+          ]
+        : []),
+      {
+        title: '',
+        heading: 'Actions',
+        render: (i) =>
+          h(
+            'div',
+            { class: 'row-actions' },
+            h('button', { type: 'button', class: 'btn small', onClick: () => issueDetail(i) }, 'View'),
+            manage && i.state?.status === 'DISMISSED'
+              ? h(
+                  'button',
+                  { type: 'button', class: 'btn small', onClick: () => restoreIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) },
+                  'Restore',
+                )
+              : null,
+            manage && i.state?.status !== 'DISMISSED'
+              ? h('button', { type: 'button', class: 'btn small', onClick: () => editIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) }, 'Edit')
+              : null,
+            manage && i.state?.status !== 'DISMISSED'
+              ? h(
+                  'button',
+                  { type: 'button', class: 'btn small danger', onClick: () => dismissIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) },
+                  'Delete',
+                )
+              : null,
+          ),
+      },
     ],
     issues,
     'No errors, warnings or slow answers in this period.',
@@ -719,7 +810,7 @@ const pickDay = (reload) => (day) => {
 export async function observabilityPage(ctx) {
   if (ctx.sub?.[0]) return userPage(ctx, ctx.sub[0]);
   const root = h('div');
-  const state = { tab: 'overview', adoption: '', q: '', usage: '', training: false, surface: '', issue: '' };
+  const state = { tab: 'overview', adoption: '', q: '', usage: '', training: false, surface: '', issue: '', dismissed: false };
   /** A card, bar or surface that sends the person to a filtered list: set the filters (the rest are cleared), switch the tab, and look at the top of the list. */
   const go =
     (tab, patch = {}) =>
@@ -746,7 +837,7 @@ export async function observabilityPage(ctx) {
 
   async function load() {
     root.replaceChildren(h('p', { class: 'muted' }, 'Loading'));
-    const o = await api('GET', `/observability/overview${qs(windowQs())}`);
+    const o = await api('GET', `/observability/overview${qs({ ...windowQs(), dismissed: state.dismissed ? 'true' : undefined })}`);
     const tabs = [
       ['overview', 'Overview'],
       ['users', `Users (${o.users.length})`],
@@ -797,10 +888,21 @@ export async function observabilityPage(ctx) {
                   h('span', { class: 'muted small' }, 'people - open the list'),
                 ),
               ),
+              h(
+                'label',
+                { class: 'check obs-dismissed' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: state.dismissed ? true : null,
+                  onChange: (e) => ((state.dismissed = e.target.checked), load().catch(fail)),
+                }),
+                h('span', {}, 'Show issues I deleted'),
+              ),
               issuesTable(
                 o.issues
                   .filter((i) => (!state.surface || i.surface === state.surface) && (!state.issue || i[state.issue] > 0))
                   .sort((a, b) => (state.issue ? b[state.issue] - a[state.issue] : 0)),
+                { reload: () => load().catch(fail) },
               ),
             )
           : overviewTab(o, needAttention);

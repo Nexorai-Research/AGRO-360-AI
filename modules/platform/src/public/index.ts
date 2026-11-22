@@ -68,6 +68,9 @@ export {
   topPages as observabilityTopPages,
   franchiseUsage as observabilityFranchiseUsage,
   userJourney as observabilityUserJourney,
+  listIssueStates as observabilityListIssueStates,
+  saveIssueState as observabilitySaveIssueState,
+  clearIssueState as observabilityClearIssueState,
 } from '../application/observability.ts';
 export type {
   Scope as ObservabilityScope,
@@ -75,6 +78,7 @@ export type {
   IssueRow as ObservabilityIssueRow,
   Totals as ObservabilityTotals,
   Visit as ObservabilityVisit,
+  IssueState as ObservabilityIssueState,
 } from '../application/observability.ts';
 export {
   parseClientEvents,

@@ -2,7 +2,7 @@
 // the path a user took, and a performance profile to prepare a conversation with a specific user (why they are not using the system, what goes wrong for them, whether they need training).
 // Franchise administrators see their own franchise (identity.security.manage); the platform operator sees every franchise (platform.audit.read). Reads only, except the one call that lets a
 // browser or phone report what happened on its screen; that call takes the identity from the verified token, never from the body.
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { DomainError, UUID_RE, withPlatform, withTenant } from '#kernel';
 import type { Pool } from '#db';
 import { toPlatformContext, toRequestContext } from '#auth';
@@ -12,7 +12,10 @@ import {
   observabilityBySurface,
   observabilityDaily,
   observabilityDays,
+  observabilityClearIssueState,
   observabilityFranchiseUsage,
+  observabilityListIssueStates,
+  observabilitySaveIssueState,
   observabilityTopIssues,
   observabilityTopPages,
   observabilityTotals,
@@ -25,11 +28,17 @@ import type { ObservabilityProfile, ObservabilityUserRow } from '#platform';
 import { getUser, listUsers } from '#identity';
 import type { UserView } from '#identity';
 import { RequirePermission, singleValued } from './http.ts';
+import { readIdempotencyKey, runIdempotent } from './idempotency.ts';
 import type { AuthedRequest } from './http.ts';
 import { ASSISTANT_CONFIG, PG_POOL, PLATFORM_POOL, TELEMETRY } from './tokens.ts';
 import type { Cfg } from './assistant-core.ts';
 import { askModelText } from './ai-model.ts';
 import type { Telemetry } from './telemetry.ts';
+
+interface Res {
+  setHeader(name: string, value: string): void;
+}
+const pathOf = (req: AuthedRequest): string => req.url.split('?')[0] ?? req.url;
 
 const DAY_MS = 86_400_000;
 const days = (q: { days?: string }): number => {
@@ -125,11 +134,12 @@ export class ObservabilityController {
   @Get('overview')
   @RequirePermission('identity.security.manage')
   overview(@Req() req: AuthedRequest, @Query() query: unknown) {
-    const w = windowOf(singleValued<{ days?: string; from?: string; to?: string }>(query, ['days', 'from', 'to']));
+    const q = singleValued<{ days?: string; from?: string; to?: string; dismissed?: string }>(query, ['days', 'from', 'to', 'dismissed']);
+    const w = windowOf(q);
     const d = w.days;
     return this.tenant(req, async (tx, tenantId) => {
       const scope = { tenantId, days: d, from: w.from, until: w.until };
-      const [totals, surfaces, daily, pages, issues, usage, people] = await Promise.all([
+      const [totals, surfaces, daily, pages, rawIssues, usage, people, states] = await Promise.all([
         observabilityTotals(tx, scope),
         observabilityBySurface(tx, scope),
         observabilityDaily(tx, scope),
@@ -137,7 +147,11 @@ export class ObservabilityController {
         observabilityTopIssues(tx, scope),
         observabilityUserUsage(tx, scope),
         roster(tx),
+        observabilityListIssueStates(tx),
       ]);
+      const stateOf = new Map(states.map((x) => [`${x.surface}|${x.route}`, x]));
+      const withState = rawIssues.map((i) => ({ ...i, state: stateOf.get(`${i.surface}|${i.route}`) ?? null }));
+      const issues = q.dismissed === 'true' ? withState : withState.filter((i) => i.state?.status !== 'DISMISSED');
       const now = Date.now();
       const by = new Map(usage.map((u) => [u.userId, u]));
       const out: UserOut[] = [];
@@ -188,6 +202,30 @@ export class ObservabilityController {
   }
 
   /** One user: usage, performance profile, their problem spots, the screens they use and the path they took (visits, in order). */
+  /** An administrator's decision about one trouble spot: acknowledged, resolved or dismissed (hidden from the list), with an optional note. */
+  @Post('issues/state')
+  @HttpCode(200)
+  @RequirePermission('identity.security.manage')
+  async saveIssue(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Res, @Body() body: unknown) {
+    return this.writeTenant(req, res, 'observability.issue.save', (tx) => observabilitySaveIssueState(tx, body));
+  }
+
+  /** Forgets that decision: the spot is open again and listed again. */
+  @Post('issues/state:clear')
+  @HttpCode(200)
+  @RequirePermission('identity.security.manage')
+  async clearIssue(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Res, @Body() body: unknown) {
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    return this.writeTenant(req, res, 'observability.issue.clear', (tx) => observabilityClearIssueState(tx, b.surface, b.route));
+  }
+
+  private async writeTenant<T>(req: AuthedRequest, res: Res, scope: string, work: (tx: Parameters<Parameters<typeof withTenant>[2]>[0]) => Promise<T>): Promise<T> {
+    readIdempotencyKey(req.headers);
+    const r = await runIdempotent(this.pool, toRequestContext(req.subject!, req.correlationId ?? 'unknown'), { headers: req.headers, method: req.method, path: pathOf(req), body: req.body }, scope, work);
+    if (r.replayed) res.setHeader('Idempotent-Replay', 'true');
+    return r.result;
+  }
+
   @Get('users/:id')
   @RequirePermission('identity.security.manage')
   user(@Req() req: AuthedRequest, @Param('id') id: string, @Query() query: unknown) {
