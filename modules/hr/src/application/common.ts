@@ -59,7 +59,10 @@ export interface HrCipher {
   encrypt(plain: Uint8Array): Buffer;
 }
 export const cipherNotConfigured = (): DomainError =>
-  new DomainError('BANK_NOT_CONFIGURED', 'Secure storage for bank and ID numbers is not set up for this franchise yet. Please contact support.');
+  new DomainError(
+    'BANK_NOT_CONFIGURED',
+    'Bank account and ID numbers cannot be saved yet because secure storage has not been set up for this system. Please ask your system administrator to complete the setup (the encryption key), then try again. The rest of the form can be saved without these numbers.',
+  );
 
 // ---- settings -----------------------------------------------------------------------------------------------------------------------------------
 export interface HrSettings {

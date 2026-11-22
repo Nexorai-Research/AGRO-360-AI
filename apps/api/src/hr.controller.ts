@@ -126,7 +126,8 @@ export class HrController extends CrmBase {
 
   // ---- settings ------------------------------------------------------------------------------------------------------------------------------------
   @Get('hr/settings') @RequirePermission('hr.employee.manage') settings(@Req() req: AuthedRequest) {
-    return this.read(req, (tx) => getHrSettings(tx));
+    // secureStorage says whether bank account and ID numbers can be kept (the sealing key is configured), so the screen can say so before anyone fills the form
+    return this.read(req, async (tx) => ({ ...(await getHrSettings(tx)), secureStorage: this.cipher !== null }));
   }
   @Put('hr/settings') @RequirePermission('hr.salary.manage') putSettings(
     @Req() req: AuthedRequest,
