@@ -2,6 +2,7 @@
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { api, qs } from '../api.js';
 import {
+  plainText,
   action,
   badge,
   confirmDialog,
@@ -912,7 +913,7 @@ export async function productsPage(ctx) {
           [
             {
               title: 'Category',
-              render: (c) => h('span', { class: `cat-name level-${c.level}` }, c.name),
+              render: (c) => h('span', { class: `cat-name level-${c.level}`, title: c.name }, plainText(c.name)),
             },
             {
               title: 'Defaults',

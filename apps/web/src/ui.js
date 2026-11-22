@@ -1244,6 +1244,15 @@ export function action(label, fn, { cls = 'btn small', after } = {}) {
   return b;
 }
 
+/** A stored name shown as plain text: tags like <b>x</b> are removed, so "QA-<b>x</b>" reads "QA-x". */
+export const plainText = (v) => {
+  const raw = String(v ?? '');
+  const t = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return t === '' && raw !== '' ? raw : t;
+};
 export const section = (title, ...body) => h('section', { class: 'card' }, h('h2', {}, title), ...body);
 export const page = (title, sub, ...body) =>
   h('div', { class: 'page' }, h('header', { class: 'page-head' }, h('h1', {}, title), sub ? h('p', { class: 'muted' }, sub) : null), ...body);

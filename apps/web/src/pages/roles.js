@@ -41,7 +41,7 @@ export async function rolesPage(ctx) {
       draftFor = `${role.id}:${role.version}`;
     }
     const side = sidebar(roles.items);
-    const main = role ? detail(role, perms.items) : h('p', { class: 'empty' }, 'No roles.');
+    const main = role ? detail(role, perms.items, roles.items) : h('p', { class: 'empty' }, 'No roles.');
     root.replaceChildren(
       page(
         'Roles & permissions',
@@ -112,15 +112,16 @@ export async function rolesPage(ctx) {
     );
   }
 
-  async function create(roles) {
+  async function create(roles, presetClone = '') {
     await formDialog({
-      title: 'New role',
+      title: presetClone ? 'Clone role' : 'New role',
       fields: [
         { name: 'name', label: 'Role name', required: true },
         {
           name: 'cloneFrom',
           label: 'Start from',
           type: 'select',
+          value: presetClone,
           options: [{ value: '', label: 'Empty role' }, ...roles.map((r) => ({ value: r.id, label: r.name }))],
         },
       ],
@@ -132,7 +133,7 @@ export async function rolesPage(ctx) {
     }).then((r) => r && load());
   }
 
-  function detail(role, allPerms) {
+  function detail(role, allPerms, rolesList) {
     const have = new Set(role.permissions);
     // a permission you do not hold yourself cannot be granted (the server refuses it); unless the role already has it, its switch is locked and says why
     const lockedWhy = (p) =>
@@ -177,6 +178,7 @@ export async function rolesPage(ctx) {
           'div',
           { class: 'rp-head-actions' },
           role.isSystem ? badge('System role - read only', 'off') : null,
+          role.isSystem ? h('button', { type: 'button', class: 'btn small primary', onClick: () => create(rolesList, role.id) }, 'Clone role') : null,
           role.isSystem
             ? null
             : h(

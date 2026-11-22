@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { claims, init, login, logout, signedIn } from './auth.js';
 import { applyFieldRules, clear, h, setDatePrefs, toast } from './ui.js';
 import { ico } from './icons.js';
+import { openDrawer } from './drawer.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
 import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
@@ -215,6 +216,19 @@ async function start() {
     return start().catch((e) => signInScreen(e.message));
   };
   const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, applyLanguage, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
+  // a quick action opens its screen in a slide-over side window; the page behind it stays as it was
+  ctx.openRoute = (path) => {
+    const r = routes.find((x) => x.path === path);
+    if (!r) return false;
+    openDrawer({
+      title: r.label,
+      run: async (body) => {
+        const inner = Object.assign(Object.create(ctx), { mount: (node) => body.replaceChildren(node), sub: [] });
+        await r.page(inner);
+      },
+    });
+    return true;
+  };
   const go = (r) => {
     location.hash = `#/${r.path}`;
   };

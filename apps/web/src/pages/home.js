@@ -68,6 +68,22 @@ const ACTIONS = [
   { path: 'collections', need: null, title: 'Collections', text: 'Dues, cheques and promises', icon: 'wallet' },
 ];
 
+const SIDE_KEY = 'agro360.quickActions';
+const readSide = () => {
+  try {
+    return localStorage.getItem(SIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const saveSide = (on) => {
+  try {
+    localStorage.setItem(SIDE_KEY, on ? '1' : '0');
+  } catch {
+    /* not remembered */
+  }
+};
+
 /** A card that fills itself: `load()` resolves with what to draw into it. A rejected load removes the card. */
 function widget({ cls = '', title, sub, link, load, draw }) {
   const body = h('div', { class: 'pd-body' }, h('div', { class: 'pd-skel' }), h('div', { class: 'pd-skel short' }));
@@ -923,16 +939,7 @@ export async function homePage(ctx, who = 'there') {
         draw: (totals) => {
           const sum = Object.values(totals).reduce((a, v) => a + num(v), 0);
           if (!sum) return h('p', { class: 'empty' }, 'Nothing is outstanding. Every customer is paid up.');
-          return h(
-            'div',
-            { class: 'pd-aging' },
-            dueChart(totals),
-            h(
-              'ul',
-              {},
-              AGE_BUCKETS.map(([k, label, tone]) => h('li', {}, h('i', { class: `dot ${tone}` }), h('span', {}, label), h('b', {}, inr(totals[k])))),
-            ),
-          );
+          return h('div', { class: 'pd-aging' }, dueChart(totals));
         },
       });
       W.debtors = widget({
@@ -1348,7 +1355,15 @@ export async function homePage(ctx, who = 'there') {
     const actions = ACTIONS.filter((a) => can(a.need)).map((a) =>
       h(
         'a',
-        { class: 'pd-action', href: `#/${a.path}` },
+        {
+          class: 'pd-action',
+          href: `#/${a.path}`,
+          // opens in the side window; a modified click (new tab) or a screen the window cannot open falls back to the normal link
+          onClick: (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            if (ctx.openRoute?.(a.path)) e.preventDefault();
+          },
+        },
         h('span', { class: 'pd-chip green' }, ico(a.icon)),
         h('div', {}, h('strong', {}, a.title), h('small', {}, a.text)),
       ),
@@ -1438,15 +1453,46 @@ export async function homePage(ctx, who = 'there') {
       ),
       can('sales.view') ? goalCard(weekly) : null,
     );
+    const collapsed = readSide();
+    const side = actions.length
+      ? h(
+          'aside',
+          { class: `pd-side${collapsed ? ' collapsed' : ''}`, 'aria-label': 'Quick actions' },
+          h(
+            'div',
+            { class: 'pd-side-head' },
+            h('h2', { class: 'pd-h' }, 'Quick actions'),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn small pd-side-toggle',
+                'aria-expanded': String(!collapsed),
+                'aria-label': collapsed ? 'Show quick actions' : 'Hide quick actions',
+                onClick: () => (saveSide(!collapsed), draw()),
+              },
+              collapsed ? '\u2039' : '\u203A',
+            ),
+          ),
+          collapsed ? null : h('div', { class: 'pd-actions' }, actions),
+        )
+      : null;
     root.replaceChildren(
-      banner,
-      setupHost,
-      actions.length ? h('h2', { class: 'pd-h' }, 'Quick actions') : null,
-      actions.length ? h('div', { class: 'pd-actions' }, actions) : null,
       searchWindow(can),
-      kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
-      charts.length ? h('div', { class: 'pd-charts' }, charts) : null,
-      wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
+      h(
+        'div',
+        { class: `pd-layout${side ? '' : ' no-side'}${collapsed ? ' side-collapsed' : ''}` },
+        h(
+          'div',
+          { class: 'pd-main' },
+          banner,
+          setupHost,
+          kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
+          charts.length ? h('div', { class: 'pd-charts' }, charts) : null,
+          wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
+        ),
+        side,
+      ),
     );
   };
 

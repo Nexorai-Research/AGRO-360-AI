@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { logout } from '../auth.js';
 import { getLang, LANGS } from '../i18n.js';
-import { action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
+import { plainText, action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
 
 export async function accountPage(ctx) {
   const root = h('div');
@@ -130,7 +130,7 @@ export async function accountPage(ctx) {
           h('p', { class: 'muted' }, 'A registered device identifies a till or phone. Revoking is permanent: register it again to use it later.'),
           table(
             [
-              { title: 'Name', render: (d) => d.name },
+              { title: 'Name', render: (d) => plainText(d.name) },
               { title: 'Type', render: (d) => d.platform },
               { title: 'Registered', render: (d) => fmtDate(d.registeredAt) },
               { title: 'Last seen', render: (d) => fmtDate(d.lastSeenAt) },
@@ -143,7 +143,7 @@ export async function accountPage(ctx) {
                         'Revoke',
                         async () => {
                           const r = await formDialog({
-                            title: `Revoke ${d.name}`,
+                            title: `Revoke ${plainText(d.name)}`,
                             fields: [{ name: 'reason', label: 'Reason', required: true, hint: 'At least 5 characters' }],
                             submitLabel: 'Revoke',
                             submit: (v) => api('POST', `/devices/${d.id}:revoke`, { body: { reason: v.reason } }),

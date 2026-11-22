@@ -1,6 +1,6 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
-import { action, badge, fmtDate, formDialog, h, liveSearch, page, place, table, toast } from '../ui.js';
+import { plainText, action, badge, fmtDate, formDialog, h, liveSearch, page, place, table, toast } from '../ui.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', PENDING_INVITE: 'warn', DEACTIVATED: 'off' };
 
@@ -21,8 +21,17 @@ export async function usersPage(ctx) {
       {},
       table(
         [
-          { title: 'Name', render: (u) => h('div', {}, h('strong', {}, u.fullName), h('div', { class: 'muted small' }, u.username)) },
-          { title: 'Mobile', render: (u) => u.mobile },
+          {
+            title: 'Name',
+            render: (u) =>
+              h(
+                'div',
+                { class: 'cell-clip', title: `${u.fullName} (${u.username})` },
+                h('strong', {}, plainText(u.fullName)),
+                h('div', { class: 'muted small' }, u.username),
+              ),
+          },
+          { title: 'Mobile', render: (u) => h('span', { class: 'nowrap' }, u.mobile) },
           { title: 'Roles', render: (u) => u.roleIds.map((id) => roleName.get(id) ?? '?').join(', ') || '-' },
           { title: 'Branches', render: (u) => (u.allBranches ? 'All branches' : u.branchIds.length ? `${u.branchIds.length} assigned` : 'None (no access)') },
           { title: 'Status', render: (u) => badge(u.status.replace('_', ' '), STATUS_KIND[u.status]) },
@@ -157,15 +166,18 @@ export async function usersPage(ctx) {
   }
 
   function rowActions(u, roles) {
-    const wrap = h('div', { class: 'row-actions' });
-    wrap.append(
+    const wrap = h('div', { class: 'row-actions grouped' });
+    const main = h('div', { class: 'ra-line' });
+    const more = h('div', { class: 'ra-line' });
+    wrap.append(main, more);
+    main.append(
       action('Edit', () => edit(u, roles)),
       action('Sessions', () => sessions(u)),
     );
     if (u.status === 'DEACTIVATED')
-      wrap.append(action('Reactivate', () => api('POST', `/users/${u.id}:reactivate`).then(() => toast('User reactivated')), { after: load }));
+      main.append(action('Reactivate', () => api('POST', `/users/${u.id}:reactivate`).then(() => toast('User reactivated')), { after: load }));
     else
-      wrap.append(
+      main.append(
         action(
           'Deactivate',
           async () => {
@@ -192,7 +204,7 @@ export async function usersPage(ctx) {
           { cls: 'btn small danger' },
         ),
       );
-    wrap.append(
+    more.append(
       action('Unlock', () => reason('Unlock account', 'Clears a brute-force lockout.', `/users/${u.id}:unlock`, 'Account unlocked')),
       action('Reset 2FA', () =>
         reason('Reset two-factor authentication', 'The user must enrol their authenticator again at next sign-in.', `/users/${u.id}:reset-2fa`, '2FA reset'),

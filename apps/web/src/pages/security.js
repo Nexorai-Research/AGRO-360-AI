@@ -1,6 +1,6 @@
 // M02 UC-025/026 policy, UC-404 events, UC-403 incidents - the franchise security centre.
 import { api, qs } from '../api.js';
-import { action, badge, fmtDate, formDialog, h, page, place, section, table, toast } from '../ui.js';
+import { plainText, action, badge, fmtDate, formDialog, h, page, place, section, table, toast } from '../ui.js';
 
 const ROLES = ['franchise_admin', 'branch_manager', 'accountant', 'inventory_keeper', 'purchase_officer', 'hr_manager', 'field_officer', 'auditor', 'cashier'];
 const SEV = { LOW: 'off', MEDIUM: 'warn', HIGH: 'bad', CRITICAL: 'bad' };
@@ -93,7 +93,7 @@ export async function securityPage(ctx) {
                   h(
                     'div',
                     {},
-                    h('strong', {}, i.title),
+                    h('strong', {}, plainText(i.title)),
                     h('div', { class: 'muted small' }, i.source === 'ANOMALY_RULE' ? `Raised automatically: ${i.rule}` : 'Opened manually'),
                   ),
               },
