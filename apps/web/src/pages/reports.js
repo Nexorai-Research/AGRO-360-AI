@@ -319,7 +319,9 @@ const purchaseTab = reportTab({
       kpiSection('Purchases', 'What was bought in this period.', [
         kpiCard({
           label: 'Purchases',
+          icon: 'cart',
           value: m(d.totals.value),
+          delta: d.previous.changePct,
           ...zeroChip(d.totals.value),
           drill: drillOf(v, d, {
             title: 'Purchases',
@@ -332,6 +334,7 @@ const purchaseTab = reportTab({
         }),
         kpiCard({
           label: 'Bills',
+          icon: 'receipt',
           value: n(d.totals.bills),
           ...zeroChip(d.totals.bills),
           drill: drillOf(v, d, {
@@ -343,12 +346,20 @@ const purchaseTab = reportTab({
             rows: dayRows(d),
           }),
         }),
-        kpiCard({ label: 'Previous period', value: m(d.previous.value), delta: d.previous.changePct, hint: 'Purchases then' }),
+        kpiCard({ label: 'Previous period', icon: 'calendar', value: m(d.previous.value), hint: 'Purchases then' }),
       ]),
-      h('h3', {}, `Purchases by ${plain(d.groupBy)}`),
-      barChart(
-        (TIME_GROUPS.includes(d.groupBy) ? byLabel(rows) : rows).map((r) => ({ label: r.label, value: r.value })),
-        { horizontal: !TIME_GROUPS.includes(d.groupBy), title: 'Purchases', max: 15 },
+      h(
+        'section',
+        { class: 'drill-card purchase-chart' },
+        h('h3', {}, `Purchases by ${plain(d.groupBy)}`),
+        h('p', { class: 'muted' }, 'Each bar is one group; the percentage is its share of all purchases in the period.'),
+        barChart(
+          (TIME_GROUPS.includes(d.groupBy) ? byLabel(rows) : rows).map((r) => ({
+            label: TIME_GROUPS.includes(d.groupBy) || r.sharePct === undefined || r.sharePct === null ? r.label : `${r.label} (${r.sharePct}%)`,
+            value: r.value,
+          })),
+          { horizontal: !TIME_GROUPS.includes(d.groupBy), title: 'Purchases', max: 15 },
+        ),
       ),
       grid(
         table(
@@ -1212,7 +1223,7 @@ const customerTab = reportTab({
       ),
       h(
         'div',
-        { class: 'cards-row' },
+        { class: 'cards-stack' },
         h(
           'section',
           { class: 'drill-card' },
@@ -1684,7 +1695,27 @@ function showResult(title, r, csvUrl) {
 
 async function builder(datasets, existing) {
   const first = existing?.definition?.dataset ?? datasets[0].id;
+  let dlgInputs = {};
   return formDialog({
+    onOpen: ({ inputs }) => {
+      dlgInputs = inputs;
+      // a date field gets a real calendar: the value box becomes a date picker (yyyy-mm-dd) while a date field is chosen, and a plain box otherwise
+      const typeOf = (key) => datasets.flatMap((d) => d.fields.map((f) => [`${d.id}:${f.key}`, f.type])).find(([k]) => k === key)?.[1];
+      const sync = () => {
+        const v = inputs.filterValue;
+        if (!v) return;
+        const date = typeOf(String(inputs.filterField?.value)) === 'date';
+        if (date && v.type !== 'date') {
+          v.value = '';
+          v.type = 'date';
+        } else if (!date && v.type === 'date') {
+          v.type = 'text';
+          v.value = '';
+        }
+      };
+      inputs.filterField?.addEventListener('change', sync);
+      sync();
+    },
     title: existing ? 'Change custom report' : 'New custom report',
     intro: 'Pick what to see. Nothing here is typed as a query; the server only accepts the listed fields.',
     fields: [
@@ -1692,10 +1723,9 @@ async function builder(datasets, existing) {
       { name: 'dataset', label: 'Data', type: 'select', required: true, value: first, options: datasets.map((d) => ({ value: d.id, label: d.label })) },
       {
         name: 'columns',
-        label: 'Columns (hold Ctrl to pick several; they apply to the data chosen above)',
+        label: 'Columns * (pick at least 1; they apply to the data chosen above)',
         type: 'select',
         multiple: true,
-        required: true,
         value: (existing?.definition?.columns ?? []).map((c) => `${first}:${c}`),
         options: datasets.flatMap((d) => d.fields.map((f) => ({ value: `${d.id}:${f.key}`, label: `${d.label} - ${f.label}` }))),
       },
@@ -1719,7 +1749,7 @@ async function builder(datasets, existing) {
         ],
       },
       { name: 'filterOp', label: 'Condition', type: 'select', value: 'eq', options: OPS },
-      { name: 'filterValue', label: 'Value (dates as YYYY-MM-DD)' },
+      { name: 'filterValue', label: 'Value (for a date field, pick the date from the calendar)' },
       { name: 'limit', label: 'Most rows', type: 'number', value: existing?.definition?.limit ?? 500 },
       { name: 'shared', label: 'Share with roles (role keys, comma separated, optional)', value: (existing?.sharedRoles ?? []).join(', ') },
     ],
@@ -1727,6 +1757,20 @@ async function builder(datasets, existing) {
       const dsId = String(v.dataset);
       const pick = (list) =>
         (Array.isArray(list) ? list : list ? [list] : []).filter((x) => String(x).startsWith(`${dsId}:`)).map((x) => String(x).split(':')[1]);
+      const nCols = pick(v.columns).length;
+      dlgInputs.columns?.removeAttribute('aria-invalid');
+      dlgInputs.columns?.closest('label,.field')?.classList.remove('field-bad');
+      if (nCols < 1 || nCols > 30) {
+        dlgInputs.columns?.setAttribute('aria-invalid', 'true');
+        dlgInputs.columns?.closest('label,.field')?.classList.add('field-bad');
+        setTimeout(() => document.querySelector('dialog .form-error')?.scrollIntoView?.({ block: 'nearest' }), 50);
+        const label = datasets.find((d) => d.id === dsId)?.label ?? 'the chosen data';
+        throw new Error(
+          nCols < 1
+            ? `The report has no columns yet. In "Columns", pick at least 1 column (up to 30) from ${label}; columns that belong to other data are not counted.`
+            : 'Too many columns. Pick no more than 30 columns before saving.',
+        );
+      }
       const filter =
         textOrNull(v.filterValue) && String(v.filterField).startsWith(`${dsId}:`)
           ? [
@@ -2117,8 +2161,17 @@ const branchDashTab = () => async () => {
     if (['net_sales', 'bills'].includes(id)) {
       const rows = d.salesByHour.filter((x) => x.bills > 0);
       const k = id === 'net_sales' ? 'total' : 'bills';
+      const billsN = rows.reduce((a, x) => a + Number(x.bills), 0);
+      const totalN = rows.reduce((a, x) => a + Number(x.total), 0);
+      const peak = rows.reduce((p, x) => (!p || Number(x.total) > Number(p.total) ? x : p), null);
       return openDrill({
         ...base,
+        icon: id === 'net_sales' ? 'rupee' : 'receipt',
+        kpis: [
+          { label: 'Bills today', value: String(billsN) },
+          { label: 'Average bill', value: billsN ? m((totalN / billsN).toFixed(2)) : '-' },
+          { label: 'Busiest hour', value: peak ? `${String(peak.hour).padStart(2, '0')}:00` : '-' },
+        ],
         chart: {
           heading: `${t.label} by hour`,
           title: t.label,

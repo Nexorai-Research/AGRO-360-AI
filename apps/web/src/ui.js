@@ -204,6 +204,17 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       ),
     ),
   );
+  // a column whose every cell is a figure (a span.num) is right-aligned, the heading too, so each figure sits directly under its heading
+  columns.forEach((c, i) => {
+    const cells = [...grid.tBodies[0].rows].map((r) => r.cells[i]);
+    if (
+      cells.length &&
+      cells.every((td) => td.children.length === 1 && td.firstElementChild.classList.contains('num') && !td.firstElementChild.children.length)
+    ) {
+      grid.tHead.rows[0].cells[i].classList.add('num-col');
+      for (const td of cells) td.classList.add('num-col');
+    }
+  });
   // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   let view = () => {}; // set below: re-applies the search text and the page after any change

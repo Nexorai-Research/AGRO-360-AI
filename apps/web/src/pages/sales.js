@@ -844,7 +844,11 @@ export async function salesPage(ctx) {
           { name: 'chequeDate', label: 'Cheque date', type: 'date', hint: 'Only for a cheque payment' },
         ],
         // blank optional boxes are left out, so a cash receipt never carries an empty cheque date
-        submit: async (x) => api('POST', '/receipts', { body: { ...Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')), receiptDate: today() } }),
+        submit: async (x) => {
+          if (x.modeCode === 'CHEQUE' && (!x.chequeNo || !x.chequeBank || !x.chequeDate))
+            throw new Error('For a cheque payment, enter the cheque number, the bank and the cheque date. It then appears under Collections > Cheques.');
+          return api('POST', '/receipts', { body: { ...Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')), receiptDate: today() } });
+        },
       });
       if (v !== null) toast('Receipt recorded.');
     };
