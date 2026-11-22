@@ -4,6 +4,7 @@ import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { analysisTab, bankRecTab, budgetsTab, exceptionsTab, expensesTab, exportTab, pettyTab, yearEndTab } from './finance-ops.js';
+import { barChart, compareChart } from './report-kit.js';
 import { amt, ask, acctOptions, dateRangeInputs, kpiGrid, loadBase, localDay, modal, money, plain, put, st, titleCase } from './finance-ui.js';
 
 const VOUCHER_LABEL = { JOURNAL: 'Journal', PAYMENT: 'Payment', RECEIPT: 'Receipt', CONTRA: 'Contra', OPENING: 'Opening balances' };
@@ -411,7 +412,17 @@ export async function financePage(ctx) {
         fields: [
           { name: 'name', label: 'Name', value: a.name, required: true },
           { name: 'description', label: 'Description', value: a.description ?? '' },
-          ...(a.isSystem ? [] : [{ name: 'active', label: 'Active', type: 'checkbox', value: a.active }]),
+          ...(a.isSystem
+            ? []
+            : [
+                {
+                  name: 'active',
+                  label: 'Active',
+                  type: 'checkbox',
+                  value: a.active,
+                  hint: 'Untick to make the account Inactive (no new postings); tick to restore it',
+                },
+              ]),
         ],
         submit: (v) =>
           api('PATCH', `/finance/accounts/${a.id}`, {
@@ -483,9 +494,15 @@ export async function financePage(ctx) {
           )
         : null,
       kpiGrid(totals),
+      h(
+        'p',
+        { class: 'muted small' },
+        'Delete makes an account Inactive: it stays in this list so the books keep their history. Pick Inactive in the status filter to see only those, and press Restore (or tick Active in Edit) to bring one back.',
+      ),
       filteredTable({
         name: 'finance-accounts',
         rows,
+        rowClass: (a) => (a.active ? '' : 'row-inactive'),
         empty: 'No accounts yet.',
         searchPlaceholder: 'Search by account code or name...',
         filters: [
@@ -514,42 +531,50 @@ export async function financePage(ctx) {
                 a.isSystem ? badge('System', 'warn') : null,
                 a.isControl ? badge('Control', 'off') : null,
                 a.cashBank ? badge(titleCase(a.cashBank), 'ok') : null,
-                a.active ? null : badge('Inactive', 'bad'),
               ),
           },
           { title: 'Balance (Dr - Cr)', render: (a) => amt(a.balance) },
+          { title: 'Status', render: (a) => badge(a.active ? 'Active' : 'Inactive', a.active ? 'ok' : 'off') },
           {
             heading: 'Actions',
             render: (a) =>
               h(
                 'div',
-                { class: 'action-groups' },
+                { class: 'action-groups inline' },
                 rowBtns([
                   { label: 'View', run: () => viewAccount(a) },
                   { label: 'Edit', disabled: !manage, why: 'You need the finance.account.manage permission', run: () => edit(a) },
-                  {
-                    label: 'Delete',
-                    danger: true,
-                    disabled: !manage || a.isSystem || !a.active,
-                    why: a.isSystem
-                      ? 'An account that automatic postings use cannot be deleted'
-                      : !a.active
-                        ? 'Already deleted (switched off)'
-                        : 'You need the finance.account.manage permission',
-                    run: async () => {
-                      if (
-                        !(await confirmDialog(
-                          'Delete account?',
-                          `${a.code} - ${a.name} will be switched off: no new postings, but its history stays (an account with postings is never erased). It can only be switched off when its balance is zero.`,
-                          'Delete',
-                        ))
-                      )
-                        return;
-                      await api('PATCH', `/finance/accounts/${a.id}`, { version: a.version, body: { active: false } });
-                      toast('Account deleted (switched off)');
-                      await show();
-                    },
-                  },
+                  a.active
+                    ? {
+                        label: 'Delete',
+                        danger: true,
+                        disabled: !manage || a.isSystem,
+                        why: a.isSystem ? 'An account that automatic postings use cannot be deleted' : 'You need the finance.account.manage permission',
+                        run: async () => {
+                          if (
+                            !(await confirmDialog(
+                              'Delete account?',
+                              `${a.code} - ${a.name} will be marked Inactive: no new postings, but it stays in this list (filter by Status to hide it) and its history is kept, because an account with postings is never erased. It can only be deleted when its balance is zero. Use Restore to bring it back.`,
+                              'Delete',
+                            ))
+                          )
+                            return;
+                          await api('PATCH', `/finance/accounts/${a.id}`, { version: a.version, body: { active: false } });
+                          toast('Account deleted: it is now Inactive. Use Restore to bring it back.');
+                          await show();
+                        },
+                      }
+                    : {
+                        label: 'Restore',
+                        disabled: !manage,
+                        why: 'You need the finance.account.manage permission',
+                        hint: 'Make this account Active again',
+                        run: async () => {
+                          await api('PATCH', `/finance/accounts/${a.id}`, { version: a.version, body: { active: true } });
+                          toast('Account restored: it is Active again');
+                          await show();
+                        },
+                      },
                 ]),
                 h(
                   'span',
@@ -1068,21 +1093,55 @@ export async function financePage(ctx) {
           ],
         }),
       );
-    const plBlock = (p, title) =>
-      h(
+    const plBlock = (p, title) => {
+      const loss = Number(p.netProfit) < 0;
+      const lines = p.sections.flatMap((x) => x.lines.map((l) => ({ label: `${l.code} - ${l.name}`, value: Number(l.amount) })));
+      return h(
         'div',
         { class: 'report-block' },
         h('h3', {}, title),
         kpiGrid([
           ...p.sections.map((x) => ({ title: x.label, value: money(x.total) })),
-          { title: 'Gross profit', value: money(p.grossProfit), tone: Number(p.grossProfit) < 0 ? 'bad' : 'ok' },
+          {
+            title: 'Gross profit',
+            value: money(p.grossProfit),
+            tone: Number(p.grossProfit) < 0 ? 'bad' : Number(p.grossProfit) > 0 ? 'ok' : '',
+            note:
+              Number(p.grossProfit) < 0
+                ? 'Cost of sales is more than sales'
+                : Number(p.grossProfit) > 0
+                  ? 'Sales are more than cost of sales'
+                  : 'No gross profit or loss',
+          },
           {
             title: 'Net profit',
             value: money(p.netProfit),
-            tone: Number(p.netProfit) < 0 ? 'bad' : 'ok',
-            note: Number(p.netProfit) < 0 ? 'A loss for the period' : 'A profit for the period',
+            tone: loss ? 'bad' : Number(p.netProfit) > 0 ? 'ok' : '',
+            note: loss ? 'A loss for the period' : Number(p.netProfit) > 0 ? 'A profit for the period' : 'No profit or loss for the period',
           },
         ]),
+        h(
+          'div',
+          { class: 'pl-charts' },
+          section(
+            'Sales, costs and profit',
+            barChart(
+              [
+                ...p.sections.map((x) => ({ label: x.label.replace(/\s*\(.*\)/, ''), value: x.total })),
+                { label: 'Gross profit', value: p.grossProfit },
+                { label: 'Net profit', value: p.netProfit },
+              ],
+              { title: `Sales, costs and profit, ${title}` },
+            ),
+          ),
+          lines.length
+            ? section(
+                'What each account adds',
+                barChart(lines, { horizontal: true, title: `Accounts, ${title}`, max: 12 }),
+                lines.length > 12 ? h('p', { class: 'muted small' }, 'The 12 first accounts; the tables below list them all.') : null,
+              )
+            : null,
+        ),
         p.sections
           .filter((x) => x.lines.length)
           .map((x) =>
@@ -1095,11 +1154,12 @@ export async function financePage(ctx) {
                 ],
                 x.lines,
                 '',
-                { tools: false, pager: true, search: false },
+                { tools: false, pager: true, search: x.lines.length > 3, searchPlaceholder: 'Search by account code or name...' },
               ),
             ),
           ),
       );
+    };
     const drawPl = (r) =>
       h(
         'div',
@@ -1111,6 +1171,22 @@ export async function financePage(ctx) {
           ` | ${r.from ?? 'Beginning'} to ${r.to} | ${s.branchId ? (branches.items.find((b) => b.id === s.branchId)?.name ?? 'Branch') : 'All branches'}`,
         ),
         plBlock(r.current, 'This period'),
+        r.previous
+          ? section(
+              'This period against the previous one',
+              h(
+                'div',
+                { class: 'pl-charts' },
+                h('div', {}, h('h3', {}, 'Net profit'), compareChart(['This period', 'Previous period'], [r.current.netProfit, r.previous.netProfit])),
+                h(
+                  'div',
+                  {},
+                  h('h3', {}, r.current.sections[0]?.label ?? 'Sales'),
+                  compareChart(['This period', 'Previous period'], [r.current.sections[0]?.total ?? 0, r.previous.sections[0]?.total ?? 0]),
+                ),
+              ),
+            )
+          : null,
         r.previous ? plBlock(r.previous, `Previous period ${r.previous.from} to ${r.previous.to}`) : null,
       );
     const bsBlock = (title, secs, total) =>

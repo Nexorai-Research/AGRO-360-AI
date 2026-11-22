@@ -29,16 +29,48 @@ export const kpiGrid = (cards) =>
       ),
     ),
   );
-/** From / To date boxes that can never be in the future, with From never after To. onChange runs after each valid change. */
+/**
+ * From / To date boxes for reports and exports. A day in the future cannot be picked (the calendar greys it out) and, because a date can also be typed or pasted, a future day
+ * is pulled back to today with a short notice; From can never be after To. onChange runs after each valid change.
+ */
 export function dateRangeInputs({ from, to, onChange }) {
-  const a = h('input', { type: 'date', value: from, max: to || localDay(), 'aria-label': 'From date' });
-  const b = h('input', { type: 'date', value: to, min: from || null, max: localDay(), 'aria-label': 'To date' });
+  const today = () => localDay();
+  const a = h('input', { type: 'date', value: from, max: to || today(), 'aria-label': 'From date', title: 'From (not later than To, never in the future)' });
+  const b = h('input', {
+    type: 'date',
+    value: to,
+    min: from || null,
+    max: today(),
+    'aria-label': 'To date',
+    title: 'To (not before From, never in the future)',
+  });
+  const note = (box, text) => {
+    box.setCustomValidity(text);
+    if (text) box.reportValidity();
+    setTimeout(() => box.setCustomValidity(''), 0);
+  };
+  const keepInside = (box) => {
+    if (box.value && box.value > today()) {
+      box.value = today();
+      note(box, 'A future date cannot be used: the latest day is today.');
+    }
+  };
   a.addEventListener('change', () => {
+    keepInside(a);
+    if (a.value && b.value && a.value > b.value) {
+      a.value = b.value;
+      note(a, 'From cannot be after To.');
+    }
     b.min = a.value || '';
     onChange?.(a.value, b.value);
   });
   b.addEventListener('change', () => {
-    a.max = b.value && b.value < localDay() ? b.value : localDay();
+    keepInside(b);
+    if (a.value && b.value && b.value < a.value) {
+      b.value = a.value;
+      note(b, 'To cannot be before From.');
+    }
+    a.max = b.value && b.value < today() ? b.value : today();
     onChange?.(a.value, b.value);
   });
   return { from: a, to: b };

@@ -146,10 +146,35 @@ function download(name, text) {
  * opts.tools adds a column picker and a CSV download of what is on screen (opts.name = file name); the picker is remembered per table on this device.
  */
 export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) {
-  if (!rows.length)
-    return opts.filters?.length
-      ? h('div', { class: 'table-block' }, h('div', { class: 'table-tools has-filters' }, opts.filters), h('p', { class: 'empty' }, empty))
+  if (!rows.length) {
+    // a list that has pages keeps its pager even with no rows (0 items, buttons off), so the screen does not change shape when the first record arrives
+    const idle =
+      opts.pager && opts.filters?.length
+        ? h(
+            'div',
+            { class: 'pager' },
+            h('span', { class: 'pager-info' }, '0 items'),
+            h('span', { class: 'pager-gap' }),
+            h('select', { class: 'tool-select', 'aria-label': 'Rows per page', disabled: true }, h('option', {}, '25 / page')),
+            h(
+              'span',
+              { class: 'pager-nav' },
+              h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Previous page' }, '‹ Prev'),
+              h('select', { class: 'tool-select pager-page', disabled: true, 'aria-label': 'Go to page' }, h('option', {}, 'Page 1 of 1')),
+              h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Next page' }, 'Next ›'),
+            ),
+          )
+        : null;
+    return opts.filters?.length || idle
+      ? h(
+          'div',
+          { class: 'table-block' },
+          opts.filters?.length ? h('div', { class: 'table-tools has-filters' }, opts.filters) : null,
+          h('p', { class: 'empty' }, empty),
+          idle,
+        )
       : h('p', { class: 'empty' }, empty);
+  }
   // Wide tables get the column picker and CSV download by default; pass { tools: false } to opt out. Unnamed tables are keyed by screen and headings.
   const tools = opts.tools ?? (columns.length >= 4 && rows.length >= 3);
   const name = opts.name ?? `${location.hash.replace(/^#\/?/, '').split('?')[0] || 'table'}-${columns.map((c) => c.title).join('-')}`.slice(0, 120);
@@ -653,7 +678,7 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
     const q0 = firstSearch;
     firstSearch = '';
     holder.replaceChildren(
-      table(columns, shown, empty, {
+      table(columns, shown, shown.length === 0 && rows.length > 0 ? 'Nothing matches the chosen filters.' : empty, {
         name,
         initialSearch: q0,
         filters: sels,

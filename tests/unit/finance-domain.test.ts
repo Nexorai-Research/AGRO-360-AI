@@ -25,6 +25,7 @@ import {
   nextOccurrence,
   parseCsvText,
   parseExpense,
+  parseExport,
   parseStatement,
 } from '../../modules/finance/src/domain/finance-b.ts';
 
@@ -310,4 +311,11 @@ test('budget variance is favourable when income beats the budget and expense sta
     f.lines.every((l) => l.source && l.assumption),
     'every line says where it comes from and what it assumes',
   );
+});
+
+test('an export cannot end in the future, and cannot start after it ends', () => {
+  const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual(parseExport({ format: 'GENERIC', from: '2026-04-01', to: day(0) }), { format: 'GENERIC', from: '2026-04-01', to: day(0) });
+  assert.throws(() => parseExport({ format: 'GENERIC', from: '2026-04-01', to: day(30) }), DomainError);
+  assert.throws(() => parseExport({ format: 'TALLY', from: day(0), to: '2026-04-01' }), DomainError);
 });
