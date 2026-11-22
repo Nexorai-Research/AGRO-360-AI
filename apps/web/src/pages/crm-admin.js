@@ -14,7 +14,7 @@ const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, 
 export function tabbed(ctx, name, title, sub, tabs) {
   const ok = tabs.filter((t) => t[2]);
   const host = h('div');
-  const bar = h('div', { class: 'tabs', role: 'tablist' });
+  const bar = h('div', { class: `tabs${tabs.length > 8 ? ' tabs-fill' : ''}`, role: 'tablist' });
   let cur = sessionStorage.getItem(`agro360.tab.${name}`);
   if (!ok.some((t) => t[0] === cur)) cur = ok[0]?.[0];
   const show = async () => {

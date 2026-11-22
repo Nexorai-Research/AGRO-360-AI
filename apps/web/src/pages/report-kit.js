@@ -1,6 +1,7 @@
 // Reports & analytics building blocks shared by every tab: grouped KPI cards (each opens a full-screen chart view), a bar chart drawn as SVG (no inline styles: the page runs under a strict
 // style policy), tabbed breakdown cards with a share of the whole, status badges for empty and missing figures, and the row search used by the toolbar.
 import { h, table } from '../ui.js';
+import { ico } from '../icons.js';
 import { money, plain, put } from './compliance-ui.js';
 import { num, qty, rowMatches, shares } from '../report-model.js';
 
@@ -30,6 +31,18 @@ const clip = (s, n) => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 
+/** A compact empty state: an icon, what is missing, why, and what to do next. Used instead of a bare sentence wherever a chart or card has nothing to draw. */
+export function emptyState(icon, title, message, next) {
+  return h(
+    'div',
+    { class: 'empty-state' },
+    h('span', { class: 'empty-ico' }, ico(icon)),
+    h('strong', {}, title),
+    h('p', { class: 'muted' }, message),
+    next ? h('p', { class: 'empty-next' }, next) : null,
+  );
+}
+
 /** A small status chip: "No activity", "Not tracked yet", "Expired". tone: ok | warn | bad | off */
 export const chip = (label, tone = 'off') => h('span', { class: `chip ${tone}` }, label);
 
@@ -39,8 +52,15 @@ export const chip = (label, tone = 'off') => h('span', { class: `chip ${tone}` }
  */
 export function barChart(items, { format = fmt.money, horizontal = false, title = 'Chart', max = 31 } = {}) {
   const rows = (items ?? []).filter((r) => Number.isFinite(Number(r.value))).slice(0, max);
-  if (!rows.length) return h('p', { class: 'muted chart-empty' }, 'There are no figures to draw for this period.');
-  if (rows.every((r) => Number(r.value) === 0)) return h('p', { class: 'muted chart-empty' }, 'Every figure is zero, so there is nothing to compare.');
+  if (!rows.length)
+    return emptyState(
+      'activity',
+      'Nothing to chart yet',
+      'There are no figures for this period.',
+      'Pick a wider period, or record some activity, and the chart appears here.',
+    );
+  if (rows.every((r) => Number(r.value) === 0))
+    return emptyState('activity', 'Nothing to compare yet', 'Every figure is zero for this period.', 'Once there is activity, the bars are drawn here.');
   if (horizontal) {
     const top = Math.max(...rows.map((r) => Math.abs(Number(r.value))), 0) || 1;
     return h(
@@ -61,11 +81,13 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
   const hi = Math.max(0, ...vals);
   const lo = Math.min(0, ...vals);
   const span = hi - lo || 1;
-  const W = Math.max(640, rows.length * 58 + 80);
-  const H = 300;
-  const L = 64;
-  const T = 24;
-  const B = rows.length > 8 ? 78 : 52;
+  const W = Math.max(560, rows.length * 58 + 80);
+  const L = 56;
+  const T = 22;
+  // slanted labels only when they would overlap; the chart is only as tall as it needs to be, so no blank band is left under it
+  const rotate = Math.max(...rows.map((r) => Math.min(String(r.label).length, 14))) * 6.4 > (W - L - 16) / rows.length - 6;
+  const H = rotate ? 250 : 224;
+  const B = rotate ? 58 : 30;
   const plotW = W - L - 16;
   const plotH = H - T - B;
   const y = (v) => T + ((hi - v) / span) * plotH;
@@ -93,14 +115,16 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
         { x: cx - bw / 2, y: top, width: bw, height: hgt, rx: 3, class: v < 0 ? 'chart-bar neg' : 'chart-bar' },
         svg('title', {}, text(`${r.label}: ${format(v)}`)),
       ),
-      svg('text', { x: cx, y: v < 0 ? top + hgt + 12 : top - 5, class: 'chart-val', 'text-anchor': 'middle' }, text(short(v))),
+      v === 0 && rows.length > 6
+        ? null
+        : svg('text', { x: cx, y: v < 0 ? top + hgt + 12 : top - 5, class: 'chart-val', 'text-anchor': 'middle' }, text(short(v))),
     );
     const lab = svg(
       'text',
-      rows.length > 8
+      rotate
         ? { x: cx, y: H - B + 14, class: 'chart-axis', 'text-anchor': 'end', transform: `rotate(-38 ${cx} ${H - B + 14})` }
         : { x: cx, y: H - B + 16, class: 'chart-axis', 'text-anchor': 'middle' },
-      text(clip(r.label, rows.length > 8 ? 14 : 12)),
+      text(clip(r.label, rotate ? 14 : 12)),
     );
     g.append(lab);
   });
@@ -110,6 +134,7 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
 /** Two bars side by side: this period and the one before it. */
 export function compareChart(labels, values, format = fmt.money) {
   const [a, b] = values.map(num);
+  if (a === 0 && b === 0) return emptyState('refresh', 'No figures to compare', 'This period and the one before it are both zero.');
   const change = b !== 0 ? Math.round(((a - b) / Math.abs(b)) * 1000) / 10 : null;
   return h(
     'div',
@@ -151,8 +176,31 @@ export function openDrill(cfg) {
   });
   const fill = (parts) => put(body, ...parts);
   const parts = [];
-  if (cfg.headline)
-    parts.push(h('div', { class: 'drill-headline' }, h('span', { class: 'muted' }, cfg.headline.label), h('strong', { class: 'num' }, cfg.headline.value)));
+  if (cfg.headline) {
+    const cmp = cfg.compare
+      ? (() => {
+          const [a, b] = cfg.compare.values.map(num);
+          return b !== 0 ? Math.round(((a - b) / Math.abs(b)) * 1000) / 10 : null;
+        })()
+      : null;
+    parts.push(
+      h(
+        'div',
+        { class: 'drill-kpis' },
+        h(
+          'div',
+          { class: 'drill-kpi main' },
+          h('span', { class: 'kpi-ico' }, ico(cfg.icon ?? 'rupee')),
+          h('span', { class: 'muted' }, cfg.headline.label),
+          h('strong', { class: 'num' }, cfg.headline.value),
+          cmp === null
+            ? chip('No earlier figure', 'off')
+            : h('span', { class: cmp >= 0 ? 'tile-up' : 'tile-down' }, `${cmp >= 0 ? '▲ +' : '▼ '}${cmp}% against the earlier period`),
+        ),
+        ...(cfg.kpis ?? []).map((k) => h('div', { class: 'drill-kpi' }, h('span', { class: 'muted' }, k.label), h('strong', { class: 'num' }, k.value))),
+      ),
+    );
+  }
   if (cfg.compare)
     parts.push(
       h(
@@ -163,7 +211,21 @@ export function openDrill(cfg) {
       ),
     );
   if (cfg.chart) parts.push(h('section', { class: 'drill-card' }, h('h3', {}, cfg.chart.heading ?? 'Chart'), barChart(cfg.chart.items, cfg.chart)));
-  if (cfg.columns && cfg.rows)
+  if (cfg.columns && cfg.rows && !cfg.rows.length)
+    parts.push(
+      h(
+        'section',
+        { class: 'drill-card' },
+        h('h3', {}, 'Breakdown'),
+        emptyState(
+          'file',
+          cfg.empty ?? 'Nothing to show',
+          'There are no rows for this period yet.',
+          'Change the period or branch, or come back after the first bill.',
+        ),
+      ),
+    );
+  else if (cfg.columns && cfg.rows)
     parts.push(
       h(
         'section',
@@ -186,6 +248,7 @@ export function openDrill(cfg) {
 /** One KPI card. cfg: label, value (text), hint, badge, delta (percent number), tone (ok | warn | bad), drill (function) */
 export function kpiCard(cfg) {
   const kids = [
+    cfg.icon ? h('span', { class: 'rcard-ico' }, ico(cfg.icon)) : null,
     h('span', { class: 'rcard-label' }, cfg.label),
     h('span', { class: 'rcard-value num' }, cfg.value),
     cfg.badge ? chip(cfg.badge, cfg.badgeTone ?? 'off') : null,
