@@ -148,22 +148,23 @@ function download(name, text) {
 export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) {
   if (!rows.length) {
     // a list that has pages keeps its pager even with no rows (0 items, buttons off), so the screen does not change shape when the first record arrives
-    const idle = opts.pager
-      ? h(
-          'div',
-          { class: 'pager' },
-          h('span', { class: 'pager-info' }, '0 items'),
-          h('span', { class: 'pager-gap' }),
-          h('select', { class: 'tool-select', 'aria-label': 'Rows per page', disabled: true }, h('option', {}, '25 / page')),
-          h(
-            'span',
-            { class: 'pager-nav' },
-            h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Previous page' }, '‹ Prev'),
-            h('select', { class: 'tool-select pager-page', disabled: true, 'aria-label': 'Go to page' }, h('option', {}, 'Page 1 of 1')),
-            h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Next page' }, 'Next ›'),
-          ),
-        )
-      : null;
+    const idle =
+      opts.pager && opts.filters?.length
+        ? h(
+            'div',
+            { class: 'pager' },
+            h('span', { class: 'pager-info' }, '0 items'),
+            h('span', { class: 'pager-gap' }),
+            h('select', { class: 'tool-select', 'aria-label': 'Rows per page', disabled: true }, h('option', {}, '25 / page')),
+            h(
+              'span',
+              { class: 'pager-nav' },
+              h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Previous page' }, '‹ Prev'),
+              h('select', { class: 'tool-select pager-page', disabled: true, 'aria-label': 'Go to page' }, h('option', {}, 'Page 1 of 1')),
+              h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': 'Next page' }, 'Next ›'),
+            ),
+          )
+        : null;
     return opts.filters?.length || idle
       ? h(
           'div',
@@ -677,7 +678,7 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
     const q0 = firstSearch;
     firstSearch = '';
     holder.replaceChildren(
-      table(columns, shown, empty, {
+      table(columns, shown, shown.length === 0 && rows.length > 0 ? 'Nothing matches the chosen filters.' : empty, {
         name,
         initialSearch: q0,
         filters: sels,

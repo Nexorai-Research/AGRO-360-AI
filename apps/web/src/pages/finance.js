@@ -540,7 +540,7 @@ export async function financePage(ctx) {
             render: (a) =>
               h(
                 'div',
-                { class: 'action-groups' },
+                { class: 'action-groups inline' },
                 rowBtns([
                   { label: 'View', run: () => viewAccount(a) },
                   { label: 'Edit', disabled: !manage, why: 'You need the finance.account.manage permission', run: () => edit(a) },
@@ -1105,14 +1105,19 @@ export async function financePage(ctx) {
           {
             title: 'Gross profit',
             value: money(p.grossProfit),
-            tone: Number(p.grossProfit) < 0 ? 'bad' : 'ok',
-            note: Number(p.grossProfit) < 0 ? 'Cost of sales is more than sales' : 'Sales are more than cost of sales',
+            tone: Number(p.grossProfit) < 0 ? 'bad' : Number(p.grossProfit) > 0 ? 'ok' : '',
+            note:
+              Number(p.grossProfit) < 0
+                ? 'Cost of sales is more than sales'
+                : Number(p.grossProfit) > 0
+                  ? 'Sales are more than cost of sales'
+                  : 'No gross profit or loss',
           },
           {
             title: 'Net profit',
             value: money(p.netProfit),
-            tone: loss ? 'bad' : 'ok',
-            note: loss ? 'A loss for the period' : 'A profit for the period',
+            tone: loss ? 'bad' : Number(p.netProfit) > 0 ? 'ok' : '',
+            note: loss ? 'A loss for the period' : Number(p.netProfit) > 0 ? 'A profit for the period' : 'No profit or loss for the period',
           },
         ]),
         h(
