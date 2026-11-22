@@ -489,7 +489,7 @@ export async function customerToolsPage(ctx) {
           {},
           h(
             'div',
-            { class: 'actions' },
+            { class: 'toolbar' },
             action('Scan again', async () => {}, { after: show }),
             h(
               'span',

@@ -5908,3 +5908,8 @@ dialog.modal.fullscreen:not([open]) {
 .pd-actions {
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
 }
+
+/* a short two-column list (setting and value) stays narrow so each value sits next to its setting */
+.table-narrow {
+  max-width: 780px;
+}

@@ -709,7 +709,7 @@ export async function collectionsPage(ctx) {
       ),
       h(
         'div',
-        { style: 'max-width:780px' },
+        { class: 'table-narrow' },
         table(
           [
             { title: 'Setting', render: (x) => x[0] },
