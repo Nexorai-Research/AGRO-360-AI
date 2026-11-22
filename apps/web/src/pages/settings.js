@@ -117,10 +117,11 @@ export async function settingsPage(ctx) {
       const inputs = {};
       const notes = {};
       const UPPER_FIELDS = new Set(['gstin', 'pan', 'stateCode', 'bankIfsc']);
-      const MAXLEN = { gstin: 15, pan: 10, stateCode: 2, bankIfsc: 11 };
+      const MAXLEN = { gstin: 15, pan: 10, stateCode: 2, bankIfsc: 11, contactPhone: 11 };
       const f = (name, label, value, hint) => {
         inputs[name] = h('input', { type: 'text', value: value ?? '', maxlength: MAXLEN[name], autocomplete: 'off' });
         if (UPPER_FIELDS.has(name)) inputs[name].addEventListener('input', () => (inputs[name].value = inputs[name].value.toUpperCase()));
+        if (name === 'contactPhone') inputs[name].addEventListener('input', () => (inputs[name].value = inputs[name].value.replace(/\D/g, '').slice(0, 11)));
         notes[name] = h('small', { class: 'live-hint', 'aria-live': 'polite' });
         return h('label', { class: 'field' }, h('span', {}, label), inputs[name], hint ? h('small', {}, hint) : null, notes[name]);
       };
@@ -130,7 +131,17 @@ export async function settingsPage(ctx) {
         const pan = inputs.pan.value.trim();
         const state = inputs.stateCode.value.trim();
         const ifsc = inputs.bankIfsc.value.trim();
+        const phone = inputs.contactPhone.value.trim();
         return {
+          contactPhone: !phone
+            ? 'Phone is required'
+            : !/^\d+$/.test(phone)
+              ? 'Digits only'
+              : phone.length < 10
+                ? `${10 - phone.length} more digit${10 - phone.length === 1 ? '' : 's'} needed (10 digits; 11 with the STD code for a landline)`
+                : phone.length === 11 && !phone.startsWith('0')
+                  ? 'An 11-digit landline number starts with 0 (the STD code)'
+                  : null,
           gstin: !gstin
             ? null
             : gstin.length < 15
@@ -157,7 +168,7 @@ export async function settingsPage(ctx) {
         return Object.values(p).some(Boolean);
       };
       queueMicrotask(() => {
-        for (const k of ['gstin', 'pan', 'stateCode', 'bankIfsc']) inputs[k].addEventListener('input', showProblems);
+        for (const k of ['gstin', 'pan', 'stateCode', 'bankIfsc', 'contactPhone']) inputs[k].addEventListener('input', showProblems);
         showProblems();
       });
       const isDirty = () => Object.entries(inputs).some(([k, el]) => el.value.trim() !== String(c[k] ?? ''));
@@ -177,7 +188,7 @@ export async function settingsPage(ctx) {
           f('pan', 'PAN', c.pan, '5 letters, 4 digits, 1 letter'),
           f('stateCode', 'State code', c.stateCode),
           f('address', 'Registered address', c.address),
-          f('contactPhone', 'Phone', c.contactPhone),
+          f('contactPhone', 'Phone *', c.contactPhone, '10 digits for a mobile; 11 digits with the STD code (starting 0) for a landline'),
           f('contactEmail', 'Email', c.contactEmail),
           f('bankName', 'Bank name (invoice footer)', c.bankName),
           f('bankAccountHolder', 'Account holder', c.bankAccountHolder),
@@ -777,7 +788,7 @@ export async function settingsPage(ctx) {
               { title: 'Mode', render: (x) => x.code.replace(/_/g, ' ').toLowerCase() },
               { title: 'Enabled', render: (x) => badge(x.enabled ? 'Enabled' : 'Off', x.enabled ? 'ok' : 'off') },
               { title: 'Ledger account', render: (x) => ledgerLabel(x.ledgerAccountId) },
-              { title: 'UPI address', render: (x) => x.upiVpa ?? '-' },
+              { title: 'UPI address', render: (x) => x.upiVpa ?? (x.code === 'UPI' ? 'Not set - click Edit to add' : '-') },
               {
                 heading: 'Actions',
                 render: (x) =>
@@ -800,6 +811,10 @@ export async function settingsPage(ctx) {
                             // a mode can only be switched on once a ledger account is linked: take the person to the form that sets it
                             if (!x.enabled && !x.ledgerAccountId) {
                               toast('Link a ledger account first, then enable the mode.', 'err');
+                              return editMode(x);
+                            }
+                            if (!x.enabled && x.code === 'UPI' && !x.upiVpa) {
+                              toast('Add the UPI address (for example shop@upi) before enabling UPI.', 'err');
                               return editMode(x);
                             }
                             await api('PUT', '/settings/payment-modes', {
@@ -1565,13 +1580,26 @@ export async function settingsPage(ctx) {
               hint: 'Required before the mode can be enabled',
             }
           : { name: 'ledgerAccountId', label: 'Ledger account id', value: m.ledgerAccountId ?? '', hint: 'Required before the mode can be enabled' },
-        ...(m.code === 'UPI' ? [{ name: 'upiVpa', label: 'UPI address (for the QR code)', value: m.upiVpa ?? '' }] : []),
+        ...(m.code === 'UPI'
+          ? [
+              {
+                name: 'upiVpa',
+                label: 'UPI address (for the QR code)',
+                value: m.upiVpa ?? '',
+                hint: 'Example: shopname@okbank. Shown in the UPI address column and on the QR code.',
+              },
+            ]
+          : []),
       ],
-      submit: (v) =>
-        api('PUT', '/settings/payment-modes', {
+      submit: (v) => {
+        if (m.code === 'UPI' && v.upiVpa && !/^[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,31}$/.test(v.upiVpa.trim()))
+          throw new Error('Enter a valid UPI address, for example shopname@okbank');
+        if (m.code === 'UPI' && v.enabled && !v.upiVpa?.trim()) throw new Error('Add the UPI address before enabling UPI');
+        return api('PUT', '/settings/payment-modes', {
           version: m.version,
-          body: { code: m.code, enabled: v.enabled, ledgerAccountId: nz(v.ledgerAccountId), ...(m.code === 'UPI' ? { upiVpa: nz(v.upiVpa) } : {}) },
-        }).then(() => toast('Payment mode saved')),
+          body: { code: m.code, enabled: v.enabled, ledgerAccountId: nz(v.ledgerAccountId), ...(m.code === 'UPI' ? { upiVpa: nz(v.upiVpa?.trim()) } : {}) },
+        }).then(() => toast('Payment mode saved'));
+      },
     }).then((r) => r && render());
   };
 

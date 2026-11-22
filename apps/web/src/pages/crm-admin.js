@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
 import { money } from '../ui.js';
 import { complaintTable } from './customers.js';
+import { barChart } from './report-kit.js';
 
 const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
@@ -99,12 +100,16 @@ export async function complaintsPage(ctx) {
                 { title: 'Complaints', render: (x) => String(x.complaints) },
               ],
               r.byBatch ?? [],
-              'No complaint names a batch yet.',
+              'No complaint names a batch yet. When a complaint is raised against a batch number, it is counted here.',
               { tools: false },
             ),
           ),
           section(
             'By category',
+            barChart(
+              Object.entries(r.byCategory ?? {}).map(([k, v]) => ({ label: k.replace(/_/g, ' ').toLowerCase(), value: v })),
+              { format: (v) => String(Math.round(Number(v))), title: 'Complaints by category' },
+            ),
             table(
               [
                 { title: 'Category', render: (x) => x[0].replace(/_/g, ' ').toLowerCase() },
@@ -482,6 +487,16 @@ export async function customerToolsPage(ctx) {
         return h(
           'div',
           {},
+          h(
+            'div',
+            { class: 'actions' },
+            action('Scan again', async () => {}, { after: show }),
+            h(
+              'span',
+              { class: 'muted small' },
+              'Customers are matched on mobile number, name and village. The list is recalculated each time you open or scan.',
+            ),
+          ),
           section(
             'Possible duplicates',
             table(
@@ -511,7 +526,7 @@ export async function customerToolsPage(ctx) {
                 },
               ],
               g.items,
-              'No duplicates found.',
+              'No duplicates found. Every active customer has a different mobile number, or a name too different to match. Use Scan again after adding or importing customers.',
               { tools: false },
             ),
           ),
@@ -533,7 +548,7 @@ export async function customerToolsPage(ctx) {
                     },
                   ],
                   m.items,
-                  'No merges yet.',
+                  'No merges yet. When two customers are merged, the record kept, the one closed and the reason are listed here.',
                   { tools: false },
                 ),
               )
@@ -605,14 +620,31 @@ export async function customerToolsPage(ctx) {
         const width = Math.max(1, ...r.items.map((c) => c.counts.length));
         const cols = [
           { title: 'First bought in', render: (c) => c.cohort },
-          { title: 'Customers', render: (c) => (c.hidden ? 'too few to show' : String(c.size)) },
+          {
+            title: 'Customers',
+            render: (c) =>
+              c.hidden
+                ? h(
+                    'span',
+                    {
+                      class: 'badge off',
+                      title: `Fewer than ${r.minimumCohort} customers first bought in ${c.cohort}. Small groups are hidden so no single person can be identified.`,
+                    },
+                    `too few to show (under ${r.minimumCohort})`,
+                  )
+                : String(c.size),
+          },
         ];
         for (let k = 1; k < width; k++)
           cols.push({ title: `+${k} mo`, render: (c) => (c.hidden ? '' : `${Math.round(((c.counts[k] ?? 0) / c.size) * 100)}%`) });
         return h(
           'div',
           {},
-          h('p', { class: 'muted' }, `Share of each month's new customers who bought again later. Groups under ${r.minimumCohort} customers are not shown.`),
+          h(
+            'p',
+            { class: 'muted' },
+            `Share of each month's new customers who bought again later. Groups under ${r.minimumCohort} customers are not shown; a month appears with its customer count and repeat share once at least ${r.minimumCohort} customers first bought in it.`,
+          ),
           table(cols, r.items, 'No purchases recorded yet.', { tools: false }),
         );
       },

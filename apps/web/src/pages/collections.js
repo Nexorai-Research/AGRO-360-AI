@@ -205,13 +205,42 @@ export async function collectionsPage(ctx) {
     return h(
       'div',
       {},
+      h(
+        'div',
+        { class: 'toolbar' },
+        action('Refresh', async () => {}, { after: show }),
+        h('span', { class: 'muted small' }, `${r.items.length} cheque${r.items.length === 1 ? '' : 's'}`),
+      ),
       table(
         [
-          { title: 'Cheque', render: (x) => `${x.chequeNo} (${x.bank})` },
-          { title: 'Customer', render: (x) => x.customerName },
+          { title: 'Cheque no.', render: (x) => x.chequeNo ?? '-' },
+          { title: 'Bank', render: (x) => x.bank ?? '-' },
+          { title: 'Customer', render: (x) => x.customerName ?? '-' },
+          { title: 'Receipt', render: (x) => x.receiptNumber ?? '-' },
           { title: 'Cheque date', render: (x) => h('span', {}, fmtDate(x.chequeDate), x.postDated ? ' ' : '', x.postDated ? badge('post-dated', 'warn') : '') },
           { title: 'Amount', render: (x) => money(x.amount) },
-          { title: 'Status', render: (x) => st(x.status) },
+          {
+            title: 'Status',
+            render: (x) =>
+              h(
+                'span',
+                {},
+                st(x.status),
+                x.status === 'RECEIVED' && x.readyToDeposit ? ' ' : '',
+                x.status === 'RECEIVED' && x.readyToDeposit ? badge('ready to deposit', 'ok') : '',
+              ),
+          },
+          {
+            title: 'Deposited / cleared / bounced',
+            render: (x) =>
+              x.bouncedOn
+                ? `Bounced ${fmtDate(x.bouncedOn)}${x.bounceReason ? `: ${x.bounceReason}` : ''}`
+                : x.clearedOn
+                  ? `Cleared ${fmtDate(x.clearedOn)}`
+                  : x.depositedOn
+                    ? `Deposited ${fmtDate(x.depositedOn)}`
+                    : '-',
+          },
           {
             title: '',
             render: (x) =>
@@ -658,7 +687,8 @@ export async function collectionsPage(ctx) {
             },
           }),
       });
-    const yes = (b) => (b ? 'On' : 'Off');
+    const yes = (b) => badge(b ? 'On' : 'Off', b ? 'ok' : 'off');
+    const withNote = (b, note) => h('span', {}, yes(b), note ? ` ${note}` : '');
     return h(
       'div',
       {},
@@ -677,27 +707,41 @@ export async function collectionsPage(ctx) {
           { cls: 'btn' },
         ),
       ),
-      table(
-        [
-          { title: 'Setting', render: (x) => x[0] },
-          { title: 'Value', render: (x) => x[1] },
-        ],
-        [
+      h(
+        'div',
+        { style: 'max-width:780px' },
+        table(
           [
-            'Interest on overdue dues',
-            `${yes(s.interestEnabled)}${s.interestEnabled ? `, ${Number(s.interestRatePa)}% a year, ${s.interestGraceDays} grace days` : ''}`,
+            { title: 'Setting', render: (x) => x[0] },
+            { title: 'Value', render: (x) => x[1] },
           ],
-          ['Interest notes paid first', yes(s.interestFirst)],
           [
-            'Automatic credit hold',
-            `${yes(s.autoHoldEnabled)}${s.autoHoldEnabled ? `: ${s.holdOverdueDays ? `more than ${s.holdOverdueDays} days` : ''} ${s.holdOverdueAmount ? `more than ${money(s.holdOverdueAmount)}` : ''}` : ''}`,
+            [
+              'Interest on overdue dues',
+              withNote(s.interestEnabled, s.interestEnabled ? `${Number(s.interestRatePa)}% a year, ${s.interestGraceDays} grace days` : ''),
+            ],
+            ['Interest notes paid first', yes(s.interestFirst)],
+            [
+              'Automatic credit hold',
+              withNote(
+                s.autoHoldEnabled,
+                s.autoHoldEnabled
+                  ? [
+                      s.holdOverdueDays ? `overdue more than ${s.holdOverdueDays} days` : '',
+                      s.holdOverdueAmount ? `overdue more than ${money(s.holdOverdueAmount)}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' or ') || 'no trigger set'
+                  : '',
+              ),
+            ],
+            ['Hold on a bounced cheque', yes(s.holdOnBounce)],
+            ['Bounce charge', Number(s.bounceCharge) > 0 ? h('strong', {}, money(s.bounceCharge)) : h('span', { class: 'muted' }, `${money(0)} (no charge)`)],
+            ['Settlement discount limit', s.settlementLimit ? h('strong', {}, money(s.settlementLimit)) : h('span', { class: 'muted' }, 'No limit')],
           ],
-          ['Hold on a bounced cheque', yes(s.holdOnBounce)],
-          ['Bounce charge', money(s.bounceCharge)],
-          ['Settlement discount limit', s.settlementLimit ? money(s.settlementLimit) : 'No limit'],
-        ],
-        '',
-        { tools: false },
+          '',
+          { tools: false },
+        ),
       ),
     );
   };
