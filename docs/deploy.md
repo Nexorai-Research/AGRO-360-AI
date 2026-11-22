@@ -55,3 +55,7 @@ bash /opt/agro360/infra/aws/deploy.sh              # redeploy by hand
 | Site back after a reboot | Docker is enabled at boot and every container has `restart: unless-stopped`                                        |
 
 Expect a few minutes of downtime on a hardware failure or reboot (not zero). Restore: create a volume from the latest snapshot and attach it to a new instance. A real zero-downtime setup (two instances, a load balancer, a managed database) is a separate, more expensive step.
+
+## Secure storage for bank and ID numbers
+
+Staff bank account numbers, ID proof numbers, customer KYC files and bank-account ledgers are sealed with one key, `KYC_ENCRYPTION_KEY` (32 random bytes, base64: `openssl rand -base64 32`). It must be set in the API's environment on every server. Without it the API answers `BANK_NOT_CONFIGURED` (HTTP 503) when someone saves a bank account number, and the New employee form shows that the number cannot be saved yet. The rest of the employee can still be saved. Keep the key in the server's secret store, never in the repository, and do not change it later: numbers sealed with the old key cannot be read with a new one. `GET /hr/settings` reports `secureStorage: true|false` so the screen can tell before anyone fills the form.

@@ -173,6 +173,7 @@ export async function recordVisit(tx: Tx, a: HrAccess, body: unknown): Promise<V
     'notes',
     'offlineRef',
     'interactionId',
+    'locationConsent',
   ]);
   const employeeId = r.uuid('employeeId', { nullable: true });
   const beatPlanId = r.uuid('beatPlanId', { nullable: true });
@@ -186,6 +187,8 @@ export async function recordVisit(tx: Tx, a: HrAccess, body: unknown): Promise<V
   const lat = coord(r, 'lat', 90);
   const lng = coord(r, 'lng', 180);
   if ((lat === null) !== (lng === null)) r.fail('lat', 'send latitude and longitude together');
+  // the person agreed to save the location of THIS visit (the box on the screen); consent given once on the employee record also counts
+  const visitConsent = r.bool('locationConsent') === true;
   let visitedAt: Date | null = null;
   if (visitedAtRaw) {
     visitedAt = new Date(visitedAtRaw);
@@ -201,7 +204,7 @@ export async function recordVisit(tx: Tx, a: HrAccess, body: unknown): Promise<V
     if (dup.rows[0]) return { ...(await getVisit(tx, a, dup.rows[0].id)), locationIgnored: false, replay: true };
   }
   const allowed = (await tx.query(`SELECT geo_capture_allowed FROM hr.setting`)).rows[0]?.geo_capture_allowed === true;
-  const keep = allowed && emp.geoConsent && lat !== null && lng !== null;
+  const keep = allowed && (emp.geoConsent || visitConsent) && lat !== null && lng !== null;
   const dropped = lat !== null && !keep;
   let beatId: string | null = beatPlanId ?? null;
   if (beatId) {

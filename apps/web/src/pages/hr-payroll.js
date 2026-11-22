@@ -5,6 +5,7 @@ import { action, confirmDialog, formDialog, h, table, toast } from '../ui.js';
 import { kpiGrid } from './finance-ui.js';
 import { amt, ask, facts, listTab, modal, periodView, plain, post, localDay, printButton, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { branchOptions, hrst } from './hr-ui.js';
+import { emptyState } from './report-kit.js';
 
 const PAY_MODES = ['BANK_TRANSFER', 'CASH', 'UPI', 'CHEQUE'].map((v) => ({ value: v, label: plain(v) }));
 const due = (s) => (Number(s.net) - Number(s.paidAmount ?? 0)).toFixed(2);
@@ -357,6 +358,24 @@ export function payrollTabs(ctx) {
       async (period) => {
         const r = await api('GET', `/hr/incentives${qs({ period })}`);
         const rows = r.items ?? [];
+        if (!rows.length) {
+          // say why it is empty and what to do: no rules yet, or rules exist but nothing was calculated for this month
+          const rulesList = await api('GET', '/hr/incentive-rules')
+            .then((x) => x.items ?? [])
+            .catch(() => null);
+          const month = new Date(`${period}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+          const hasRule = rulesList === null ? true : rulesList.some((x) => x.status === 'ACTIVE');
+          return emptyState(
+            'wallet',
+            `No incentives for ${month} yet`,
+            hasRule
+              ? `No incentive records have been calculated for ${month}. If nobody qualified, the result also stays empty.`
+              : 'No incentive rule is active, so nothing can be calculated. Add a rule in the Incentive rules list above first.',
+            hasRule
+              ? 'Click "Preview" to see what would be earned, then "Calculate and save" to create the records.'
+              : 'After adding a rule, use "Calculate and save".',
+          );
+        }
         return h(
           'div',
           {},

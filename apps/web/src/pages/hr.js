@@ -6,6 +6,7 @@ import { tabbed } from './crm-admin.js';
 import { amt, ask, listTab, localDay, modal, periodView, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { payrollTabs } from './hr-payroll.js';
 import { branchOptions, employeeOptions, emptyToNull, hrst, monthRange } from './hr-ui.js';
+import { bankOptions, ifscProblem } from '../banks.js';
 
 const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
 const TIME = (v) => (v ? String(v).slice(11, 16) : '');
@@ -14,6 +15,15 @@ export async function hrPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
 
   // ---- UC-213 employees ------------------------------------------------------------------------------------------------------------------------------------
+  // whether bank account and ID numbers can be stored on this system (the sealing key is configured); asked once, the answer is kept for the screen
+  let secureStorage = null;
+  const storageOn = async () => {
+    if (secureStorage === null)
+      secureStorage = await api('GET', '/hr/settings')
+        .then((x) => x.secureStorage !== false)
+        .catch(() => true);
+    return secureStorage;
+  };
   const employeeFields = async (e = {}) => [
     { name: 'name', label: 'Name', required: true, value: e.name },
     { name: 'branchId', label: 'Branch', type: 'select', required: true, value: e.branchId, options: await branchOptions() },
@@ -27,17 +37,37 @@ export async function hrPage(ctx) {
     // bank details are salary data: the edit form shows them only to people who hold hr.salary.view, like the list column
     ...(can('hr.salary.view')
       ? [
-          { name: 'bankName', label: 'Bank name', value: e.bank?.name },
-          { name: 'bankIfsc', label: 'IFSC', value: e.bank?.ifsc },
-          { name: 'bankHolder', label: 'Account holder', value: e.bank?.holder },
+          { name: 'bankName', label: 'Bank name', type: 'select', searchable: true, value: e.bank?.name ?? '', options: bankOptions(e.bank?.name) },
           {
-            name: 'bankAccountNumber',
-            label: e.bank?.accountMasked ? `Bank account (now ${e.bank.accountMasked}; leave empty to keep)` : 'Bank account number',
-            value: '',
+            name: 'bankIfsc',
+            label: 'IFSC',
+            value: e.bank?.ifsc,
+            hint: '11 characters, for example SBIN0001234',
+            attrs: { maxlength: 11, pattern: '[A-Za-z0-9]{0,11}', title: 'IFSC: 4 letters, the digit 0, then 6 letters or digits (11 characters)' },
           },
+          { name: 'bankHolder', label: 'Account holder', value: e.bank?.holder },
+          (await storageOn())
+            ? {
+                name: 'bankAccountNumber',
+                label: e.bank?.accountMasked ? `Bank account (now ${e.bank.accountMasked}; leave empty to keep)` : 'Bank account number',
+                value: '',
+              }
+            : {
+                name: 'bankAccountNumber',
+                label: 'Bank account number (not available yet)',
+                value: '',
+                hint: 'Secure storage for bank numbers has not been set up on this system, so this cannot be saved yet. Ask your system administrator to complete the setup. You can still save the employee without it.',
+                attrs: { disabled: true },
+              },
         ]
       : []),
   ];
+  /** The same checks the server makes, in words a person can act on; run before the form is sent. */
+  const checkBank = (v) => {
+    const problem = ifscProblem(v.bankIfsc);
+    if (problem) throw new Error(problem);
+    if (textOrNull(v.bankAccountNumber) && !textOrNull(v.bankIfsc)) throw new Error('Please enter the IFSC code that goes with the bank account number.');
+  };
   const employeeBody = (v) => ({
     name: v.name,
     branchId: v.branchId,
@@ -49,7 +79,7 @@ export async function hrPage(ctx) {
     emergencyName: textOrNull(v.emergencyName),
     emergencyMobile: textOrNull(v.emergencyMobile),
     ...(textOrNull(v.bankName) ? { bankName: v.bankName } : {}),
-    ...(textOrNull(v.bankIfsc) ? { bankIfsc: v.bankIfsc } : {}),
+    ...(textOrNull(v.bankIfsc) ? { bankIfsc: String(v.bankIfsc).trim().toUpperCase() } : {}),
     ...(textOrNull(v.bankHolder) ? { bankHolder: v.bankHolder } : {}),
     ...(textOrNull(v.bankAccountNumber) ? { bankAccountNumber: v.bankAccountNumber } : {}),
   });
@@ -112,7 +142,7 @@ export async function hrPage(ctx) {
               render: (e) =>
                 h(
                   'div',
-                  { class: 'action-groups' },
+                  { class: 'action-groups inline' },
                   rowActions({
                     view: () => viewEmployee(e),
                     edit: can('hr.employee.manage')
@@ -121,7 +151,10 @@ export async function hrPage(ctx) {
                           await formDialog({
                             title: `Edit ${e.name}`,
                             fields: await employeeFields(full),
-                            submit: (v) => api('PATCH', `/hr/employees/${e.id}`, { version: full.version, body: employeeBody(v) }).then(() => toast('Saved')),
+                            submit: (v) => (
+                              checkBank(v),
+                              api('PATCH', `/hr/employees/${e.id}`, { version: full.version, body: employeeBody(v) }).then(() => toast('Saved'))
+                            ),
                           });
                         }
                       : undefined,
@@ -196,7 +229,7 @@ export async function hrPage(ctx) {
               const ok = await formDialog({
                 title: 'New employee',
                 fields: await employeeFields(),
-                submit: (v) => post('/hr/employees', employeeBody(v), 'Employee added'),
+                submit: (v) => (checkBank(v), post('/hr/employees', employeeBody(v), 'Employee added')),
               });
               if (ok) load();
             })
@@ -208,12 +241,35 @@ export async function hrPage(ctx) {
 
   // ---- UC-214 attendance -----------------------------------------------------------------------------------------------------------------------------------
   const attendanceTab = async () => {
+    // Download CSV is only available while the month on screen has attendance; an empty file helps nobody
+    const csvBtn = h(
+      'button',
+      { type: 'button', class: 'btn small', disabled: true, title: 'No attendance data available to export for the selected month.' },
+      'Download CSV',
+    );
+    csvBtn.addEventListener('click', async () => {
+      if (csvBtn.disabled) return;
+      csvBtn.disabled = true;
+      try {
+        const f = await api('GET', `/hr/attendance/register${qs({ period: reg.value(), format: 'csv' })}`);
+        saveText(f.fileName, 'text/csv', f.content);
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        csvBtn.disabled = false;
+      }
+    });
+    const csvState = (n) => {
+      csvBtn.disabled = n === 0;
+      csvBtn.title = n === 0 ? 'No attendance data available to export for the selected month.' : 'Download this month as a CSV file';
+    };
     const reg = periodView(
       async (period) => {
         // the register needs hr.attendance.view; a person with only self-service (check in / out) must not hit a refused call
         if (!can('hr.attendance.view')) return h('p', { class: 'muted' }, 'Use Check in and Check out above. The full attendance register is for managers.');
         const { from, to } = monthRange(period);
         const r = await api('GET', `/hr/attendance${qs({ from, to })}`);
+        csvState((r.items ?? []).length);
         return table(
           [
             { title: 'Date', render: (a) => a.date },
@@ -251,7 +307,7 @@ export async function hrPage(ctx) {
             },
           ],
           r.items ?? [],
-          'No attendance recorded this month.',
+          'No attendance recorded this month. There is nothing to download for this month yet.',
           { tools: false },
         );
       },
@@ -272,12 +328,7 @@ export async function hrPage(ctx) {
                 reg.reload();
               })
             : null,
-          can('hr.attendance.manage') || can('hr.attendance.view')
-            ? action('Download CSV', async () => {
-                const f = await api('GET', `/hr/attendance/register${qs({ period: reg.value(), format: 'csv' })}`);
-                saveText(f.fileName, 'text/csv', f.content);
-              })
-            : null,
+          can('hr.attendance.manage') || can('hr.attendance.view') ? csvBtn : null,
         ],
       },
     );
@@ -676,11 +727,20 @@ export async function hrPage(ctx) {
                   ],
                   submit: async (v) => {
                     let geo = {};
-                    if (v.shareLocation && navigator.geolocation) {
-                      const p = await new Promise((res) => navigator.geolocation.getCurrentPosition(res, () => res(null), { timeout: 8000 }));
+                    let noFix = false;
+                    if (v.shareLocation) {
+                      const p = navigator.geolocation
+                        ? await new Promise((res) => navigator.geolocation.getCurrentPosition(res, () => res(null), { timeout: 8000 }))
+                        : null;
                       if (p) geo = { lat: String(p.coords.latitude), lng: String(p.coords.longitude), locationConsent: true };
+                      else noFix = true;
                     }
-                    return post('/hr/field-visits', { village: v.village, outcome: v.outcome, notes: textOrNull(v.notes), ...geo }, 'Visit recorded');
+                    const r = await post('/hr/field-visits', { village: v.village, outcome: v.outcome, notes: textOrNull(v.notes), ...geo }, 'Visit recorded');
+                    // say plainly what happened to the location instead of silently dropping it
+                    if (noFix) toast('The visit is saved. Your location could not be read (allow location access in the browser to save it next time).');
+                    else if (r?.locationIgnored)
+                      toast('The visit is saved, but the location was not stored because location capture is switched off for your franchise.');
+                    return r;
                   },
                 },
               }

@@ -6419,3 +6419,17 @@ td .btn.small {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---- staff: employee actions on one line ---- */
+.action-groups.inline {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.action-groups.inline .row-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
