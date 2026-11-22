@@ -256,7 +256,7 @@ export async function collectionsPage(ctx) {
           },
         ],
         r.items,
-        'No cheques yet. A cheque appears here when it is received: use Sales > Receipts & dues > Receive payment with mode CHEQUE.',
+        'No cheques yet. A cheque appears here when it is received: use Sales > Receipts & dues > Receive payment with mode CHEQUE. If CHEQUE is not in the Mode list, switch it on first in Settings > Payment modes (it needs a ledger account).',
       ),
     );
   };
