@@ -3,7 +3,7 @@
 // This only shapes the screen; the API authorises every call itself.
 import { api } from './api.js';
 import { claims, init, login, logout, signedIn } from './auth.js';
-import { applyFieldRules, clear, h, setDatePrefs, toast } from './ui.js';
+import { applyFieldRules, clear, confirmDialog, h, setDatePrefs, toast } from './ui.js';
 import { ico } from './icons.js';
 import { openDrawer } from './drawer.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
@@ -255,11 +255,15 @@ async function start() {
       },
     }),
   );
+  // the power button asks first; saying no keeps the person signed in. (The 30-minute idle sign-out and forced sign-outs do not ask.)
+  const askLogout = async () => {
+    if (await confirmDialog('Sign out', 'Are you sure you want to log out?', 'Yes, log out')) logout();
+  };
   const signedAs = h(
     'div',
     { class: 'who-top' },
     h('span', { class: 'welcome' }, 'Welcome, ', h('b', {}, who)),
-    h('button', { type: 'button', class: 'power', 'aria-label': t('Sign out'), title: t('Sign out'), onClick: () => logout() }, ico('power')),
+    h('button', { type: 'button', class: 'power', 'aria-label': t('Sign out'), title: t('Sign out'), onClick: askLogout }, ico('power')),
   );
   const hide = h(
     'button',
