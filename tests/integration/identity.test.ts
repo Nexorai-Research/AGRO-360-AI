@@ -107,6 +107,7 @@ test('provisioner: system roles with default permissions are created per franchi
     'sales.pos.use',
     'sales.return',
     'sales.view',
+    'tax.gst_calculator.use',
   ]);
   await tx(t, (x) => createRole(x, ALL, { name: 'My custom role' }));
   await tx(t, (x) => identityProvisioner.run(x, { tenantId: t.id, franchiseId: 'x', code: 'x' }));
@@ -198,6 +199,7 @@ test('users: branch scope is validated (foreign branch, default outside the list
     'inventory.view',
     'org.config.view',
     'product.view',
+    'tax.gst_calculator.use',
     'customer.create',
     'customer.view',
     'pos.shift',
@@ -405,6 +407,7 @@ test('access resolution: permissions come from the directory, role changes apply
     'product.view',
     'purchase.grn.create',
     'purchase.view',
+    'tax.gst_calculator.use',
   ]);
   assert.deepEqual(acc.branchScope, [t.branch]);
 

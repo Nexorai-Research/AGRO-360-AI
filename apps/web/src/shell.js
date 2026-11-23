@@ -287,8 +287,8 @@ export function commandPalette(routes, go) {
   return open;
 }
 
-/** Header tools: clock (in the user's own timezone), language, fullscreen, theme. */
-export function headerTools({ timezone, languages, lang, onLang, onTheme }) {
+/** Header tools: clock (in the user's own timezone), language, fullscreen, theme, GST calculator. */
+export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalculator }) {
   const clock = h('span', { class: 'clock', 'aria-hidden': 'true' });
   const tick = () => {
     const fmt = { hour: '2-digit', minute: '2-digit' };
@@ -325,7 +325,15 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme }) {
     },
     ico('contrast'),
   );
-  return h('div', { class: 'tools' }, clock, sel, full, theme);
+  // the GST calculator opens as a pop-up in the middle of the screen; the button exists only for a person who holds tax.gst_calculator.use
+  const calc = onCalculator
+    ? h(
+        'button',
+        { type: 'button', class: 'btn small icon', 'aria-label': 'GST calculator', title: 'GST calculator', onClick: onCalculator },
+        ico('calculator'),
+      )
+    : null;
+  return h('div', { class: 'tools' }, clock, sel, full, theme, calc);
 }
 
 /** Signs the user out after `ms` without any keyboard, mouse or touch activity (the reference rule is 30 minutes). Checked against the clock, so a sleeping laptop cannot outlive it. */
