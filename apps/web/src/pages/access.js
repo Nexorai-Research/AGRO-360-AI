@@ -28,6 +28,7 @@ const AREAS = {
   pos: ['Operations', 'Sales and billing'],
   receipt: ['Operations', 'Sales and billing'],
   agri: ['Operations', 'Agri advice'],
+  tax: ['Operations', 'GST calculator'],
   integration: ['Setup', 'Integrations and jobs'],
   customer: ['Customers', 'Customers'],
   credit: ['Customers', 'Collections and credit'],
@@ -47,7 +48,9 @@ const placeOf = (code) => {
   return AREAS[area] ?? ['Other features', 'Other'];
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const featureName = (code) => cap(code.split('.').slice(1).join(' ').replace(/[_-]+/g, ' '));
+// codes whose automatic name would read badly
+const FEATURE_NAMES = { 'tax.gst_calculator.use': 'Use the GST calculator (button in the top bar)' };
+const featureName = (code) => FEATURE_NAMES[code] ?? cap(code.split('.').slice(1).join(' ').replace(/[_-]+/g, ' '));
 
 /**
  * The editor. Options:

@@ -26,6 +26,7 @@ import { franchiseAuditPage } from './pages/audit.js';
 import { documentsPage } from './pages/documents.js';
 import { configurationPage } from './pages/configuration.js';
 import { importHistoryPage } from './pages/import-history.js';
+import { openGstCalculator } from './pages/gst-calculator.js';
 import { usersPage } from './pages/users.js';
 import { customersPage } from './pages/customers.js';
 import { complaintsPage, customerToolsPage, engagementPage, territoriesPage } from './pages/crm-admin.js';
@@ -243,6 +244,7 @@ async function start() {
       languages: LANGS,
       lang: getLang(),
       onTheme: applyTheme,
+      onCalculator: perms.includes('tax.gst_calculator.use') ? openGstCalculator : null,
       onLang: (l) => {
         setLang(l);
         if (!isPlatform) api('PUT', '/me/preferences', { body: { language: l } }).catch(() => {});
