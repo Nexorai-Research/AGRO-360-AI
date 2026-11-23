@@ -1564,16 +1564,57 @@ export async function productsPage(ctx) {
       const ta = h('textarea', { rows: 8, placeholder: 'Paste CSV here or choose a .csv or .xlsx file' });
       const file = h('input', { type: 'file', accept: '.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       let xlsx = null; // an Excel file is sent as it is (base64); a CSV file is shown in the box and can be edited
+      const defaultPlaceholder = ta.placeholder;
+      file.style.display = 'none';
+      const fileBar = h('div', { class: 'toolbar' });
+      const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+      const renderFileBar = () => {
+        const f = file.files[0];
+        if (!f) {
+          fileBar.replaceChildren(
+            h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Choose file'),
+            h('span', { class: 'muted' }, 'No file selected'),
+          );
+          return;
+        }
+        fileBar.replaceChildren(
+          h('strong', {}, f.name),
+          h('span', { class: 'muted' }, fmtSize(f.size)),
+          h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Replace'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn',
+              onclick: () => {
+                file.value = '';
+                xlsx = null;
+                ta.value = '';
+                ta.placeholder = defaultPlaceholder;
+                result.replaceChildren();
+                renderFileBar();
+              },
+            },
+            'Remove',
+          ),
+        );
+      };
       file.addEventListener('change', async () => {
         const f = file.files[0];
         xlsx = null;
-        if (!f) return;
+        result.replaceChildren();
+        if (!f) return renderFileBar();
         if (/\.xlsx$/i.test(f.name)) {
           xlsx = await fileToBase64(f);
           ta.value = '';
           ta.placeholder = `Excel file chosen: ${f.name} (the first sheet is read; the first row must be the column names)`;
-        } else ta.value = await f.text();
+        } else {
+          ta.placeholder = defaultPlaceholder;
+          ta.value = await f.text();
+        }
+        renderFileBar();
       });
+      renderFileBar();
       const hsn = h('input', { type: 'checkbox' });
       const show = (s) => {
         result.replaceChildren(
@@ -1632,6 +1673,7 @@ export async function productsPage(ctx) {
                 'Up to 10,000 rows, from a CSV or an Excel (.xlsx) file in the template layout. Blank cells leave existing products unchanged. Errors are listed per row and column; nothing imports silently.',
               ),
               file,
+              fileBar,
               ta,
               h('label', { class: 'check' }, hsn, ' HSN codes not in the library are confirmed'),
               action(
