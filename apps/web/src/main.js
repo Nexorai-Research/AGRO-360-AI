@@ -39,6 +39,7 @@ import { aiPage } from './pages/ai.js';
 import { OBSERVABILITY_NAME, observabilityPage, platformObservabilityPage } from './pages/observability.js';
 import { mountScene } from './scene.js';
 import { startTelemetry, trackScreen } from './telemetry.js';
+import { startParallax } from './parallax.js';
 
 const app = document.getElementById('app');
 
@@ -146,11 +147,12 @@ export function applyTheme(theme) {
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => paint(document.documentElement.dataset.themeChoice));
 paint(stored() ?? 'system');
+startParallax(); // scroll parallax for the landing page and every screen's title block (opt-in attributes, see parallax.js)
 mountScene().catch(() => {}); // the flat three.js background; without WebGL the plain flat page stays
 
 function signInScreen(message) {
   clear(app);
-  app.append(landing({ message, onSignIn: () => login() }));
+  app.append(landing({ message, onSignIn: () => login(), onTheme: applyTheme }));
 }
 
 async function start() {

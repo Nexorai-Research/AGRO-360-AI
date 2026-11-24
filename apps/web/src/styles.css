@@ -44,6 +44,10 @@
   --space: 16px;
   --font: system-ui, -apple-system, 'Segoe UI Variable', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* motion: one set of durations for hover, press, reveal (screens adopt these in place of scattered literals) */
+  --dur-fast: 0.12s;
+  --dur-base: 0.2s;
+  --dur-slow: 0.35s;
   color-scheme: light;
 }
 :root[data-theme='dark'] {
