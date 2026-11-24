@@ -16,6 +16,7 @@ const TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
@@ -47,6 +48,25 @@ export function createWebServer(root: string, connect: string[] = ['http://local
     const send = async (f: string): Promise<void> => {
       try {
         const body = await readFile(f);
+        // a browser needs byte ranges to loop or seek a video
+        const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
+        if (m && (m[1] || m[2]) && (TYPES[extname(f)] ?? '').startsWith('video/')) {
+          const start = m[1] ? Number(m[1]) : Math.max(0, body.length - Number(m[2]));
+          const end = m[1] && m[2] ? Math.min(Number(m[2]), body.length - 1) : body.length - 1;
+          if (start > end || start >= body.length) {
+            res.writeHead(416, { ...headers, 'Content-Range': `bytes */${body.length}` }).end();
+            return;
+          }
+          res.writeHead(206, {
+            ...headers,
+            'Content-Type': TYPES[extname(f)],
+            'Accept-Ranges': 'bytes',
+            'Content-Range': `bytes ${start}-${end}/${body.length}`,
+            'Content-Length': end - start + 1,
+          });
+          res.end(req.method === 'HEAD' ? undefined : body.subarray(start, end + 1));
+          return;
+        }
         res.writeHead(200, { ...headers, 'Content-Type': TYPES[extname(f)] ?? 'application/octet-stream' });
         res.end(req.method === 'HEAD' ? undefined : body);
       } catch {

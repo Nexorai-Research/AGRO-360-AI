@@ -13,7 +13,7 @@
   --mint: #4ee3a0;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
   position: relative;
-  overflow: hidden;
+  overflow-x: clip; /* clip, not hidden: a hidden overflow would stop the sticky hero scene and header */
   min-height: 100vh;
   color: var(--ink);
   background: var(--bg);
@@ -50,60 +50,6 @@
   margin: 0 auto;
 }
 
-/* ---- the moving backdrop --------------------------------------------------------------------------------------------------------------- */
-.lp-aurora {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 1100px;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 0;
-}
-.lp-aurora i {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.55;
-  animation: lp-drift 18s ease-in-out infinite alternate;
-}
-.lp-aurora i:nth-child(1) {
-  width: 560px;
-  height: 560px;
-  left: -120px;
-  top: -80px;
-  background: #1f8a4c;
-}
-.lp-aurora i:nth-child(2) {
-  width: 480px;
-  height: 480px;
-  right: -100px;
-  top: 120px;
-  background: #b6d93a;
-  opacity: 0.32;
-  animation-duration: 23s;
-}
-.lp-aurora i:nth-child(3) {
-  width: 420px;
-  height: 420px;
-  left: 38%;
-  top: 420px;
-  background: #0f6e6a;
-  animation-duration: 27s;
-}
-.lp-grid {
-  position: absolute;
-  inset: 0;
-  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 64px 64px;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 20%, #000 0%, transparent 70%);
-  mask-image: radial-gradient(ellipse at 50% 20%, #000 0%, transparent 70%);
-  opacity: 0.55;
-}
-@keyframes lp-drift {
-  to {
-    transform: translate3d(60px, 40px, 0) scale(1.12);
-  }
-}
 .landing > section,
 .landing > header,
 .landing > footer {
@@ -130,12 +76,11 @@
   height: 7px;
   border-radius: 50%;
   background: var(--lime);
-  box-shadow: 0 0 0 0 rgba(217, 242, 107, 0.6);
-  animation: lp-ping 2s ease-out infinite;
+  animation: lp-ping 1.6s ease-in-out infinite;
 }
 @keyframes lp-ping {
-  to {
-    box-shadow: 0 0 0 9px rgba(217, 242, 107, 0);
+  50% {
+    opacity: 0.25;
   }
 }
 .lp-pill {
@@ -162,10 +107,6 @@
   color: var(--lime-ink);
   background: var(--lime);
   border-color: transparent;
-  box-shadow: 0 12px 34px rgba(217, 242, 107, 0.28);
-}
-.lp-pill.lime:hover {
-  box-shadow: 0 16px 42px rgba(217, 242, 107, 0.42);
 }
 .lp-pill.big {
   padding: 12px 12px 12px 28px;
@@ -253,9 +194,7 @@
   position: sticky;
   top: 0;
   z-index: 10 !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  background: rgba(6, 19, 12, 0.62);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 .lp-nav {
@@ -316,7 +255,7 @@
 
 /* ---- hero ------------------------------------------------------------------------------------------------------------------------------ */
 .lp-hero {
-  padding: 64px 0 90px;
+  padding: 110px 0 60px;
 }
 .lp-hero-grid {
   display: grid;
@@ -329,13 +268,9 @@
   gap: 26px;
   justify-items: start;
 }
-.lp-hero h1 {
-  font-size: clamp(2.3rem, 4.6vw, 3.9rem);
-  font-weight: 800;
-  background: linear-gradient(180deg, #fff 30%, #b7d8bf 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+.lp-hero h2 {
+  font-size: clamp(2rem, 4.6vw, 3.4rem); /* the same size and weight as every other section heading */
+  font-weight: 700;
 }
 .lp-sub {
   max-width: 34rem;
@@ -393,10 +328,7 @@
   --my: 0;
   border-radius: 22px;
   padding: 1px;
-  background: linear-gradient(140deg, rgba(217, 242, 107, 0.6), rgba(255, 255, 255, 0.05) 40%, rgba(78, 227, 160, 0.4));
-  box-shadow:
-    0 50px 120px rgba(0, 0, 0, 0.55),
-    0 0 80px rgba(78, 227, 160, 0.12);
+  background: var(--lime);
   transform: rotateY(calc(var(--mx) * -7deg)) rotateX(calc(var(--my) * 6deg));
   transition: transform 0.25s ease-out;
 }
@@ -406,7 +338,7 @@
   display: grid;
   border-radius: 21px;
   overflow: hidden;
-  background: linear-gradient(180deg, #0d2418, #081a11);
+  background: #0b2015;
 }
 .rl-bar-top {
   display: flex;
@@ -668,7 +600,7 @@
   background: var(--red);
 }
 .rl-bar.warm {
-  background: linear-gradient(90deg, var(--amber), var(--red));
+  background: var(--amber);
 }
 .rl-batches li.flash {
   background: rgba(255, 107, 94, 0.2);
@@ -752,7 +684,7 @@
 .rl-link {
   width: 22px;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--mint));
+  background: var(--mint);
   transform: scaleX(0);
   transform-origin: left;
   transition: transform 0.6s ease;
@@ -884,7 +816,7 @@
 
 /* ---- numbers --------------------------------------------------------------------------------------------------------------------------- */
 .lp-facts-sec {
-  padding: 30px 0 60px;
+  padding: 0 0 110px;
 }
 .lp-facts {
   display: grid;
@@ -895,7 +827,7 @@
   display: grid;
   gap: 6px;
   padding: 22px;
-  border-radius: 18px;
+  border-radius: 22px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.035);
 }
@@ -930,16 +862,86 @@
   position: relative;
   display: grid;
   gap: 10px;
-  align-content: start;
-  padding: 28px;
-  min-height: 250px;
+  align-content: end;
+  padding: 18px;
+  min-height: 300px;
   border-radius: 22px;
   border: 1px solid var(--line);
-  background: radial-gradient(420px circle at var(--x) var(--y), rgba(217, 242, 107, 0.13), transparent 55%), rgba(255, 255, 255, 0.035);
+  background: #0b1d13;
   overflow: hidden;
+  isolation: isolate;
   transition:
     transform 0.25s ease,
     border-color 0.25s ease;
+}
+/* the photograph behind a card: dim and colourless at rest; the colour spreads from the pointer over the whole card (--r is the spread, animated through @property) */
+@property --r {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+.lp-mod-bw,
+.lp-mod-clr,
+.lp-mod-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  object-fit: cover;
+  max-width: none !important;
+  pointer-events: none;
+  user-select: none;
+}
+.lp-mod-bw {
+  filter: grayscale(1) brightness(1) contrast(1.08);
+  opacity: 1;
+  transform: scale(1.04);
+  transition: opacity 0.6s ease;
+}
+.lp-mod-clr {
+  --r: 0%;
+  transform: scale(1.12);
+  /* flat: a hard-edged circle of colour that grows from the pointer until it fills the card */
+  -webkit-mask-image: radial-gradient(circle at var(--x) var(--y), #000 var(--r), transparent var(--r));
+  mask-image: radial-gradient(circle at var(--x) var(--y), #000 var(--r), transparent var(--r));
+  transition:
+    --r 0.9s cubic-bezier(0.2, 0.7, 0.2, 1),
+    transform 1.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.lp-mod-scrim {
+  z-index: -1;
+  background: rgba(5, 16, 9, 0.18);
+  transition: opacity 0.6s ease;
+}
+.lp-mod:hover .lp-mod-scrim,
+.lp-mod.on .lp-mod-scrim {
+  opacity: 0.85;
+}
+.lp-mod:hover .lp-mod-clr,
+.lp-mod.on .lp-mod-clr {
+  --r: 150%;
+  transform: scale(1.02);
+}
+.lp-mod:hover .lp-mod-bw,
+.lp-mod.on .lp-mod-bw {
+  opacity: 0.25;
+}
+.lp-mod-in {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 20px 22px 22px;
+  border-radius: 16px;
+  background: #07150d;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.lp-mod p {
+  color: #d3e4d8;
+}
+.lp-mod:hover p,
+.lp-mod.on p {
+  color: #eef7f1;
 }
 .lp-mod:hover {
   transform: translateY(-6px);
@@ -1012,8 +1014,7 @@
   top: 8px;
   width: 2px;
   height: 0;
-  background: linear-gradient(var(--lime), var(--mint));
-  box-shadow: 0 0 14px var(--lime);
+  background: var(--lime);
   transition: height 0.6s ease;
 }
 .lp-day li {
@@ -1021,10 +1022,10 @@
   display: grid;
   gap: 8px;
   padding: 22px 24px;
-  border-radius: 18px;
+  border-radius: 22px;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
-  opacity: 0.45;
+  background: #07150d;
+  opacity: 0.8;
   transition:
     opacity 0.5s ease,
     border-color 0.5s ease,
@@ -1047,7 +1048,7 @@
 .lp-day li.on {
   opacity: 1;
   border-color: rgba(217, 242, 107, 0.4);
-  background: rgba(217, 242, 107, 0.05);
+  background: #0b2015;
 }
 .lp-day li.on::before {
   background: var(--lime);
@@ -1063,17 +1064,15 @@
   font-size: 1.3rem;
 }
 .lp-day p {
-  color: var(--ink-2);
+  color: #c3d6c9;
 }
 
 /* ---- languages ------------------------------------------------------------------------------------------------------------------------- */
 .lp-langsec {
-  padding-bottom: 130px;
+  padding-bottom: 110px;
 }
 .lp-hello {
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
 }
 .lp-hello-track {
   display: flex;
@@ -1130,7 +1129,7 @@
 
 /* ---- final and footer ------------------------------------------------------------------------------------------------------------------ */
 .lp-final {
-  padding: 0 0 100px;
+  padding: 80px 0 110px;
 }
 .lp-final-in {
   display: grid;
@@ -1138,9 +1137,9 @@
   gap: 30px;
   padding: 80px 24px;
   text-align: center;
-  border-radius: 32px;
+  border-radius: 22px;
   border: 1px solid rgba(217, 242, 107, 0.28);
-  background: radial-gradient(600px circle at 50% 0, rgba(217, 242, 107, 0.16), transparent 60%), rgba(255, 255, 255, 0.03);
+  background: #07150d;
 }
 .lp-final h2 {
   font-size: clamp(2rem, 4.6vw, 3.4rem);
@@ -1273,4 +1272,507 @@
   gap: 4px;
   font-size: 1.05rem;
   color: var(--ink-2);
+}
+
+/* ---- cinematic hero scene (landing-scene.js) -------------------------------------------------------------------------------------------- */
+.sc {
+  position: relative;
+  height: 100vh;
+  min-height: 560px;
+  margin-top: -69px; /* the picture runs under the glass header instead of leaving a strip of page colour */
+}
+.sc-stage {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: #0a1a0f;
+}
+.sc-grade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(4, 16, 9, 0.42);
+}
+.sc-vig {
+  display: none;
+}
+.sc-copy {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12vh;
+  display: grid;
+  gap: 24px;
+  justify-items: start;
+  width: min(1200px, calc(100% - 40px));
+  margin: 0 auto;
+}
+.sc-copy h1 {
+  max-width: 14ch;
+  font-size: clamp(2.6rem, 6.4vw, 5.6rem);
+  font-weight: 800;
+  color: #fff;
+}
+.sc-copy .lp-sub {
+  color: #dfeee3;
+}
+.sc-copy .lp-ghost {
+  background: rgba(6, 19, 12, 0.55);
+}
+.sc-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  color: #cfe3d4;
+  font-size: 0.72rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+.sc-hint i {
+  width: 22px;
+  height: 36px;
+  border: 1.5px solid rgba(255, 255, 255, 0.7);
+  border-radius: 12px;
+  position: relative;
+}
+.sc-hint i::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 7px;
+  width: 3px;
+  height: 7px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #fff;
+  animation: sc-wheel 1.7s ease-in-out infinite;
+}
+@keyframes sc-wheel {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@media (max-width: 700px) {
+  .sc-copy {
+    bottom: 14vh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc {
+    height: 100vh;
+  }
+  .sc-hint i::after {
+    animation: none;
+  }
+}
+
+.sc-video {
+  filter: brightness(1.1) saturate(1.12) contrast(1.04);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  max-width: none !important;
+}
+
+/* ---- a day in the shop: the picture follows the hour ----------------------------------------------------------------------------------- */
+.lp-daysec {
+  position: relative;
+  isolation: isolate;
+}
+.lp-day-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+}
+.lp-day-bg img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  max-width: none !important;
+  opacity: 0;
+  transform: scale(1.08);
+  transition:
+    opacity 1.2s ease,
+    transform 6s ease-out;
+}
+.lp-day-bg img.on {
+  opacity: 0.85;
+  transform: scale(1);
+}
+.lp-day-bg i {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 19, 12, 0.5);
+}
+
+/* ---- a moving strip of products --------------------------------------------------------------------------------------------------------- */
+.lp-strip {
+  overflow: hidden;
+  padding: 20px 0;
+  border-block: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+.lp-strip-track {
+  display: flex;
+  width: max-content;
+  animation: lp-strip 38s linear infinite;
+}
+.lp-strip-track span {
+  display: inline-flex;
+  align-items: center;
+  gap: 28px;
+  padding-right: 28px;
+  font-size: clamp(1.1rem, 2vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.lp-strip-track i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lime);
+}
+@keyframes lp-strip {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* ---- closing call to action over a film of a tractor at work --------------------------------------------------------------------------------- */
+.lp-final {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.lp-final-film,
+.lp-final-shade {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  max-width: none !important;
+}
+.lp-final-shade {
+  background: rgba(6, 19, 12, 0.38);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-strip-track {
+    animation: none;
+  }
+  .lp-final-film {
+    display: none;
+  }
+}
+
+.sc-copy .lp-tag {
+  background: rgba(6, 19, 12, 0.8);
+}
+@media (max-width: 700px) {
+  .sc-copy h1 {
+    font-size: clamp(2.2rem, 11vw, 3rem);
+  }
+}
+
+.lp-daysec .lp-head p {
+  color: #e2efe6;
+}
+
+/* ---- light / dark switch ---------------------------------------------------------------------------------------------------------------- */
+.lp-theme {
+  display: inline-grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+}
+.lp-theme-ico {
+  grid-area: 1 / 1;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* the button shows the theme it will switch to: a sun while dark, a moon while light */
+.lp-theme-ico.moon,
+html[data-theme='light'] .lp-theme-ico.sun {
+  display: none;
+}
+html[data-theme='light'] .lp-theme-ico.moon {
+  display: block;
+}
+
+/* Light theme: the page colours turn light. Everything that sits straight on a photograph or a film (the hero, the module cards, "a day in your shop", the closing section and the product
+   tour frame) keeps its own dark look and light words in both themes, so the words stay clear over the pictures. */
+html[data-theme='light'] .landing {
+  --bg: #f3f7ef;
+  --bg-2: #e7efe1;
+  --ink: #11281b;
+  --ink-2: #4a6254;
+  --line: rgba(17, 60, 36, 0.16);
+}
+.sc,
+.lp-mod,
+.lp-daysec,
+.lp-final,
+.lp-frame {
+  --ink: #eaf3ec;
+  --ink-2: #c9dccf;
+  --line: rgba(190, 255, 210, 0.16);
+  color: var(--ink);
+}
+html[data-theme='light'] .lp-pill:not(.lime) {
+  background: rgba(255, 255, 255, 0.7);
+}
+html[data-theme='light'] .lp-pill:not(.lime):hover {
+  background: #fff;
+}
+html[data-theme='light'] .sc .lp-pill:not(.lime),
+html[data-theme='light'] .lp-final .lp-pill:not(.lime) {
+  background: rgba(255, 255, 255, 0.12);
+}
+html[data-theme='light'] .lp-chips li,
+html[data-theme='light'] .lp-facts > div,
+html[data-theme='light'] .lp-hello button,
+html[data-theme='light'] .lp-strip {
+  background: rgba(255, 255, 255, 0.72);
+}
+html[data-theme='light'] .lp-tag {
+  background: rgba(17, 60, 36, 0.06);
+}
+html[data-theme='light'] .sc-copy .lp-tag,
+html[data-theme='light'] .lp-daysec .lp-tag {
+  background: rgba(6, 19, 12, 0.55);
+}
+html[data-theme='light'] .lp-lang {
+  background: rgba(255, 255, 255, 0.7);
+}
+html[data-theme='light'] .lp-rotwrap {
+  background: rgba(17, 60, 36, 0.08);
+}
+html[data-theme='light'] .lp-rot {
+  color: #3f6a14;
+}
+html[data-theme='light'] .lp-strip-track span {
+  color: var(--ink-2);
+}
+/* the hero and "a day in your shop" are photographic bands: they keep a dark base and fade into it in both themes */
+.sc,
+.lp-daysec {
+  --bg: #06130c;
+}
+.lp-daysec {
+  background: var(--bg);
+}
+html[data-theme='light'] .lp-tag,
+html[data-theme='light'] .lp-fact-n strong,
+html[data-theme='light'] .lp-fact-n b {
+  color: #35630f;
+}
+html[data-theme='light'] .sc .lp-tag,
+html[data-theme='light'] .lp-daysec .lp-tag {
+  color: var(--lime);
+}
+html[data-theme='light'] .lp-tag i {
+  background: #35630f;
+}
+html[data-theme='light'] .sc .lp-tag i,
+html[data-theme='light'] .lp-daysec .lp-tag i {
+  background: var(--lime);
+}
+
+/* the three controls in the header are one height */
+.lp-right > * {
+  box-sizing: border-box;
+  height: 42px;
+}
+.lp-right > .lp-pill {
+  padding-block: 0;
+}
+
+/* ---- details: typography, micro-interactions, progress, entrance --------------------------------------------------------------------------- */
+/* typography: balanced headings, tidy paragraphs, steady numbers, one clear hierarchy of size, weight and colour */
+.landing h1,
+.landing h2,
+.landing h3 {
+  text-wrap: balance;
+}
+.landing p {
+  text-wrap: pretty;
+}
+.lp-fact-n,
+.lp-day time,
+.rl {
+  font-variant-numeric: tabular-nums;
+}
+.sc-copy h1 {
+  letter-spacing: -0.04em;
+}
+.lp-head h2,
+.lp-hero h2,
+.lp-final h2 {
+  letter-spacing: -0.035em;
+}
+
+/* one focus ring for every control on the page */
+.landing :is(button, select, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+html[data-theme='light'] .landing :is(.lp-top, .lp-hero, .lp-sec:not(.lp-daysec), .lp-foot) :is(button, select, a):focus-visible {
+  outline-color: #35630f;
+}
+
+/* micro-interactions: every control answers a hover and a press */
+.lp-pill:active,
+.lp-ghost:active {
+  transform: translateY(0) scale(0.97);
+}
+.lp-pill .lp-go {
+  transition: transform 0.2s ease;
+}
+.lp-pill:hover .lp-go {
+  transform: translateX(4px);
+}
+.lp-ghost {
+  transition:
+    transform 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.lp-ghost:hover {
+  transform: translateY(-2px);
+}
+.lp-links button {
+  position: relative;
+}
+.lp-links button::after {
+  content: '';
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 3px;
+  height: 2px;
+  background: var(--lime);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.2s ease;
+}
+html[data-theme='light'] .lp-links button::after {
+  background: #35630f;
+}
+.lp-links button:hover::after,
+.lp-links button:focus-visible::after {
+  transform: scaleX(1);
+}
+.lp-lang,
+.lp-chips li,
+.lp-hello button,
+.lp-facts > div {
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease;
+}
+.lp-lang:hover,
+.lp-chips li:hover,
+.lp-hello button:hover,
+.lp-facts > div:hover {
+  border-color: var(--lime);
+}
+html[data-theme='light'] .lp-lang:hover,
+html[data-theme='light'] .lp-chips li:hover,
+html[data-theme='light'] .lp-hello button:hover,
+html[data-theme='light'] .lp-facts > div:hover {
+  border-color: #35630f;
+}
+.lp-hello button:hover,
+.lp-facts > div:hover {
+  transform: translateY(-3px);
+}
+.lp-theme-ico {
+  transition: transform 0.35s ease;
+}
+.lp-theme:hover .lp-theme-ico {
+  transform: rotate(35deg);
+}
+.lp-theme:active .lp-theme-ico {
+  transform: rotate(180deg) scale(0.85);
+}
+
+/* the header is sticky; once the page has moved it gets an outline, and a thin line shows the reading progress */
+.lp-top {
+  transition: border-color 0.2s ease;
+}
+.lp-top:not(.moved) {
+  border-bottom-color: transparent;
+}
+.lp-progress {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 100%;
+  height: 3px;
+  background: var(--lime);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+html[data-theme='light'] .lp-progress {
+  background: #35630f;
+}
+
+/* entrance: the page fades in once it is built */
+@media (prefers-reduced-motion: no-preference) {
+  .landing {
+    animation: lp-enter 0.7s ease both;
+  }
+  @keyframes lp-enter {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* parallax: the picture is taller than its band and drifts inside it (the `translate` property, so it never fights the other transitions) */
+.lp-day-bg img {
+  inset: -9% 0;
+  height: 118%;
+  translate: 0 var(--py, 0%);
+}
+.lp-final-film,
+.lp-final-shade {
+  inset: -9% 0;
+  height: 118%;
+}
+.lp-final-film {
+  translate: 0 var(--py, 0%);
+}
+
+/* parallax (parallax.js): the hero film is taller than the screen so it can drift behind the words without showing an edge */
+.sc-video {
+  inset: -10% 0;
+  height: 120%;
 }
