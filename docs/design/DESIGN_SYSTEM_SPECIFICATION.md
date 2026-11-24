@@ -64,7 +64,7 @@ Designed, not inverted: separate palettes above; photographs keep their own brig
 
 ## 7. Media
 
-- Hero film: 1280 px wide MP4, muted, looping, plays only while on screen and is paused under reduced motion (the first frame shows; there is no separate poster image).
+- Hero film: 1280 px wide MP4 (a rice-field clip, 12 MB, re-encoded from a 51 MB 2560 px original with the Windows media transcoder), muted, looping, plays only while on screen and is paused under reduced motion (the first frame shows; there is no separate poster image).
 - Closing film: loads and plays only near the viewport.
 - Card film (customers): plays on hover / touch only.
 - Photographs: 3840 px wide JPEG (2400 px for the two portrait shots), lazy-loaded below the fold.

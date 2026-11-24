@@ -1776,3 +1776,16 @@ html[data-theme='light'] .lp-progress {
   inset: -10% 0;
   height: 120%;
 }
+
+/* narrow phones: the header controls stay on one line (the brand keeps its mark and loses its words) */
+.lp-right .lp-pill {
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .lp-nav .lp-logo span {
+    display: none;
+  }
+  .lp-lang {
+    max-width: 7rem;
+  }
+}
