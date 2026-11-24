@@ -17,7 +17,7 @@ export function heroScene(copy) {
     tabindex: '-1',
   });
   video.muted = true;
-  video.src = src('video/hero-aerial.mp4');
+  video.src = src('video/hero-rice.mp4');
   const hint = h('div', { class: 'sc-hint', 'aria-hidden': 'true' }, h('i', {}), h('span', {}, 'Scroll'));
   const text = h('div', { class: 'sc-copy', 'data-px-top': '-0.16', 'data-px-fade': 'true' }, copy);
   const stage = h(
