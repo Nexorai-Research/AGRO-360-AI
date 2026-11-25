@@ -6157,15 +6157,15 @@ main {
   line-height: 1;
 }
 
-/* ---- home: quick actions in a right sidebar, slide-over window ---- */
+/* ---- home: quick actions in a left sidebar, slide-over window ---- */
 .pd-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 .pd-layout.side-collapsed {
-  grid-template-columns: minmax(0, 1fr) 48px;
+  grid-template-columns: 48px minmax(0, 1fr);
 }
 .pd-layout.no-side {
   grid-template-columns: minmax(0, 1fr);
@@ -6604,4 +6604,18 @@ main {
   .grid2.pref-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Home: the Biggest stock lines card is as tall as its own rows, not stretched to the taller Collect from card beside it */
+.pd-card.fit {
+  align-self: start;
+}
+
+/* Home: the Quick actions panel is as tall as its own buttons (the global aside rule would make it screen high), and the page keeps the floating Ask AI button clear of the last card */
+.pd-side {
+  height: auto;
+  overflow: visible;
+}
+.pd-layout {
+  padding-bottom: 28px;
 }
