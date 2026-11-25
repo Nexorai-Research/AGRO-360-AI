@@ -7,7 +7,7 @@ const day = (v, end) => new Date(new Date(`${v}T00:00:00`).getTime() + (end ? 86
 
 export async function franchiseAuditPage(ctx) {
   const root = h('div');
-  const filter = { action: '', entity: '', actor: '', from: '', to: '' };
+  const filter = { action: '', actor: '', from: '', to: '' };
   let items = [];
   let more = null;
 
@@ -16,7 +16,6 @@ export async function franchiseAuditPage(ctx) {
       'GET',
       `/audit${qs({
         action: filter.action,
-        entity: filter.entity,
         actor: filter.actor,
         from: filter.from ? day(filter.from, false) : '',
         to: filter.to ? day(filter.to, true) : '',
@@ -75,7 +74,6 @@ export async function franchiseAuditPage(ctx) {
           'div',
           { class: 'toolbar' },
           text('action', 'Action, e.g. identity.user.unlock'),
-          text('entity', 'Entity'),
           text('actor', 'User id (from Users)'),
           date('from', 'From'),
           date('to', 'To'),
@@ -84,11 +82,6 @@ export async function franchiseAuditPage(ctx) {
           [
             { title: 'When', hint: 'Time the action happened.', render: (x) => fmtDate(x.at) },
             { title: 'Action', hint: 'The event or operation that was run, for example identity.user.create.', render: (x) => x.action },
-            {
-              title: 'Entity',
-              hint: 'The record the action was done to: its type and the start of its id.',
-              render: (x) => `${x.targetType}${x.targetId ? ` ${x.targetId.slice(0, 8)}` : ''}`,
-            },
             {
               title: 'User',
               hint: 'Who ran the action: the person, or system for a background job.',

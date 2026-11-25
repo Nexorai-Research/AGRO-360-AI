@@ -1,4 +1,5 @@
 import { applyFieldConfig } from './fieldconfig.js';
+import { ico } from './icons.js';
 
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
 // so a hostile franchise name or incident note cannot inject markup (enforced by tests/integration/web-app.test.ts).
@@ -1255,6 +1256,26 @@ export const confirmDialog = (title, message, label = 'Confirm') => formDialog({
 /** Wraps a button action: disables the button, shows errors as a toast, runs `after` on success. */
 export function action(label, fn, { cls = 'btn small', after } = {}) {
   const b = h('button', { type: 'button', class: cls }, label);
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      await fn();
+      if (after) await after();
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+/**
+ * A row action drawn as an icon: a square button with a hover tooltip and an accessible name (both are `label`). Same behaviour as `action` (disabled while it runs, errors as a toast,
+ * `after` on success). `cls` adds 'danger' for a destructive action so it stays visibly different.
+ */
+export function iconAction(icon, label, fn, { cls = '', after } = {}) {
+  const b = h('button', { type: 'button', class: `btn small icon-btn${cls ? ` ${cls}` : ''}`, title: label, 'aria-label': label }, ico(icon));
   b.addEventListener('click', async () => {
     b.disabled = true;
     try {

@@ -1,7 +1,7 @@
 // Document library (M03): upload, find, preview/download, replace (keeps every version), deactivate, restore and delete. The server checks the file's real content and
 // refuses a file already in the library.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, liveSearch, page, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, iconAction, liveSearch, page, table, toast } from '../ui.js';
 
 const STATUS = { ACTIVE: ['Active', 'ok'], EXPIRING_SOON: ['Expiring soon', 'warn'], EXPIRED: ['Expired', 'bad'], INACTIVE: ['Inactive', 'off'] };
 const CATEGORIES = ['GENERAL', 'LICENCE', 'CERTIFICATE', 'CONTRACT', 'INVOICE', 'COMPLIANCE', 'OTHER'];
@@ -102,25 +102,27 @@ export async function documentsPage(ctx) {
   }
 
   function rowActions(d) {
+    // icons, one compact row: every icon has a hover tooltip and an accessible name; Deactivate and Delete keep the red look
     const wrap = h(
       'div',
-      { class: 'row-actions' },
-      action('Download', () => open(d)),
-      action('Versions', () => history(d)),
+      { class: 'row-actions icon-row' },
+      iconAction('download', 'Download', () => open(d)),
+      iconAction('history', 'Versions', () => history(d)),
     );
     if (can('org.document.manage')) {
-      wrap.append(action('Replace', () => replace(d)));
+      wrap.append(iconAction('replace', 'Replace with a new version', () => replace(d)));
       wrap.append(
         d.active
-          ? action('Deactivate', () => api('POST', `/documents/${d.id}:deactivate`).then(() => toast('Document deactivated')), {
+          ? iconAction('ban', 'Deactivate', () => api('POST', `/documents/${d.id}:deactivate`).then(() => toast('Document deactivated')), {
               after: () => load(),
-              cls: 'btn small danger',
+              cls: 'danger',
             })
-          : action('Restore', () => api('POST', `/documents/${d.id}:restore`).then(() => toast('Document restored')), { after: () => load() }),
+          : iconAction('restore', 'Restore', () => api('POST', `/documents/${d.id}:restore`).then(() => toast('Document restored')), { after: () => load() }),
       );
       // the same permission that uploads and replaces may delete; the server checks it again
       wrap.append(
-        action(
+        iconAction(
+          'trash',
           'Delete',
           async () => {
             const ok = await confirmDialog(
@@ -132,7 +134,7 @@ export async function documentsPage(ctx) {
             await api('DELETE', `/documents/${d.id}`);
             toast('Document deleted');
           },
-          { after: () => load(), cls: 'btn small danger' },
+          { after: () => load(), cls: 'danger' },
         ),
       );
     }

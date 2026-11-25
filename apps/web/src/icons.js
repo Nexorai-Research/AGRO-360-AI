@@ -57,6 +57,15 @@ const SHAPES = {
   'volume-off': [P('M11 5 6 9H3v6h3l5 4z'), P('M22 9l-6 6'), P('M16 9l6 6')],
   x: [P('M18 6 6 18'), P('M6 6l12 12')],
   activity: [P('M3 12h4l3-8 4 16 3-8h4')],
+  eye: [P('M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z'), C(12, 12, 3)],
+  edit: [P('M12 20h9'), P('M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z')],
+  trash: [P('M3 6h18'), P('M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2'), P('M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6'), P('M10 11v6'), P('M14 11v6')],
+  history: [P('M3 12a9 9 0 1 0 3-6.7'), P('M3 3v6h6'), P('M12 7v5l3 2')],
+  replace: [P('M17 1l4 4-4 4'), P('M3 11V9a4 4 0 0 1 4-4h14'), P('M7 23l-4-4 4-4'), P('M21 13v2a4 4 0 0 1-4 4H3')],
+  restore: [P('M1 4v6h6'), P('M3.5 15a9 9 0 1 0 2.1-9.4L1 10')],
+  ban: [C(12, 12, 9), P('M5.6 5.6l12.8 12.8')],
+  'check-circle': [C(12, 12, 9), P('M8 12.5l2.7 2.7L16 9.5')],
+  'alert-circle': [C(12, 12, 9), P('M12 8v5'), P('M12 16.5h.01')],
 };
 
 /** An inline SVG icon by name; an unknown name gives an empty icon, never an error. */
