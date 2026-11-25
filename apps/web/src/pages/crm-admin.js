@@ -17,7 +17,12 @@ export function tabbed(ctx, name, title, sub, tabs) {
   const bar = h('div', { class: `tabs${tabs.length > 8 ? ' tabs-fill' : ''}`, role: 'tablist' });
   let cur = sessionStorage.getItem(`agro360.tab.${name}`);
   if (!ok.some((t) => t[0] === cur)) cur = ok[0]?.[0];
-  const show = async () => {
+  // show() redraws the tab on screen; show('key') first moves to that tab (a name that is not a tab of this screen is ignored)
+  const show = async (to) => {
+    if (typeof to === 'string' && ok.some((t) => t[0] === to)) {
+      cur = to;
+      sessionStorage.setItem(`agro360.tab.${name}`, to);
+    }
     bar.replaceChildren(
       ...ok.map(([k, label]) =>
         h(

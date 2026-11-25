@@ -52,3 +52,20 @@ export const shares = (values) => {
   const total = values.reduce((s, v) => s + Math.max(0, num(v)), 0);
   return values.map((v) => (total > 0 ? Math.round((Math.max(0, num(v)) / total) * 1000) / 10 : 0));
 };
+
+/**
+ * A clean value axis: steps of 1, 2 or 5 times a power of ten (never 707.25 or 1.4K) that start at or below the lowest value and end at or above the highest, about `count` of them.
+ * Pure. Returns { lo, hi, ticks }.
+ */
+export function niceScale(min, max, count = 4) {
+  const range = max - min || Math.abs(max) || 1;
+  const rough = range / count;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const norm = rough / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const lo = Math.floor(min / step + 1e-9) * step;
+  const hi = Math.ceil(max / step - 1e-9) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.abs(v) < step / 1e6 ? 0 : Math.round(v * 1e6) / 1e6);
+  return { lo, hi, ticks };
+}

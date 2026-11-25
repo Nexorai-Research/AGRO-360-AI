@@ -321,6 +321,7 @@ export class ReportingController extends CrmBase {
         ['margin', 'Margin'],
         ['marginPct', 'Margin %'],
         ['discount', 'Discount'],
+        ['discountPct', 'Discount %'],
       ),
       (d) => d.rows,
     );
