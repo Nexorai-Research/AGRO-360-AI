@@ -80,6 +80,9 @@ export async function login({ fresh = false } = {}) {
     code_challenge_method: 'S256',
   });
   if (fresh) q.set('prompt', 'login'); // sensitive action: Keycloak must ask for the password again
+  // the sign-in screen opens in the language the person chose in the app (the theme has English, Hindi and Marathi; any other value falls back to English there)
+  const ui = document.documentElement.lang;
+  if (['en', 'hi', 'mr'].includes(ui)) q.set('ui_locales', ui);
   location.assign(`${config.issuer}/protocol/openid-connect/auth?${q}`);
 }
 
