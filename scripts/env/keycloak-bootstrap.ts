@@ -92,6 +92,10 @@ async function ensureRealmSecurity(t: string): Promise<void> {
     ssoSessionIdleTimeout: 7 * 24 * 3600,
     // the sign-in screens in the product's look (infra/keycloak/themes/agro360, mounted into the Keycloak container)
     loginTheme: 'agro360',
+    // the sign-in screens speak the three committed languages; the theme carries their words (infra/keycloak/themes/agro360/login/messages)
+    internationalizationEnabled: true,
+    supportedLocales: ['en', 'hi', 'mr'],
+    defaultLocale: 'en',
     revokeRefreshToken: true,
     refreshTokenMaxReuse: 0,
     bruteForceProtected: true,

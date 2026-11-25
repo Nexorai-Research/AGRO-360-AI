@@ -1,307 +1,428 @@
-/* AGRO 360 AI sign-in: the same dark forest surface as the landing page, whatever the browser's colour scheme. Loaded after the Keycloak v2 styles. */
+/* AGRO 360 AI sign-in: a split screen in the product's flat design (solid fills, 1 px outlines, no blur, no shadow, no gradient). Loaded after the Keycloak v2 styles.
+   Left: the agricultural story (picture, short film on wide screens, three input categories) on a dark tint, in both themes. Right: the sign-in, which follows the visitor's
+   light / dark setting (Keycloak puts `pf-v5-theme-dark` on <html> from the browser's colour scheme). Words come from the theme messages (en, hi, mr). */
+
+/* ---- tokens ---------------------------------------------------------------------------------------------------------------------------------- */
 :root,
-html,
+html {
+  color-scheme: light;
+  --agro-bg: #f8f8f2;
+  --agro-surface: #ffffff;
+  --agro-field: #ffffff;
+  --agro-ink: #202923;
+  --agro-ink-2: #55665b;
+  --agro-line: rgba(18, 59, 42, 0.2);
+  --agro-accent: #237a46; /* primary button, links */
+  --agro-accent-ink: #ffffff;
+  --agro-accent-hover: #1b6238;
+  --agro-focus: #237a46;
+  --agro-danger: #b4232a;
+  --agro-danger-soft: #fdecea;
+  --agro-dur: 0.2s;
+  --agro-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --pf-v5-global--primary-color--100: var(--agro-accent);
+  --pf-v5-global--link--Color: var(--agro-accent);
+  --pf-v5-global--Color--100: var(--agro-ink);
+  --pf-v5-global--Color--200: var(--agro-ink-2);
+  --pf-v5-global--BorderColor--100: var(--agro-line);
+}
 html.pf-v5-theme-dark {
   color-scheme: dark;
-  --agro-bg: #06130c;
+  --agro-bg: #0c1812;
+  --agro-surface: #14231b;
+  --agro-field: #0c1812;
   --agro-ink: #eaf3ec;
   --agro-ink-2: #9db4a4;
-  --agro-line: rgba(190, 255, 210, 0.14);
-  --agro-lime: #d9f26b;
-  --agro-lime-ink: #16240a;
-  --pf-v5-global--primary-color--100: #d9f26b;
-  --pf-v5-global--primary-color--200: #c4e34f;
-  --pf-v5-global--link--Color: #d9f26b;
-  --pf-v5-global--link--Color--hover: #eaff9a;
-  --pf-v5-global--Color--100: #eaf3ec;
-  --pf-v5-global--Color--200: #9db4a4;
-  --pf-v5-global--BorderColor--100: rgba(190, 255, 210, 0.2);
+  --agro-line: rgba(190, 255, 210, 0.22);
+  --agro-accent: #d9f26b; /* the product's lime on dark */
+  --agro-accent-ink: #16240a;
+  --agro-accent-hover: #e6ff7a;
+  --agro-focus: #d9f26b;
+  --agro-danger: #ff8f85;
+  --agro-danger-soft: rgba(255, 107, 94, 0.12);
 }
 
+html,
 body,
-body#keycloak-bg,
-.pf-v5-c-login {
-  min-height: 100vh;
+body#keycloak-bg {
+  margin: 0;
+  min-height: 100dvh;
   color: var(--agro-ink);
-  background:
-    radial-gradient(900px circle at 10% 6%, rgba(31, 138, 76, 0.6), transparent 60%),
-    radial-gradient(700px circle at 94% 20%, rgba(182, 217, 58, 0.3), transparent 60%),
-    radial-gradient(900px circle at 50% 115%, rgba(15, 110, 106, 0.55), transparent 60%), var(--agro-bg) !important;
+  background: var(--agro-bg) !important;
   font-family:
     system-ui,
     -apple-system,
     'Segoe UI Variable',
     'Segoe UI',
+    'Noto Sans Devanagari',
     Roboto,
     Arial,
     sans-serif;
+  line-height: 1.5;
 }
-/* the faint grid of the landing page */
 body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background-image: linear-gradient(var(--agro-line) 1px, transparent 1px), linear-gradient(90deg, var(--agro-line) 1px, transparent 1px);
-  background-size: 64px 64px;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 25%, #000 0%, transparent 70%);
-  mask-image: radial-gradient(ellipse at 50% 25%, #000 0%, transparent 70%);
-  opacity: 0.5;
-}
-.pf-v5-c-login__container {
-  position: relative;
-  grid-template-columns: minmax(0, 30rem);
-  justify-content: center;
+  display: none; /* the earlier theme's grid */
 }
 
-/* ---- the brand above the card: logo, name, one line ---------------------------------------------------------------------------------------- */
-.pf-v5-c-login__header {
+/* ---- the split ------------------------------------------------------------------------------------------------------------------------------- */
+.agro-split {
   display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding-bottom: 0.5rem;
+  grid-template-columns: minmax(0, 1.15fr) minmax(420px, 0.85fr);
+  min-height: 100dvh;
 }
-#kc-header-wrapper {
+.agro-auth {
+  display: grid;
+  place-items: center;
+  padding: 32px clamp(20px, 4vw, 56px);
+  background: var(--agro-bg);
+}
+
+/* ---- the story panel (always dark: words over a photograph) ------------------------------------------------------------------------------- */
+.agro-story {
+  --px: 0;
+  --py: 0;
+  position: relative;
   display: flex;
-  flex-direction: column;
+  align-items: flex-end;
+  overflow: hidden;
+  min-height: 100dvh;
+  color: #fff;
+  background: #0b2015;
+}
+.agro-story-img,
+.agro-story-video {
+  position: absolute;
+  inset: -3%;
+  width: 106%;
+  height: 106%;
+  object-fit: cover;
+  max-width: none;
+  translate: calc(var(--px) * -14px) calc(var(--py) * -10px); /* the far layer drifts the most against the words */
+  transition: translate 0.5s var(--agro-ease);
+}
+.agro-story-video {
+  opacity: 0;
+  transition:
+    opacity 0.9s ease,
+    translate 0.5s var(--agro-ease);
+}
+.agro-story-video.on {
+  opacity: 1;
+}
+.agro-story-shade {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 19, 12, 0.46);
+}
+.agro-story-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 20px;
+  width: min(44rem, 100%);
+  padding: clamp(28px, 4.5vw, 72px);
+  translate: calc(var(--px) * 6px) calc(var(--py) * 4px);
+  transition: translate 0.5s var(--agro-ease);
+}
+.agro-story-brand {
+  display: none; /* on a wide screen the brand sits above the sign-in; the banner on a phone shows it here */
+
   align-items: center;
   gap: 12px;
-  font-size: 0 !important; /* the realm's own display name is replaced by the brand below */
-  letter-spacing: 0;
-}
-#kc-header-wrapper::before {
-  content: '';
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: url('../img/logo.svg') center / contain no-repeat;
-  box-shadow:
-    0 0 0 1px rgba(217, 242, 107, 0.35),
-    0 0 40px rgba(217, 242, 107, 0.25);
-}
-#kc-header-wrapper::after {
-  content: 'AGRO 360 AI';
-  font-size: 1.7rem;
+  font-size: 1.15rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
+}
+.agro-story-brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  outline: 1px solid rgba(217, 242, 107, 0.5);
+}
+.agro-story h2 {
+  margin: 0;
+  max-width: 16ch;
+  font-size: clamp(2rem, 3.8vw, 3.6rem);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
   color: #fff;
 }
-.pf-v5-c-login__header::after {
-  content: 'Run your agro shop, from seed to shelf.';
-  font-size: 0.95rem;
-  color: var(--agro-ink-2);
+.agro-story p {
+  margin: 0;
+  max-width: 34rem;
+  font-size: clamp(1rem, 1.3vw, 1.2rem);
+  color: #e3efe6;
+  text-wrap: pretty;
+}
+.agro-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agro-chips li {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 14px;
+  background: #07150d;
+}
+.agro-chips img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  transition: transform 0.4s var(--agro-ease);
+}
+.agro-chips li:hover img {
+  transform: scale(1.06);
+}
+.agro-chips span {
+  padding: 8px 10px 10px;
+  font-size: 0.85rem;
+  font-weight: 650;
   text-align: center;
 }
 
-/* ---- the card -------------------------------------------------------------------------------------------------------------------------------- */
-.pf-v5-c-login__main {
-  color: var(--agro-ink);
-  background: rgba(255, 255, 255, 0.05) !important;
-  border: 1px solid var(--agro-line);
-  border-radius: 26px;
-  box-shadow:
-    0 40px 100px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(217, 242, 107, 0.04) inset;
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
-  overflow: visible;
+/* entrance: the story words rise in one after another; the card fades in (not with reduced motion) */
+@media (prefers-reduced-motion: no-preference) {
+  .agro-story-content > * {
+    animation: agro-rise 0.7s var(--agro-ease) both;
+  }
+  .agro-story-content > :nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .agro-story-content > :nth-child(3) {
+    animation-delay: 0.16s;
+  }
+  .agro-story-content > :nth-child(4) {
+    animation-delay: 0.24s;
+  }
+  .pf-v5-c-login__main {
+    animation: agro-fade 0.6s ease both;
+  }
+  @keyframes agro-rise {
+    from {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+  }
+  @keyframes agro-fade {
+    from {
+      opacity: 0;
+    }
+  }
 }
-.pf-v5-c-login__main-header {
-  border: 0;
+
+/* ---- the sign-in side --------------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-login {
+  display: block;
+  min-height: 0;
+  width: 100%;
+  padding: 0;
+  background: transparent !important;
 }
-.pf-v5-c-login__main-header-desc,
-.pf-v5-c-title,
-#kc-page-title {
-  color: #fff;
-  font-weight: 750;
+.pf-v5-c-login__container {
+  display: grid;
+  grid-template-columns: minmax(0, 28rem);
+  justify-content: center;
+  gap: 18px;
+  padding: 0;
+}
+.pf-v5-c-login__header {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 0;
+}
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  font-size: 0 !important; /* the realm's display name is replaced by the brand below */
+  letter-spacing: 0; /* the hidden realm name must not take up room */
+}
+#kc-header-wrapper::before {
+  content: '';
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: url('../img/logo.svg') center / contain no-repeat;
+  outline: 1px solid var(--agro-line);
+}
+#kc-header-wrapper::after {
+  content: 'AGRO 360 AI';
+  font-size: 1.35rem;
+  font-weight: 800;
   letter-spacing: -0.02em;
-}
-.pf-v5-c-form__label-text,
-.pf-v5-c-form__label,
-label,
-.pf-v5-c-check__label {
   color: var(--agro-ink);
-  font-weight: 600;
 }
-.pf-v5-c-helper-text__item-text,
-.subtitle,
-#kc-info-message,
-.pf-v5-c-login__main-footer-band-item {
+.agro-lede {
+  margin: 0;
+  font-size: 0.95rem;
   color: var(--agro-ink-2);
 }
 
-/* ---- fields ---------------------------------------------------------------------------------------------------------------------------------- */
-.pf-v5-c-form-control,
-.pf-v5-c-form-control input,
-.pf-v5-c-form-control select,
-select {
-  color: var(--agro-ink) !important;
-  background-color: rgba(255, 255, 255, 0.06) !important;
-  border-radius: 12px;
-  --pf-v5-c-form-control--BorderColor: var(--agro-line);
+.pf-v5-c-login__main {
+  color: var(--agro-ink);
+  background: var(--agro-surface) !important;
+  border: 1px solid var(--agro-line);
+  border-radius: 18px;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overflow: visible;
 }
-.pf-v5-c-form-control {
-  border: 1px solid var(--agro-line) !important;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
+.pf-v5-c-login__main-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 28px 28px 0;
+  border: 0;
 }
-.pf-v5-c-form-control:focus-within,
-.pf-v5-c-form-control:focus {
-  border-color: var(--agro-lime) !important;
-  box-shadow: 0 0 0 3px rgba(217, 242, 107, 0.2);
+/* the language list sits under the title, inside the card */
+.pf-v5-c-login__main-header-utilities {
+  grid-column: 1;
+  grid-row: 2;
+  position: static;
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
+  margin: 0;
 }
-.pf-v5-c-form-control::after,
-.pf-v5-c-form-control:focus-within::after {
-  display: none;
+.pf-v5-c-login__main-header-utilities > * {
+  position: relative;
+  min-width: 11rem;
 }
-.pf-v5-c-form-control input {
+.pf-v5-c-login__main-header-utilities select {
+  width: 100%;
+  border: 0 !important; /* the box around it already has the outline */
   background: transparent !important;
+  min-height: 42px;
+  padding: 0 40px 0 14px;
+  font-size: 0.95rem;
+  appearance: none;
+  cursor: pointer;
 }
-input:-webkit-autofill {
-  -webkit-text-fill-color: var(--agro-ink);
-  -webkit-box-shadow: 0 0 0 40px #12301f inset;
+.pf-v5-c-login__main-header-utilities .pf-v5-c-form-control__utilities {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  padding: 0 14px 0 0;
+  pointer-events: none;
+  color: var(--agro-ink-2);
 }
-.pf-v5-c-form-control.pf-m-error,
-.pf-v5-c-form-control[aria-invalid='true'] {
-  border-color: #ff6b5e !important;
-}
-.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+#kc-page-title,
+.pf-v5-c-title {
+  margin: 0;
   color: var(--agro-ink);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--agro-line);
-  border-radius: 12px;
+  font-size: clamp(1.5rem, 2.4vw, 1.8rem);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
 }
-.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:hover {
-  background: rgba(255, 255, 255, 0.12);
+.pf-v5-c-login__main-body {
+  padding: 16px 28px 8px;
 }
-select option {
-  color: #111;
+.pf-v5-c-login__main-footer {
+  padding: 0 28px 24px;
 }
-
-/* ---- buttons and links ---------------------------------------------------------------------------------------------------------------------- */
-.pf-v5-c-button.pf-m-primary {
-  --pf-v5-c-button--m-primary--Color: var(--agro-lime-ink);
-  --pf-v5-c-button--m-primary--BackgroundColor: var(--agro-lime);
-  --pf-v5-c-button--m-primary--hover--BackgroundColor: #e6ff7a;
-  --pf-v5-c-button--m-primary--hover--Color: var(--agro-lime-ink);
-  min-height: 48px;
-  border-radius: 999px;
-  font-weight: 750;
-  letter-spacing: 0.01em;
-  color: var(--agro-lime-ink);
-  background-color: var(--agro-lime);
-  box-shadow: 0 12px 34px rgba(217, 242, 107, 0.25);
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease;
+.pf-v5-c-login__header {
+  grid-row: 1;
 }
-.pf-v5-c-button.pf-m-primary:hover,
-.pf-v5-c-button.pf-m-primary:focus {
-  transform: translateY(-2px);
-  box-shadow: 0 16px 40px rgba(217, 242, 107, 0.4);
+.pf-v5-c-login__main {
+  grid-row: 2;
 }
-.pf-v5-c-button.pf-m-secondary,
-.pf-v5-c-button.pf-m-tertiary {
-  color: var(--agro-ink);
-  border-radius: 999px;
-  border-color: var(--agro-line);
-  background: transparent;
-}
-a,
-.pf-v5-c-button.pf-m-link {
-  color: var(--agro-lime);
-}
-a:hover {
-  color: #eaff9a;
-}
-a:focus-visible,
-button:focus-visible,
-input:focus-visible {
-  outline: 3px solid var(--agro-lime);
-  outline-offset: 2px;
-}
-.pf-v5-c-check__input:checked {
-  accent-color: var(--agro-lime);
-}
-
-/* ---- messages -------------------------------------------------------------------------------------------------------------------------------- */
-.pf-v5-c-alert {
-  color: var(--agro-ink);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--agro-line);
-  border-radius: 14px;
-}
-.pf-v5-c-alert.pf-m-danger {
-  border-color: rgba(255, 107, 94, 0.55);
-  background: rgba(255, 107, 94, 0.1);
-}
-.pf-v5-c-alert.pf-m-success {
-  border-color: rgba(78, 227, 160, 0.5);
-}
-.pf-v5-c-alert.pf-m-warning {
-  border-color: rgba(255, 181, 71, 0.55);
-}
-.pf-v5-c-alert__title {
-  color: var(--agro-ink);
+.agro-help {
+  grid-row: 3;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--agro-ink-2);
 }
 .pf-v5-c-login__footer,
 .pf-v5-c-login__footer a {
   color: var(--agro-ink-2);
 }
 
-@media (max-width: 520px) {
-  .pf-v5-c-login__main {
-    border-radius: 20px;
-  }
+label,
+.pf-v5-c-form__label,
+.pf-v5-c-form__label-text,
+.pf-v5-c-check__label {
+  color: var(--agro-ink);
+  font-weight: 650;
 }
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-  }
+.subtitle,
+#kc-info-message,
+.pf-v5-c-helper-text__item-text,
+.pf-v5-c-login__main-footer-band-item {
+  color: var(--agro-ink-2);
 }
-
-/* ---- polish: one-line title, one focus ring, even fields ----------------------------------------------------------------------------------------- */
-.pf-v5-c-login__container {
-  grid-template-columns: minmax(0, 32rem);
-  gap: 18px;
-}
-.pf-v5-c-login__main-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  padding: 2.2rem 2.2rem 0;
-}
-.pf-v5-c-login__main-header-utilities {
-  justify-self: start;
-}
-#kc-page-title {
-  font-size: 1.7rem;
-  line-height: 1.2;
-  white-space: normal;
-}
-.pf-v5-c-login__main-body {
-  padding: 1rem 2.2rem 0.6rem;
-}
-.pf-v5-c-login__main-footer {
-  padding: 0 2.2rem 1.6rem;
+.pf-v5-c-form {
+  --pf-v5-c-form--GridGap: 16px;
 }
 .pf-v5-c-form__group {
+  display: grid;
   gap: 8px;
+  margin: 0;
 }
-/* only the field box shows focus: the bare input inside it must not draw a second ring */
-.pf-v5-c-form-control input,
-.pf-v5-c-form-control input:focus,
-.pf-v5-c-form-control input:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-  border: 0 !important;
-  min-height: 44px;
-}
-.pf-v5-c-form-control {
-  min-height: 46px;
+
+/* ---- fields ---------------------------------------------------------------------------------------------------------------------------------- */
+.pf-v5-c-form-control,
+select {
   display: flex;
   align-items: center;
+  min-height: 48px;
+  color: var(--agro-ink) !important;
+  background-color: var(--agro-field) !important;
+  border: 1px solid var(--agro-line) !important;
+  border-radius: 12px !important;
+  transition:
+    border-color var(--agro-dur) ease,
+    outline-color var(--agro-dur) ease;
+}
+.pf-v5-c-form-control::before,
+.pf-v5-c-form-control::after,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::before,
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
+  display: none !important;
+  border: 0 !important;
+}
+.pf-v5-c-form-control input {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  color: var(--agro-ink) !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 12px;
+  outline: none !important;
+  box-shadow: none !important;
+  font-size: 1rem;
+}
+.pf-v5-c-form-control:hover {
+  border-color: var(--agro-ink-2) !important;
+}
+.pf-v5-c-form-control:focus-within {
+  border-color: var(--agro-focus) !important;
+  outline: 2px solid var(--agro-focus);
+  outline-offset: 1px;
+}
+.pf-v5-c-form-control[aria-invalid='true'],
+.pf-v5-c-form-control.pf-m-error,
+.pf-v5-c-form-control:has(input[aria-invalid='true']) {
+  border-color: var(--agro-danger) !important;
+}
+input:-webkit-autofill {
+  -webkit-text-fill-color: var(--agro-ink);
+  -webkit-box-shadow: 0 0 0 40px var(--agro-field) inset;
 }
 .pf-v5-c-input-group {
   display: flex;
@@ -310,136 +431,234 @@ input:focus-visible {
 }
 .pf-v5-c-input-group__item.pf-m-fill {
   flex: 1;
+  min-width: 0;
 }
 .pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
-  height: 100%;
-  min-width: 46px;
-}
-#forgot-password-link,
-.pf-v5-c-login__main-body a[href*='reset-credentials'] {
-  font-size: 0.9rem;
-}
-#kc-form-buttons {
-  margin-top: 1.4rem;
-}
-.pf-v5-c-login__header::after {
-  margin-bottom: 4px;
-}
-/* a thin line of help under the card */
-.pf-v5-c-login__main::after {
-  content: 'Trouble signing in? Ask your franchise admin to reset your password.';
-  display: block;
-  padding: 0 2.2rem 1.6rem;
-  font-size: 0.82rem;
-  color: var(--agro-ink-2);
-}
-
-/* PatternFly draws its own 1px frame with ::before / ::after; ours replaces it, so the two never show as stray corner lines */
-.pf-v5-c-form-control::before,
-.pf-v5-c-form-control::after,
-.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::before,
-.pf-v5-c-input-group .pf-v5-c-button.pf-m-control::after {
-  border: 0 !important;
-  display: none !important;
-}
-.pf-v5-c-input-group__item .pf-v5-c-form-control,
-.pf-v5-c-input-group__item .pf-v5-c-form-control input {
-  border-radius: 12px !important;
-}
-.pf-v5-c-input-group .pf-v5-c-button.pf-m-control {
+  min-width: 48px;
+  min-height: 48px;
+  color: var(--agro-ink);
+  background: var(--agro-field);
   border: 1px solid var(--agro-line) !important;
   border-radius: 12px !important;
+  transition:
+    border-color var(--agro-dur) ease,
+    transform 0.12s ease;
 }
-
-/* the reason a sign-in failed is read at a glance */
-.pf-v5-c-helper-text__item.pf-m-error,
-.pf-v5-c-helper-text__item-text.pf-m-error,
-.kc-feedback-text {
-  color: #ff8f85 !important;
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:hover {
+  border-color: var(--agro-ink-2) !important;
+}
+.pf-v5-c-input-group .pf-v5-c-button.pf-m-control:active {
+  transform: scale(0.94);
+}
+select option {
+  color: #111;
 }
 .pf-v5-c-form-control__utilities {
   margin-left: auto;
   padding-right: 12px;
 }
 
-/* ---- fits one screen: no scrolling to reach the button ------------------------------------------------------------------------------------------ */
-html,
-body {
-  height: 100%;
-  margin: 0;
-}
-body,
-body#keycloak-bg,
-.pf-v5-c-login {
-  min-height: 100dvh;
-}
-.pf-v5-c-login {
-  display: grid;
-  align-items: center;
-  justify-items: center;
-  padding: 12px 16px;
-  box-sizing: border-box;
-}
-.pf-v5-c-login__container {
-  width: 100%;
-  gap: 10px;
-  padding: 0;
-}
-#kc-header-wrapper {
-  gap: 8px;
-}
-#kc-header-wrapper::before {
-  width: 52px;
-  height: 52px;
-}
-#kc-header-wrapper::after {
-  font-size: 1.4rem;
-}
-.pf-v5-c-login__header::after {
-  font-size: 0.85rem;
-  margin: 0;
-}
-.pf-v5-c-login__main-header {
-  padding: 1.4rem 1.8rem 0;
-}
-#kc-page-title {
-  font-size: 1.45rem;
-}
-.pf-v5-c-login__main-body {
-  padding: 0.6rem 1.8rem 0.2rem;
-}
-.pf-v5-c-login__main-footer {
-  padding: 0 1.8rem 0.6rem;
-}
-.pf-v5-c-form__group {
-  margin: 0;
-}
-.pf-v5-c-form {
-  --pf-v5-c-form--GridGap: 14px;
-  gap: 14px;
-}
-#kc-form-buttons {
-  margin-top: 0.8rem;
-}
+/* ---- buttons and links ---------------------------------------------------------------------------------------------------------------------- */
 .pf-v5-c-button.pf-m-primary {
-  min-height: 44px;
+  min-height: 50px;
+  color: var(--agro-accent-ink);
+  background-color: var(--agro-accent);
+  border: 0;
+  border-radius: 999px;
+  font-size: 1rem;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  box-shadow: none;
+  transition:
+    transform 0.15s ease,
+    background-color var(--agro-dur) ease;
 }
-.pf-v5-c-login__main::after {
-  padding: 0 1.8rem 1.2rem;
-  font-size: 0.78rem;
+.pf-v5-c-button.pf-m-primary:hover,
+.pf-v5-c-button.pf-m-primary:focus {
+  color: var(--agro-accent-ink);
+  background-color: var(--agro-accent-hover);
+  transform: translateY(-2px);
 }
-@media (max-height: 690px) {
-  .pf-v5-c-login__header::after,
-  .pf-v5-c-login__main::after {
+.pf-v5-c-button.pf-m-primary:active {
+  transform: translateY(0) scale(0.98);
+}
+/* loading: the form disables the button when it is submitted; a ring turns inside it */
+.pf-v5-c-button.pf-m-primary:disabled {
+  position: relative;
+  color: transparent;
+  cursor: progress;
+  opacity: 0.85;
+  transform: none;
+}
+.pf-v5-c-button.pf-m-primary:disabled::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border: 2px solid var(--agro-accent-ink);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: agro-spin 0.7s linear infinite;
+}
+@keyframes agro-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pf-v5-c-button.pf-m-secondary,
+.pf-v5-c-button.pf-m-tertiary {
+  color: var(--agro-ink);
+  background: transparent;
+  border-color: var(--agro-line);
+  border-radius: 999px;
+}
+a,
+.pf-v5-c-button.pf-m-link {
+  color: var(--agro-accent);
+  font-weight: 600;
+}
+html:not(.pf-v5-theme-dark) a {
+  color: var(--agro-accent);
+}
+a:hover {
+  color: var(--agro-accent-hover);
+  text-decoration: underline;
+}
+#forgot-password-link,
+.pf-v5-c-login__main-body a[href*='reset-credentials'] {
+  font-size: 0.9rem;
+}
+a:focus-visible,
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--agro-focus);
+  outline-offset: 3px;
+}
+.pf-v5-c-check__input:checked {
+  accent-color: var(--agro-accent);
+}
+
+/* ---- messages: a failed sign-in is read at a glance ---------------------------------------------------------------------------------------------- */
+.pf-v5-c-alert {
+  color: var(--agro-ink);
+  background: var(--agro-surface);
+  border: 1px solid var(--agro-line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.pf-v5-c-alert.pf-m-danger {
+  background: var(--agro-danger-soft);
+  border-color: var(--agro-danger);
+}
+.pf-v5-c-alert.pf-m-success {
+  border-color: var(--agro-accent);
+}
+.pf-v5-c-alert.pf-m-warning {
+  border-color: #b27a00;
+}
+.pf-v5-c-alert__title {
+  color: var(--agro-ink);
+}
+.pf-v5-c-helper-text__item.pf-m-error,
+.pf-v5-c-helper-text__item-text.pf-m-error,
+.kc-feedback-text {
+  color: var(--agro-danger) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-v5-c-alert.pf-m-danger {
+    animation: agro-nudge 0.35s ease both;
+  }
+  @keyframes agro-nudge {
+    20% {
+      transform: translateX(-5px);
+    }
+    60% {
+      transform: translateX(5px);
+    }
+  }
+}
+
+/* ---- tablet and phone: one column; the story becomes a compact banner above the sign-in ---------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .agro-split {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .agro-story {
+    min-height: 0;
+    align-items: stretch;
+  }
+  .agro-story-img {
+    translate: none;
+  }
+  .agro-story-brand {
+    display: flex;
+  }
+  .agro-story-content {
+    gap: 8px;
+    width: 100%;
+    padding: 20px 20px 22px;
+    translate: none;
+  }
+  .agro-story h2 {
+    max-width: none;
+    font-size: clamp(1.35rem, 5.6vw, 1.9rem);
+  }
+  .agro-story p,
+  .agro-chips {
     display: none;
   }
-  #kc-header-wrapper::before {
-    width: 42px;
-    height: 42px;
+  .agro-auth {
+    padding: 24px 16px 32px;
+    place-items: start center;
   }
-}
-@media (max-height: 560px) {
-  #kc-header-wrapper::before {
+  .pf-v5-c-login__container {
+    grid-template-columns: minmax(0, 32rem);
+    justify-content: center;
+    margin-inline: auto;
+    width: 100%;
+  }
+  /* the brand already sits in the banner */
+  .pf-v5-c-login__header {
     display: none;
   }
+  .pf-v5-c-login__main-header {
+    padding: 22px 20px 0;
+  }
+  .pf-v5-c-login__main-body {
+    padding: 14px 20px 6px;
+  }
+  .pf-v5-c-login__main-footer {
+    padding: 0 20px 20px;
+  }
+}
+@media (max-width: 360px) {
+  .agro-auth {
+    padding: 16px 10px 24px;
+  }
+  .pf-v5-c-login__main-header,
+  .pf-v5-c-login__main-body,
+  .pf-v5-c-login__main-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Devanagari needs more height than Latin */
+:lang(hi) .agro-story h2,
+:lang(mr) .agro-story h2,
+:lang(hi) #kc-page-title,
+:lang(mr) #kc-page-title {
+  line-height: 1.35;
 }
