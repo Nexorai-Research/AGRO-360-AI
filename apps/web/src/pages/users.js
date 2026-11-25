@@ -90,6 +90,34 @@ export async function usersPage(ctx) {
       hint: 'Needed unless "all branches" is ticked. Pick as many as you need.',
     };
   }
+  /**
+   * While "Access to all branches" is ticked the Branches box is greyed out and cannot be used (and any branches picked earlier are cleared, so none are left over); unticking gives it back at once.
+   * Used as the form's onOpen. Works for the pick list and for the comma-separated fallback box.
+   */
+  const wireBranches = ({ inputs, rows }) => {
+    const all = inputs.allBranches;
+    const field = rows.branchIds;
+    const control = inputs.branchIds;
+    if (!all || !field || !control) return;
+    const hint = field.querySelector('small');
+    const hintText = hint?.textContent ?? '';
+    const typed = field.querySelector('.tag-input');
+    const sync = () => {
+      const off = all.checked;
+      field.classList.toggle('is-disabled', off);
+      field.setAttribute('aria-disabled', String(off));
+      control.disabled = off;
+      if (typed) typed.disabled = off;
+      if (off) {
+        if (control.options) for (const o of control.options) o.selected = false;
+        else control.value = '';
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (hint) hint.textContent = off ? 'Not needed: this person can use every branch.' : hintText;
+    };
+    all.addEventListener('change', sync);
+    sync();
+  };
   const branchIdsOf = (v) =>
     Array.isArray(v.branchIds)
       ? v.branchIds
@@ -104,6 +132,7 @@ export async function usersPage(ctx) {
     await formDialog({
       title: 'Add user',
       screen: 'users.create',
+      onOpen: wireBranches,
       intro: 'The login name will be <username>@<your franchise code>. An invitation is emailed if you give an email address.',
       submitLabel: 'Create user',
       fields: [
@@ -112,8 +141,8 @@ export async function usersPage(ctx) {
           name: 'username',
           label: 'Username',
           required: true,
-          hint: 'Letters, digits, dot, dash, underscore (3 to 40 characters). Names that differ only in capital letters count as the same.',
-          attrs: { minlength: 3, maxlength: 40, pattern: '[A-Za-z0-9._\\-]{3,40}', title: 'Letters, digits, dot, dash and underscore, 3 to 40 characters' },
+          hint: '3 to 40 characters: letters, numbers and . _ - @ +',
+          attrs: { minlength: 3, maxlength: 40, pattern: '[A-Za-z0-9._@+\\-]{3,40}', title: 'Use 3 to 40 letters, numbers or . _ - @ +' },
         },
         {
           name: 'mobile',
@@ -238,6 +267,7 @@ export async function usersPage(ctx) {
     await formDialog({
       title: `Edit ${u.username}`,
       screen: 'users.edit',
+      onOpen: wireBranches,
       fields: [
         { name: 'fullName', label: 'Full name', value: u.fullName, required: true, attrs: { minlength: 2, maxlength: 120 } },
         {

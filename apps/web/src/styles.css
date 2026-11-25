@@ -6700,3 +6700,199 @@ main {
 .toolbar label[hidden] {
   display: none;
 }
+
+/* ---- Administration: equal Columns / Download CSV buttons, plain action bars, icon row actions, greyed-out fields, collapsible permission areas, hover tooltips ---- */
+/* the search box, Columns and Download CSV share one height and sit on one centre line, so Columns and Download CSV are exactly the same size */
+.table-tools {
+  align-items: center;
+}
+.table-tools > .table-search,
+.table-tools > .btn.small,
+.table-tools > .col-picker > summary {
+  box-sizing: border-box;
+  height: 40px;
+  min-height: 40px;
+}
+.table-tools > .col-picker {
+  display: block;
+  margin: 0; /* the global details rule adds a top margin that pushed Columns lower than Download CSV */
+}
+.table-tools > .btn.small,
+.table-tools > .col-picker > summary {
+  min-width: 128px;
+}
+
+/* an action bar that holds one button needs no card around it */
+.toolbar.plain {
+  padding: 0;
+  margin: 4px 0 14px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* row actions drawn as icons: a compact square button, one row, the destructive one stays red */
+.row-actions.icon-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.btn.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+.btn.icon-btn .ico {
+  width: 17px;
+  height: 17px;
+}
+.btn.icon-btn.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line-strong));
+}
+.btn.icon-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: var(--danger);
+}
+.badge .ico {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+
+/* a field that does not apply right now (for example Branches while "Access to all branches" is ticked): muted, and it cannot be used */
+.field.is-disabled {
+  opacity: 0.55;
+}
+.field.is-disabled .tag-field,
+.field.is-disabled select,
+.field.is-disabled input {
+  background: var(--soft);
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.field.is-disabled .tag-field,
+.field.is-disabled .tag-panel {
+  pointer-events: none;
+}
+
+/* permission areas open and close like a dropdown */
+.rp-grid {
+  display: grid;
+  columns: auto;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-items: start;
+  gap: 12px 14px;
+}
+.rp-grid > .rp-card {
+  display: block;
+  margin: 0;
+}
+.rp-grid > .empty {
+  grid-column: 1 / -1;
+}
+.rp-card-head {
+  padding: 0;
+}
+.rp-card:not(.open) .rp-card-head {
+  border-bottom: 0;
+}
+.rp-toggle {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 11px 14px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.rp-toggle:hover {
+  background: var(--hover);
+}
+.rp-toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.rp-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.rp-chev .ico {
+  width: 16px;
+  height: 16px;
+  display: block;
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+.rp-card.open .rp-chev .ico {
+  transform: none;
+}
+.rp-card-head .rp-master {
+  padding: 0 14px 0 4px;
+}
+.rp-items[hidden] {
+  display: none;
+}
+
+/* hover: the donut segment and its legend row light up together, the screens list highlights the row, and both show a small tooltip with the exact figures */
+.obs-hover-wrap {
+  position: relative;
+}
+.obs-seg {
+  transition:
+    stroke-width 0.12s ease,
+    opacity 0.12s ease;
+}
+.obs-seg.on {
+  stroke-width: 22;
+}
+.obs-donut.has-on .obs-seg:not(.on) {
+  opacity: 0.4;
+}
+.obs-legend-btn.on {
+  background: var(--hover);
+}
+.obs-tip {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  color: #fff;
+  background: rgba(16, 38, 26, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+.obs-tip[hidden] {
+  display: none;
+}
+.obs-tip strong {
+  font-size: 0.84rem;
+}
+.bar-row.obs-hot:hover progress,
+.bar-row.obs-hot:focus-visible progress {
+  filter: brightness(1.2) saturate(1.2);
+}
+.bar-row.obs-hot:not(.clickable):hover,
+.bar-row.obs-hot:not(.clickable):focus-visible {
+  background: var(--hover);
+  border-radius: 8px;
+  outline: none;
+}

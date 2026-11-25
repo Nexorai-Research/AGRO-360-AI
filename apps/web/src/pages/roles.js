@@ -3,6 +3,7 @@
 // and a Granted / Not granted filter, a bar that appears when something changed) and "Approval limits".
 import { api } from '../api.js';
 import { badge, confirmDialog, formDialog, h, page, toast } from '../ui.js';
+import { ico } from '../icons.js';
 
 const LIMITS = [
   ['line_discount_pct', 'Line discount (%)'],
@@ -28,7 +29,8 @@ export async function rolesPage(ctx) {
   let selected = null;
   let tab = 'permissions';
   let roleFilter = '';
-  const view = { q: '', show: 'all' }; // the permission search and the Granted / Not granted filter
+  // the permission search and the Granted / Not granted filter; `open` holds the areas the person opened or closed by hand (area -> true / false)
+  const view = { q: '', show: 'all', open: new Map() };
   let draft = new Set(); // what is ticked now, before saving
   let draftFor = null;
 
@@ -46,7 +48,7 @@ export async function rolesPage(ctx) {
       page(
         'Roles & permissions',
         'System roles are fixed. To change what a role can do, clone it and edit the copy. You can only grant permissions you hold yourself.',
-        h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => create(roles.items) }, 'New role')),
+        h('div', { class: 'toolbar plain' }, h('button', { type: 'button', class: 'btn primary small', onClick: () => create(roles.items) }, 'New role')),
         h('div', { class: 'rp' }, side, main),
       ),
     );
@@ -293,6 +295,26 @@ export async function rolesPage(ctx) {
 
       const setOne = (p, on) => (on ? draft.add(p.code) : draft.delete(p.code));
 
+      // Expand all / Collapse all: acts on the areas shown now and says which one the next click does
+      const allBtn = h('button', { type: 'button', class: 'btn small', onClick: () => setAll(!everyOpen()) }, 'Expand all');
+      const areaCards = () => [...grid.querySelectorAll('.rp-card')];
+      const everyOpen = () => areaCards().length > 0 && areaCards().every((c) => c.classList.contains('open'));
+      const syncAll = () => {
+        allBtn.textContent = everyOpen() ? 'Collapse all' : 'Expand all';
+        allBtn.disabled = areaCards().length === 0;
+      };
+      const setAll = (on) => {
+        for (const c of areaCards()) {
+          const t = c.querySelector('.rp-toggle');
+          const g = c.querySelector('.rp-items').id.replace('rp-area-', '');
+          view.open.set(g, on);
+          c.classList.toggle('open', on);
+          c.querySelector('.rp-items').hidden = !on;
+          t.setAttribute('aria-expanded', String(on));
+        }
+        syncAll();
+      };
+
       const drawGrid = () => {
         cards.length = 0;
         const needle = view.q.trim().toLowerCase();
@@ -349,26 +371,46 @@ export async function rolesPage(ctx) {
           });
           const count = h('span', { class: 'rp-count' });
           cards.push({ items: rows, count, master });
-          nodes.push(
-            h(
-              'section',
-              { class: 'rp-card' },
-              h(
-                'header',
-                { class: 'rp-card-head' },
-                h('h3', {}, areaName(g)),
-                count,
-                role.isSystem ? null : h('span', { class: 'rp-master', title: 'All of this area' }, master),
-              ),
-              h(
-                'div',
-                { class: 'rp-items' },
-                rows.map((r) => r.row),
-              ),
-            ),
+          // an area is closed until it is clicked; a search or a Granted / Not granted filter opens the areas that match it, and the person can still close or open any of them
+          const searching = needle !== '' || view.show !== 'all';
+          const isOpen = view.open.has(g) ? view.open.get(g) : searching;
+          const bodyId = `rp-area-${g}`;
+          const body = h(
+            'div',
+            { class: 'rp-items', id: bodyId, hidden: isOpen ? null : true },
+            rows.map((r) => r.row),
           );
+          const toggle = h(
+            'button',
+            {
+              type: 'button',
+              class: 'rp-toggle',
+              'aria-expanded': String(isOpen),
+              'aria-controls': bodyId,
+              title: `Show or hide the ${areaName(g)} permissions`,
+            },
+            h('span', { class: 'rp-chev', 'aria-hidden': 'true' }, ico('chevron-down')),
+            h('span', { class: 'rp-title' }, areaName(g)),
+            count,
+          );
+          const card = h(
+            'section',
+            { class: `rp-card${isOpen ? ' open' : ''}` },
+            h('header', { class: 'rp-card-head' }, toggle, role.isSystem ? null : h('span', { class: 'rp-master', title: 'All of this area' }, master)),
+            body,
+          );
+          toggle.addEventListener('click', () => {
+            const now = body.hidden; // closed now -> open
+            body.hidden = !now;
+            card.classList.toggle('open', now);
+            toggle.setAttribute('aria-expanded', String(now));
+            view.open.set(g, now);
+            syncAll();
+          });
+          nodes.push(card);
         }
         grid.replaceChildren(...(nodes.length ? nodes : [h('p', { class: 'empty' }, 'No permission matches. Clear the search or the filter.')]));
+        syncAll();
         summary.textContent = `Showing ${shownCount} of ${total}`;
         refresh();
       };
@@ -389,6 +431,7 @@ export async function rolesPage(ctx) {
               'aria-pressed': view.show === k ? 'true' : 'false',
               onClick: (e) => {
                 view.show = k;
+                view.open.clear();
                 seg
                   .querySelectorAll('button')
                   .forEach((b) => (b.classList.toggle('on', b === e.currentTarget), b.setAttribute('aria-pressed', b === e.currentTarget ? 'true' : 'false')));
@@ -420,9 +463,10 @@ export async function rolesPage(ctx) {
           placeholder: 'Search permissions (for example discount, stock, report)…',
           'aria-label': 'Search permissions',
           value: view.q,
-          onInput: (e) => ((view.q = e.target.value), drawGrid()),
+          onInput: (e) => ((view.q = e.target.value), view.open.clear(), drawGrid()),
         }),
         seg,
+        allBtn,
         role.isSystem
           ? null
           : h(

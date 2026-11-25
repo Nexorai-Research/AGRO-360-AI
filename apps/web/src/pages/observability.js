@@ -3,7 +3,7 @@
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, iconAction, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
 
 const nf = new Intl.NumberFormat();
@@ -66,17 +66,41 @@ function tile(label, value, note, kind, { onClick, hint, active } = {}) {
 }
 
 /** Horizontal bars from one common zero. `rows` = [{ label, value, note }]. Built from <progress> so no inline style is needed (strict CSP). */
-function bars(rows, { empty = 'Nothing yet.', onPick, hint } = {}) {
+/**
+ * A small floating tooltip kept inside `wrap` (which must be positioned). show(lines, event, target) fills and places it near the pointer, or above the target for the keyboard; hide() removes it.
+ * Positioned with the style properties (allowed by the page's style policy), never with inline style markup.
+ */
+function floatTip(wrap) {
+  const tip = h('div', { class: 'obs-tip', role: 'status', hidden: true });
+  wrap.append(tip);
+  return {
+    show(lines, e, target) {
+      tip.replaceChildren(...lines.map((l, i) => (i === 0 ? h('strong', {}, l) : h('span', {}, l))));
+      tip.hidden = false;
+      const box = wrap.getBoundingClientRect();
+      const t = target?.getBoundingClientRect();
+      const x = e?.clientX ?? (t ? t.left + t.width / 2 : box.left + box.width / 2);
+      const y = e?.clientY ?? (t ? t.top : box.top);
+      tip.style.left = `${Math.max(4, Math.min(box.width - tip.offsetWidth - 4, x - box.left - tip.offsetWidth / 2))}px`;
+      tip.style.top = `${Math.max(0, y - box.top - tip.offsetHeight - 12)}px`;
+    },
+    hide() {
+      tip.hidden = true;
+    },
+  };
+}
+
+function bars(rows, { empty = 'Nothing yet.', onPick, hint, tip } = {}) {
   if (!rows.length) return h('p', { class: 'empty' }, empty);
   const max = Math.max(1, ...rows.map((r) => r.value));
-  return h(
-    'div',
-    { class: 'bars' },
-    rows.map((r) =>
-      h(
+  const wrap = h('div', { class: 'bars obs-hover-wrap' });
+  const t = floatTip(wrap);
+  wrap.prepend(
+    ...rows.map((r) => {
+      const row = h(
         'div',
         {
-          class: `bar-row${onPick ? ' clickable' : ''}`,
+          class: `bar-row obs-hot${onPick ? ' clickable' : ''}`,
           ...(onPick
             ? {
                 role: 'button',
@@ -85,14 +109,23 @@ function bars(rows, { empty = 'Nothing yet.', onPick, hint } = {}) {
                 onClick: () => onPick(r),
                 onKeydown: (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onPick(r)),
               }
-            : {}),
+            : { tabindex: 0 }),
         },
         h('span', { class: 'bar-label', title: r.label }, r.label),
         h('progress', { max, value: r.value, 'aria-label': `${r.label}: ${r.value}` }),
         h('span', { class: 'bar-val num' }, r.note ?? num(r.value)),
-      ),
-    ),
+      );
+      // the exact figures on hover and on keyboard focus; the native title of a clickable row would show a second, plain tooltip on top, so the custom one replaces it
+      const lines = tip ? tip(r) : [r.label, r.note ?? num(r.value)];
+      row.addEventListener('pointermove', (e) => t.show(lines, e, row));
+      row.addEventListener('pointerleave', () => t.hide());
+      row.addEventListener('focus', () => t.show(lines, null, row));
+      row.addEventListener('blur', () => t.hide());
+      row.removeAttribute('title');
+      return row;
+    }),
   );
+  return wrap;
 }
 
 const monthStart = (iso) => `${iso.slice(0, 8)}01`;
@@ -456,6 +489,7 @@ function donut(rows, { onPick, hint }) {
   const C = 2 * Math.PI * R;
   const COLORS = { ACTIVE: '#1b7a44', LIGHT: '#e0a100', AT_RISK: '#d9822b', DORMANT: '#c0392b', NEVER: '#8a8f98', NEW: '#2f6fd0' };
   let acc = 0;
+  const segs = new Map(); // key -> its ring segment, so the legend row and the segment highlight together
   const g = svg('svg', {
     viewBox: '0 0 140 140',
     class: 'obs-donut',
@@ -482,35 +516,52 @@ function donut(rows, { onPick, hint }) {
         svg('title', {}, document.createTextNode(`${r.label}: ${r.value} of ${total}`)),
       ),
     );
+    segs.set(r.key, g.lastChild);
+    g.lastChild.classList.add('obs-seg');
     acc += (r.value / total) * C;
   }
   g.append(
     svg('text', { x: 70, y: 68, 'text-anchor': 'middle', class: 'obs-donut-n' }, document.createTextNode(String(total))),
     svg('text', { x: 70, y: 84, 'text-anchor': 'middle', class: 'obs-donut-l' }, document.createTextNode(total === 1 ? 'account' : 'accounts')),
   );
-  return h(
-    'div',
-    { class: 'obs-donut-wrap' },
+  const wrap = h('div', { class: 'obs-donut-wrap obs-hover-wrap' });
+  const t = floatTip(wrap);
+  const buttons = new Map();
+  const light = (key, on) => {
+    segs.get(key)?.classList.toggle('on', on);
+    buttons.get(key)?.classList.toggle('on', on);
+    g.classList.toggle('has-on', on);
+  };
+  const tipOf = (r) => [r.label, `${r.value} of ${total} account${total === 1 ? '' : 's'}`, `${Math.round((r.value / total) * 100)}%`];
+  const bind = (el, r) => {
+    el.addEventListener('pointerenter', (e) => (light(r.key, true), t.show(tipOf(r), e, el)));
+    el.addEventListener('pointermove', (e) => t.show(tipOf(r), e, el));
+    el.addEventListener('pointerleave', () => (light(r.key, false), t.hide()));
+  };
+  for (const r of rows) bind(segs.get(r.key), r);
+  wrap.prepend(
     g,
     h(
       'ul',
       { class: 'obs-legend' },
-      ...rows.map((r) =>
-        h(
-          'li',
-          {},
-          h(
-            'button',
-            { type: 'button', class: 'obs-legend-btn', title: hint?.(r) ?? null, onClick: () => onPick?.(r) },
-            h('i', { class: 'obs-dot', 'data-k': r.key }),
-            h('span', { class: 'obs-legend-label' }, r.label),
-            h('b', { class: 'num' }, String(r.value)),
-            h('span', { class: 'muted small num' }, `${Math.round((r.value / total) * 100)}%`),
-          ),
-        ),
-      ),
+      ...rows.map((r) => {
+        const btn = h(
+          'button',
+          { type: 'button', class: 'obs-legend-btn', title: hint?.(r) ?? null, onClick: () => onPick?.(r) },
+          h('i', { class: 'obs-dot', 'data-k': r.key }),
+          h('span', { class: 'obs-legend-label' }, r.label),
+          h('b', { class: 'num' }, String(r.value)),
+          h('span', { class: 'muted small num' }, `${Math.round((r.value / total) * 100)}%`),
+        );
+        buttons.set(r.key, btn);
+        bind(btn, r);
+        btn.addEventListener('focus', () => (light(r.key, true), t.show(tipOf(r), null, btn)));
+        btn.addEventListener('blur', () => (light(r.key, false), t.hide()));
+        return h('li', {}, btn);
+      }),
     ),
   );
+  return wrap;
 }
 
 function issueDetail(i) {
@@ -533,6 +584,9 @@ function issueDetail(i) {
 
 const STATE_LABEL = { ACKNOWLEDGED: 'Acknowledged', RESOLVED: 'Resolved', DISMISSED: 'Dismissed' };
 const STATE_KIND = { ACKNOWLEDGED: 'warn', RESOLVED: 'ok', DISMISSED: 'off' };
+const STATE_ICON = { ACKNOWLEDGED: 'eye', RESOLVED: 'check-circle', DISMISSED: 'ban' };
+/** A status chip with a symbol beside the word, so the meaning is clear from the shape as well as the colour (the word stays for people who rely on it). */
+const stateBadge = (text, kind, icon) => h('span', { class: `badge ${kind}`, title: text }, ico(icon), ` ${text}`);
 
 /** Edit what is known about one trouble spot (open / acknowledged / resolved, with a note); Delete hides it from the list (it can be shown and restored). */
 async function editIssue(i, reload) {
@@ -606,10 +660,10 @@ function issuesTable(issues, manage = null) {
                   ? h(
                       'div',
                       { title: i.state.note ?? null },
-                      badge(STATE_LABEL[i.state.status] ?? i.state.status, STATE_KIND[i.state.status] ?? 'off'),
+                      stateBadge(STATE_LABEL[i.state.status] ?? i.state.status, STATE_KIND[i.state.status] ?? 'off', STATE_ICON[i.state.status] ?? 'circle'),
                       i.state.note ? h('div', { class: 'muted small cell-note' }, i.state.note) : null,
                     )
-                  : badge('Open', 'bad'),
+                  : stateBadge('Open', 'bad', 'alert-circle'),
             },
           ]
         : []),
@@ -619,25 +673,11 @@ function issuesTable(issues, manage = null) {
         render: (i) =>
           h(
             'div',
-            { class: 'row-actions' },
-            h('button', { type: 'button', class: 'btn small', onClick: () => issueDetail(i) }, 'View'),
-            manage && i.state?.status === 'DISMISSED'
-              ? h(
-                  'button',
-                  { type: 'button', class: 'btn small', onClick: () => restoreIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) },
-                  'Restore',
-                )
-              : null,
-            manage && i.state?.status !== 'DISMISSED'
-              ? h('button', { type: 'button', class: 'btn small', onClick: () => editIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) }, 'Edit')
-              : null,
-            manage && i.state?.status !== 'DISMISSED'
-              ? h(
-                  'button',
-                  { type: 'button', class: 'btn small danger', onClick: () => dismissIssue(i, manage.reload).catch((e) => toast(e.message, 'err')) },
-                  'Delete',
-                )
-              : null,
+            { class: 'row-actions icon-row' },
+            iconAction('eye', 'View', () => issueDetail(i)),
+            manage && i.state?.status === 'DISMISSED' ? iconAction('restore', 'Restore', () => restoreIssue(i, manage.reload)) : null,
+            manage && i.state?.status !== 'DISMISSED' ? iconAction('edit', 'Edit', () => editIssue(i, manage.reload)) : null,
+            manage && i.state?.status !== 'DISMISSED' ? iconAction('trash', 'Delete', () => dismissIssue(i, manage.reload), { cls: 'danger' }) : null,
           ),
       },
     ],
@@ -1005,7 +1045,17 @@ export async function observabilityPage(ctx) {
               value: p.views,
               note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}`,
             })),
-            { empty: 'No screen views yet.', onPick: (r) => screenDialog(o, r.page), hint: (r) => `Open the figures for ${r.label} (${r.page.route})` },
+            {
+              empty: 'No screen views yet.',
+              onPick: (r) => screenDialog(o, r.page),
+              hint: (r) => `Open the figures for ${r.label} (${r.page.route})`,
+              tip: (r) => [
+                r.label,
+                `${num(r.page.views)} view${r.page.views === 1 ? '' : 's'}`,
+                `${num(r.page.users)} active user${r.page.users === 1 ? '' : 's'}`,
+                'Click for the details',
+              ],
+            },
           ),
         ),
       ),

@@ -657,7 +657,8 @@ export const LIMIT_KEYS = [
 ] as const;
 export type LimitKey = (typeof LIMIT_KEYS)[number];
 
-const USERNAME_RE = /^[A-Za-z0-9._-]{3,40}$/;
+// Letters, digits and . _ - @ + (the characters the sign-in service accepts in a login name), 3 to 40 long, no spaces. Capitals do not make a different name (unique index on lower(username)).
+const USERNAME_RE = /^[A-Za-z0-9._@+-]{3,40}$/;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MONEY_RE = /^\d{1,15}(\.\d{1,4})?$/;
 
@@ -711,7 +712,7 @@ export function parseCreateUser(body: unknown): UserInput {
   const allowed = new Set(['username', 'fullName', 'mobile', 'email', 'roleIds', 'branchIds', 'allBranches', 'defaultBranchId']);
   for (const k of Object.keys(body)) if (!allowed.has(k)) errs.push({ field: k, message: 'is not an accepted field' }); // mass-assignment guard (AB-11): status, tenant, sub...
   const username = text(body, 'username', errs, 3, 40);
-  if (username !== null && !USERNAME_RE.test(username)) errs.push({ field: 'username', message: 'may contain letters, digits, ".", "_" and "-"' });
+  if (username !== null && !USERNAME_RE.test(username)) errs.push({ field: 'username', message: 'use 3 to 40 letters, numbers or . _ - @ + (no spaces)' });
   const fullName = text(body, 'fullName', errs, 2, 120);
   // "+91 90000 66120" and "90000 66120" are accepted and stored as 10 digits; the number must start 6-9 and not be one repeated digit
   const mobile = text({ ...body, mobile: typeof body.mobile === 'string' ? normalizeMobile(body.mobile.trim()) : body.mobile }, 'mobile', errs, 10, 10);
