@@ -140,8 +140,8 @@ function reportTab(cfg) {
       group ? h('label', {}, 'Group by ', group) : null,
       ...(cfg.controls?.() ?? []),
       action('Show', load, { cls: 'btn primary small' }),
-      cfg.csv ? action('Download CSV', csv) : null,
-      cfg.csv ? action('Download Excel', xlsx) : null,
+      cfg.csv ? action('Download CSV', csv, { cls: 'btn small tool' }) : null,
+      cfg.csv ? action('Download Excel', xlsx, { cls: 'btn small tool' }) : null,
     );
     const narrow = h('div', { class: 'toolbar report-bar report-filters' }, search, ...filters.map((f) => f.el));
     load();
@@ -1994,10 +1994,14 @@ function showResult(title, r, csvUrl) {
     table(cols, r.rows, 'No rows.', { tools: false }),
     r.truncated ? h('p', { class: 'muted' }, 'Showing the first rows only.') : null,
     csvUrl
-      ? action('Download CSV', async () => {
-          const text = await apiText(csvUrl);
-          saveText('custom-report.csv', 'text/csv;charset=utf-8', text.startsWith(BOM) ? text : `${BOM}${text}`);
-        })
+      ? action(
+          'Download CSV',
+          async () => {
+            const text = await apiText(csvUrl);
+            saveText('custom-report.csv', 'text/csv;charset=utf-8', text.startsWith(BOM) ? text : `${BOM}${text}`);
+          },
+          { cls: 'btn small tool' },
+        )
       : null,
   );
   modal(title, body);

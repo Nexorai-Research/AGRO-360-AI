@@ -292,7 +292,7 @@ export async function collectionsPage(ctx) {
         { class: 'toolbar' },
         asOn,
         action('Download CSV', () => saveText(`receivables-aging-${asOn.value}.csv`, `/reports/receivables/aging.csv${qs({ asOn: asOn.value })}`, 'text/csv'), {
-          cls: 'btn',
+          cls: 'btn small tool',
         }),
       ),
       host,
@@ -440,7 +440,7 @@ export async function collectionsPage(ctx) {
         'div',
         { class: 'toolbar' },
         can('credit.writeoff') ? action('Propose a write-off', propose, { cls: 'btn primary', after: show }) : null,
-        action('Download CSV', () => saveText('write-offs.csv', '/credit/write-offs/export.csv', 'text/csv'), { cls: 'btn' }),
+        action('Download CSV', () => saveText('write-offs.csv', '/credit/write-offs/export.csv', 'text/csv'), { cls: 'btn small tool' }),
       ),
       h('p', { class: 'muted' }, `Approved ${money(r.totals.approved)} - recovered ${money(r.totals.recovered)} - waiting ${money(r.totals.proposed)}`),
       table(

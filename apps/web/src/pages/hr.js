@@ -276,7 +276,7 @@ export async function hrPage(ctx) {
     let shown = { rows: [], v: null };
     const csvBtn = h(
       'button',
-      { type: 'button', class: 'btn small', disabled: true, title: 'No attendance data available to export for the selected period.' },
+      { type: 'button', class: 'btn small tool', disabled: true, title: 'No attendance data available to export for the selected period.' },
       'Download CSV',
     );
     csvBtn.addEventListener('click', async () => {
