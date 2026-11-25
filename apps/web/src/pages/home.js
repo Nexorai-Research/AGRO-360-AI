@@ -374,7 +374,8 @@ function pager(items, render, { sizes = [5, 10, 20], size = 5 } = {}) {
             ),
           )
         : null;
-    host.replaceChildren(render(slice), nav);
+    // `nav` is null when everything fits on one page; replaceChildren would print a null as the word "null", so leave it out
+    host.replaceChildren(...[render(slice), nav].filter(Boolean));
   };
   draw();
   return host;
@@ -1024,7 +1025,7 @@ export async function homePage(ctx, who = 'there') {
         },
       });
       W.stock = widget({
-        cls: 'span-2',
+        cls: 'span-2 fit',
         title: 'Biggest stock lines',
         sub: 'By value on hand',
         link: 'inventory',
@@ -1471,7 +1472,7 @@ export async function homePage(ctx, who = 'there') {
                 'aria-label': collapsed ? 'Show quick actions' : 'Hide quick actions',
                 onClick: () => (saveSide(!collapsed), draw()),
               },
-              collapsed ? '\u2039' : '\u203A',
+              collapsed ? '\u203A' : '\u2039', // the panel is on the left: it folds towards the left edge
             ),
           ),
           collapsed ? null : h('div', { class: 'pd-actions' }, actions),
@@ -1482,6 +1483,7 @@ export async function homePage(ctx, who = 'there') {
       h(
         'div',
         { class: `pd-layout${side ? '' : ' no-side'}${collapsed ? ' side-collapsed' : ''}` },
+        side,
         h(
           'div',
           { class: 'pd-main' },
@@ -1491,7 +1493,6 @@ export async function homePage(ctx, who = 'there') {
           charts.length ? h('div', { class: 'pd-charts' }, charts) : null,
           wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
         ),
-        side,
       ),
     );
   };
