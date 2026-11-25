@@ -6136,17 +6136,6 @@ main,
 .shell.header-hidden .brandbar {
   display: flex;
 }
-.shell.header-hidden .navbar .topnav {
-  display: none;
-}
-.shell.header-hidden .navbar {
-  min-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
-}
-.shell.header-hidden .nav-hide {
-  padding: 4px 8px;
-}
 main {
   padding-bottom: 0;
 }
@@ -6539,11 +6528,80 @@ td .btn.small {
   color: var(--ok);
 }
 /* the page ends close under its last card; the floating Ask AI button has its own clear corner (the pager sits left of it) */
-main,
+main {
+  padding-bottom: 0;
+  min-height: 0;
+}
 .topshell .content {
-  padding-bottom: 72px;
+  padding-bottom: 40px; /* plus the last card's own 16px margin: the page ends cleanly, the Ask AI button still clears the last button */
   min-height: 0;
 }
 .pager {
   margin-right: 140px;
+}
+
+/* ---- My account: standard blue bar size; Hide closes the whole blue bar, a small Show menu tab brings it back ---- */
+.navbar {
+  min-height: 52px;
+  padding: 0 20px;
+  gap: 12px;
+}
+.topnav a,
+.topnav .nav-top {
+  padding: 16px clamp(7px, 0.75vw, 14px);
+}
+.nav-hide {
+  padding: 12px 10px;
+}
+.shell.header-hidden .navbar {
+  display: none;
+}
+.nav-show-wrap {
+  display: none;
+}
+.shell.header-hidden .nav-show-wrap {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 0;
+}
+.nav-show {
+  position: absolute;
+  top: 0;
+  right: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 0.85rem;
+  color: #fff;
+  background: #1e73d8;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  padding: 6px 14px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(13, 71, 161, 0.3);
+}
+.nav-show:hover {
+  background: #1565c0;
+}
+.nav-show:focus-visible {
+  outline: 2px solid #0d47a1;
+  outline-offset: 2px;
+}
+
+/* My account preferences: four fields share one row evenly (two per row on a narrow screen), no open slot */
+.grid2.pref-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 900px) {
+  .grid2.pref-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 520px) {
+  .grid2.pref-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

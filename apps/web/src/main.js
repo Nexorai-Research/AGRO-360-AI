@@ -274,12 +274,22 @@ async function start() {
     h('span', {}, 'Hide'),
   );
   const navbar = h('div', { class: 'navbar' }, nav, hide);
-  hide.addEventListener('click', () => {
-    const off = shell.classList.toggle('header-hidden');
+  // once the blue bar is hidden it is gone completely; this small tab (shown only then) brings it back
+  const show = h(
+    'button',
+    { type: 'button', class: 'nav-show', 'aria-expanded': 'false', 'aria-label': t('Show menu') },
+    h('span', { 'aria-hidden': 'true' }, ico('chevron-down')),
+    h('span', {}, t('Show menu')),
+  );
+  const setNavHidden = (off) => {
+    shell.classList.toggle('header-hidden', off);
     hide.setAttribute('aria-expanded', String(!off));
-    hide.lastChild.textContent = off ? 'Show' : 'Hide';
-    hide.firstChild.replaceChildren(ico(off ? 'chevron-down' : 'chevron-up'));
-  });
+    show.setAttribute('aria-expanded', String(!off));
+    if (off) show.focus();
+    else hide.focus();
+  };
+  hide.addEventListener('click', () => setNavHidden(true));
+  show.addEventListener('click', () => setNavHidden(false));
   shell.append(
     h(
       'header',
@@ -295,6 +305,7 @@ async function start() {
       signedAs,
     ),
     navbar,
+    h('div', { class: 'nav-show-wrap' }, show),
     h('div', { class: 'content' }, crumbs, main),
   );
   clear(app);
