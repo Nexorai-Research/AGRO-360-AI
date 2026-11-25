@@ -121,3 +121,11 @@ Unchanged by these statements: D-T3b-05 still needs a real-token check of `auth_
 - `database/migrations/0099_m15_assistant_proposal.sql` (additive, with a manual rollback note), tested on a disposable PostgreSQL 16 cluster by `tests/integration/m15-assistant-proposal.test.ts` (7 tests).
 - `docs/assistant/contracts/WP-T3B_CONTRACT_CHANGE_REQUESTS.md` (ACR-011 to ACR-017; ACR-017 held).
 - VF-10 (migration 0089, `SYSTEM_ROLES`, `ROLE_PERMISSIONS`, three tests) was written, tested, found to have a wider effect, and **reverted**; nothing of it remains in the tree.
+
+## Update 2026-11-25: direction on ACR-017 and the permission of D-T3b-01 (recorded by Claude Code)
+
+The session user instructed on 2026-11-25 (Prompt 03): a dedicated narrow permission for assistant business-write approval, and `ai.assistant.use` kept separate from business-write approval. The user's label was "Option 3"; it does not match option (c) of `contracts/WP-T3B_CONTRACT_CHANGE_REQUESTS.md` (see the note there). This is recorded as the **session user's direction, owner confirmation required**, like the entries above.
+
+Effect on D-T3b-01: the confirmed text named `ai.assistant.use` as the second permission. The direction replaces it by a new permission whose identifier is **not decided** (`ai.assistant.approve` follows the repository naming convention and is only a candidate). D-T3b-01 therefore needs a new owner confirmation with the final identifier. Until then the entry above stays as written and the code is unchanged. Details and the list of affected requests: `contracts/WP-T3B_CONTRACT_CHANGE_REQUESTS.md`, section "ACR-017 direction recorded 2026-11-25".
+
+Retention (E12) is unchanged: D-T3b-08 stays as recorded; the retention job is **not built** and is a separate dependency that waits for the audit-retention decision SI-04 (open). The first application slice neither deletes nor strips any record.
