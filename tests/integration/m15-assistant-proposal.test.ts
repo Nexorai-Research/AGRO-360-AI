@@ -5,7 +5,7 @@ import type { Tx } from '#kernel';
 import { createTestDb, seedWorld } from '../helpers/db.ts';
 import type { TestDb, World } from '../helpers/db.ts';
 
-// WP-T3b migration 0088 against a real PostgreSQL: one open proposal per person, forward-only states, an immutable snapshot (except the retention strip), no DELETE, an append-only
+// WP-T3b migration 0099 against a real PostgreSQL: one open proposal per person, forward-only states, an immutable snapshot (except the retention strip), no DELETE, an append-only
 // transition log, row-level security between franchises;.
 let db: TestDb;
 let w: World;
