@@ -3,13 +3,15 @@
 import { api, qs } from '../api.js';
 import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
-import { amt, ask, listTab, localDay, modal, periodView, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { amt, ask, listTab, localDay, modal, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { payrollTabs } from './hr-payroll.js';
-import { branchOptions, employeeOptions, emptyToNull, hrst, monthRange } from './hr-ui.js';
+import { leaveChart } from './hr-leave-chart.js';
+import { branchOptions, employeeOptions, emptyToNull, hrst, rangeView } from './hr-ui.js';
 import { bankOptions, ifscProblem } from '../banks.js';
 
 const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
-const TIME = (v) => (v ? String(v).slice(11, 16) : '');
+// the server sends an instant in UTC; show it as the wall-clock time of this device (09:30, not 04:00)
+const TIME = (v) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 
 export async function hrPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
@@ -24,6 +26,19 @@ export async function hrPage(ctx) {
         .catch(() => true);
     return secureStorage;
   };
+  // the logins an employee can be linked to (needs the user-management permission; without it the field is simply not offered)
+  // asked once per form (the list is reused for a few seconds, so building the field twice costs one call)
+  let loginsAt = 0;
+  let logins = null;
+  const loginOptions = async () => {
+    if (!can('identity.user.manage')) return null;
+    if (Date.now() - loginsAt > 5000) {
+      const r = await api('GET', '/users').catch(() => null);
+      logins = r ? [{ value: '', label: 'Not linked' }, ...(r.items ?? []).map((u) => ({ value: u.id, label: u.fullName ?? u.username ?? u.id }))] : null;
+      loginsAt = Date.now();
+    }
+    return logins;
+  };
   const employeeFields = async (e = {}) => [
     { name: 'name', label: 'Name', required: true, value: e.name },
     { name: 'branchId', label: 'Branch', type: 'select', required: true, value: e.branchId, options: await branchOptions() },
@@ -34,6 +49,19 @@ export async function hrPage(ctx) {
     { name: 'mobile', label: 'Mobile', value: e.mobile },
     { name: 'emergencyName', label: 'Emergency contact name', value: e.emergencyName },
     { name: 'emergencyMobile', label: 'Emergency contact mobile', value: e.emergencyMobile },
+    ...((await loginOptions())
+      ? [
+          {
+            name: 'userId',
+            label: 'Linked login',
+            type: 'select',
+            searchable: true,
+            value: e.userId ?? '',
+            options: await loginOptions(),
+            hint: 'Links this person to their sign-in. Their own attendance, leave and payslips, and the invoices and receipts that count towards their incentive, are found through this link.',
+          },
+        ]
+      : []),
     // bank details are salary data: the edit form shows them only to people who hold hr.salary.view, like the list column
     ...(can('hr.salary.view')
       ? [
@@ -78,6 +106,8 @@ export async function hrPage(ctx) {
     mobile: textOrNull(v.mobile),
     emergencyName: textOrNull(v.emergencyName),
     emergencyMobile: textOrNull(v.emergencyMobile),
+    // only when the field was on the form: an edit by someone who cannot see logins must not unlink anybody
+    ...(v.userId !== undefined ? { userId: textOrNull(v.userId) } : {}),
     ...(textOrNull(v.bankName) ? { bankName: v.bankName } : {}),
     ...(textOrNull(v.bankIfsc) ? { bankIfsc: String(v.bankIfsc).trim().toUpperCase() } : {}),
     ...(textOrNull(v.bankHolder) ? { bankHolder: v.bankHolder } : {}),
@@ -102,6 +132,7 @@ export async function hrPage(ctx) {
         ['Exit reason', f.exitReason],
         ['Mobile', f.mobile],
         ['Emergency contact', [f.emergencyName, f.emergencyMobile].filter(Boolean).join(' - ')],
+        ['Linked login', f.userId ? 'Linked' : 'Not linked'],
         ...(showBank
           ? [
               ['Bank', f.bank?.name],
@@ -241,78 +272,139 @@ export async function hrPage(ctx) {
 
   // ---- UC-214 attendance -----------------------------------------------------------------------------------------------------------------------------------
   const attendanceTab = async () => {
-    // Download CSV is only available while the month on screen has attendance; an empty file helps nobody
+    // Download CSV works for whatever is on screen (a month or a single day); it stays off while there is nothing to export
+    let shown = { rows: [], v: null };
     const csvBtn = h(
       'button',
-      { type: 'button', class: 'btn small', disabled: true, title: 'No attendance data available to export for the selected month.' },
+      { type: 'button', class: 'btn small', disabled: true, title: 'No attendance data available to export for the selected period.' },
       'Download CSV',
     );
     csvBtn.addEventListener('click', async () => {
       if (csvBtn.disabled) return;
       csvBtn.disabled = true;
       try {
-        const f = await api('GET', `/hr/attendance/register${qs({ period: reg.value(), format: 'csv' })}`);
-        saveText(f.fileName, 'text/csv', f.content);
+        const v = shown.v;
+        if (v.mode === 'month') {
+          const f = await api('GET', `/hr/attendance/register${qs({ period: v.month, format: 'csv' })}`);
+          saveText(f.fileName, 'text/csv', f.content);
+        } else saveText(`attendance-${v.date}.csv`, 'text/csv', dayCsv(shown.rows));
       } catch (e) {
         toast(e.message, 'err');
       } finally {
-        csvBtn.disabled = false;
+        csvBtn.disabled = shown.rows.length === 0;
       }
     });
-    const csvState = (n) => {
-      csvBtn.disabled = n === 0;
-      csvBtn.title = n === 0 ? 'No attendance data available to export for the selected month.' : 'Download this month as a CSV file';
+    const csvState = (rows, v) => {
+      shown = { rows, v };
+      const none = rows.length === 0;
+      csvBtn.disabled = none;
+      csvBtn.title = none
+        ? `No attendance data available to export for ${v.mode === 'day' ? 'this day' : 'the selected month'}.`
+        : v.mode === 'day'
+          ? 'Download this day as a CSV file'
+          : 'Download this month as a CSV file';
     };
-    const reg = periodView(
-      async (period) => {
+    const mins = (m) => (m === null || m === undefined ? '' : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`);
+    const csvCell = (x) => (/[",\n]/.test(String(x ?? '')) ? `"${String(x).replace(/"/g, '""')}"` : String(x ?? ''));
+    const dayCsv = (rows) =>
+      [
+        ['Date', 'Code', 'Employee', 'Check in', 'Check out', 'Worked', 'Status', 'Method', 'Note'],
+        ...rows.map((a) => [
+          a.date,
+          a.employeeCode,
+          a.employeeName,
+          TIME(a.checkIn),
+          TIME(a.checkOut),
+          mins(a.workedMinutes),
+          plain(a.status),
+          plain(a.method),
+          a.flag ?? a.correctionReason ?? '',
+        ]),
+      ]
+        .map((l) => l.map(csvCell).join(','))
+        .join('\n');
+    /** For one day: how many people were present, on leave, absent, off or not marked yet, taken from the month's register. */
+    const daySummary = async (date) => {
+      const reg = await api('GET', `/hr/attendance/register${qs({ period: date.slice(0, 7) })}`).catch(() => null);
+      if (!reg?.rows?.length) return null;
+      const n = { P: 0, H: 0, L: 0, A: 0, W: 0, '-': 0 };
+      for (const r of reg.rows) if (r.days?.[date] in n) n[r.days[date]] += 1;
+      const parts = [
+        ['Present', n.P],
+        ['Half day', n.H],
+        ['On leave', n.L],
+        ['Absent', n.A],
+        ['Weekly off', n.W],
+        ['Not marked', n['-']],
+      ].filter(([, c]) => c > 0);
+      return parts.length ? h('p', { class: 'muted' }, `Turnout on ${date}: ${parts.map(([l, c]) => `${l} ${c}`).join(' · ')}.`) : null;
+    };
+    const reg = rangeView(
+      async (v) => {
         // the register needs hr.attendance.view; a person with only self-service (check in / out) must not hit a refused call
         if (!can('hr.attendance.view')) return h('p', { class: 'muted' }, 'Use Check in and Check out above. The full attendance register is for managers.');
-        const { from, to } = monthRange(period);
-        const r = await api('GET', `/hr/attendance${qs({ from, to })}`);
-        csvState((r.items ?? []).length);
-        return table(
-          [
-            { title: 'Date', render: (a) => a.date },
-            { title: 'Employee', render: (a) => a.employeeName ?? '' },
-            { title: 'In', render: (a) => TIME(a.checkIn) },
-            { title: 'Out', render: (a) => TIME(a.checkOut) },
-            { title: 'Status', render: (a) => hrst(a.status) },
-            { title: 'Method', render: (a) => plain(a.method) },
-            {
-              title: '',
-              render: (a) =>
-                can('hr.attendance.manage')
-                  ? action('Correct', async () => {
-                      const ok = await formDialog({
-                        title: `Correct ${a.employeeName ?? ''} ${a.date}`,
-                        intro: 'A correction after payroll was calculated needs the run reopened first.',
-                        fields: [
-                          {
-                            name: 'status',
-                            label: 'Status',
-                            type: 'select',
-                            value: a.status,
-                            options: ['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE'].map((v) => ({ value: v, label: plain(v) })),
-                          },
-                          { name: 'reason', label: 'Reason', type: 'textarea', required: true },
-                        ],
-                        submit: (v) =>
-                          api('POST', '/hr/attendance/mark', { body: { employeeId: a.employeeId, date: a.date, status: v.status, reason: v.reason } }).then(
-                            () => toast('Corrected'),
-                          ),
-                      });
-                      if (ok) reg.reload();
-                    })
-                  : '',
-            },
-          ],
-          r.items ?? [],
-          'No attendance recorded this month. There is nothing to download for this month yet.',
-          { tools: false },
+        const r = await api('GET', `/hr/attendance${qs({ from: v.from, to: v.to })}`);
+        const rows = r.items ?? [];
+        csvState(rows, v);
+        const summary = v.mode === 'day' ? await daySummary(v.date).catch(() => null) : null;
+        return h(
+          'div',
+          {},
+          summary,
+          table(
+            [
+              { title: 'Date', render: (a) => a.date },
+              { title: 'Employee', render: (a) => a.employeeName ?? '' },
+              { title: 'In', render: (a) => TIME(a.checkIn) },
+              { title: 'Out', render: (a) => TIME(a.checkOut) },
+              ...(v.mode === 'day' ? [{ title: 'Worked', render: (a) => mins(a.workedMinutes) }] : []),
+              { title: 'Status', render: (a) => hrst(a.status) },
+              { title: 'Method', render: (a) => plain(a.method) },
+              ...(v.mode === 'day'
+                ? [
+                    {
+                      title: 'Note',
+                      render: (a) => [a.flag ?? a.correctionReason ?? '', a.hasLocation ? 'Location recorded' : ''].filter(Boolean).join(' · '),
+                    },
+                  ]
+                : []),
+              {
+                title: '',
+                render: (a) =>
+                  can('hr.attendance.manage')
+                    ? action('Correct', async () => {
+                        const ok = await formDialog({
+                          title: `Correct ${a.employeeName ?? ''} ${a.date}`,
+                          intro: 'A correction after payroll was calculated needs the run reopened first.',
+                          fields: [
+                            {
+                              name: 'status',
+                              label: 'Status',
+                              type: 'select',
+                              value: a.status,
+                              options: ['PRESENT', 'ABSENT', 'HALF_DAY', 'LEAVE'].map((x) => ({ value: x, label: plain(x) })),
+                            },
+                            { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                          ],
+                          submit: (x) =>
+                            api('POST', '/hr/attendance/mark', { body: { employeeId: a.employeeId, date: a.date, status: x.status, reason: x.reason } }).then(
+                              () => toast('Corrected'),
+                            ),
+                        });
+                        if (ok) reg.reload();
+                      })
+                    : '',
+              },
+            ],
+            rows,
+            v.mode === 'day'
+              ? `No attendance recorded on ${v.date}. Nobody checked in and nothing was marked by hand for this day, so there is nothing to download.`
+              : 'No attendance recorded this month. There is nothing to download for this month yet.',
+            { tools: false },
+          ),
         );
       },
       {
-        label: 'Month',
         extra: [
           can('hr.attendance.self')
             ? action('Check in', async () => {
@@ -366,7 +458,7 @@ export async function hrPage(ctx) {
         path: '/hr/leaves',
         cols: [
           { title: 'Employee', render: (l) => l.employeeName ?? '' },
-          { title: 'Type', render: (l) => l.typeName ?? '' },
+          { title: 'Type', render: (l) => l.leaveType ?? l.typeName ?? '' },
           { title: 'From', render: (l) => l.fromDate },
           { title: 'To', render: (l) => l.toDate },
           { title: 'Days', render: (l) => l.days },
@@ -440,9 +532,17 @@ export async function hrPage(ctx) {
       'No leave types yet.',
       { tools: false },
     );
+    // weekly-off days are not leave days; reading the setting needs the employee permission, so without it the chart simply counts every calendar day
+    const weeklyOff = can('hr.employee.manage')
+      ? await api('GET', '/hr/settings')
+          .then((x) => x.weeklyOff ?? [])
+          .catch(() => [])
+      : [];
+    const chart = leaveChart({ types: types.items ?? [], weeklyOff });
     return h(
       'div',
       {},
+      chart.el,
       requests,
       h('h3', {}, 'Leave types'),
       can('hr.leave.approve') ? h('div', { class: 'toolbar' }, action('New leave type', newLeaveType)) : null,
@@ -753,27 +853,36 @@ export async function hrPage(ctx) {
 
   // ---- UC-222 performance ----------------------------------------------------------------------------------------------------------------------------------
   const performanceTab = async () =>
-    periodView(
-      async (period) => {
-        const { from, to } = monthRange(period);
-        const r = await api('GET', `/hr/performance${qs({ from, to })}`);
-        return table(
-          [
-            { title: 'Employee', render: (p) => `${p.code ?? ''} ${p.name ?? ''}`.trim() },
-            { title: 'Invoices', render: (p) => p.salesCount ?? 0 },
-            { title: 'Net sales', render: (p) => amt(p.netSales) },
-            { title: 'Collections', render: (p) => amt(p.collections) },
-            { title: 'Days present', render: (p) => p.presentDays ?? 0 },
-            { title: 'Incentive', render: (p) => amt(p.incentive) },
-            { title: 'Visits (done / planned)', render: (p) => `${p.visitsDone ?? 0} / ${p.visitsPlanned ?? 0}` },
-          ],
-          r.rows ?? r.items ?? [],
-          'No figures for this month.',
-          { tools: false },
-        );
-      },
-      { label: 'Month', initial: thisMonth() },
-    ).el;
+    rangeView(async (v) => {
+      const r = await api('GET', `/hr/performance${qs({ from: v.from, to: v.to })}`);
+      const day = v.mode === 'day';
+      // for one day "days present" is that day's presence (1, 0.5 or 0), so the column says Present / Half day / Absent / Leave
+      return table(
+        [
+          { title: 'Employee', render: (p) => `${p.code ?? ''} ${p.name ?? ''}`.trim() },
+          { title: 'Invoices', render: (p) => p.salesCount ?? 0 },
+          { title: 'Net sales', render: (p) => amt(p.netSales) },
+          { title: 'Collections', render: (p) => amt(p.collections) },
+          {
+            title: day ? 'Attendance' : 'Days present',
+            render: (p) => (day ? dayPresence(p) : (p.presentDays ?? 0)),
+          },
+          { title: 'Incentive', render: (p) => amt(p.incentive) },
+          { title: 'Visits (done / planned)', render: (p) => `${p.visitsDone ?? 0} / ${p.visitsPlanned ?? 0}` },
+        ],
+        r.rows ?? r.items ?? [],
+        day ? `No staff to show for ${v.date}.` : 'No figures for this month.',
+        { tools: false },
+      );
+    }).el;
+  /** One day's presence from the counts the report gives for that day. */
+  const dayPresence = (p) => {
+    if (Number(p.presentDays) >= 1) return 'Present';
+    if (Number(p.presentDays) > 0) return 'Half day';
+    if (Number(p.leaveDays) > 0) return 'On leave';
+    if (Number(p.absentDays) > 0) return 'Absent';
+    return 'Not marked';
+  };
 
   return tabbed(
     ctx,

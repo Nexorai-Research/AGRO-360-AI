@@ -3,12 +3,50 @@
 import { api, qs } from '../api.js';
 import { action, confirmDialog, formDialog, h, table, toast } from '../ui.js';
 import { kpiGrid } from './finance-ui.js';
-import { amt, ask, facts, listTab, modal, periodView, plain, post, localDay, printButton, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import {
+  amt,
+  ask,
+  facts,
+  listTab,
+  modal,
+  money,
+  periodView,
+  plain,
+  post,
+  localDay,
+  printButton,
+  put,
+  saveText,
+  textOrNull,
+  thisMonth,
+} from './compliance-ui.js';
 import { branchOptions, hrst } from './hr-ui.js';
 import { emptyState } from './report-kit.js';
 
 const PAY_MODES = ['BANK_TRANSFER', 'CASH', 'UPI', 'CHEQUE'].map((v) => ({ value: v, label: plain(v) }));
 const due = (s) => (Number(s.net) - Number(s.paidAmount ?? 0)).toFixed(2);
+const monthName = (period) => new Date(`${period}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** What Calculate did, in a sentence: how many payslips were drawn, the totals, and what still needs a person (no salary set, missing attendance...). */
+export function calculateSummary(run) {
+  const left = run.exceptions ?? [];
+  const noSalary = left.filter((e) => e.code === 'NO_SALARY').length;
+  const other = left.length - noSalary;
+  if (!run.employeeCount) {
+    return {
+      ok: false,
+      text: noSalary
+        ? `Calculated, but no payslip was drawn: ${plural(noSalary, 'employee')} ${noSalary === 1 ? 'has' : 'have'} no salary set for ${run.period}. Add a salary in the Salary tab, then Calculate again.`
+        : `Calculated, but no payslip was drawn: no employee was in service for ${run.period} in this run's branch. Check the month and branch.`,
+    };
+  }
+  const extra = [noSalary ? `${plural(noSalary, 'employee')} without a salary` : '', other ? `${plural(other, 'other item')} to review` : ''].filter(Boolean);
+  return {
+    ok: true,
+    text: `Calculated ${plural(run.employeeCount, 'payslip')}: gross ${money(run.grossTotal)}, net ${money(run.netTotal)}.${extra.length ? ` Still to review: ${extra.join(', ')}.` : ''}`,
+  };
+}
 
 const lineTable = (title, lines) =>
   h(
@@ -139,10 +177,13 @@ export function payrollTabs(ctx) {
   const runsTab = async (show) => {
     const branches = await branchOptions(false).catch(() => []);
     const branchName = (id) => branches.find((b) => b.value === id)?.label ?? '';
+    // the month filter lists the months that have a run (newest first); the first entry, "Month", shows every month again. A typed-in month box could be left half empty and stuck.
+    const months = [...new Set(((await api('GET', '/hr/payroll-runs').catch(() => ({ items: [] }))).items ?? []).map((r) => r.period))].sort().reverse();
     return listTab(
       {
         path: '/hr/payroll-runs',
-        intro: 'Prepare, calculate and review a month. A different person approves it; the approval posts one journal and the run can no longer change.',
+        intro:
+          'Prepare, calculate and review a month. A different person approves it (not the one who prepared it); the approval posts one journal and the run can no longer change. Calculate needs a salary set for each employee in the Salary tab.',
         cols: [
           { title: 'Run', render: (r) => r.runNo },
           { title: 'Month', render: (r) => r.period },
@@ -177,7 +218,7 @@ export function payrollTabs(ctx) {
             options: ['DRAFT', 'CALCULATED', 'APPROVED', 'PAID', 'REVERSED'].map((v) => [v, plain(v).replace(/^./, (c) => c.toUpperCase())]),
             test: (r, v) => r.status === v,
           },
-          { key: 'month', label: 'Month', type: 'month', test: (r, v) => r.period === v },
+          { key: 'month', label: 'Month', options: months.map((m) => [m, monthName(m)]), test: (r, v) => r.period === v },
           ...(branches.length > 1
             ? [{ key: 'branch', label: 'Branch', options: branches.map((b) => [b.value, b.label]), test: (r, v) => r.branchId === v }]
             : []),
@@ -238,12 +279,34 @@ export function payrollTabs(ctx) {
           {
             label: 'Calculate',
             show: (r) => can('hr.payroll.prepare') && ['DRAFT', 'CALCULATED'].includes(r.status),
-            run: (r, s) => post(`/hr/payroll-runs/${r.id}/calculate`, {}, 'Calculated').then(s),
+            run: async (r, s) => {
+              const done = await api('POST', `/hr/payroll-runs/${r.id}/calculate`, { body: {} });
+              const sum = calculateSummary(done);
+              toast(sum.text, sum.ok ? 'ok' : 'err');
+              await s();
+            },
           },
           {
             label: 'Approve',
             show: (r) => can('hr.payroll.approve') && r.status === 'CALCULATED',
-            run: (r, s) => post(`/hr/payroll-runs/${r.id}/approve`, {}, 'Approved and posted').then(s),
+            run: async (r, s) => {
+              if (!r.employeeCount) throw new Error('Nothing to approve: this run has no payslips. Set salaries in the Salary tab, then Calculate again.');
+              if (r.exceptions?.some((e) => e.code === 'NEGATIVE_NET'))
+                throw new Error('A net pay is negative in this run. Adjust it or fix the salary structure, then Calculate again.');
+              try {
+                await api('POST', `/hr/payroll-runs/${r.id}/approve`, { body: {} });
+              } catch (e) {
+                // the rule is "a different person approves": say what to do, not only what is refused
+                if (/prepared it/i.test(e.message))
+                  throw new Error(
+                    'You prepared this run, so someone else with approval rights must approve it. Ask another approver to sign in and press Approve.',
+                    { cause: e },
+                  );
+                throw e;
+              }
+              toast('Approved. One journal was posted and the run is now locked.');
+              await s();
+            },
           },
           {
             label: 'Reopen',
@@ -268,10 +331,25 @@ export function payrollTabs(ctx) {
   };
 
   // ---- UC-218 payslips -------------------------------------------------------------------------------------------------------------------------------------
+  /** Why there are no payslips, from the state of the payroll runs: nothing prepared, nothing calculated, no salary set, or (for staff) not published yet. */
+  const payslipGap = async () => {
+    if (!can('hr.payroll.prepare')) {
+      return 'No payslips are shown to you yet. A payslip appears here after payroll for a month is approved and published. If you expected one, ask HR to check that your login is linked to your employee record (Employees, Edit, Linked login) and that your salary is set.';
+    }
+    const runs = ((await api('GET', '/hr/payroll-runs').catch(() => ({ items: [] }))).items ?? []).filter((r) => r.status !== 'REVERSED');
+    if (!runs.length)
+      return "No payslips yet: there is no payroll run. Set each employee's salary in the Salary tab, then create a run in Payroll and press Calculate.";
+    if (runs.every((r) => r.status === 'DRAFT'))
+      return 'No payslips yet: the payroll runs have not been calculated. Open Payroll and press Calculate on the run.';
+    if (runs.some((r) => !r.employeeCount && r.exceptions?.some((e) => e.code === 'NO_SALARY')))
+      return 'No payslips yet: the calculated runs found employees with no salary set. Add their salary in the Salary tab, then Calculate the run again.';
+    return 'No payslips match this view yet.';
+  };
   const payslipsTab = async (show) =>
     listTab(
       {
         path: '/hr/payslips',
+        empty: await payslipGap(),
         intro: 'Your own payslips. Payroll staff see everyone through the payroll run.',
         cols: [
           { title: 'Payslip', render: (p) => p.slipNo },
@@ -305,6 +383,12 @@ export function payrollTabs(ctx) {
 
   // ---- UC-219 incentives -----------------------------------------------------------------------------------------------------------------------------------
   const incentivesTab = async (show) => {
+    // product categories a sales rule can be limited to; without catalogue access the rule simply applies to every category
+    const categories = await api('GET', '/product-categories')
+      .then((r) => r.items ?? r)
+      .catch(() => []);
+    const catLabel = (c) => `${'    '.repeat(Math.max(0, (c.level ?? 1) - 1))}${c.name}`;
+    const catName = (id) => categories.find((c) => c.id === id)?.name ?? 'Unknown category';
     const rules = await listTab(
       {
         path: '/hr/incentive-rules',
@@ -313,6 +397,7 @@ export function payrollTabs(ctx) {
           { title: 'Code', render: (r) => r.code },
           { title: 'Rule', render: (r) => r.name },
           { title: 'Basis', render: (r) => plain(r.basis) },
+          { title: 'Category', render: (r) => (r.categoryId ? catName(r.categoryId) : 'All categories') },
           { title: 'Rate / slabs', render: (r) => (r.ratePct ? `${r.ratePct} %` : `${(r.slabs ?? []).length} slabs`) },
           { title: 'From', render: (r) => r.effectiveFrom },
           { title: 'Status', render: (r) => hrst(r.status) },
@@ -335,16 +420,39 @@ export function payrollTabs(ctx) {
                       { value: 'COLLECTION', label: 'Collection' },
                     ],
                   },
+                  ...(categories.length
+                    ? [
+                        {
+                          name: 'categoryId',
+                          label: 'Product category',
+                          type: 'select',
+                          searchable: true,
+                          value: '',
+                          hint: 'Only sales of this category earn the incentive. Leave as All categories for every product. Not used by a collection rule.',
+                          options: [{ value: '', label: 'All categories' }, ...categories.map((c) => ({ value: c.id, label: catLabel(c) }))],
+                        },
+                      ]
+                    : []),
                   { name: 'ratePct', label: 'Percent', type: 'number', required: true },
                   // a rule may start today or on any later date (a coming campaign); only the start of the range is the person's choice
                   { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true, value: localDay(), attrs: { min: null, max: null } },
                 ],
-                submit: (v) =>
-                  post(
+                submit: (v) => {
+                  if (v.categoryId && v.basis === 'COLLECTION')
+                    throw new Error('A collection rule cannot be limited to a product category. Choose All categories, or base the rule on Sales.');
+                  return post(
                     '/hr/incentive-rules',
-                    { code: v.code, name: v.name, basis: v.basis, ratePct: String(v.ratePct), effectiveFrom: v.effectiveFrom },
+                    {
+                      code: v.code,
+                      name: v.name,
+                      basis: v.basis,
+                      ...(v.categoryId ? { categoryId: v.categoryId } : {}),
+                      ratePct: String(v.ratePct),
+                      effectiveFrom: v.effectiveFrom,
+                    },
                     'Rule saved',
-                  ),
+                  );
+                },
               },
             }
           : undefined,
@@ -354,6 +462,9 @@ export function payrollTabs(ctx) {
       },
       show,
     );
+    // the usual reasons a month calculates to nothing, said once for both Preview and Calculate and save
+    const whyNothing = () =>
+      'It needs an active rule that covers the month, and invoices or receipts made by an employee whose login is linked to their employee record (Employees, Edit, Linked login).';
     const calc = periodView(
       async (period) => {
         const r = await api('GET', `/hr/incentives${qs({ period })}`);
@@ -426,7 +537,11 @@ export function payrollTabs(ctx) {
         extra: can('hr.incentive.manage')
           ? [
               action('Preview', async () => {
-                const r = await post('/hr/incentives/calculate', { period: calc.value(), save: false }, 'Preview ready');
+                const r = await api('POST', '/hr/incentives/calculate', { body: { period: calc.value(), save: false } });
+                if (!(r.rows ?? []).length) {
+                  toast(`Nothing would be earned in ${monthName(calc.value())}. ${whyNothing()}`, 'err');
+                  return;
+                }
                 modal(
                   `Preview ${calc.value()} (nothing saved)`,
                   table(
@@ -442,7 +557,14 @@ export function payrollTabs(ctx) {
                 );
               }),
               action('Calculate and save', async () => {
-                await post('/hr/incentives/calculate', { period: calc.value(), save: true }, 'Calculated');
+                const r = await api('POST', '/hr/incentives/calculate', { body: { period: calc.value(), save: true } });
+                const rows = r.rows ?? [];
+                const fresh = rows.filter((x) => !x.locked).length;
+                if (!rows.length) toast(`Nothing was saved for ${monthName(calc.value())}. ${whyNothing()}`, 'err');
+                else
+                  toast(
+                    `Saved ${plural(fresh, 'incentive')} for ${monthName(calc.value())}, total ${money(r.total)}.${rows.length > fresh ? ` ${plural(rows.length - fresh, 'approved figure')} left as it was.` : ''}`,
+                  );
                 calc.reload();
               }),
             ]

@@ -130,3 +130,38 @@ test('the performance report counts days present and visits for the period only,
     'VALIDATION_FAILED',
   );
 });
+
+test('for one day the performance report counts that day only: its presence and the incentive earned on the documents dated that day; a whole month keeps the month figure', async () => {
+  const w = await seedWorld(db, { code: 'att7' });
+  const e = await employee(w, 'EMP-00007');
+  await run(w, (tx) => markAttendance(tx, acc(), { employeeId: e, date: '2026-05-04', status: 'PRESENT', reason: 'day test' }));
+  await run(w, (tx) => markAttendance(tx, acc(), { employeeId: e, date: '2026-05-05', status: 'HALF_DAY', reason: 'day test' }));
+  const rule = uuidv7();
+  await q(
+    `INSERT INTO hr.incentive_rule (tenant_id, id, code, name, basis, rate_pct, effective_from) VALUES ($1, $2, 'DAYRULE', 'Day rule', 'SALES', 10, '2026-01-01')`,
+    [w.tenantId, rule],
+  );
+  // sales of 1000 on the 4th and 500 on the 5th, a return of 200 on the 5th: net 1300 at 10 % = 130 for the month
+  const detail = JSON.stringify([
+    { docNo: 'INV-1', kind: 'SALE', date: '2026-05-04', amount: '1000' },
+    { docNo: 'INV-2', kind: 'SALE', date: '2026-05-05', amount: '500' },
+    { docNo: 'RET-1', kind: 'RETURN', date: '2026-05-05', amount: '200' },
+  ]);
+  await q(
+    `INSERT INTO hr.incentive_calc (tenant_id, id, period, employee_id, rule_id, base_amount, returns_amount, net_base, rate_pct, amount, detail, status)
+     VALUES ($1, $2, '2026-05', $3, $4, 1500, 200, 1300, 10, 130, $5::jsonb, 'APPROVED')`,
+    [w.tenantId, uuidv7(), e, rule, detail],
+  );
+  const day = (d: string) => run(w, (tx) => performanceReport(tx, acc(), { from: d, to: d }, []));
+  const d4 = (await day('2026-05-04')).rows[0]!;
+  assert.equal(d4.presentDays, '1');
+  assert.equal(d4.incentive, '100.00', 'only the invoice dated that day');
+  const d5 = (await day('2026-05-05')).rows[0]!;
+  assert.equal(d5.presentDays, '0.5');
+  assert.equal(d5.incentive, '30.00', 'sale less the return of that day');
+  const d6 = (await day('2026-05-06')).rows[0]!;
+  assert.equal(d6.presentDays, '0');
+  assert.equal(d6.incentive, '0.00', 'a day with no documents earns nothing');
+  const month = (await run(w, (tx) => performanceReport(tx, acc(), { from: '2026-05-01', to: '2026-05-31' }, []))).rows[0]!;
+  assert.equal(month.incentive, '130.00', 'the whole month keeps the month figure');
+});

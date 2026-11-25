@@ -1,5 +1,6 @@
-import { add, dec, sub, toFixed } from '#kernel';
+import { add, dec, ratio, sub, toFixed } from '#kernel';
 import type { Tx } from '#kernel';
+import { periodRange } from '../domain/hr.ts';
 import { fieldError, scopeSql } from './common.ts';
 import type { HrAccess } from './common.ts';
 import type { CommissionFact } from '../domain/payroll.ts';
@@ -61,13 +62,24 @@ export async function performanceReport(
       )
     ).rows)
       visits.set(x.employee_id, { planned: x.planned, done: x.done });
+    // Incentives are worked out per month. A range that covers the whole month takes the month's figure; a shorter range (one day) takes only the share earned on the documents dated inside it:
+    // each invoice or receipt counts at the rate that month's figure was worked out at, and a return takes that amount back.
     for (const x of (
       await tx.query(
-        `SELECT employee_id::text, sum(amount)::text AS t FROM hr.incentive_calc WHERE status IN ('APPROVED','IN_PAYROLL') AND period BETWEEN $1 AND $2 AND employee_id = ANY($3::uuid[]) GROUP BY employee_id`,
+        `SELECT employee_id::text, period, amount::text, rate_pct::text, detail FROM hr.incentive_calc WHERE status IN ('APPROVED','IN_PAYROLL') AND period BETWEEN $1 AND $2 AND employee_id = ANY($3::uuid[])`,
         [f.from.slice(0, 7), f.to.slice(0, 7), ids],
       )
-    ).rows)
-      inc.set(x.employee_id, dec(x.t));
+    ).rows) {
+      const month = periodRange(x.period as string);
+      let share: bigint;
+      if (f.from <= month.from && f.to >= month.to) share = dec(x.amount);
+      else {
+        const docs = ((x.detail as { kind: string; date: string; amount: string }[] | null) ?? []).filter((d) => d.date >= f.from && d.date <= f.to);
+        const net = docs.reduce((t, d) => (d.kind === 'RETURN' ? sub(t, dec(d.amount)) : add(t, dec(d.amount))), 0n);
+        share = net > 0n ? ratio(net, dec(x.rate_pct), dec('100')) : 0n;
+      }
+      inc.set(x.employee_id, add(inc.get(x.employee_id) ?? 0n, share));
+    }
   }
   const by = new Map<string, CommissionFact[]>();
   for (const x of facts) if (x.date >= f.from && x.date <= f.to) by.set(x.employeeId, [...(by.get(x.employeeId) ?? []), x]);

@@ -6619,3 +6619,84 @@ main {
 .pd-layout {
   padding-bottom: 28px;
 }
+
+/* ---- Staff & payroll: Leave chart (stacked columns by leave type) and Month / Day switch ---- */
+.lc-card {
+  margin-bottom: 18px;
+}
+.lc-card .toolbar {
+  align-items: center;
+  gap: 8px;
+}
+.lc-title {
+  min-width: 11rem;
+  text-align: center;
+}
+.lc-svg {
+  min-width: 520px;
+}
+.lc-bar.lc-s0,
+.lc-sw.lc-s0 {
+  fill: #1f7a4d;
+  background: #1f7a4d;
+}
+.lc-bar.lc-s1,
+.lc-sw.lc-s1 {
+  fill: #1e73d8;
+  background: #1e73d8;
+}
+.lc-bar.lc-s2,
+.lc-sw.lc-s2 {
+  fill: #e0a21b;
+  background: #e0a21b;
+}
+.lc-bar.lc-s3,
+.lc-sw.lc-s3 {
+  fill: #7b4fd6;
+  background: #7b4fd6;
+}
+.lc-bar.lc-s4,
+.lc-sw.lc-s4 {
+  fill: #d6453d;
+  background: #d6453d;
+}
+.lc-bar.lc-s5,
+.lc-sw.lc-s5 {
+  fill: #17958f;
+  background: #17958f;
+}
+.lc-hit {
+  fill: transparent;
+}
+.lc-col:hover .lc-hit,
+.lc-col:focus .lc-hit {
+  fill: color-mix(in srgb, var(--brand) 10%, transparent);
+}
+.lc-col:focus {
+  outline: none;
+}
+.lc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lc-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+}
+.lc-sw {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+/* the Month / Date pickers of the Month-wise / Day-wise switch: the one that is not in use is really gone */
+.toolbar label[hidden] {
+  display: none;
+}
