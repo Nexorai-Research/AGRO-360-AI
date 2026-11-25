@@ -1709,12 +1709,12 @@ const branchTab = reportTab({
       ]),
       h('h3', {}, 'Net sales by branch'),
       barChart(
-        rows.filter((r) => r.branchId !== null).map((r) => ({ label: r.branch, value: r.netSales })),
+        rows.filter((r) => r.branchId !== null && num(r.netSales) !== 0).map((r) => ({ label: r.branch, value: r.netSales })), // a branch with no sales adds only an empty bar
         { horizontal: true, title: 'Net sales by branch' },
       ),
       h('h3', {}, 'Expenses by branch'),
       barChart(
-        rows.map((r) => ({ label: r.branch, value: r.expenses })),
+        rows.filter((r) => num(r.expenses) !== 0).map((r) => ({ label: r.branch, value: r.expenses })),
         { horizontal: true, title: 'Expenses by branch' },
       ),
       grid(
