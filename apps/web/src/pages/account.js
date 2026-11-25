@@ -27,7 +27,7 @@ export async function accountPage(ctx) {
       );
     const form = h(
       'div',
-      { class: 'grid2' },
+      { class: 'grid2 pref-grid' },
       field('displayName', 'Display name', h('input', { type: 'text', value: prefs.displayName })),
       field(
         'language',
@@ -47,17 +47,6 @@ export async function accountPage(ctx) {
           prefs.dateFormat,
         ),
       ),
-      field(
-        'theme',
-        'Theme',
-        sel(
-          [
-            ['light', 'Light'],
-            ['dark', 'Dark'],
-          ],
-          prefs.theme,
-        ),
-      ),
       field('printer', 'Default printer', h('input', { type: 'text', value: prefs.printer ?? '', placeholder: 'e.g. Counter-1 80mm' })),
     );
 
@@ -74,7 +63,6 @@ export async function accountPage(ctx) {
               const body = {};
               for (const [k, el] of Object.entries(prefInputs)) body[k] = el.value.trim() === '' && k === 'printer' ? null : el.value.trim();
               const saved = await api('PUT', '/me/preferences', { body });
-              ctx.applyTheme(saved.theme);
               setDatePrefs({ dateFormat: saved.dateFormat });
               // a new language is applied at once: the whole screen, the menu and the header selector change, and it stays after a reload
               if (saved.language && saved.language !== getLang()) await ctx.applyLanguage(saved.language);
