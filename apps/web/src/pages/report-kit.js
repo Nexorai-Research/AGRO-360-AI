@@ -3,7 +3,7 @@
 import { h, table } from '../ui.js';
 import { ico } from '../icons.js';
 import { money, plain, put } from './compliance-ui.js';
-import { num, qty, rowMatches, shares } from '../report-model.js';
+import { niceScale, num, qty, rowMatches, shares } from '../report-model.js';
 
 export { num, qty, rowMatches };
 
@@ -78,8 +78,13 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
     );
   }
   const vals = rows.map((r) => Number(r.value));
-  const hi = Math.max(0, ...vals);
-  const lo = Math.min(0, ...vals);
+  // room is left beyond the tallest and the lowest bar for their value labels, so a label never sits on the axis labels; the axis then runs in clean steps
+  const hi0 = Math.max(0, ...vals);
+  const lo0 = Math.min(0, ...vals);
+  const pad = (hi0 - lo0 || 1) * 0.16;
+  const scale = niceScale(lo0 < 0 ? lo0 - pad : 0, hi0 > 0 ? hi0 + pad : 0);
+  const hi = scale.hi;
+  const lo = scale.lo;
   const span = hi - lo || 1;
   const W = Math.max(560, rows.length * 58 + 80);
   const L = 56;
@@ -96,8 +101,7 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
   const bw = Math.min(40, step * 0.62);
   const g = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'img', 'aria-label': title, preserveAspectRatio: 'xMidYMid meet' });
   g.append(svg('title', {}, text(title)));
-  for (let i = 0; i <= 4; i++) {
-    const v = lo + (span * i) / 4;
+  for (const v of scale.ticks) {
     g.append(
       svg('line', { x1: L, x2: W - 8, y1: y(v), y2: y(v), class: 'chart-grid' }),
       svg('text', { x: L - 8, y: y(v) + 4, class: 'chart-axis', 'text-anchor': 'end' }, text(short(v))),

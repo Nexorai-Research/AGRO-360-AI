@@ -201,6 +201,19 @@ test('profitability: batch and brand margin, products sold below cost and heavy 
   assert.equal(num(p.leakage.belowCost[0]!.loss), -30, '3 units sold at 90 against a cost of 100');
   assert.equal(p.leakage.heavyDiscount.length, 1, 'the 10 % discount is above the 5 % threshold');
   assert.equal(p.leakage.returns.returnedValue, '1000.00');
+  // the leak details: bills, the price and cost of one unit, and the discount bands (a line can be in a band and below cost too)
+  assert.equal(p.leakage.belowCost[0]!.bills, 1);
+  assert.equal(p.leakage.belowCost[0]!.unitPrice, '90.00');
+  assert.equal(p.leakage.belowCost[0]!.unitCost, '100.00');
+  const band = (k: string) => p.leakage.discountBands.find((b) => b.key === k)!;
+  assert.equal(band('none').lines, 2, 'two lines had no discount');
+  assert.equal(band('heavy').lines, 1, 'the 10 % line is heavy against the 5 % threshold given here');
+  assert.equal(band('below').lines, 1);
+  assert.equal(num(band('below').margin), -30);
+  assert.ok(
+    p.rows.every((r) => r.discountPct === null || Number(r.discountPct) >= 0),
+    'each group carries its discount share',
+  );
   const batch = await run(w, (tx) => profitability(tx, access(), { ...R, groupBy: 'batch' }));
   assert.ok(batch.rows[0]!.label.includes('B-OLD'), 'sold from the older batch first (FEFO)');
   assert.equal(
@@ -379,6 +392,49 @@ test('staff productivity and cross-branch comparison', async () => {
   const noCost = await run(w, (tx) => branchComparison(tx, access({ perms: ['reports.sales'] }), R));
   assert.equal(noCost.rows[0]!.margin, null);
   assert.equal(noCost.rows[0]!.stockValue, null);
+});
+
+test('branch comparison: expenses are approved and paid ones, with the tax that cannot be claimed back, and an expense with no branch is shown on its own row and counted in the total', async () => {
+  const { w } = await world('m13x');
+  const account = (await q(w, `SELECT id::text AS id FROM finance.account ORDER BY code LIMIT 1`))[0]!.id as string; // any ledger account of this franchise serves as the expense category
+  const expense = async (over: { amount: string; tax?: string; eligible?: boolean; status: string; date?: string; branch?: string | null }, i: number) =>
+    db.admin.query(
+      `INSERT INTO finance.expense (tenant_id, id, expense_no, expense_date, branch_id, account_id, payee, amount, tax_amount, input_tax_eligible, status, dup_key, payment_journal_id)
+       VALUES ($1, $2, $3, $4::date, $5, $6, 'Test payee', $7::numeric, $8::numeric, $9, $10, $11, CASE WHEN $10 = 'PAID' THEN $2::uuid END)`,
+      [
+        w.tenantId,
+        uuidv7(),
+        `EXP-T${i}`,
+        over.date ?? '2026-06-10',
+        over.branch === undefined ? w.branchId : over.branch,
+        account,
+        over.amount,
+        over.tax ?? '0',
+        over.eligible ?? false,
+        over.status,
+        `dup-${i}`,
+      ],
+    );
+  await expense({ amount: '100', tax: '18', eligible: false, status: 'APPROVED' }, 1); // 118: the tax is part of the cost
+  await expense({ amount: '200', tax: '36', eligible: true, status: 'PAID' }, 2); // 200: the tax is claimed back
+  await expense({ amount: '50', status: 'APPROVED', branch: null }, 3); // belongs to no branch
+  await expense({ amount: '999', status: 'DRAFT' }, 4); // not approved yet
+  await expense({ amount: '999', status: 'REVERSED' }, 5);
+  await expense({ amount: '999', status: 'APPROVED', date: '2026-07-02' }, 6); // another month
+  const b = await run(w, (tx) => branchComparison(tx, access(), R));
+  const own = b.rows.find((x) => x.branchId === w.branchId)!;
+  assert.equal(own.expenses, '318.00');
+  const none = b.rows.find((x) => x.branchId === null)!;
+  assert.equal(none.expenses, '50.00');
+  assert.equal(none.rank, null, 'the row without a branch is not ranked');
+  assert.equal(b.totals.expenses, '368.00', 'the total counts every approved and paid expense');
+  assert.ok(b.notes.some((n) => n.includes('not assigned to a branch')));
+  const limited = await run(w, (tx) => branchComparison(tx, access({ scope: [w.branchId] }), R));
+  assert.equal(limited.rows.length, 1, 'a person limited to a branch does not see the unassigned row');
+  assert.equal(limited.totals.expenses, '318.00');
+  const quiet = await run(w, (tx) => branchComparison(tx, access(), { from: '2026-01-01', to: '2026-01-31' }));
+  assert.equal(quiet.totals.expenses, '0.00', 'a month without expenses is a clean zero');
+  assert.ok(quiet.rows.every((x) => x.branchId !== null));
 });
 
 test('audit trail report: filters, summary by area, and an empty result is an honest empty list', async () => {

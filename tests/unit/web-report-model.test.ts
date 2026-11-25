@@ -9,6 +9,7 @@ const model = (await import('../../apps/web/src/report-model.js')) as {
   lastDays: (to: string, count: number) => string[];
   tileKind: (t: { id: string; state: string }) => string;
   shares: (values: unknown[]) => number[];
+  niceScale: (min: number, max: number, count?: number) => { lo: number; hi: number; ticks: number[] };
 };
 const { num, qty, rowMatches, lastDays, tileKind, shares } = model;
 
@@ -56,4 +57,17 @@ test('shares are percentages of the whole with one decimal; a negative value cou
   assert.deepEqual(shares([1, 1, 1]), [33.3, 33.3, 33.3]);
   assert.deepEqual(shares([50, -20, 50]), [50, 0, 50]);
   assert.deepEqual(shares([0, 0]), [0, 0]);
+});
+
+test('the chart axis runs in clean steps, with room below a negative bar and no awkward decimals', () => {
+  // the Net payable drill-down: one bar at -2,829 (the chart adds some room beyond it first)
+  const neg = model.niceScale(-2829 - 2829 * 0.16, 0);
+  assert.deepEqual(neg.ticks, [-4000, -3000, -2000, -1000, 0]);
+  assert.ok(neg.lo <= -2829, 'the lowest tick is at or below the lowest bar');
+  const pos = model.niceScale(0, 14 + 14 * 0.16);
+  assert.deepEqual(pos.ticks, [0, 5, 10, 15, 20]);
+  const mixed = model.niceScale(-3281, 1392);
+  assert.deepEqual(mixed.ticks, [-4000, -2000, 0, 2000]);
+  for (const t of [...neg.ticks, ...pos.ticks, ...mixed.ticks]) assert.equal(Number.isInteger(t), true, `${t} is a whole number`);
+  assert.deepEqual(model.niceScale(0, 0).ticks.includes(0), true, 'an all-zero axis still has a zero line');
 });

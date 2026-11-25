@@ -3,11 +3,12 @@
 // what it is given. CSV download uses the same query with format=csv. Every tab shows its figures as grouped cards; a card opens a full-screen chart (report-kit.js). The search box and the
 // filters narrow what is on screen without asking the server again.
 import { api, apiBlob, apiText, qs } from '../api.js';
-import { action, confirmDialog, downloadBlob, formDialog, h, table, toast } from '../ui.js';
+import { action, confirmDialog, downloadBlob, formDialog, h, sendHandoff, table, toast } from '../ui.js';
 import { dateRange, localDay, money, modal, plain, put, saveText, textOrNull } from './compliance-ui.js';
 import { tabbed } from './crm-admin.js';
 import { branchOptions } from './hr-ui.js';
 import { barChart, breakdownTabs, chip, fmt, kpiCard, kpiSection, matchesText, num, openDrill, qty, rowMatches } from './report-kit.js';
+import { barsChart, highlightRow } from './report-charts.js';
 import { ALERT, lastDays, tileKind } from '../report-model.js';
 
 const BOM = String.fromCharCode(0xfeff); // written as a code so no invisible character sits in the source
@@ -40,10 +41,12 @@ const notes = (list) =>
 function reportTab(cfg) {
   return async () => {
     const branches = cfg.branch === false ? null : await branchOptions(true);
-    const range = cfg.range === false ? null : dateRange({ from: cfg.from ?? monthStart(), to: localDay() });
+    const carry = cfg.carry ?? (cfg.tab ? takeCarry(cfg.tab) : null);
+    const range = cfg.range === false ? null : dateRange({ from: carry?.from ?? cfg.from ?? monthStart(), to: carry?.to ?? localDay() });
     const from = range?.from;
     const to = range?.to;
     const branch = branches ? h('select', { 'aria-label': 'Branch' }, ...branches.map((o) => h('option', { value: o.value }, o.label))) : null;
+    if (branch && carry?.branchId) branch.value = carry.branchId;
     const group = cfg.groups
       ? h(
           'select',
@@ -96,15 +99,19 @@ function reportTab(cfg) {
           );
         }
     };
+    let ticket = 0;
     const load = async () => {
+      const mine = ++ticket;
       put(body, h('p', { class: 'muted' }, 'Loading...'));
       try {
-        last = await api('GET', `${cfg.path}${qs(query())}`);
+        const got = await api('GET', `${cfg.path}${qs(query())}`);
+        if (mine !== ticket) return; // a newer Show was pressed while this one was loading
+        last = got;
         last._range = { from: from?.value ?? '', to: to?.value ?? '' };
         fillOptions();
         draw();
       } catch (e) {
-        put(body, h('p', { class: 'form-error' }, e.message));
+        if (mine === ticket) put(body, h('p', { class: 'form-error' }, e.message));
       }
     };
     const csv = async () => {
@@ -142,6 +149,27 @@ function reportTab(cfg) {
   };
 }
 
+// What the Owner dashboard hands to the report it opens (the dates, the branch and, for inventory, which report). The tab that opens reads it once and it is gone, so a later visit starts fresh.
+const CARRY_KEY = 'agro360.reports.carry';
+const handOver = (x) => {
+  try {
+    sessionStorage.setItem(CARRY_KEY, JSON.stringify(x));
+  } catch {
+    /* the report still opens, with its own default dates */
+  }
+};
+const takeCarry = (tab) => {
+  try {
+    const x = JSON.parse(sessionStorage.getItem(CARRY_KEY) ?? 'null');
+    if (x && x.tab === tab) {
+      sessionStorage.removeItem(CARRY_KEY);
+      return x;
+    }
+  } catch {
+    /* nothing handed over */
+  }
+  return null;
+};
 const groupOpts = (...pairs) => pairs.map(([value, label]) => ({ value, label }));
 const PREV = ['This period', 'Earlier period'];
 
@@ -168,6 +196,7 @@ const dayRows = (d) => (TIME_GROUPS.includes(d.groupBy) ? byLabel(d.rows) : d.ro
 
 // ---- reports ------------------------------------------------------------------------------------------------------------------------------------------------------------
 const salesTab = reportTab({
+  tab: 'sales',
   path: '/reports/sales/analysis',
   csv: 'sales-analysis',
   searchPlaceholder: 'Search products, groups or figures',
@@ -285,6 +314,7 @@ const salesTab = reportTab({
 });
 
 const purchaseTab = reportTab({
+  tab: 'purchases',
   path: '/reports/purchases/analysis',
   csv: 'purchase-analysis',
   searchPlaceholder: 'Search suppliers, products or groups',
@@ -423,8 +453,198 @@ const expiryChip = (days) => {
   return chip(`In ${d} day${d === 1 ? '' : 's'}`, d <= 30 ? 'warn' : d <= 60 ? 'off' : 'ok');
 };
 const sumOf = (rows, k) => rows.reduce((t, r) => t + num(r[k]), 0);
+/** A titled card around a chart. */
+const chartCard = (title, help, chart) => h('section', { class: 'drill-card' }, h('h3', {}, title), help ? h('p', { class: 'muted' }, help) : null, chart);
+const share = (v, total) => (total > 0 ? `${Math.round((v / total) * 1000) / 10}%` : '-');
+const plural = (n, word) => `${n} ${Number(n) === 1 ? word : /(ch|s|x)$/.test(word) ? `${word}es` : `${word}s`}`;
+
+/**
+ * The chart(s) under the Inventory table, chosen by the report and the grouping on screen and drawn from the very rows the table shows (so the search and the filters apply to both).
+ * onPick(label) highlights the matching table row.
+ */
+function inventoryCharts(t, d, rows, onPick) {
+  const byDesc = (list, key) => [...list].sort((a, b) => num(b[key]) - num(a[key]));
+  const pick = (r) => onPick(r.label);
+  if (t === 'stock') {
+    const total = sumOf(rows, 'value');
+    return [
+      chartCard(
+        `Stock value by ${plain(d.groupBy)}`,
+        'Ranked from the most valuable. Hover a bar for the figures, click it to find its row in the table.',
+        barsChart({
+          title: `Stock value by ${plain(d.groupBy)}`,
+          series: [{ key: 'value', label: 'Value' }],
+          format: (v) => m(String(v)),
+          rows: byDesc(rows, 'value').map((r) => ({
+            label: r.label,
+            values: { value: num(r.value) },
+            lines: [
+              `Value ${m(r.value)}`,
+              `On hand ${qty(r.quantity)} units`,
+              plural(num(r.batches), 'batch'),
+              `${share(num(r.value), total)} of the stock value shown`,
+            ],
+          })),
+          onPick: pick,
+          empty: ['No stock to chart', 'There is no stock value for the choices made above.', 'Change the branch, the grouping or the search.'],
+        }),
+      ),
+      chartCard(
+        'On hand: reserved and available',
+        'Each bar is the stock on hand, split into what is promised to orders (reserved) and what can still be sold (available).',
+        barsChart({
+          title: 'On hand: reserved and available',
+          mode: 'stack',
+          series: [
+            { key: 'reserved', label: 'Reserved' },
+            { key: 'available', label: 'Available' },
+          ],
+          format: (v) => qty(v),
+          rows: byDesc(rows, 'quantity').map((r) => ({
+            label: r.label,
+            values: { reserved: num(r.reserved), available: num(r.available) },
+            lines: [`On hand ${qty(r.quantity)} units`, `Reserved ${qty(r.reserved)}`, `Available ${qty(r.available)}`, plural(num(r.batches), 'batch')],
+          })),
+          onPick: pick,
+          empty: ['No stock to chart', 'There is no stock on hand for the choices made above.', 'Change the branch, the grouping or the search.'],
+        }),
+      ),
+    ];
+  }
+  if (t === 'expiry') {
+    const windows = [
+      ['Already expired', (x) => x < 0],
+      ['Within 30 days', (x) => x >= 0 && x <= 30],
+      ['31 to 60 days', (x) => x > 30 && x <= 60],
+      ['61 to 90 days', (x) => x > 60 && x <= 90],
+    ];
+    const total = sumOf(rows, 'value');
+    const bars = windows.map(([label, test]) => {
+      const inside = rows.filter((r) => test(num(r.daysLeft)));
+      return { label, value: sumOf(inside, 'value'), batches: inside.length, units: sumOf(inside, 'quantity') };
+    });
+    return [
+      chartCard(
+        'Stock value by expiry window',
+        'How much stock value runs out of time in each window, the most urgent first.',
+        barsChart({
+          title: 'Stock value by expiry window',
+          series: [{ key: 'value', label: 'Value' }],
+          format: (v) => m(String(v)),
+          rows: bars.map((b) => ({
+            label: b.label,
+            values: { value: b.value },
+            lines: [`Value ${m(String(b.value))}`, plural(b.batches, 'batch'), `${qty(b.units)} units`, `${share(b.value, total)} of the value shown`],
+          })),
+          onPick: (r) => onPick(r.label),
+          empty: ['No batch close to expiry', 'Nothing in the choices above expires in the next 90 days.', 'Good news: there is nothing to act on.'],
+        }),
+      ),
+    ];
+  }
+  if (t === 'ageing') {
+    const ages = [
+      ['Up to 30 days', 'upTo30'],
+      ['31 to 60 days', 'd31to60'],
+      ['61 to 90 days', 'd61to90'],
+      ['91 to 180 days', 'd91to180'],
+      ['Over 180 days', 'over180'],
+    ];
+    const total = ages.reduce((s, [, k]) => s + sumOf(rows, k), 0);
+    return [
+      chartCard(
+        'Stock value by age',
+        'How long the stock on the shelves has been held. The older it is, the more money is locked up.',
+        barsChart({
+          title: 'Stock value by age',
+          series: [{ key: 'value', label: 'Value' }],
+          format: (v) => m(String(v)),
+          rows: ages.map(([label, k]) => ({
+            label,
+            values: { value: sumOf(rows, k) },
+            lines: [`Value ${m(String(sumOf(rows, k)))}`, `${share(sumOf(rows, k), total)} of the value shown`],
+          })),
+          empty: ['No stock to age', 'There is no stock value for the choices made above.', 'Change the branch or the search.'],
+        }),
+      ),
+    ];
+  }
+  if (t === 'movement') {
+    return [
+      chartCard(
+        'Stock in and out',
+        'Received (in) against sold or issued (out) for the dates chosen, the busiest items first.',
+        barsChart({
+          title: 'Stock in and out',
+          mode: 'group',
+          series: [
+            { key: 'in', label: 'In' },
+            { key: 'out', label: 'Out' },
+          ],
+          format: (v) => qty(v),
+          rows: [...rows]
+            .sort((a, b) => num(b.in) + num(b.out) - (num(a.in) + num(a.out)))
+            .map((r) => ({
+              label: r.label,
+              values: { in: num(r.in), out: Math.abs(num(r.out)) },
+              lines: [`Opening ${qty(r.opening)}`, `In ${qty(r.in)}`, `Out ${qty(r.out)}`, `Closing ${qty(r.closing)} (${m(r.closingValue)})`],
+            })),
+          onPick: pick,
+          empty: ['No stock movement', 'Nothing came in or went out in the dates chosen.', 'Pick a wider period.'],
+        }),
+      ),
+    ];
+  }
+  if (t === 'slow') {
+    const total = sumOf(rows, 'value');
+    return [
+      chartCard(
+        'Money tied up in slow-moving stock',
+        'Products that have not sold for a long time, the most valuable first.',
+        barsChart({
+          title: 'Money tied up in slow-moving stock',
+          series: [{ key: 'value', label: 'Value' }],
+          format: (v) => m(String(v)),
+          rows: byDesc(rows, 'value').map((r) => ({
+            label: r.label,
+            values: { value: num(r.value) },
+            lines: [`Value ${m(r.value)}`, `${qty(r.quantity)} units`, `Last sold ${dash(r.lastSale)}`, `${share(num(r.value), total)} of the value shown`],
+          })),
+          onPick: pick,
+          empty: ['No slow-moving stock', 'Every product has sold recently.', 'Nothing is tied up.'],
+        }),
+      ),
+    ];
+  }
+  return [
+    chartCard(
+      'On hand against the reorder level',
+      'Products below their reorder level, the furthest below first. A bar that is shorter than the one under it is the shortfall.',
+      barsChart({
+        title: 'On hand against the reorder level',
+        mode: 'group',
+        series: [
+          { key: 'onHand', label: 'On hand' },
+          { key: 'level', label: 'Reorder level' },
+        ],
+        format: (v) => qty(v),
+        rows: byDesc(rows, 'shortfall').map((r) => ({
+          label: r.label,
+          values: { onHand: num(r.quantity), level: num(r.reorderLevel) },
+          lines: [`On hand ${qty(r.quantity)}`, `Reorder level ${qty(r.reorderLevel)}`, `Short by ${qty(r.shortfall)}`],
+        })),
+        onPick: pick,
+        empty: ['No product below its reorder level', 'Every product has enough stock.', 'Nothing to reorder.'],
+      }),
+    ),
+  ];
+}
+
 const inventoryTab = async () => {
   const type = h('select', { 'aria-label': 'Report' }, ...INVENTORY_TYPES.map((o) => h('option', { value: o.value }, o.label)));
+  // opened from the Owner dashboard: the report that matches the figure, and the same branch
+  let carry = takeCarry('inventory');
+  if (carry?.report && INVENTORY_TYPES.some((o) => o.value === carry.report)) type.value = carry.report;
   const holder = h('div');
   const draw = async () => {
     const t = type.value;
@@ -575,7 +795,10 @@ const inventoryTab = async () => {
         kpiCard({ label: 'Units short', value: qty(sumOf(rows, 'shortfall')) }),
       ]);
     };
+    const handed = carry;
+    carry = null; // only the first draw uses what the dashboard handed over
     const tab = reportTab({
+      ...(handed ? { carry: handed } : {}),
       path: `/reports/inventory/${t}`,
       csv: `inventory-${t}`,
       range: t === 'movement',
@@ -621,6 +844,7 @@ const inventoryTab = async () => {
       extra: () => ({ days: t === 'expiry' ? '90' : t === 'slow' ? '90' : undefined }),
       render: (d, v) => {
         const rows = v.rows(d.rows ?? []);
+        const tableEl = grid(table(cols[t](d), rows, v.active() ? 'Nothing matches your search or filters.' : 'Nothing to show.', { tools: false }));
         return h(
           'div',
           {},
@@ -634,7 +858,9 @@ const inventoryTab = async () => {
                 urgent(d.rows) === 1 ? '1 batch is expired or expires within 30 days.' : `${urgent(d.rows)} batches are expired or expire within 30 days.`,
               )
             : null,
-          grid(table(cols[t](d), rows, v.active() ? 'Nothing matches your search or filters.' : 'Nothing to show.', { tools: false })),
+          tableEl,
+          // the chart sits under the table and is drawn from the same rows, so the search, the filters and the branch apply to both
+          ...inventoryCharts(t, d, rows, (label) => highlightRow(tableEl, label)),
         );
       },
     });
@@ -646,6 +872,7 @@ const inventoryTab = async () => {
 };
 
 const profitTab = reportTab({
+  tab: 'profit',
   path: '/reports/profitability',
   csv: 'profitability',
   searchPlaceholder: 'Search products or groups',
@@ -661,7 +888,24 @@ const profitTab = reportTab({
       ],
       test: (r, v) => (v === 'loss' ? num(r.margin) < 0 : v === 'low' ? num(r.marginPct) < 10 : num(r.marginPct) >= 10),
     },
-    { key: 'disc', label: 'Discount', options: [['given', 'Discount given']], test: (r) => num(r.discount) > 0 },
+    {
+      key: 'disc',
+      label: 'Discount',
+      options: [
+        ['none', 'No discount'],
+        ['given', 'Discount given'],
+        ['heavy', 'Heavy discount (15% or more)'],
+        ['below', 'Sold below cost'],
+      ],
+      test: (r, val, data) =>
+        val === 'none'
+          ? num(r.discount) === 0
+          : val === 'given'
+            ? num(r.discount) > 0
+            : val === 'heavy'
+              ? num(r.discountPct) >= (data?.leakage?.discountThresholdPct ?? 15)
+              : num(r.margin) < 0,
+    },
   ],
   render: (d, v) => {
     const rows = v.rows(d.rows);
@@ -732,11 +976,55 @@ const profitTab = reportTab({
             money$('Margin', 'margin'),
             pct$('Margin %', 'marginPct'),
             money$('Discount', 'discount'),
+            pct$('Discount %', 'discountPct'),
           ],
           rows,
           v.active() ? 'Nothing matches your search or filters.' : 'No sales in this period.',
           { tools: false },
         ),
+      ),
+      chartCard(
+        `Net sales, discount and margin by ${plain(d.groupBy)}`,
+        'Where the discounts eat into profit: for each row, what it sold for, the discount given and the margin kept (a red bar is a loss). Hover for the figures.',
+        barsChart({
+          title: `Net sales, discount and margin by ${plain(d.groupBy)}`,
+          mode: 'group',
+          max: 10,
+          series: [
+            { key: 'net', label: 'Net sales' },
+            { key: 'discount', label: 'Discount given' },
+            { key: 'margin', label: 'Margin' },
+          ],
+          format: (x) => m(String(x)),
+          rows: [...rows]
+            .sort((a, b) => num(b.netSales) - num(a.netSales))
+            .map((r) => ({
+              label: r.label,
+              values: { net: num(r.netSales), discount: num(r.discount), margin: num(r.margin) },
+              lines: [
+                `Net sales ${m(r.netSales)}`,
+                `Cost ${m(r.cost)}`,
+                `Margin ${m(r.margin)} (${pc(r.marginPct)})`,
+                `Discount ${m(r.discount)} (${pc(r.discountPct)})`,
+              ],
+            })),
+          empty: ['No sales to chart', 'Nothing was sold for the choices made above.', 'Change the dates, the branch or the search.'],
+        }),
+      ),
+      chartCard(
+        'Where discounts fall',
+        'Every billed line sits in one discount band; lines sold below cost are counted on their own, so a line can be in a band and below cost too. Each bar is the number of lines.',
+        barsChart({
+          title: 'Billed lines by discount band',
+          series: [{ key: 'lines', label: 'Lines' }],
+          format: (x) => String(x),
+          rows: (lk.discountBands ?? []).map((b) => ({
+            label: b.label,
+            values: { lines: b.lines },
+            lines: [plural(b.lines, 'line'), `Sold for ${m(b.netSales)} (gross ${m(b.gross)})`, `Discount given ${m(b.discount)}`, `Margin ${m(b.margin)}`],
+          })),
+          empty: ['No billed lines', 'Nothing was billed in this period, so there are no discounts to group.', 'Change the dates or the branch.'],
+        }),
       ),
       h('h3', {}, 'Where profit leaks'),
       h(
@@ -748,7 +1036,17 @@ const profitTab = reportTab({
           lk.belowCost.length,
           grid(
             table(
-              [col('Product', (r) => r.label), qty$('Quantity', 'quantity'), money$('Sold for', 'netSales'), money$('Cost', 'cost'), money$('Loss', 'loss')],
+              [
+                col('Product', (r) => r.label),
+                text$('Bills', 'bills'),
+                qty$('Quantity', 'quantity'),
+                money$('Price per unit', 'unitPrice'),
+                money$('Cost per unit', 'unitCost'),
+                money$('Sold for', 'netSales'),
+                money$('Cost', 'cost'),
+                money$('Discount given', 'discount'),
+                money$('Loss', 'loss'),
+              ],
               v.rows(lk.belowCost, 'leak'),
               'Nothing was sold below cost.',
               { tools: false },
@@ -763,10 +1061,14 @@ const profitTab = reportTab({
             table(
               [
                 col('Product', (r) => r.label),
+                text$('Bills', 'bills'),
                 text$('Lines', 'lines'),
+                money$('Billed before discount', 'gross'),
                 money$('Discount given', 'discount'),
                 pct$('Average discount', 'discountPct'),
                 pct$('Highest', 'maxPct'),
+                money$('Sold for', 'netSales'),
+                money$('Margin', 'margin'),
               ],
               v.rows(lk.heavyDiscount, 'leak'),
               'No heavy discounts.',
@@ -787,6 +1089,7 @@ const AGEING = [
   ['over90', 'Over 90 days late', 'bad'],
 ];
 const collectionTab = reportTab({
+  tab: 'collections',
   path: '/reports/collections/efficiency',
   csv: 'collection-efficiency',
   searchPlaceholder: 'Search branches, villages or customers',
@@ -1256,6 +1559,7 @@ const customerTab = reportTab({
 });
 
 const staffTab = reportTab({
+  tab: 'staff',
   path: '/reports/staff/productivity',
   csv: 'staff-productivity',
   searchPlaceholder: 'Search staff',
@@ -1357,6 +1661,7 @@ const staffTab = reportTab({
 });
 
 const branchTab = reportTab({
+  tab: 'branches',
   path: '/reports/branches/comparison',
   csv: 'branch-comparison',
   branch: false,
@@ -1370,7 +1675,7 @@ const branchTab = reportTab({
         ['overdue', 'With overdue receivables'],
         ['quiet', 'No sales'],
       ],
-      test: (r, val) => (val === 'active' ? num(r.netSales) > 0 : val === 'overdue' ? num(r.overdue) > 0 : num(r.netSales) === 0),
+      test: (r, val) => (r.branchId === null ? false : val === 'active' ? num(r.netSales) > 0 : val === 'overdue' ? num(r.overdue) > 0 : num(r.netSales) === 0),
     },
   ],
   render: (d, v) => {
@@ -1404,13 +1709,18 @@ const branchTab = reportTab({
       ]),
       h('h3', {}, 'Net sales by branch'),
       barChart(
-        rows.map((r) => ({ label: r.branch, value: r.netSales })),
+        rows.filter((r) => r.branchId !== null).map((r) => ({ label: r.branch, value: r.netSales })),
         { horizontal: true, title: 'Net sales by branch' },
+      ),
+      h('h3', {}, 'Expenses by branch'),
+      barChart(
+        rows.map((r) => ({ label: r.branch, value: r.expenses })),
+        { horizontal: true, title: 'Expenses by branch' },
       ),
       grid(
         table(
           [
-            text$('#', 'rank'),
+            col('#', (r) => (r.rank === null || r.rank === undefined ? '-' : String(r.rank))),
             text$('Branch', 'branch'),
             money$('Net sales', 'netSales'),
             text$('Bills', 'bills'),
@@ -1947,12 +2257,12 @@ const ownerTab = (ctx, show) => async () => {
   ]);
   const body = h('div');
   let last = null;
-  const open = (link) => {
+  // opens the full report that belongs to a figure: the same dates and branch the dashboard is showing, and (for inventory) the matching report
+  const open = (link, carry) => {
     const k = TAB_OF.find(([p]) => String(link).includes(p))?.[1];
-    if (k) {
-      sessionStorage.setItem('agro360.tab.reports', k);
-      show();
-    }
+    if (!k) return;
+    handOver({ tab: k, ...carry });
+    show(k);
   };
   const drillFor = (t) => async () => {
     const d = last;
@@ -1960,7 +2270,18 @@ const ownerTab = (ctx, show) => async () => {
     const sub = `${PERIOD_HELP[period.value]} · ${d.from} to ${d.to} · ${branch.value ? branch.selectedOptions[0].textContent : 'All branches'}`;
     const f = tileFmt(t);
     const head = { label: t.label, value: tileText(t) };
-    const link = TAB_OF.some(([p]) => String(t.link).includes(p)) ? { label: 'Open the full report', run: () => open(t.link) } : undefined;
+    const link = TAB_OF.some(([p]) => String(t.link).includes(p))
+      ? {
+          label: 'Open the full report',
+          run: () =>
+            open(t.link, {
+              from: d.from,
+              to: d.to,
+              branchId: branch.value || '',
+              report: ['stock', 'expiry', 'lowstock'].find((r) => String(t.link).includes(`inventory/${r}`)),
+            }),
+        }
+      : undefined;
     const compare =
       t.previous !== null && t.previous !== undefined && Number.isFinite(Number(t.previous)) && t.state !== 'INSUFFICIENT_DATA'
         ? { labels: PREV, values: [t.value, t.previous], format: f }
@@ -2108,13 +2429,17 @@ const ownerTab = (ctx, show) => async () => {
       ]),
     );
   };
+  let ticket = 0;
   const load = async () => {
+    const mine = ++ticket;
     put(body, h('p', { class: 'muted' }, 'Loading...'));
     try {
-      last = await api('GET', `/reports/dashboard/owner${qs({ period: period.value, branchId: branch.value || undefined })}`);
+      const got = await api('GET', `/reports/dashboard/owner${qs({ period: period.value, branchId: branch.value || undefined })}`);
+      if (mine !== ticket) return; // a newer choice was made while this one loaded
+      last = got;
       draw();
     } catch (e) {
-      put(body, h('p', { class: 'form-error' }, e.message));
+      if (mine === ticket) put(body, h('p', { class: 'form-error' }, e.message));
     }
   };
   period.addEventListener('change', load);
@@ -2238,6 +2563,26 @@ const branchDashTab = () => async () => {
         empty: 'Nobody owes anything.',
       });
     }
+    // pending items live on their own screens: say how many are waiting at this branch and offer to open that screen (never a vague "no activity" note)
+    const WAITING = {
+      open_shifts: { what: 'POS shifts still open', screen: 'Shifts & day-end', go: () => sendHandoff({ route: 'sales', tab: 'shifts' }) },
+      pending_approvals: { what: 'approvals waiting for a decision', screen: 'Home (Needs your attention)', go: () => (location.hash = '#/home') },
+      promises_due: { what: 'payment promises due', screen: 'Collections', go: () => (location.hash = '#/collections') },
+      deliveries_pending: { what: 'deliveries on the road', screen: 'Sales', go: () => sendHandoff({ route: 'sales', tab: 'invoices' }) },
+    };
+    if (WAITING[id]) {
+      const w = WAITING[id];
+      const count = Number(t.value);
+      return openDrill({
+        ...base,
+        icon: 'clipboard',
+        note:
+          count > 0
+            ? `${count} ${w.what} at ${d.branch.name}. Open ${w.screen} to deal with ${count === 1 ? 'it' : 'them'}.`
+            : `Nothing is waiting: no ${w.what} at ${d.branch.name} right now.`,
+        ...(count > 0 ? { link: { label: `Open ${w.screen}`, run: w.go } } : {}),
+      });
+    }
     return openDrill({ ...base, note: t.hint ?? 'This figure has no further breakdown; the number above is the whole story.' });
   };
   const draw = () => {
@@ -2271,13 +2616,17 @@ const branchDashTab = () => async () => {
       notes(d.notes),
     );
   };
+  let ticket = 0;
   const load = async () => {
+    const mine = ++ticket;
     put(body, h('p', { class: 'muted' }, 'Loading...'));
     try {
-      last = await api('GET', `/reports/dashboard/branch${qs({ branchId: sel.value })}`);
+      const got = await api('GET', `/reports/dashboard/branch${qs({ branchId: sel.value })}`);
+      if (mine !== ticket) return; // the branch was changed again while this one loaded
+      last = got;
       draw();
     } catch (e) {
-      put(body, h('p', { class: 'form-error' }, e.message));
+      if (mine === ticket) put(body, h('p', { class: 'form-error' }, e.message));
     }
   };
   sel.addEventListener('change', load);

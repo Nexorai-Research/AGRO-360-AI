@@ -239,7 +239,8 @@ export async function profitability(
   const w2 = `"date" BETWEEN ${q.add(r.from)}::date AND ${q.add(r.to)}::date${branchClause(q, 'branch_id', a, branchId)}`;
   const below = (
     await tx.query(
-      `SELECT sku_id::text AS key, product AS label, round(sum(quantity),3)::text AS quantity, round(sum(value),2)::text AS net_sales, round(sum(cost),2)::text AS cost, round(sum(margin),2)::text AS loss
+      `SELECT sku_id::text AS key, product AS label, round(sum(quantity),3)::text AS quantity, round(sum(value),2)::text AS net_sales, round(sum(cost),2)::text AS cost, round(sum(margin),2)::text AS loss,
+              count(DISTINCT doc_id)::int AS bills, round(sum(discount),2)::text AS discount
          FROM reporting.ds_sales_lines WHERE ${w2} AND kind = 'SALE' AND margin < 0 GROUP BY sku_id, product ORDER BY sum(margin) LIMIT 50`,
       q.list,
     )
@@ -250,12 +251,54 @@ export async function profitability(
   const heavy = (
     await tx.query(
       `SELECT sku_id::text AS key, product AS label, count(*)::int AS lines, round(sum(discount),2)::text AS discount, round(sum(value + discount),2)::text AS gross,
-              round(100 * sum(discount) / nullif(sum(value + discount), 0), 1)::text AS discount_pct, round(max(100 * discount / nullif(value + discount, 0)), 1)::text AS max_pct
+              round(100 * sum(discount) / nullif(sum(value + discount), 0), 1)::text AS discount_pct, round(max(100 * discount / nullif(value + discount, 0)), 1)::text AS max_pct,
+              round(sum(value),2)::text AS net_sales, round(sum(margin),2)::text AS margin, count(DISTINCT doc_id)::int AS bills
          FROM reporting.ds_sales_lines WHERE ${w3} AND kind = 'SALE' AND discount > 0 AND 100 * discount / nullif(value + discount, 0) >= ${thr}::numeric
         GROUP BY sku_id, product ORDER BY sum(discount) DESC LIMIT 50`,
       q2.list,
     )
   ).rows;
+  // every billed line falls in one discount band (no discount, under the heavy threshold, heavy, very heavy); lines sold below cost are counted separately because a line can be both
+  const qb = new Params();
+  const wb = `"date" BETWEEN ${qb.add(r.from)}::date AND ${qb.add(r.to)}::date${branchClause(qb, 'branch_id', a, branchId)}`;
+  const thrB = qb.add(threshold);
+  const veryHeavy = Math.max(25, threshold + 10);
+  const vhB = qb.add(veryHeavy);
+  const bandRows = (
+    await tx.query(
+      `WITH l AS (SELECT discount, value, margin, doc_id, coalesce(100 * discount / nullif(value + discount, 0), 0) AS pct
+                    FROM reporting.ds_sales_lines WHERE ${wb} AND kind = 'SALE')
+       SELECT CASE WHEN discount <= 0 THEN 'none' WHEN pct < ${thrB}::numeric THEN 'low' WHEN pct < ${vhB}::numeric THEN 'heavy' ELSE 'severe' END AS band,
+              count(*)::int AS lines, round(sum(value + discount),2)::text AS gross, round(sum(discount),2)::text AS discount, round(sum(value),2)::text AS net_sales, round(sum(margin),2)::text AS margin
+         FROM l GROUP BY 1`,
+      qb.list,
+    )
+  ).rows;
+  const qc = new Params();
+  const wc = `"date" BETWEEN ${qc.add(r.from)}::date AND ${qc.add(r.to)}::date${branchClause(qc, 'branch_id', a, branchId)}`;
+  const costRow = (
+    await tx.query(
+      `SELECT count(*)::int AS lines, round(coalesce(sum(value + discount),0),2)::text AS gross, round(coalesce(sum(discount),0),2)::text AS discount, round(coalesce(sum(value),0),2)::text AS net_sales,
+              round(coalesce(sum(margin),0),2)::text AS margin FROM reporting.ds_sales_lines WHERE ${wc} AND kind = 'SALE' AND margin < 0`,
+      qc.list,
+    )
+  ).rows[0]!;
+  bandRows.push({
+    band: 'below',
+    lines: costRow.lines,
+    gross: costRow.gross,
+    discount: costRow.discount,
+    net_sales: costRow.net_sales,
+    margin: costRow.margin,
+  });
+  const bandOf = (k: string) => bandRows.find((x) => x.band === k);
+  const bandDefs: [string, string][] = [
+    ['none', 'No discount'],
+    ['low', `Under ${threshold}%`],
+    ['heavy', `${threshold}% to under ${veryHeavy}%`],
+    ['severe', `${veryHeavy}% or more`],
+    ['below', 'Sold below cost'],
+  ];
   const q3 = new Params();
   const w4 = `"date" BETWEEN ${q3.add(r.from)}::date AND ${q3.add(r.to)}::date${branchClause(q3, 'branch_id', a, branchId)}`;
   const ret = (
@@ -277,11 +320,36 @@ export async function profitability(
       margin: x.margin,
       marginPct: pct(x.margin, x.net_sales),
       discount: x.discount,
+      // the discount as a share of what the lines would have sold for without it (net + discount), the same basis the heavy-discount rule uses
+      discountPct: pct(x.discount, Number(x.net_sales) + Number(x.discount)),
     })),
     totals: { netSales: t.netSales, cost: t.cost, margin: t.margin, marginPct: pct(t.margin, t.netSales) },
     leakage: {
       discountThresholdPct: threshold,
-      belowCost: below.map((x) => ({ key: x.key, label: x.label, quantity: x.quantity, netSales: x.net_sales, cost: x.cost, loss: x.loss })),
+      belowCost: below.map((x) => ({
+        key: x.key,
+        label: x.label,
+        quantity: x.quantity,
+        netSales: x.net_sales,
+        cost: x.cost,
+        loss: x.loss,
+        bills: x.bills,
+        discount: x.discount,
+        // price and cost of one unit, so "sold for 90 where it cost 100" can be read straight off
+        unitPrice: Number(x.quantity) > 0 ? (Number(x.net_sales) / Number(x.quantity)).toFixed(2) : null,
+        unitCost: Number(x.quantity) > 0 ? (Number(x.cost) / Number(x.quantity)).toFixed(2) : null,
+      })),
+      discountBands: [
+        ...bandDefs.map(([k, label]) => ({
+          key: k,
+          label,
+          lines: (bandOf(k)?.lines as number | undefined) ?? 0,
+          gross: bandOf(k)?.gross ?? '0.00',
+          discount: bandOf(k)?.discount ?? '0.00',
+          netSales: bandOf(k)?.net_sales ?? '0.00',
+          margin: bandOf(k)?.margin ?? '0.00',
+        })),
+      ],
       heavyDiscount: heavy.map((x) => ({
         key: x.key,
         label: x.label,
@@ -290,6 +358,9 @@ export async function profitability(
         gross: x.gross,
         discountPct: x.discount_pct,
         maxPct: x.max_pct,
+        netSales: x.net_sales,
+        margin: x.margin,
+        bills: x.bills,
       })),
       returns: { returnedValue: ret.returned_value, marginLost: ret.margin_lost },
     },

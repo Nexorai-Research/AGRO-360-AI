@@ -224,11 +224,14 @@ export async function branchComparison(tx: Tx, a: ReportAccess, f: { from?: stri
       )
     ).rows.map((x) => [x.id as string, x]),
   );
+  // Approved and paid expenses of the dates chosen. What an expense costs the branch is its amount plus the tax that cannot be claimed back (tax that is claimable goes to the input-tax account, not
+  // to the expense, as in the voucher). An expense with no branch is not lost: it is shown on its own row and counted in the total.
   const ep = new Params();
   const expenses = new Map(
     (
       await tx.query(
-        `SELECT branch_id::text AS id, round(sum(amount),2)::text AS v FROM finance.expense WHERE status IN ('APPROVED','PAID') AND expense_date BETWEEN ${ep.add(r.from)}::date AND ${ep.add(r.to)}::date${branchClause(ep, 'branch_id', a)} GROUP BY branch_id`,
+        `SELECT coalesce(branch_id::text, 'none') AS id, round(sum(amount + CASE WHEN input_tax_eligible THEN 0 ELSE tax_amount END),2)::text AS v FROM finance.expense
+          WHERE status IN ('APPROVED','PAID') AND expense_date BETWEEN ${ep.add(r.from)}::date AND ${ep.add(r.to)}::date${branchClause(ep, 'branch_id', a)} GROUP BY coalesce(branch_id::text, 'none')`,
         ep.list,
       )
     ).rows.map((x) => [x.id as string, x.v as string]),
@@ -242,10 +245,17 @@ export async function branchComparison(tx: Tx, a: ReportAccess, f: { from?: stri
       )
     ).rows.map((x) => [x.id as string, x.v as string]),
   );
-  const rows = branches.map((b) => {
-    const s = sales.get(b.id);
-    const st = stock.get(b.id);
-    const rc = recv.get(b.id);
+  const unassigned = expenses.get('none');
+  // a person limited to some branches (a.scope) never sees expenses that belong to no branch: the query above already leaves them out for such a person
+  const shown: { id: string | null; name: string; code: string | null }[] = [
+    ...branches.map((b) => ({ id: b.id as string, name: b.name as string, code: b.code as string })),
+    ...(unassigned ? [{ id: null, name: 'Not assigned to a branch', code: null }] : []),
+  ];
+  const rows = shown.map((b) => {
+    const key = b.id ?? 'none';
+    const s = b.id ? sales.get(b.id) : undefined;
+    const st = b.id ? stock.get(b.id) : undefined;
+    const rc = b.id ? recv.get(b.id) : undefined;
     const net = s?.net_sales ?? '0.00';
     const cost = s?.cost ?? '0.00';
     const stockValue = st?.v ?? '0.00';
@@ -261,20 +271,24 @@ export async function branchComparison(tx: Tx, a: ReportAccess, f: { from?: stri
       cost: margin ? cost : null,
       margin: margin ? (s?.margin ?? '0.00') : null,
       marginPct: margin && s ? pct(s.margin, net) : null,
-      purchases: purchases.get(b.id) ?? '0.00',
+      purchases: (b.id ? purchases.get(b.id) : undefined) ?? '0.00',
       stockValue: margin ? stockValue : null,
       // period stock turns: cost of goods sold in the period over the stock held now (not annualised)
       stockTurns: margin && Number(stockValue) > 0 ? (Number(cost) / Number(stockValue)).toFixed(2) : null,
       receivables: rc?.outstanding ?? '0.00',
       overdue: rc?.overdue ?? '0.00',
       receivableDays: rc && Number(net) > 0 ? Math.round((Number(rc.outstanding) / Number(net)) * days).toString() : null,
-      collections: collected.get(b.id) ?? '0.00',
-      expenses: expenses.get(b.id) ?? '0.00',
-      expensePct: pct(expenses.get(b.id) ?? '0', net),
+      collections: (b.id ? collected.get(b.id) : undefined) ?? '0.00',
+      expenses: expenses.get(key) ?? '0.00',
+      expensePct: pct(expenses.get(key) ?? '0', net),
     };
   });
-  rows.sort((m, n) => Number(n.netSales) - Number(m.netSales) || m.branch.localeCompare(n.branch));
-  const ranked = rows.map((x, i) => ({ rank: i + 1, ...x }));
+  // the row for expenses with no branch always comes last and has no rank
+  const real = rows.filter((x) => x.branchId !== null).sort((m, n) => Number(n.netSales) - Number(m.netSales) || m.branch.localeCompare(n.branch));
+  const ranked = [
+    ...real.map((x, i) => ({ rank: (i + 1) as number | null, ...x })),
+    ...rows.filter((x) => x.branchId === null).map((x) => ({ rank: null as number | null, ...x })),
+  ];
   const total = (k: 'netSales' | 'purchases' | 'receivables' | 'collections' | 'expenses'): string => ranked.reduce((s, x) => s + Number(x[k]), 0).toFixed(2);
   return {
     from: r.from,
@@ -287,7 +301,10 @@ export async function branchComparison(tx: Tx, a: ReportAccess, f: { from?: stri
       collections: total('collections'),
       expenses: total('expenses'),
     },
-    notes: ['Stock turns = cost of goods sold in the period / stock value now. Expenses are approved and paid expenses.'],
+    notes: [
+      'Stock turns = cost of goods sold in the period / stock value now. Expenses are approved and paid expenses (the amount plus any tax that cannot be claimed back), by expense date.',
+      ...(unassigned ? [`${unassigned} of expenses are not assigned to a branch; they are shown on their own row and counted in the total.`] : []),
+    ],
     asOf: new Date().toISOString(),
   };
 }
