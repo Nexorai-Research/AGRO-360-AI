@@ -206,7 +206,7 @@ export async function compliancePage(ctx) {
               })
             : null,
           action('Download JSON', dl('json')),
-          action('Download CSV', dl('csv')),
+          action('Download CSV', dl('csv'), { cls: 'btn small tool' }),
           printButton(),
         ),
         h(
@@ -265,11 +265,15 @@ export async function compliancePage(ctx) {
           { class: 'toolbar' },
           g.snapshot ? h('span', { class: 'muted' }, `Snapshot v${g.snapshot.version} frozen. `) : null,
           can('compliance.gst.snapshot') ? action('Freeze snapshot', () => post('/gst/gstr3b/snapshot', { period }, 'Snapshot frozen').then(reload)) : null,
-          action('Download CSV', async () => {
-            const f = await api('GET', `/gst/gstr3b${qs({ period, format: 'csv' })}`).catch(() => null);
-            if (f?.content) saveText(f.fileName, f.mimeType, f.content);
-            else toast('Use Print to save this page.');
-          }),
+          action(
+            'Download CSV',
+            async () => {
+              const f = await api('GET', `/gst/gstr3b${qs({ period, format: 'csv' })}`).catch(() => null);
+              if (f?.content) saveText(f.fileName, f.mimeType, f.content);
+              else toast('Use Print to save this page.');
+            },
+            { cls: 'btn small tool' },
+          ),
           printButton(),
         ),
       );

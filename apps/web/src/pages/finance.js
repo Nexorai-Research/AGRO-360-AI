@@ -1441,7 +1441,7 @@ export async function financePage(ctx) {
               h('option', { value: 'cost_centre' }, 'By cost centre'),
             )
           : null,
-        s.report !== 'recon' ? action('Download CSV', csv) : null,
+        s.report !== 'recon' ? action('Download CSV', csv, { cls: 'btn small tool' }) : null,
       );
     };
     draw();
