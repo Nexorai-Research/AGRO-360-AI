@@ -38,6 +38,7 @@ import { platformDashboardPage, reportsPage } from './pages/reports.js';
 import { aiPage } from './pages/ai.js';
 import { OBSERVABILITY_NAME, observabilityPage, platformObservabilityPage } from './pages/observability.js';
 import { mountScene } from './scene.js';
+import { replaceable } from './replaceable.js';
 import { startTelemetry, trackScreen } from './telemetry.js';
 import { startParallax } from './parallax.js';
 
@@ -335,7 +336,11 @@ async function start() {
       logout: () => logout(),
     });
   applyFieldRules(document.body);
-  new MutationObserver(() => applyFieldRules(document.body)).observe(document.body, { childList: true, subtree: true });
+  replaceable('shell-field-rules', () => {
+    const watcher = new MutationObserver(() => applyFieldRules(document.body));
+    watcher.observe(document.body, { childList: true, subtree: true });
+    return () => watcher.disconnect();
+  });
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {
@@ -374,7 +379,10 @@ async function start() {
     main.focus({ preventScroll: true });
   }
   if (!isPlatform) startTelemetry();
-  window.addEventListener('hashchange', route);
+  replaceable('shell-route', () => {
+    window.addEventListener('hashchange', route);
+    return () => window.removeEventListener('hashchange', route);
+  });
   paint(document.documentElement.dataset.themeChoice);
   await route();
 }
