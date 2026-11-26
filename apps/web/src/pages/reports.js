@@ -4,12 +4,40 @@
 // filters narrow what is on screen without asking the server again.
 import { api, apiBlob, apiText, qs } from '../api.js';
 import { action, confirmDialog, downloadBlob, formDialog, h, sendHandoff, table, toast } from '../ui.js';
-import { dateRange, localDay, money, modal, plain, put, saveText, textOrNull } from './compliance-ui.js';
+import { dateRange, localDay, modal, plain, put, saveText, textOrNull } from './compliance-ui.js';
 import { tabbed } from './crm-admin.js';
 import { branchOptions } from './hr-ui.js';
-import { barChart, breakdownTabs, chip, fmt, kpiCard, kpiSection, matchesText, num, openDrill, qty, rowMatches } from './report-kit.js';
+import {
+  barChart as kitBarChart,
+  breakdownTabs as kitBreakdownTabs,
+  chip,
+  fmt as kitFmt,
+  kpiCard,
+  kpiSection,
+  matchesText,
+  num,
+  openDrill as kitOpenDrill,
+  qty,
+  rowMatches,
+} from './report-kit.js';
 import { barsChart, highlightRow } from './report-charts.js';
-import { ALERT, lastDays, tileKind } from '../report-model.js';
+import { ALERT, activeFilters, lastDays, ratePct, rupee, tileKind, trendPoints } from '../report-model.js';
+
+// Money on every report carries the rupee sign. The chart kit is shared with other screens, so the format is set here and not in the kit.
+const money = rupee;
+const fmt = { ...kitFmt, money: rupee };
+const barChart = (list, o = {}) => kitBarChart(list, { ...o, format: o.format ?? fmt.money });
+const breakdownTabs = (tabs, o) =>
+  kitBreakdownTabs(
+    tabs.map((x) => ({ ...x, format: x.format ?? fmt.money })),
+    o,
+  );
+const openDrill = (cfg) =>
+  kitOpenDrill({
+    ...cfg,
+    ...(cfg.chart ? { chart: { ...cfg.chart, format: cfg.chart.format ?? fmt.money } } : {}),
+    ...(cfg.compare ? { compare: { ...cfg.compare, format: cfg.compare.format ?? fmt.money } } : {}),
+  });
 
 const BOM = String.fromCharCode(0xfeff); // written as a code so no invisible character sits in the source
 const dash = (v) => (v === null || v === undefined || v === '' ? '-' : v);
@@ -18,7 +46,7 @@ const pc = (v) => (v === null || v === undefined || v === '' ? '-' : `${v}%`);
 const n = (v) => (v === null || v === undefined || v === '' ? '-' : String(v));
 const monthStart = () => `${localDay().slice(0, 7)}-01`;
 const col = (title, fn) => ({ title, render: fn });
-const money$ = (title, key) => col(title, (r) => h('span', { class: 'num' }, m(r[key])));
+const money$ = (title, key) => col(title, (r) => h('span', { class: Number(r[key]) < 0 ? 'num money-neg' : 'num' }, m(r[key])));
 const text$ = (title, key) => col(title, (r) => dash(r[key]));
 const pct$ = (title, key) => col(title, (r) => pc(r[key]));
 const qty$ = (title, key) => col(title, (r) => h('span', { class: 'num' }, qty(r[key])));
@@ -32,6 +60,84 @@ const zeroChip = (value, label = 'No activity') => (value !== null && value !== 
 /** The notes the server sends, without the module code in brackets (that is for developers). */
 const notes = (list) =>
   list?.length ? h('ul', { class: 'muted report-notes' }, ...list.map((x) => h('li', {}, String(x).replace(/\s*\(M\d{2}\)/g, '')))) : null;
+
+/** What is narrowing the report, as chips, with how much is left and one button that clears it all. Empty when nothing is filtered. */
+function filterSummary(parts, count, clear, note) {
+  if (!parts.length) return [];
+  return [
+    h('span', { class: 'muted' }, 'Filtered by'),
+    ...parts.map((x) => chip(x, 'ok')),
+    count ? h('span', { class: 'muted' }, count) : null,
+    h('button', { type: 'button', class: 'btn small', onClick: clear }, 'Clear filters'),
+    note ? h('span', { class: 'muted' }, note) : null,
+  ].filter(Boolean);
+}
+const chosen = (el, label) => ({ label, value: el.value, text: el.selectedOptions?.[0]?.textContent ?? '' });
+
+/** A graph under a table: one or more views of the same rows, switched by buttons. views: [{ label, series, mode, rows, format }] */
+function graphCard(title, help, views, empty) {
+  const host = h('div');
+  const bar = h('div', { class: 'graph-views', role: 'group', 'aria-label': `${title}: what to compare` });
+  const show = (i) => {
+    [...bar.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+    const v = views[i];
+    put(
+      host,
+      barsChart({ rows: v.rows, series: v.series, mode: v.mode ?? 'single', title: `${title}: ${v.label}`, format: v.format ?? fmt.money, empty }),
+      v.rows.length > 12 ? h('p', { class: 'muted' }, `The graph shows the first 12 of ${v.rows.length} rows; the table has all of them.`) : null,
+    );
+  };
+  if (views.length > 1)
+    bar.append(...views.map((v, i) => h('button', { type: 'button', class: 'btn small', 'aria-pressed': 'false', onClick: () => show(i) }, v.label)));
+  show(0);
+  return h(
+    'section',
+    { class: 'drill-card report-graph' },
+    h('h3', {}, title),
+    help ? h('p', { class: 'muted' }, help) : null,
+    views.length > 1 ? bar : null,
+    host,
+  );
+}
+
+/** Net sales, margin, discount and bills through the chosen dates. Asked from the server once per loaded report and kept on it, so typing in the search box does not ask again. */
+function salesTrend(d, view) {
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Loading...'));
+  const { from, to } = d;
+  const monthly = trendPoints([], from, to, 'netSales')[0]?.label.length === 7;
+  d._trend ??= api('GET', `/reports/sales/analysis${qs({ from, to, branchId: view.branchId(), groupBy: monthly ? 'month' : 'day', limit: 2000 })}`);
+  d._trend.then(
+    (got) => {
+      const metrics = [
+        ['Net sales', 'netSales', fmt.money],
+        ...(d.totals.margin !== null ? [['Margin', 'margin', fmt.money]] : []),
+        ['Discount', 'discount', fmt.money],
+        ['Bills', 'bills', fmt.count],
+      ];
+      const host = h('div');
+      const bar = h('div', { class: 'graph-views', role: 'group', 'aria-label': 'Trend: what to show' });
+      const show = (i) => {
+        [...bar.children].forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
+        const [title, key, format] = metrics[i];
+        put(host, barChart(trendPoints(got.rows, from, to, key), { title, format, horizontal: false }));
+      };
+      bar.append(...metrics.map(([label], i) => h('button', { type: 'button', class: 'btn small', 'aria-pressed': 'false', onClick: () => show(i) }, label)));
+      show(0);
+      put(body, bar, host);
+    },
+    (e) => {
+      delete d._trend;
+      put(body, h('p', { class: 'form-error' }, e.message));
+    },
+  );
+  return h(
+    'section',
+    { class: 'drill-card report-graph sales-trend' },
+    h('h3', {}, monthly ? 'Month by month trend' : 'Day by day trend'),
+    h('p', { class: 'muted' }, 'All sales of the chosen dates and branch; the search and filters above do not narrow this.'),
+    body,
+  );
+}
 
 /**
  * A report tab. cfg: path, csv (file name), groups (group-by options), range (default true), branch (default true), extra() (more query values), controls() (more toolbar items),
@@ -70,6 +176,7 @@ function reportTab(cfg) {
       q: () => search.value,
       from: () => from?.value ?? '',
       to: () => to?.value ?? '',
+      branchId: () => branch?.value || undefined,
       branchName: () => (branch && branch.value ? branch.selectedOptions[0]?.textContent : 'All branches'),
       period: () => [from ? `${from.value} to ${to.value}` : null, branch ? view.branchName() : null].filter(Boolean).join(' · '),
       rows: (list, kind = 'rows') =>
@@ -85,9 +192,28 @@ function reportTab(cfg) {
       [cfg.groupParam ?? 'groupBy']: group?.value,
       ...(cfg.extra?.() ?? {}),
     });
+    const summary = h('div', { class: 'filter-summary', role: 'status' });
     const draw = () => {
       if (!last) return;
       put(body, cfg.render(last, view));
+      const parts = activeFilters(
+        search.value,
+        filters.map((f) => chosen(f.el, f.def.label)),
+      );
+      const count = cfg.count ? cfg.count(last, view) : Array.isArray(last.rows) ? `${view.rows(last.rows).length} of ${last.rows.length} rows` : '';
+      put(
+        summary,
+        ...filterSummary(
+          parts,
+          count,
+          () => {
+            search.value = '';
+            for (const { el } of filters) el.value = '';
+            draw();
+          },
+          cfg.csv ? 'Downloads hold every row for the dates and branch chosen above.' : '',
+        ),
+      );
     };
     const fillOptions = () => {
       for (const { def, el } of filters)
@@ -145,7 +271,7 @@ function reportTab(cfg) {
     );
     const narrow = h('div', { class: 'toolbar report-bar report-filters' }, search, ...filters.map((f) => f.el));
     load();
-    return h('div', {}, bar, narrow, body);
+    return h('div', {}, bar, narrow, summary, body);
   };
 }
 
@@ -275,7 +401,7 @@ const salesTab = reportTab({
           value: m(d.previous.netSales),
           delta: d.previous.changePct,
           hint: 'Net sales then',
-          ...(num(d.previous.netSales) === 0 ? { badge: 'No sales then' } : {}),
+          ...(num(d.previous.netSales) === 0 ? { badge: 'No activity' } : {}),
           drill: drillOf(v, d, {
             title: 'Net sales, earlier period',
             headline: m(d.previous.netSales),
@@ -309,6 +435,50 @@ const salesTab = reportTab({
         ),
       ),
       d.truncated ? h('p', { class: 'muted' }, 'Showing the biggest rows only; narrow the period or the branch to see the rest.') : null,
+      graphCard(
+        `Sales graph by ${plain(d.groupBy)}`,
+        'The same rows as the table above, after your search and filters. Point at a row for the exact figures.',
+        [
+          {
+            label: margin ? 'Net sales, margin and discount' : 'Net sales and discount',
+            mode: 'group',
+            series: [{ key: 'netSales', label: 'Net sales' }, ...(margin ? [{ key: 'margin', label: 'Margin' }] : []), { key: 'discount', label: 'Discount' }],
+            rows: (TIME_GROUPS.includes(d.groupBy) ? byLabel(rows) : rows).map((r) => ({
+              label: r.label,
+              values: r,
+              lines: [
+                `Net sales ${m(r.netSales)}`,
+                `Discount ${m(r.discount)}`,
+                `Quantity ${qty(r.quantity)}`,
+                `Bills ${n(r.bills)}`,
+                `Share ${pc(r.sharePct)}`,
+                ...(margin ? [`Margin ${m(r.margin)} (${pc(r.marginPct)})`] : []),
+              ],
+            })),
+          },
+        ],
+        ['Nothing to chart', v.active() ? 'Nothing matches your search or filters.' : 'No sales in this period.', 'Change the dates or the filters.'],
+      ),
+      graphCard(
+        'This period against the earlier period',
+        `All sales of the branch chosen; the search and filters above do not narrow this. Earlier period: ${d.previous.from} to ${d.previous.to}.`,
+        [
+          ['Net sales', 'netSales', fmt.money],
+          ...(margin ? [['Margin', 'margin', fmt.money]] : []),
+          ['Discount', 'discount', fmt.money],
+          ['Bills', 'bills', fmt.count],
+        ].map(([label, key, format]) => ({
+          label,
+          format,
+          series: [{ key: 'value', label }],
+          rows: [
+            { label: 'This period', values: { value: d.totals[key] }, lines: [format(d.totals[key])] },
+            { label: 'Earlier period', values: { value: d.previous[key] }, lines: [format(d.previous[key])] },
+          ],
+        })),
+        ['Nothing to compare', 'This period and the one before it are both zero for this figure.', 'Pick a wider period.'],
+      ),
+      salesTrend(d, v),
     );
   },
 });
@@ -782,14 +952,14 @@ const inventoryTab = async () => {
             ...zeroChip(sumOf(rows, 'value'), 'None'),
             drill: stockDrill('Value tied up', sumOf(rows, 'value'), items(rows, 'label', 'value'), cols.slow(), rows),
           }),
-          kpiCard({ label: 'Products', value: String(rows.length), ...zeroChip(rows.length, 'None') }),
+          kpiCard({ label: 'Products', value: String(rows.length), ...zeroChip(rows.length) }),
         ]);
       return kpiSection('Low stock', 'Products below their reorder level.', [
         kpiCard({
           label: 'Products to reorder',
           value: String(rows.length),
           tone: rows.length ? 'warn' : undefined,
-          ...zeroChip(rows.length, 'None'),
+          ...zeroChip(rows.length),
           drill: stockDrill('Short by', sumOf(rows, 'shortfall'), items(rows, 'label', 'shortfall'), cols.lowstock(), rows, fmt.count),
         }),
         kpiCard({ label: 'Units short', value: qty(sumOf(rows, 'shortfall')) }),
@@ -1142,7 +1312,7 @@ const collectionTab = reportTab({
         card('Due', 'due', d.totals.due),
         card('Collected', 'collected', d.totals.collected),
         card('Efficiency', 'efficiencyPct', d.totals.efficiencyPct, fmt.percent, { hint: 'Collected out of due' }),
-        card('Still owed', 'outstanding', owed, fmt.money, { tone: owed > 0 ? 'warn' : undefined }),
+        card('Still owed', 'outstanding', owed, fmt.money, { tone: owed > 0 ? 'warn' : undefined, ...(owed > 0 ? { hint: 'Money to follow up' } : {}) }),
         card('Written off / settled / credited', 'adjusted', d.totals.adjusted),
       ]),
       kpiSection(
@@ -1153,7 +1323,7 @@ const collectionTab = reportTab({
             label: b.label,
             value: m(b.value),
             tone: num(b.value) > 0 && (b.tone === 'bad' || b.tone === 'warn') ? b.tone : undefined,
-            ...(num(b.value) === 0 ? { badge: 'None' } : {}),
+            ...(num(b.value) === 0 ? { badge: 'No activity' } : {}),
             drill: () =>
               openDrill({
                 title: b.label,
@@ -1172,7 +1342,7 @@ const collectionTab = reportTab({
               label: 'Promises kept',
               value: `${d.promises.kept} of ${d.promises.kept + d.promises.partial + d.promises.broken}`,
               hint: `${d.promises.keptRatePct === null || d.promises.keptRatePct === undefined ? 'Nothing judged yet' : `${pc(d.promises.keptRatePct)} kept`} · ${d.promises.pending} still pending`,
-              ...(d.promises.kept + d.promises.partial + d.promises.broken === 0 ? { badge: 'None judged yet' } : {}),
+              ...(d.promises.kept + d.promises.partial + d.promises.broken === 0 ? { badge: 'No activity' } : {}),
               drill: () =>
                 openDrill({
                   title: 'Promises to pay',
@@ -1211,6 +1381,39 @@ const collectionTab = reportTab({
           { tools: false },
         ),
       ),
+      graphCard(
+        `Due, collected and still owed by ${plain(d.groupBy)}`,
+        'The same rows as the table above, after your search and filters.',
+        [
+          {
+            label: 'Due, collected, still owed',
+            mode: 'group',
+            series: [
+              { key: 'due', label: 'Due' },
+              { key: 'collected', label: 'Collected' },
+              { key: 'outstanding', label: 'Still owed' },
+            ],
+            rows: rows.map((r) => ({
+              label: r.label,
+              values: r,
+              lines: [`Due ${m(r.due)}`, `Collected ${m(r.collected)}`, `Still owed ${m(r.outstanding)}`, `Efficiency ${pc(r.efficiencyPct)}`],
+            })),
+          },
+        ],
+        ['Nothing to chart', v.active() ? 'Nothing matches your search or filters.' : 'Nothing was due in this period.', 'Change the dates or the filters.'],
+      ),
+      graphCard(
+        'How late the money is',
+        'Money still owed by how many days it is overdue; the Ageing bucket filter narrows it.',
+        [
+          {
+            label: 'Amount',
+            series: [{ key: 'value', label: 'Still owed' }],
+            rows: shownBuckets.map((b) => ({ label: b.label, values: b, lines: [m(b.value)] })),
+          },
+        ],
+        ['Nothing is owed', 'No money is outstanding in these ageing buckets.', 'Choose another bucket or period.'],
+      ),
       notes(d.notes),
     );
   },
@@ -1227,6 +1430,8 @@ const taxTab = reportTab({
   path: '/reports/tax/summary',
   csv: 'tax-summary',
   searchPlaceholder: 'Search a tax rate or month',
+  count: (d, v) =>
+    `${v.rows(d.output, 'rate').length + v.rows(d.input, 'rate').length} of ${d.output.length + d.input.length} rate rows, ${v.rows(d.months, 'month').length} of ${d.months.length} months`,
   filters: [
     { key: 'rate', label: 'Tax rate', kind: 'rate', options: RATES, test: (r, val) => Number(r.ratePct) === Number(val) },
     {
@@ -1242,7 +1447,7 @@ const taxTab = reportTab({
   ],
   render: (d, v) => {
     const monthChart = (k) => byLabel(d.months.map((r) => ({ label: r.month, value: r[k] })));
-    const rateCols = (title, key) => [col('Rate', (r) => `${r.ratePct}%`), money$('Taxable value', 'taxable'), money$(title, key)];
+    const rateCols = (title, key) => [col('Rate', (r) => ratePct(r.ratePct)), money$('Taxable value', 'taxable'), money$(title, key)];
     const mCols = [text$('Month', 'month'), money$('Output tax', 'outputTax'), money$('Input tax', 'inputTax'), money$('Net payable', 'netPayable')];
     const card = (label, value, k, rateRows, extra = {}) =>
       kpiCard({
@@ -1257,7 +1462,7 @@ const taxTab = reportTab({
             chart: { heading: `${label}, month by month`, title: label, items: monthChart(k), horizontal: false },
             columns: mCols,
             rows: d.months,
-            note: rateRows?.length ? `By rate: ${rateRows.map((r) => `${r.ratePct}% = ${m(r.tax)}`).join(', ')}` : undefined,
+            note: rateRows?.length ? `By rate: ${rateRows.map((r) => `${ratePct(r.ratePct)} = ${m(r.tax)}`).join(', ')}` : undefined,
           }),
       });
     const credit = num(d.totals.netPayable) < 0;
@@ -1275,7 +1480,7 @@ const taxTab = reportTab({
       ]),
       h(
         'div',
-        { class: 'cards-row' },
+        { class: 'cards-stack' },
         h(
           'section',
           { class: 'drill-card' },
@@ -1296,8 +1501,14 @@ const taxTab = reportTab({
           grid(table(rateCols('Tax', 'tax'), v.rows(d.input, 'rate'), 'No purchases in this period.', { tools: false })),
         ),
       ),
-      h('h3', {}, 'Month by month'),
-      grid(table(mCols, v.rows(d.months, 'month'), v.active('month') ? 'Nothing matches your search or filters.' : '', { tools: false })),
+      h(
+        'section',
+        { class: 'drill-card' },
+        h('h3', {}, 'Month by month'),
+        grid(
+          table(mCols, v.rows(d.months, 'month'), v.active('month') ? 'Nothing matches your search or filters.' : 'No tax in this period.', { tools: false }),
+        ),
+      ),
       notes(d.notes),
     );
   },
@@ -1331,7 +1542,7 @@ const lossTab = reportTab({
       kpiCard({
         label,
         value: f(value),
-        ...zeroChip(value, 'No loss'),
+        ...zeroChip(value),
         ...extra,
         drill: drillOf(v, d, {
           title: label,
@@ -1351,7 +1562,7 @@ const lossTab = reportTab({
       kpiSection('Losses', 'Stock that expired or was damaged, and what came back from suppliers.', [
         card('Loss value', t.lossValue, 'value'),
         card('Quantity lost', t.lossQuantity, 'quantity', (x) => qty(x)),
-        card('Returned to suppliers', t.returnedToSuppliers, 'value', fmt.money, zeroChip(t.returnedToSuppliers, 'None')),
+        card('Returned to suppliers', t.returnedToSuppliers, 'value', fmt.money, zeroChip(t.returnedToSuppliers)),
         card('Net loss', t.netLoss, 'value'),
         card('Loss as % of cost sold', t.lossPctOfCostSold, 'value', fmt.percent, { hint: 'Loss compared with the cost of goods sold' }),
       ]),
@@ -1376,6 +1587,41 @@ const lossTab = reportTab({
                 v.active() ? 'Nothing matches your search or filters.' : 'No expiry or damage losses in this period.',
                 { tools: false },
               ),
+            ),
+            graphCard(
+              `Loss graph by ${plain(d.groupBy)}`,
+              'The same rows as the table above, after your search and filters.',
+              [
+                ['Loss value', 'value', fmt.money],
+                ['Quantity', 'quantity', qty],
+                ['Movements', 'movements', fmt.count],
+                ['Share %', 'sharePct', fmt.percent],
+              ].map(([label, key, format]) => ({
+                label,
+                format,
+                series: [{ key, label }],
+                rows: rows.map((r) => ({
+                  label: r.label,
+                  values: r,
+                  lines: [`Loss value ${m(r.value)}`, `Quantity ${qty(r.quantity)}`, `Movements ${n(r.movements)}`, `Share ${pc(r.sharePct)}`],
+                })),
+              })),
+              ['Nothing to chart', 'No loss matches your choices.', 'Change the dates or the filters.'],
+            ),
+            graphCard(
+              'Loss value against returns to suppliers',
+              'Totals for the dates and branch above; the search and filters do not narrow this.',
+              [
+                {
+                  label: 'Amount',
+                  series: [{ key: 'value', label: 'Amount' }],
+                  rows: [
+                    { label: 'Loss value', values: { value: t.lossValue }, lines: [m(t.lossValue)] },
+                    { label: 'Returned to suppliers', values: { value: t.returnedToSuppliers }, lines: [m(t.returnedToSuppliers)] },
+                  ],
+                },
+              ],
+              ['Nothing to compare', 'There is no loss and no return in this period.', 'Pick a wider period.'],
             ),
           ],
       d.notes?.length ? h('details', { class: 'report-note-box' }, h('summary', {}, 'How a loss is counted'), notes(d.notes)) : null,
@@ -1423,7 +1669,7 @@ const customerTab = reportTab({
       kpiCard({
         label,
         value: f(value),
-        ...zeroChip(value, 'None'),
+        ...zeroChip(value),
         ...extra,
         drill: () =>
           openDrill({
@@ -1440,7 +1686,7 @@ const customerTab = reportTab({
       kpiCard({
         label,
         value: n(value),
-        ...zeroChip(value, 'None'),
+        ...zeroChip(value),
         ...extra,
         drill: () =>
           openDrill({
@@ -1499,7 +1745,7 @@ const customerTab = reportTab({
         card('Bills per customer', s.avgBillsPerCustomer, 'bills', fmt.count),
         card('Spend per customer', s.avgSpendPerCustomer, 'spend', fmt.money),
         card('Average bill', s.avgBillValue, 'avgBill', fmt.money),
-        kpiCard({ label: 'Walk-in sales (no customer)', value: m(s.walkInSales), ...zeroChip(s.walkInSales, 'None'), hint: 'Sold without a customer record' }),
+        kpiCard({ label: 'Walk-in sales (no customer)', value: m(s.walkInSales), ...zeroChip(s.walkInSales), hint: 'Sold without a customer record' }),
       ]),
       kpiSection('How concentrated', 'How much of the spending comes from the biggest customers.', [
         conc('Top 5 customers', d.concentration.top5SharePct),
@@ -1588,12 +1834,20 @@ const staffTab = reportTab({
   render: (d, v) => {
     const rows = d.rows;
     const shown = v.rows(rows);
-    const notTracked = (x) => (x === null || x === undefined || x === '' ? chip('Not tracked yet', 'off') : String(x));
-    const card = (label, value, k, f) =>
+    const notTracked = (x) =>
+      x === null || x === undefined || x === ''
+        ? h(
+            'span',
+            { class: 'chip off', title: 'Hours come from POS shifts. This person had no shift in these dates, so nothing can be measured.' },
+            'Not tracked yet',
+          )
+        : String(x);
+    const card = (label, value, k, f, extra = {}) =>
       kpiCard({
         label,
         value: f(value),
-        ...zeroChip(value, 'None'),
+        ...zeroChip(value),
+        ...extra,
         drill: () =>
           openDrill({
             title: label,
@@ -1613,13 +1867,13 @@ const staffTab = reportTab({
       {},
       h('p', { class: 'muted' }, v.period()),
       kpiSection('Sales by the team', 'What the staff billed in this period.', [
-        kpiCard({ label: 'Staff', value: String(rows.length), ...zeroChip(rows.length, 'None') }),
+        kpiCard({ label: 'Staff', value: String(rows.length), ...zeroChip(rows.length) }),
         card('Bills', bills, 'bills', fmt.count),
         card('Net sales', sales, 'netSales', fmt.money),
         kpiCard({
           label: 'Average bill',
           value: m(bills ? sales / bills : 0),
-          ...zeroChip(bills, 'None'),
+          ...zeroChip(bills),
           drill: () =>
             openDrill({
               title: 'Average bill',
@@ -1633,8 +1887,8 @@ const staffTab = reportTab({
       ]),
       kpiSection('Discounts, returns and voids', 'Things worth a second look.', [
         card('Discount', total('discount'), 'discount', fmt.money),
-        card('Returns', total('returns'), 'returns', fmt.count),
-        card('Voided bills', total('voids'), 'voids', fmt.count),
+        card('Returns', total('returns'), 'returns', fmt.count, total('returns') > 0 ? { badge: 'Check', badgeTone: 'warn' } : {}),
+        card('Voided bills', total('voids'), 'voids', fmt.count, total('voids') > 0 ? { badge: 'Check', badgeTone: 'warn' } : {}),
       ]),
       grid(
         table(
@@ -1654,6 +1908,41 @@ const staffTab = reportTab({
           v.active() ? 'Nothing matches your search or filters.' : 'No bills in this period.',
           { tools: false },
         ),
+      ),
+      rows.some((r) => notTracked(r.shiftHours) !== String(r.shiftHours))
+        ? h(
+            'p',
+            { class: 'muted' },
+            '"Not tracked yet": hours come from POS shifts, so a person without a shift in these dates has no hours or bills per hour.',
+          )
+        : null,
+      rows.some((r) => r.name === 'Unknown')
+        ? h('p', { class: 'muted' }, '"Unknown": the bill was made by a sign-in that is not in your user directory.')
+        : null,
+      graphCard(
+        'Discounts, returns and voids by staff',
+        'The same people as the table above, after your search and filters. Counts and rupees are shown separately because they cannot share one scale.',
+        [
+          {
+            label: 'Returns and voided bills',
+            mode: 'group',
+            format: fmt.count,
+            series: [
+              { key: 'returns', label: 'Returns' },
+              { key: 'voids', label: 'Voided bills' },
+            ],
+          },
+          { label: 'Discount given', series: [{ key: 'discount', label: 'Discount' }] },
+          { label: 'Net sales', series: [{ key: 'netSales', label: 'Net sales' }] },
+        ].map((view) => ({
+          ...view,
+          rows: shown.map((r) => ({
+            label: r.name,
+            values: r,
+            lines: [`Discount ${m(r.discount)}`, `Returns ${n(r.returns)}`, `Voided bills ${n(r.voids)}`, `Net sales ${m(r.netSales)}`, `Bills ${n(r.bills)}`],
+          })),
+        })),
+        ['Nothing to chart', 'No figure of this kind for these people in this period.', 'Change the dates or the filters.'],
       ),
       notes(d.notes),
     );
@@ -1787,7 +2076,7 @@ const auditTab = reportTab({
       kpiCard({
         label,
         value: String(value),
-        ...zeroChip(value, 'None'),
+        ...zeroChip(value),
         ...extra,
         drill: () =>
           openDrill({
@@ -2201,15 +2490,58 @@ function tileText(t) {
 }
 const tileFmt = (t) => (t.unit === 'percent' ? fmt.percent : t.unit === 'count' ? fmt.count : fmt.money);
 function tileCard(t, drill) {
-  const tone = t.state === 'OK' && ALERT[t.id] ? ALERT[t.id] : undefined;
+  const negative = t.state === 'OK' && t.unit !== 'percent' && num(t.value) < 0;
+  const tone = negative ? 'bad' : t.state === 'OK' && ALERT[t.id] ? ALERT[t.id] : undefined;
   return kpiCard({
     label: t.label,
     value: tileText(t),
     tone,
     ...(t.state === 'INSUFFICIENT_DATA' ? { badge: 'Not enough data' } : t.state === 'NO_ACTIVITY' ? { badge: 'No activity' } : {}),
     delta: t.changePct,
+    ...(negative ? { hint: 'Below zero. Open the card and check the entries behind it.' } : {}),
     drill,
   });
+}
+/** A summary badge that shows only those cards when pressed, and all of them when pressed again. */
+const badgeButton = (label, tone, value, status, redraw) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: `chip ${tone} badge-filter`,
+      'aria-pressed': String(status.value === value),
+      title: 'Show only these cards',
+      onClick: () => ((status.value = status.value === value ? '' : value), redraw()),
+    },
+    label,
+  );
+/** Links that scroll to each section on screen. */
+const jumpLinks = (sections) =>
+  sections.length > 1
+    ? h(
+        'nav',
+        { class: 'jump-links', 'aria-label': 'Jump to a section' },
+        h('span', { class: 'muted' }, 'Jump to'),
+        ...sections.map(([title, el]) =>
+          h('button', { type: 'button', class: 'btn small', onClick: () => el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, title),
+        ),
+      )
+    : null;
+/** The dashboard's cards with the filter feedback and the jump links above them. extra: [title, element] sections below the cards. */
+function dashboardBody(list, groups, search, section, status, drillOf$, redraw, extra) {
+  const cards = groupedTiles(list, groups, search.value, section.value, status.value, drillOf$);
+  const shown = cards.reduce((sum, el) => sum + el.querySelectorAll('.rcard').length, 0);
+  const parts = activeFilters(search.value, [chosen(section, 'Section'), chosen(status, 'Show')]);
+  const clear = () => {
+    search.value = section.value = status.value = '';
+    redraw();
+  };
+  const jumps = [...cards.filter((el) => el.querySelector('h3')).map((el) => [el.querySelector('h3').textContent, el]), ...extra.filter(([, el]) => el)];
+  return [
+    h('div', { class: 'filter-summary', role: 'status' }, ...filterSummary(parts, `${shown} of ${list.length} figures`, clear)),
+    jumpLinks(jumps),
+    ...cards,
+  ];
 }
 /** Groups the tiles, drops the ones the search and the filters leave out, and says how many are quiet. */
 function groupedTiles(list, groups, q, section, show, drillOf$) {
@@ -2227,14 +2559,14 @@ function groupedTiles(list, groups, q, section, show, drillOf$) {
   }
   return out.length ? out : [h('p', { class: 'muted' }, 'No figure matches your search or filters.')];
 }
-const summaryLine = (list) => {
+const summaryLine = (list, status, redraw) => {
   const quiet = list.filter((t) => t.state !== 'OK').length;
   const need = list.filter((t) => tileKind(t) === 'attention').length;
   return h(
     'div',
     { class: 'dash-status' },
-    need ? chip(`${need} need${need === 1 ? 's' : ''} attention`, 'warn') : chip('Nothing needs attention', 'ok'),
-    quiet ? chip(`${quiet} with no activity`, 'off') : null,
+    need ? badgeButton(`${need} need${need === 1 ? 's' : ''} attention`, 'warn', 'attention', status, redraw) : chip('Nothing needs attention', 'ok'),
+    quiet ? badgeButton(`${quiet} with no activity`, 'off', 'quiet', status, redraw) : null,
   );
 };
 const searchBar = (placeholder) => h('input', { type: 'search', class: 'report-search', placeholder, 'aria-label': placeholder });
@@ -2395,6 +2727,20 @@ const ownerTab = (ctx, show) => async () => {
     const byDay = new Map(d.trend.map((r) => [r.day, num(r.netSales)]));
     const trend = days.map((x) => ({ label: x.slice(5), value: byDay.get(x) ?? 0 }));
     const best = trend.reduce((a, b) => (b.value > a.value ? b : a), trend[0]);
+    const trendCard = h(
+      'section',
+      { class: 'drill-card' },
+      h('h3', {}, 'Net sales, last 14 days'),
+      h(
+        'p',
+        { class: 'muted' },
+        trend.some((x) => x.value > 0)
+          ? `One bar for every day up to ${d.to}; a day with no bills is zero. Best day: ${best.label} at ${m(best.value)}.`
+          : 'No bills in the last 14 days.',
+      ),
+      barChart(trend, { title: 'Net sales, last 14 days', horizontal: false }),
+    );
+    const sourceHead = h('h3', {}, 'Where the sales came from');
     put(
       body,
       h(
@@ -2403,8 +2749,11 @@ const ownerTab = (ctx, show) => async () => {
         h('strong', {}, PERIODS.find((o) => o.value === period.value).label),
         ` · ${PERIOD_HELP[period.value]} · ${d.from} to ${d.to} · ${branch.value ? branch.selectedOptions[0].textContent : 'All branches'} · Updated ${new Date(d.asOf).toLocaleTimeString()}`,
       ),
-      summaryLine(d.tiles),
-      ...groupedTiles(d.tiles, OWNER_GROUPS, search.value, section.value, status.value, drillFor),
+      summaryLine(d.tiles, status, draw),
+      ...dashboardBody(d.tiles, OWNER_GROUPS, search, section, status, drillFor, draw, [
+        ['Last 14 days', trendCard],
+        ['Where the sales came from', sourceHead],
+      ]),
       d.seasonToDate
         ? h(
             'p',
@@ -2412,20 +2761,8 @@ const ownerTab = (ctx, show) => async () => {
             `${d.seasonToDate.name} so far: ${m(d.seasonToDate.netSales)} against ${m(d.seasonToDate.sameStretchLastYear)} at the same point last year (${pc(d.seasonToDate.changePct)})${d.seasonToDate.assumption ? '. Standard season months are used.' : '.'}`,
           )
         : null,
-      h(
-        'section',
-        { class: 'drill-card' },
-        h('h3', {}, 'Net sales, last 14 days'),
-        h(
-          'p',
-          { class: 'muted' },
-          trend.some((x) => x.value > 0)
-            ? `One bar for every day up to ${d.to}; a day with no bills is zero. Best day: ${best.label} at ${m(best.value)}.`
-            : 'No bills in the last 14 days.',
-        ),
-        barChart(trend, { title: 'Net sales, last 14 days', horizontal: false }),
-      ),
-      h('h3', {}, 'Where the sales came from'),
+      trendCard,
+      sourceHead,
       breakdownTabs([
         { key: 'products', title: 'Top products', rows: d.topProducts.map((r) => ({ label: r.label, value: r.netSales })) },
         { key: 'customers', title: 'Top customers', rows: d.topCustomers.map((r) => ({ label: r.label, value: r.netSales })) },
@@ -2459,7 +2796,7 @@ const ownerTab = (ctx, show) => async () => {
   );
 };
 
-const branchDashTab = () => async () => {
+const branchDashTab = (ctx, show) => async () => {
   const branches = await branchOptions();
   const sel = h('select', { 'aria-label': 'Branch' }, ...branches.map((o) => h('option', { value: o.value }, o.label)));
   const search = searchBar('Search a figure, such as stock or approvals');
@@ -2478,10 +2815,30 @@ const branchDashTab = () => async () => {
     const d = last;
     const f = tileFmt(t);
     const sub = `${d.branch.name} · ${d.date}`;
+    // where the whole story of a figure lives: [tab, permission it needs, inventory report]
+    const FULL = {
+      net_sales: ['sales', 'reports.sales'],
+      bills: ['sales', 'reports.sales'],
+      stock_value: ['inventory', 'inventory.view', 'stock'],
+      low_stock_alerts: ['inventory', 'inventory.view', 'lowstock'],
+      near_expiry_alerts: ['inventory', 'inventory.view', 'expiry'],
+      receivables_overdue: ['collections', 'reports.receivables'],
+    }[t.id];
+    const full =
+      FULL && ctx.perms.includes(FULL[1])
+        ? {
+            label: 'Open the full report',
+            run: () => {
+              handOver({ tab: FULL[0], branchId: sel.value, report: FULL[2], ...(FULL[0] === 'sales' ? { from: d.date, to: d.date } : {}) });
+              show(FULL[0]);
+            },
+          }
+        : null;
     const base = {
       title: t.label,
       subtitle: sub,
       headline: { label: t.label, value: tileText(t) },
+      ...(full ? { link: full } : {}),
       ...(Number.isFinite(Number(t.previous)) && t.previous !== null && t.previous !== undefined
         ? { compare: { labels: ['Today', 'Before'], values: [t.value, t.previous], format: f } }
         : {}),
@@ -2596,8 +2953,8 @@ const branchDashTab = () => async () => {
     put(
       body,
       h('p', { class: 'muted dash-context' }, h('strong', {}, d.branch.name), ` · ${d.date} · Updated ${new Date(d.asOf).toLocaleTimeString()}`),
-      summaryLine(d.tiles),
-      ...groupedTiles(d.tiles, BRANCH_GROUPS, search.value, section.value, status.value, drillFor),
+      summaryLine(d.tiles, status, draw),
+      ...dashboardBody(d.tiles, BRANCH_GROUPS, search, section, status, drillFor, draw, []),
       hours.length
         ? h(
             'section',
@@ -2649,14 +3006,19 @@ export async function reportsPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   const sales = can('reports.sales');
   const fin = can('reports.financial');
+  const scoped = Object.create(ctx);
+  scoped.mount = (node) => {
+    node.classList.add('reports-screen');
+    ctx.mount(node);
+  };
   return tabbed(
-    ctx,
+    scoped,
     'reports',
     'Reports & analytics',
     'Dashboards and reports from the same governed figures. Every report can be downloaded as CSV or Excel.',
     [
       ['owner', 'Owner dashboard', sales, (s) => ownerTab(ctx, s)()],
-      ['branchdash', 'Branch dashboard', sales, () => branchDashTab()()],
+      ['branchdash', 'Branch dashboard', sales, (s) => branchDashTab(ctx, s)()],
       ['sales', 'Sales', sales, () => salesTab()],
       ['purchases', 'Purchases', can('reports.purchase'), () => purchaseTab()],
       ['inventory', 'Inventory', can('inventory.view'), () => inventoryTab()],
