@@ -1,4 +1,5 @@
 import { applyFieldConfig } from './fieldconfig.js';
+import { isViewOnly } from './dialog-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
 
@@ -1267,7 +1268,14 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       },
       h('h2', {}, title),
       h('div', { class: 'form-body' }, intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null, rows, err),
-      h('div', { class: 'actions sticky' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), skip, save),
+      h(
+        'div',
+        { class: 'actions sticky' },
+        // a view-only dialog has one way out: its Close button (Esc still works)
+        isViewOnly({ submitLabel, fields, submit, secondary }) ? null : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
+        skip,
+        save,
+      ),
     );
     form.classList.add('modal-form');
     dlg.append(form);
