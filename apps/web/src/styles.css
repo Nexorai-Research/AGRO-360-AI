@@ -48,6 +48,12 @@
   --dur-fast: 0.12s;
   --dur-base: 0.2s;
   --dur-slow: 0.35s;
+  /* the blue navigation bar: the only place its text size and spacing are set (used by one block near the end of this file) */
+  --nav-font-size: 0.9375rem; /* 15px, the body text size; never scaled with the screen width */
+  --nav-line-height: 1.5;
+  --nav-pad-x: 12px;
+  --nav-pad-y: 15px;
+  --nav-gap: 6px;
   color-scheme: light;
 }
 :root[data-theme='dark'] {
@@ -1673,14 +1679,11 @@ button.link {
 .topnav .nav-top {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 14px 14px;
   border: 0;
   border-radius: 0;
   background: none;
   color: #fff;
   font: inherit;
-  font-size: 0.9rem;
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
@@ -1705,9 +1708,6 @@ button.link {
 .topnav .caret {
   font-size: 0.8em;
 }
-.nav-home {
-  font-size: 1.05rem;
-}
 .dd {
   position: relative;
 }
@@ -1730,11 +1730,9 @@ button.link {
   display: flex;
 }
 .topnav .dd-menu a {
-  padding: 10px 12px;
   border-radius: 8px;
   color: var(--ink);
   font-weight: 500;
-  white-space: nowrap;
 }
 .topnav .dd-menu a .nav-ico {
   color: #1565c0;
@@ -1790,10 +1788,6 @@ button.link {
   .navtools .search-btn {
     min-width: 0;
     flex: 1 1 140px;
-  }
-  .topnav a,
-  .topnav .nav-top {
-    padding: 10px;
   }
   .dd-menu {
     position: fixed;
@@ -1866,11 +1860,6 @@ button.link {
 .topnav {
   gap: 0;
 }
-.topnav a,
-.topnav .nav-top {
-  padding: 9px 13px;
-  font-size: 0.86rem;
-}
 .topnav a[aria-current='page'],
 .topnav .nav-top[aria-current] {
   background: none;
@@ -1893,10 +1882,8 @@ button.link {
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.18);
 }
 .topnav .dd-menu a {
-  padding: 8px 16px;
   border-radius: 0;
   color: #1f2933;
-  font-size: 0.85rem;
 }
 .topnav .dd-menu a .nav-ico {
   color: #1f2933;
@@ -1917,14 +1904,11 @@ button.link {
 .nav-hide {
   display: flex;
   align-items: center;
-  gap: 6px;
   margin-left: auto;
   font: inherit;
-  font-size: 0.85rem;
   color: #fff;
   background: none;
   border: 0;
-  padding: 9px 8px;
   cursor: pointer;
 }
 .nav-hide:hover {
@@ -1945,10 +1929,6 @@ button.link {
   .brandbar .navtools .search-btn {
     min-width: 0;
     flex: 1 1 140px;
-  }
-  .topnav a,
-  .topnav .nav-top {
-    padding: 9px;
   }
 }
 
@@ -5405,14 +5385,9 @@ button.obs-surface.interactive:focus-visible {
   max-height: 60px;
   margin: 2px 0;
 }
-/* many menus: tighter on a narrow screen, and the bar keeps its own height instead of covering the page trail underneath */
+/* many menus: the bar keeps its own height instead of covering the page trail underneath */
 .navbar {
   align-items: stretch;
-}
-.topnav a,
-.topnav .nav-top {
-  padding: 14px clamp(8px, 0.8vw, 14px);
-  white-space: nowrap;
 }
 .topshell .content {
   padding-top: 20px;
@@ -6112,25 +6087,11 @@ main,
   border-radius: 0.6rem;
 }
 
-/* ---- shell: one-row blue bar, Hide collapses the blue bar (not the white bar), tight page ending ---- */
-.topnav {
-  flex-wrap: nowrap;
-}
-.topnav a,
-.topnav .nav-top {
-  padding: 14px clamp(5px, 0.62vw, 13px);
-  font-size: clamp(0.76rem, 0.78vw + 0.1rem, 0.9rem);
-  gap: 5px;
-}
+/* ---- shell: Hide collapses the blue bar (not the white bar), tight page ending ---- */
 @media (max-width: 1500px) {
   .topnav .nav-top .nav-ico,
   .topnav > a .nav-ico {
     display: none;
-  }
-}
-@media (max-width: 1100px) {
-  .topnav {
-    flex-wrap: wrap;
   }
 }
 .shell.header-hidden .brandbar {
@@ -6546,13 +6507,6 @@ main {
   padding: 0 20px;
   gap: 12px;
 }
-.topnav a,
-.topnav .nav-top {
-  padding: 16px clamp(7px, 0.75vw, 14px);
-}
-.nav-hide {
-  padding: 12px 10px;
-}
 .shell.header-hidden .navbar {
   display: none;
 }
@@ -6572,14 +6526,11 @@ main {
   right: 20px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   font: inherit;
-  font-size: 0.85rem;
   color: #fff;
   background: #1e73d8;
   border: 0;
   border-radius: 0 0 8px 8px;
-  padding: 6px 14px;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(13, 71, 161, 0.3);
 }
@@ -7049,4 +7000,40 @@ tr.row-hl td {
   padding: 0 16px;
   font-size: 0.875rem;
   line-height: 1;
+}
+
+/* ---- blue navigation bar: text size and spacing ---------------------------------------------------------------------------------------
+   The only rules that size the bar, its dropdown menus, Hide and Show menu. Change the --nav-* tokens in :root, not a screen or a breakpoint.
+   tests/unit/web-nav-bar.test.ts fails if another rule sets them. When the labels do not fit one row, whole items move to a second row. */
+.topnav > a,
+.topnav > .nav-top,
+.topnav > .dd > .nav-top,
+.nav-hide,
+.nav-show {
+  gap: var(--nav-gap);
+  font-size: var(--nav-font-size);
+  line-height: var(--nav-line-height);
+  white-space: nowrap;
+}
+.topnav > a,
+.topnav > .nav-top,
+.topnav > .dd > .nav-top,
+.nav-hide {
+  padding: var(--nav-pad-y) var(--nav-pad-x);
+}
+.nav-show {
+  padding: calc(var(--nav-pad-y) / 2) var(--nav-pad-x);
+}
+.topnav .dd-menu a {
+  gap: var(--nav-gap);
+  padding: calc(var(--nav-pad-y) / 2) var(--nav-pad-x);
+  font-size: var(--nav-font-size);
+  line-height: var(--nav-line-height);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  :root {
+    --nav-pad-x: 9px;
+    --nav-pad-y: 10px; /* phones: tighter spacing, the same text size */
+  }
 }
