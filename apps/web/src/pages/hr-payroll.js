@@ -90,6 +90,24 @@ async function showPayslip(id) {
 
 export function payrollTabs(ctx) {
   const can = (p) => ctx.perms.includes(p);
+  // Month-wise or Day-wise. A payroll run is always worked out for a whole month, so a chosen day shows the run of the month it falls in.
+  let runMode = 'month';
+  let runDay = '';
+  const dayName = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const periodField = [
+    { name: 'period', label: 'Month', type: 'month', value: thisMonth() },
+    {
+      name: 'day',
+      label: 'Or pick a day (optional)',
+      type: 'date',
+      hint: 'Payroll is worked out for a whole month: picking a day uses that day\u2019s month.',
+    },
+  ];
+  const chosenPeriod = (v) => {
+    const period = v.day ? String(v.day).slice(0, 7) : v.period;
+    if (!period) throw new Error('Choose a month, or pick a day in it.');
+    return period;
+  };
 
   const payOne = (slip) =>
     formDialog({
@@ -179,14 +197,21 @@ export function payrollTabs(ctx) {
     const branchName = (id) => branches.find((b) => b.value === id)?.label ?? '';
     // the month filter lists the months that have a run (newest first); the first entry, "Month", shows every month again. A typed-in month box could be left half empty and stuck.
     const months = [...new Set(((await api('GET', '/hr/payroll-runs').catch(() => ({ items: [] }))).items ?? []).map((r) => r.period))].sort().reverse();
-    return listTab(
+    if (runMode === 'day' && !runDay) runDay = localDay();
+    const mode = h(
+      'select',
+      { 'aria-label': 'View', onChange: (e) => ((runMode = e.target.value), show()) },
+      h('option', { value: 'month', selected: runMode === 'month' || null }, 'Month-wise'),
+      h('option', { value: 'day', selected: runMode === 'day' || null }, 'Day-wise'),
+    );
+    const list = await listTab(
       {
         path: '/hr/payroll-runs',
         intro:
           'Prepare, calculate and review a month. A different person approves it (not the one who prepared it); the approval posts one journal and the run can no longer change. Calculate needs a salary set for each employee in the Salary tab.',
         cols: [
           { title: 'Run', render: (r) => r.runNo },
-          { title: 'Month', render: (r) => r.period },
+          { title: 'Month', render: (r) => `${r.period} · ${monthName(r.period)}` },
           { title: 'Employees', render: (r) => r.employeeCount },
           { title: 'Gross', render: (r) => amt(r.grossTotal) },
           { title: 'Net', render: (r) => amt(r.netTotal) },
@@ -195,10 +220,12 @@ export function payrollTabs(ctx) {
         ],
         name: 'hr-payroll-runs',
         searchPlaceholder: 'Search by run number, month or status',
+        headerFollows: true,
         header: (rows) => {
           const live = rows.filter((r) => r.status !== 'REVERSED');
           const sum = (k) => live.reduce((t, r) => t + Number(r[k] ?? 0), 0);
-          return kpiGrid([
+          const empty = rows.filter((r) => r.status === 'CALCULATED' && !r.employeeCount).length;
+          const cards = kpiGrid([
             { title: 'Payroll runs', value: String(rows.length) },
             { title: 'Employees paid', value: String(live.reduce((t, r) => t + Number(r.employeeCount ?? 0), 0)) },
             { title: 'Gross', value: amt(sum('grossTotal')) },
@@ -210,6 +237,25 @@ export function payrollTabs(ctx) {
               ...(live.some((r) => r.exceptions?.length) ? { tone: 'warn' } : {}),
             },
           ]);
+          return h(
+            'div',
+            {},
+            cards,
+            empty
+              ? h(
+                  'p',
+                  { class: 'warning', role: 'note' },
+                  `${plural(empty, 'calculated run')} ${empty === 1 ? 'has' : 'have'} no payslips, so there is nothing to approve. Set salaries in the Salary tab, then press Calculate again.`,
+                )
+              : null,
+            runMode === 'day'
+              ? h(
+                  'p',
+                  { class: 'muted' },
+                  `Day-wise: showing the run of the month that includes ${runDay ? dayName(runDay) : 'the chosen day'}. Payroll is worked out for a whole month.`,
+                )
+              : null,
+          );
         },
         filters: [
           {
@@ -218,7 +264,9 @@ export function payrollTabs(ctx) {
             options: ['DRAFT', 'CALCULATED', 'APPROVED', 'PAID', 'REVERSED'].map((v) => [v, plain(v).replace(/^./, (c) => c.toUpperCase())]),
             test: (r, v) => r.status === v,
           },
-          { key: 'month', label: 'Month', options: months.map((m) => [m, monthName(m)]), test: (r, v) => r.period === v },
+          runMode === 'day'
+            ? { key: 'day', label: 'Day', type: 'date', value: runDay, test: (r, v) => ((runDay = v), r.period === v.slice(0, 7)) }
+            : { key: 'month', label: 'Month', options: months.map((m) => [m, monthName(m)]), test: (r, v) => r.period === v },
           ...(branches.length > 1
             ? [{ key: 'branch', label: 'Branch', options: branches.map((b) => [b.value, b.label]), test: (r, v) => r.branchId === v }]
             : []),
@@ -237,8 +285,8 @@ export function payrollTabs(ctx) {
                       intro: r.branchId
                         ? `Branch: ${branchName(r.branchId)}. Payslips already drawn are cleared; calculate again after changing the month.`
                         : 'Payslips already drawn are cleared; calculate again after changing the month.',
-                      fields: [{ name: 'period', label: 'Month', type: 'month', required: true, value: r.period }],
-                      submit: (v) => api('PATCH', `/hr/payroll-runs/${r.id}`, { body: { period: v.period } }).then(() => toast('Run updated')),
+                      fields: [{ ...periodField[0], value: r.period }, periodField[1]],
+                      submit: (v) => api('PATCH', `/hr/payroll-runs/${r.id}`, { body: { period: chosenPeriod(v) } }).then(() => toast('Run updated')),
                     });
                     if (ok) reload();
                   },
@@ -270,8 +318,8 @@ export function payrollTabs(ctx) {
               label: 'New payroll run',
               form: {
                 title: 'New payroll run',
-                fields: [{ name: 'period', label: 'Month', type: 'month', required: true, value: thisMonth() }],
-                submit: (v) => post('/hr/payroll-runs', { period: v.period }, 'Run created'),
+                fields: periodField,
+                submit: (v) => post('/hr/payroll-runs', { period: chosenPeriod(v) }, 'Run created'),
               },
             }
           : undefined,
@@ -289,6 +337,7 @@ export function payrollTabs(ctx) {
           {
             label: 'Approve',
             show: (r) => can('hr.payroll.approve') && r.status === 'CALCULATED',
+            blocked: (r) => (r.employeeCount ? '' : 'Nothing to approve: this run has no payslips. Set salaries in the Salary tab, then Calculate again.'),
             run: async (r, s) => {
               if (!r.employeeCount) throw new Error('Nothing to approve: this run has no payslips. Set salaries in the Salary tab, then Calculate again.');
               if (r.exceptions?.some((e) => e.code === 'NEGATIVE_NET'))
@@ -328,6 +377,7 @@ export function payrollTabs(ctx) {
       },
       show,
     );
+    return h('div', {}, h('div', { class: 'toolbar' }, h('label', {}, 'View ', mode)), list);
   };
 
   // ---- UC-218 payslips -------------------------------------------------------------------------------------------------------------------------------------
@@ -464,7 +514,7 @@ export function payrollTabs(ctx) {
     );
     // the usual reasons a month calculates to nothing, said once for both Preview and Calculate and save
     const whyNothing = () =>
-      'It needs an active rule that covers the month, and invoices or receipts made by an employee whose login is linked to their employee record (Employees, Edit, Linked login).';
+      'It needs an active rule that covers the month, and invoices or receipts made by an employee whose login is linked to their employee record. Link a login under Employees > Edit > Linked login.';
     const calc = periodView(
       async (period) => {
         const r = await api('GET', `/hr/incentives${qs({ period })}`);

@@ -3,14 +3,20 @@
 import { api, qs } from '../api.js';
 import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
-import { amt, ask, listTab, localDay, modal, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { ask, facts, listTab, localDay, modal, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
+import { kpiGrid } from './finance-ui.js';
+import { advanceTotals, leaveByType, scheduleText } from '../hr-model.js';
+import { rupee } from '../report-model.js';
+import { toggleGraph } from './hr-graphs.js';
 import { payrollTabs } from './hr-payroll.js';
 import { leaveChart } from './hr-leave-chart.js';
+import { emptyState } from './report-kit.js';
 import { branchOptions, employeeOptions, emptyToNull, hrst, rangeView } from './hr-ui.js';
 import { bankOptions, ifscProblem } from '../banks.js';
 
 const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
 // the server sends an instant in UTC; show it as the wall-clock time of this device (09:30, not 04:00)
+const rs = (v) => h('span', { class: 'num' }, rupee(v));
 const TIME = (v) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
 
 export async function hrPage(ctx) {
@@ -538,7 +544,13 @@ export async function hrPage(ctx) {
           .then((x) => x.weeklyOff ?? [])
           .catch(() => [])
       : [];
-    const chart = leaveChart({ types: types.items ?? [], weeklyOff });
+    // the graph under the Leave types table follows the period chosen on the chart above; the quota is the type's yearly figure
+    const typeGraph = h('div');
+    const chart = leaveChart({
+      types: types.items ?? [],
+      weeklyOff,
+      onData: (series, period) => put(typeGraph, leaveTypeGraph(types.items ?? [], series, period)),
+    });
     return h(
       'div',
       {},
@@ -547,6 +559,37 @@ export async function hrPage(ctx) {
       h('h3', {}, 'Leave types'),
       can('hr.leave.approve') ? h('div', { class: 'toolbar' }, action('New leave type', newLeaveType)) : null,
       typeTable,
+      typeGraph,
+    );
+  };
+
+  /** Yearly quota against days taken and applied for, one group of bars for every leave type. series: null while loading, { error } when it failed. */
+  const leaveTypeGraph = (types, series, period) => {
+    if (!types.length)
+      return emptyState('activity', 'No leave types yet', 'There is nothing to draw until a leave type is added.', 'Use New leave type above.');
+    if (!series) return h('p', { class: 'muted' }, 'Loading...');
+    if (series.error) return h('p', { class: 'form-error' }, series.error);
+    const rows = leaveByType(types, series.rows);
+    const none = rows.every((r) => !r.taken && !r.applied);
+    return h(
+      'div',
+      {},
+      toggleGraph({
+        title: `Leave types: quota and use in ${period.title}`,
+        help: `Days. The quota is for a whole year; taken and applied for are the days of ${period.title}, chosen on the chart above.`,
+        series: [
+          { key: 'quota', label: 'Yearly quota' },
+          { key: 'taken', label: 'Leave taken' },
+          { key: 'applied', label: 'Leave applied for' },
+        ],
+        rows: rows.map((r) => ({
+          label: r.name,
+          values: r,
+          lines: [`Yearly quota ${r.quota}`, `Paid ${r.paid ? 'yes' : 'no'}`, `Leave taken ${r.taken}`, `Leave applied for ${r.applied}`],
+        })),
+        format: (v) => String(Math.round(v * 100) / 100),
+      }),
+      none ? h('p', { class: 'muted' }, `No leave was taken or applied for in ${period.title}; only the quotas have bars.`) : null,
     );
   };
 
@@ -656,13 +699,32 @@ export async function hrPage(ctx) {
       {
         path: '/hr/advances',
         intro: 'Advances are recovered by payroll in instalments. Recovery never takes pay below the configured floor unless someone approves it.',
+        searchPlaceholder: 'Search by employee, date or status',
+        headerFollows: true,
+        header: (rows) => {
+          const t = advanceTotals(rows);
+          return kpiGrid([
+            { title: 'Advances paid out', value: rupee(t.given) },
+            { title: 'Recovered', value: rupee(t.recovered) },
+            { title: 'Still to recover', value: rupee(t.balance) },
+            { title: 'Waiting for approval', value: String(t.waiting), ...(t.waiting ? { tone: 'warn' } : {}) },
+          ]);
+        },
+        filters: [
+          {
+            key: 'status',
+            label: 'Status',
+            options: ['PENDING', 'OPEN', 'RECOVERING', 'CLOSED', 'CANCELLED'].map((v) => [v, plain(v).replace(/^./, (c) => c.toUpperCase())]),
+            test: (r, v) => r.status === v,
+          },
+        ],
         cols: [
           { title: 'Employee', render: (a) => a.employeeName ?? '' },
           { title: 'Given on', render: (a) => a.issuedOn },
-          { title: 'Amount', render: (a) => amt(a.amount) },
-          { title: 'Instalment', render: (a) => h('span', {}, `${a.installments} x `, amt(a.installmentAmount)) },
-          { title: 'Recovered', render: (a) => amt(a.recovered) },
-          { title: 'Balance', render: (a) => amt(a.balance) },
+          { title: 'Amount', render: (a) => rs(a.amount) },
+          { title: 'Instalments', render: (a) => h('span', { class: 'num' }, scheduleText(a.amount, a.installments, a.installmentAmount, rupee)) },
+          { title: 'Recovered', render: (a) => rs(a.recovered) },
+          { title: 'Balance', render: (a) => rs(a.balance) },
           { title: 'Status', render: (a) => hrst(a.status) },
         ],
         create: can('hr.advance.manage')
@@ -701,11 +763,16 @@ export async function hrPage(ctx) {
                 run: async (a) =>
                   modal(
                     `Advance of ${a.employeeName ?? ''}`,
+                    h(
+                      'p',
+                      {},
+                      `Plan: ${scheduleText(a.amount, a.installments, a.installmentAmount, rupee)}, from ${a.startPeriod}. Each instalment is rounded up to the paisa and the last one is what is left, so the total is never more than ${rupee(a.amount)}. Payroll may take less in a month to keep pay above the configured floor.`,
+                    ),
                     table(
                       [
                         { title: 'Date', render: (e) => e.recoveredOn },
                         { title: 'Kind', render: (e) => plain(e.kind) },
-                        { title: 'Amount', render: (e) => amt(e.amount) },
+                        { title: 'Amount', render: (e) => rs(e.amount) },
                         { title: 'Note', render: (e) => e.note ?? '' },
                       ],
                       (await api('GET', `/hr/advances/${a.id}`)).recoveries ?? [],
@@ -745,6 +812,27 @@ export async function hrPage(ctx) {
       show,
     );
 
+  /** The visits the same officer recorded on the day of a planned beat. */
+  const showVisits = async (b) => {
+    const all = (await api('GET', '/hr/field-visits')).items ?? [];
+    const mine = all.filter((v) => v.employeeId === b.employeeId && localDay(new Date(v.visitedAt)) === b.planDate);
+    modal(
+      `Visits on ${b.planDate} by ${b.employeeName ?? ''}`,
+      h('p', { class: 'muted' }, `Planned beat: ${b.village || '—'}. ${mine.length} visit${mine.length === 1 ? '' : 's'} recorded that day.`),
+      table(
+        [
+          { title: 'Time', render: (v) => TIME(v.visitedAt) },
+          { title: 'Customer / village', render: (v) => v.customerName ?? v.village ?? '—' },
+          { title: 'Outcome', render: (v) => plain(v.outcome ?? '—') },
+          { title: 'Notes', render: (v) => v.notes || '—' },
+        ],
+        mine,
+        'No visit was recorded for this beat.',
+        { tools: false },
+      ),
+    );
+  };
+
   // ---- UC-220 field visits ---------------------------------------------------------------------------------------------------------------------------------
   const fieldTab = async (show) => {
     const plans = await listTab(
@@ -754,10 +842,12 @@ export async function hrPage(ctx) {
         cols: [
           { title: 'Date', render: (b) => b.planDate },
           { title: 'Officer', render: (b) => b.employeeName ?? '' },
-          { title: 'Village', render: (b) => b.village ?? '' },
-          { title: 'Purpose', render: (b) => b.purpose ?? '' },
+          { title: 'Village', render: (b) => b.village || '—' },
+          { title: 'Purpose', render: (b) => b.purpose || '—' },
           { title: 'Status', render: (b) => hrst(b.status) },
         ],
+        searchPlaceholder: 'Search by date, officer, village or status',
+        rowActions: [{ label: 'View visits', run: (b) => showVisits(b) }],
         create:
           can('hr.field.manage') || can('hr.field.self')
             ? {
@@ -799,6 +889,7 @@ export async function hrPage(ctx) {
     const visits = await listTab(
       {
         path: '/hr/field-visits',
+        searchPlaceholder: 'Search by date, officer, village or outcome',
         cols: [
           { title: 'Date', render: (f) => f.visitedAt?.slice(0, 10) },
           { title: 'Officer', render: (f) => f.employeeName ?? '' },
@@ -856,23 +947,108 @@ export async function hrPage(ctx) {
     rangeView(async (v) => {
       const r = await api('GET', `/hr/performance${qs({ from: v.from, to: v.to })}`);
       const day = v.mode === 'day';
-      // for one day "days present" is that day's presence (1, 0.5 or 0), so the column says Present / Half day / Absent / Leave
-      return table(
-        [
-          { title: 'Employee', render: (p) => `${p.code ?? ''} ${p.name ?? ''}`.trim() },
-          { title: 'Invoices', render: (p) => p.salesCount ?? 0 },
-          { title: 'Net sales', render: (p) => amt(p.netSales) },
-          { title: 'Collections', render: (p) => amt(p.collections) },
-          {
-            title: day ? 'Attendance' : 'Days present',
-            render: (p) => (day ? dayPresence(p) : (p.presentDays ?? 0)),
-          },
-          { title: 'Incentive', render: (p) => amt(p.incentive) },
-          { title: 'Visits (done / planned)', render: (p) => `${p.visitsDone ?? 0} / ${p.visitsPlanned ?? 0}` },
+      const rows = r.rows ?? r.items ?? [];
+      const who = (p) => [p.code, p.name].filter(Boolean).join(' — ');
+      const count = (x) => h('span', { class: 'num' }, String(x ?? 0));
+      const visits = (p) => `${p.visitsDone ?? 0} / ${p.visitsPlanned ?? 0}`;
+      const period = day ? v.date : new Date(`${v.month}-01T00:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      const quiet = (p) =>
+        !p.salesCount && !Number(p.netSales) && !Number(p.collections) && !Number(p.presentDays) && !Number(p.incentive) && !p.visitsPlanned && !p.visitsDone;
+      const details = (p) =>
+        modal(
+          `${who(p)} — ${period}`,
+          facts([
+            ['Invoices', String(p.salesCount ?? 0)],
+            ['Net sales (invoices less returns)', rupee(p.netSales)],
+            ['Returns taken off', rupee(p.returns)],
+            ['Collections received', rupee(p.collections)],
+            ['Days present (a half day counts 0.5)', String(p.presentDays ?? 0)],
+            ['Days absent', String(p.absentDays ?? 0)],
+            ['Days on leave', String(p.leaveDays ?? 0)],
+            ['Approved incentive', rupee(p.incentive)],
+            ['Visits done / planned', visits(p)],
+          ]),
+          h(
+            'p',
+            { class: 'muted' },
+            'Invoices and receipts count for the person whose login is linked to the employee record. Beats give planned and done visits; attendance gives the days.',
+          ),
+        );
+      const sum = (k) => rows.reduce((t, p) => t + Number(p[k] ?? 0), 0);
+      const graphRows = rows.map((p) => ({
+        label: who(p),
+        values: p,
+        lines: [
+          period,
+          `Net sales ${rupee(p.netSales)}`,
+          `Collections ${rupee(p.collections)}`,
+          `Incentive ${rupee(p.incentive)}`,
+          `Invoices ${p.salesCount ?? 0}`,
+          `Days present ${p.presentDays ?? 0}`,
+          `Visits ${visits(p)}`,
         ],
-        r.rows ?? r.items ?? [],
-        day ? `No staff to show for ${v.date}.` : 'No figures for this month.',
-        { tools: false },
+      }));
+      return h(
+        'div',
+        {},
+        h('p', { class: 'muted' }, `${day ? 'Day-wise' : 'Month-wise'}: ${period}`),
+        kpiGrid([
+          { title: 'Invoices', value: String(sum('salesCount')) },
+          { title: 'Net sales', value: rupee(sum('netSales')) },
+          { title: 'Collections', value: rupee(sum('collections')) },
+          { title: 'Incentive', value: rupee(sum('incentive')) },
+          { title: 'Visits done / planned', value: `${sum('visitsDone')} / ${sum('visitsPlanned')}` },
+        ]),
+        table(
+          [
+            { title: 'Employee', render: (p) => who(p) },
+            { title: 'Invoices', render: (p) => count(p.salesCount) },
+            { title: 'Net sales', render: (p) => rs(p.netSales) },
+            { title: 'Collections', render: (p) => rs(p.collections) },
+            // for one day "days present" is that day's presence (1, 0.5 or 0), so the column says Present / Half day / Absent / Leave
+            { title: day ? 'Attendance' : 'Days present', render: (p) => (day ? dayPresence(p) : count(p.presentDays)) },
+            { title: 'Incentive', render: (p) => rs(p.incentive) },
+            { title: 'Visits (done / planned)', render: (p) => h('span', { class: 'num' }, visits(p)) },
+            { title: '', heading: 'Details', render: (p) => action('Details', () => details(p)) },
+          ],
+          rows,
+          day ? `No staff to show for ${v.date}.` : 'No figures for this month.',
+          { tools: false, search: true, searchPlaceholder: 'Search by employee code or name' },
+        ),
+        rows.some(quiet)
+          ? h('p', { class: 'muted' }, 'A row of zeros means nothing was billed, collected, attended or visited by that person in this period.')
+          : null,
+        rows.length
+          ? h(
+              'div',
+              {},
+              toggleGraph({
+                title: 'Revenue and incentives (₹)',
+                help: `One group for every employee, ${period}.`,
+                series: [
+                  { key: 'netSales', label: 'Net sales' },
+                  { key: 'collections', label: 'Collections' },
+                  { key: 'incentive', label: 'Incentive' },
+                ],
+                rows: graphRows,
+                format: rupee,
+                empty: ['No money figures', `Nothing was sold, collected or earned in ${period}.`, 'Choose another period.'],
+              }),
+              toggleGraph({
+                title: 'Activity and visits (counts)',
+                help: 'Counts are drawn apart from rupees because they cannot share one scale.',
+                series: [
+                  { key: 'salesCount', label: 'Invoices' },
+                  { key: 'presentDays', label: 'Days present' },
+                  { key: 'visitsDone', label: 'Visits done' },
+                  { key: 'visitsPlanned', label: 'Visits planned' },
+                ],
+                rows: graphRows,
+                format: (n) => String(n),
+                empty: ['No activity', `No invoices, attendance or visits in ${period}.`, 'Choose another period.'],
+              }),
+            )
+          : null,
       );
     }).el;
   /** One day's presence from the counts the report gives for that day. */
@@ -884,8 +1060,14 @@ export async function hrPage(ctx) {
     return 'Not marked';
   };
 
+  // this screen gets its own class, so its styles cannot reach other screens
+  const scoped = Object.create(ctx);
+  scoped.mount = (node) => {
+    node.classList.add('hr-screen');
+    ctx.mount(node);
+  };
   return tabbed(
-    ctx,
+    scoped,
     'hr',
     'Staff & payroll',
     'Employees, attendance, leave, pay and field work. Pay figures are visible only to people with the salary permission.',
