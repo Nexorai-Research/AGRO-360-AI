@@ -3,6 +3,7 @@
 import { h } from './ui.js';
 import { ico } from './icons.js';
 import { dateLocales, t } from './i18n.js';
+import { replaceable } from './replaceable.js';
 
 const COLLAPSE_KEY = 'agro360.sidebar';
 export const sidebarCollapsed = () => {
@@ -299,7 +300,10 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalc
     }
   };
   tick();
-  setInterval(tick, 30_000);
+  replaceable('shell-clock', () => {
+    const timer = setInterval(tick, 30_000);
+    return () => clearInterval(timer);
+  });
   const sel = h(
     'select',
     { 'aria-label': 'Language', class: 'tool-select', onChange: (e) => onLang(e.target.value) },
