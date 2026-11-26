@@ -1,4 +1,5 @@
 import { applyFieldConfig } from './fieldconfig.js';
+import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
 
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
@@ -48,14 +49,15 @@ export function htmlPreview(host, html) {
 
 export function toast(message, kind = 'ok') {
   const box = document.getElementById('toasts') ?? document.body.appendChild(h('div', { id: 'toasts', 'aria-live': 'polite' }));
-  const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status' }, message);
-  // an error stays long enough to be read and until the person closes it; nothing important vanishes after a few seconds
+  const t = h('div', { class: `toast ${kind}`, role: kind === 'err' ? 'alert' : 'status', 'data-message': String(message) }, message);
+  // an error stays long enough to be read (longer for a longer message) and can be closed sooner
   if (kind === 'err') t.append(h('button', { type: 'button', class: 'toast-close', 'aria-label': 'Dismiss', onClick: () => t.remove() }, '×'));
   // a success replaces an earlier error (and a repeat replaces its twin) so "Preferences saved" never sits next to the old failure
   for (const old of box.querySelectorAll(kind === 'err' ? '.toast.err, .toast.ok' : '.toast.err'))
-    if (kind === 'ok' || old.textContent === message) old.remove();
+    if (kind === 'ok' || old.dataset.message === String(message)) old.remove(); // textContent also holds the × button, so it is compared with the stored words
   box.append(t);
-  setTimeout(() => t.remove(), kind === 'err' ? 60000 : 3500);
+  for (const old of [...box.querySelectorAll('.toast.err')].slice(0, -MAX_ERROR_TOASTS)) old.remove();
+  setTimeout(() => t.remove(), kind === 'err' ? errorToastMs(message) : 3500);
 }
 
 /** The one way money is shown: Indian digit grouping, two decimals, and a dash when there is no figure (null, empty or not a number). */
@@ -645,16 +647,17 @@ const takeHandoff = () => {
   if (x) sessionStorage.removeItem(HANDOFF_KEY);
   return x;
 };
-export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder, rowClass }) {
+export function filteredTable({ columns, rows, empty, name, filters = [], searchPlaceholder, rowClass, onShown }) {
   const holder = h('div');
   const hand = takeHandoff();
   let firstSearch = hand?.q ?? '';
-  const state = filters.map((f) => hand?.filters?.[f.key] ?? '');
+  const state = filters.map((f) => hand?.filters?.[f.key] ?? f.value ?? '');
   const sels = filters.map((f, i) =>
     f.type === 'date' || f.type === 'month'
       ? h('input', {
           type: f.type,
           max: f.max || null,
+          value: f.value ?? null,
           'aria-label': f.label,
           title: f.label,
           onChange: (e) => {
@@ -676,6 +679,7 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
   );
   const draw = () => {
     const shown = rows.filter((r) => filters.every((f, i) => !state[i] || f.test(r, state[i])));
+    onShown?.(shown);
     const q0 = firstSearch;
     firstSearch = '';
     holder.replaceChildren(

@@ -183,7 +183,7 @@ function drawChart(series, view) {
  * The chart card for the Leave tab. `types` are the configured leave types (for the yearly quota note). It fetches the requests of the period on screen each time the view or the period changes.
  * `weeklyOff` is the franchise's weekly-off days (MON...SUN); empty when the person may not read the setting.
  */
-export function leaveChart({ types = [], weeklyOff = [] } = {}) {
+export function leaveChart({ types = [], weeklyOff = [], onData } = {}) {
   let view = 'month';
   let anchor = todayLocal();
   const body = h('div', { class: 'lc-body' });
@@ -223,10 +223,12 @@ export function leaveChart({ types = [], weeklyOff = [] } = {}) {
     const b = leaveBuckets(view, anchor);
     title.textContent = b.title;
     body.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
+    onData?.(null, b);
     try {
       const r = await api('GET', `/hr/leaves${qs({ from: b.from, to: b.to })}`);
       if (mine !== token) return; // a newer choice was made while this one loaded
       const series = leaveSeries(r.items ?? [], b.cols, weeklyOff);
+      onData?.(series, b);
       if (!series.total) {
         body.replaceChildren(
           emptyState(
@@ -269,7 +271,9 @@ export function leaveChart({ types = [], weeklyOff = [] } = {}) {
         ].filter(Boolean),
       );
     } catch (e) {
-      if (mine === token) body.replaceChildren(h('p', { class: 'form-error' }, e.message));
+      if (mine !== token) return;
+      body.replaceChildren(h('p', { class: 'form-error' }, e.message));
+      onData?.({ error: e.message }, b);
     }
   }
   const el = h(

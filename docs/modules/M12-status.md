@@ -26,3 +26,10 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 
 - **M10** forecast to read approved payroll runs (net pay and due date are available). **M14** payslip delivery and PDF. **M16** scheduled jobs.
 - Owner and advisers: statutory deductions (S01-OD-01), bank file or integration (S01-OD-02), consent wording for location (S01-OD-03), daily-wage payroll (S01-OD-04), net-pay floor and advance limits (franchise settings, none pre-filled).
+
+## Staff and payroll screen changes, owner PDF "Staff and Payroll - all sub modules" (2026-11-26)
+
+- Error messages (all screens): red, no duplicates, at most three, and they leave after 6 to 20 seconds by length.
+- Leave: quota / taken / applied graph under the leave types. Payroll: month-wise or day-wise view (a run stays monthly). Advances: totals, status filter, instalments that add up.
+- Field visits: visits of a planned beat. Performance: totals, search, details and two graphs.
+- Not done: new labels are English only; daily payroll runs (a payroll run is still one month).

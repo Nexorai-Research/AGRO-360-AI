@@ -135,14 +135,43 @@ export const facts = (rows) =>
  * row actions (the workflow buttons): [{ label, show?: (row) => bool, run: (row, reload) => Promise }]
  */
 export async function listTab(
-  { path, query = {}, cols, empty, create, rowActions = [], rowButtons, filters = [], searchPlaceholder, intro, header, itemsKey = 'items', name },
+  {
+    path,
+    query = {},
+    cols,
+    empty,
+    create,
+    rowActions = [],
+    rowButtons,
+    filters = [],
+    searchPlaceholder,
+    intro,
+    header,
+    headerFollows = false,
+    itemsKey = 'items',
+    name,
+  },
   show,
 ) {
   const r = await api('GET', `${path}${qs(query)}`);
   const rows = Array.isArray(r) ? r : (r[itemsKey] ?? []);
   const workflow = (row) =>
     rowActions.length
-      ? h('span', { class: 'row-actions' }, ...rowActions.filter((a) => !a.show || a.show(row)).map((a) => action(a.label, () => a.run(row, show))))
+      ? h(
+          'span',
+          { class: 'row-actions' },
+          ...rowActions
+            .filter((a) => !a.show || a.show(row))
+            .map((a) => {
+              const button = action(a.label, () => a.run(row, show));
+              const why = a.blocked?.(row);
+              if (why) {
+                button.disabled = true;
+                button.title = why;
+              }
+              return button;
+            }),
+        )
       : null;
   const columns = [
     ...cols,
@@ -155,11 +184,12 @@ export async function listTab(
         ]
       : []),
   ];
+  const following = header && headerFollows ? h('div') : null;
   return h(
     'div',
     {},
     intro ? h('p', { class: 'muted' }, intro) : null,
-    header ? header(rows) : null,
+    following ?? (header ? header(rows) : null),
     create
       ? h(
           'div',
@@ -178,6 +208,7 @@ export async function listTab(
       name: name ?? `compliance-${path}`,
       filters,
       ...(searchPlaceholder ? { searchPlaceholder } : {}),
+      ...(following ? { onShown: (shown) => put(following, header(shown)) } : {}),
     }),
   );
 }
