@@ -5429,6 +5429,35 @@ button.obs-surface.interactive:focus-visible {
   text-decoration: line-through;
 }
 
+/* ---- customer statement viewer ---- */
+.statement-bar {
+  justify-content: flex-end;
+  gap: 10px;
+}
+.statement-host {
+  display: block;
+}
+@media print {
+  body.printing-statement > *:not(dialog.statement-doc) {
+    display: none !important;
+  }
+  dialog.statement-doc {
+    position: static;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: #fff;
+  }
+  dialog.statement-doc .statement-bar {
+    display: none;
+  }
+}
+
 /* the company logo and the blue strip above it keep their full height */
 .brandbar {
   min-height: 84px;

@@ -60,9 +60,15 @@ export interface PromiseInput {
   installments: { amount: string; promiseDate: string }[] | null;
   remindDaysBefore: number | null;
 }
+/** A promised or covered amount is whole rupees: "500" and "500.00" are accepted, "500.50" is refused. */
+function wholeAmount(r: Reader, field: string, label: string, value: string | null | undefined): void {
+  if (value && !Number.isInteger(Number(value))) r.fail(field, `${label} must be a whole number. Decimal values are not allowed.`);
+}
+
 export function parsePromise(body: unknown): PromiseInput {
   const r = new Reader(body, ['amount', 'promiseDate', 'note', 'installments', 'remindDaysBefore']);
   const amount = r.decimal('amount', { dp: 2, positive: true, required: true, max: '999999999999' });
+  wholeAmount(r, 'amount', 'Amount', amount);
   const promiseDate = r.date('promiseDate', { required: true });
   const note = r.str('note', { max: 500, nullable: true });
   const remindDaysBefore = r.int('remindDaysBefore', 0, 30, { nullable: true });
@@ -72,6 +78,7 @@ export function parsePromise(body: unknown): PromiseInput {
     installments = list.map((x, i) => {
       const ir = new Reader(x, ['amount', 'promiseDate'], `installments[${i}]`);
       const a = ir.decimal('amount', { dp: 2, positive: true, required: true, max: '999999999999' });
+      wholeAmount(ir, 'amount', 'Amount', a);
       const d = ir.date('promiseDate', { required: true });
       ir.done();
       return { amount: a!, promiseDate: d! };
@@ -105,6 +112,7 @@ export function parseOutcome(body: unknown): {
   const outcome = r.oneOf('outcome', TASK_OUTCOMES, true);
   const note = r.str('note', { max: 500, nullable: true });
   const promiseAmount = r.decimal('promiseAmount', { dp: 2, positive: true, nullable: true, max: '999999999999' });
+  wholeAmount(r, 'promiseAmount', 'Amount', promiseAmount);
   const promiseDate = r.date('promiseDate', { nullable: true });
   if (outcome === 'PROMISE' && (!promiseAmount || !promiseDate)) r.fail('promiseAmount', 'the amount and the date promised are required for a promise');
   if (outcome === 'DISPUTE' && !note) r.fail('note', 'say what the dispute is about');
@@ -289,6 +297,7 @@ export function parseGuarantor(body: unknown): GuarantorInput {
   const relationship = r.str('relationship', { min: 2, max: 60, required: true });
   const documentRef = r.str('documentRef', { max: 200, nullable: true });
   const limitCovered = r.decimal('limitCovered', { dp: 4, nullable: true, max: '999999999999' });
+  wholeAmount(r, 'limitCovered', 'Amount Covered', limitCovered);
   if (!guarantorCustomerId && (!name || !mobile) && !r.errs.some((e) => e.field === 'mobile'))
     r.fail('name', 'name and mobile are required for a guarantor who is not a customer');
   r.done();

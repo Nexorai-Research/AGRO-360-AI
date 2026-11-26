@@ -32,7 +32,7 @@ export function aesGcmCipher(keyBase64: string): KycCipher {
   };
 }
 export const kycNotConfigured = (): DomainError =>
-  new DomainError('KYC_NOT_CONFIGURED', 'KYC document storage is not set up for this franchise yet. Please contact support.');
+  new DomainError('KYC_NOT_CONFIGURED', 'Unable to upload or open the KYC document at the moment. Please try again later or contact your administrator.');
 
 export interface KycView {
   id: string;

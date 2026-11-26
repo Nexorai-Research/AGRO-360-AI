@@ -44,20 +44,22 @@ export function addMonthsIso(date, months) {
   const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return `${year}-${pad(month + 1)}-${pad(Math.min(d, last))}`;
 }
-/** Splits `total` (rupees, 2 decimals) into `count` instalments `everyMonths` apart from `first`; the last one takes the paise left over. */
+/** Splits `total` (whole rupees) into `count` whole-rupee instalments `everyMonths` apart from `first`; the last one takes what is left over. */
 export function splitInstallments(total, count, first, everyMonths = 1) {
-  const paise = Math.round(Number(total) * 100);
-  if (!Number.isFinite(paise) || paise <= 0) throw new Error('Enter the amount first');
+  const rupees = Number(total);
+  if (!Number.isFinite(rupees) || rupees <= 0) throw new Error('Enter the amount first');
+  if (!Number.isInteger(rupees)) throw new Error('Amount must be a whole number. Decimal values are not allowed.');
   if (!Number.isInteger(count) || count < 2 || count > 12) throw new Error('Choose 2 to 12 instalments');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(first)) throw new Error('Choose the first instalment date');
-  const base = Math.floor(paise / count);
+  const base = Math.floor(rupees / count);
+  if (base < 1) throw new Error('The amount is too small to split into that many instalments');
   return Array.from({ length: count }, (_, i) => ({
-    amount: ((i === count - 1 ? paise - base * (count - 1) : base) / 100).toFixed(2),
+    amount: String(i === count - 1 ? rupees - base * (count - 1) : base),
     promiseDate: addMonthsIso(first, i * everyMonths),
   }));
 }
-/** Quick-fill amounts for the promise dialog: a share of what is outstanding, in whole paise, never below 0.01. */
+/** Quick-fill amounts for the promise dialog: a share of what is outstanding in whole rupees, never more than is owed; empty when that is under one rupee. */
 export function shareOf(outstanding, percent) {
-  const v = Math.round(Number(outstanding) * percent) / 100 || 0;
-  return Math.max(v, 0).toFixed(2);
+  const v = Math.floor((Number(outstanding) * percent) / 100 + 1e-9) || 0;
+  return v >= 1 ? String(v) : '';
 }

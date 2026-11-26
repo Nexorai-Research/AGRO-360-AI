@@ -988,7 +988,7 @@ test('households and contacts: members stay separate customers, one household ea
 test('applications and service cases: reported entries are marked, verified records are immutable, advice names its source and prior advice is shown first', async () => {
   const c = await mkCustomer(A);
   const t = todayIso();
-  const base = { productName: 'Neem oil', qty: '2.5', unit: 'litre', appliedOn: addDays(t, -2), method: 'spray' };
+  const base = { productName: 'Neem oil', qty: '3', unit: 'litre', appliedOn: addDays(t, -2), method: 'spray' };
   assert.equal((await call('POST', `/customers/${c.id}/applications`, A.cashier, base, key())).status, 403);
   assert.equal(
     (await call('POST', `/customers/${c.id}/applications`, A.foWide, { ...base, appliedOn: addDays(t, 3) }, key())).status,

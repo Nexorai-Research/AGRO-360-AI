@@ -12,6 +12,8 @@ x-env: &env
   KEYCLOAK_URL: http://localhost:8081
   KEYCLOAK_ADMIN_PASSWORD: admin
   CORS_ORIGINS: ${PUBLIC_URL}
+  # seals KYC files and bank account numbers; deploy.sh creates it once in the server .env (never in the repository)
+  KYC_ENCRYPTION_KEY: ${KYC_ENCRYPTION_KEY:-}
   KC_URL: http://localhost:8081
   WEB_CONNECT_SRC: ''
 

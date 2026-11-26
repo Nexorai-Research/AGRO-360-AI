@@ -76,9 +76,9 @@ test('task 9: a promise can be a schedule of instalments (one row each), and the
         promiseDate: '2027-03-01',
         remindDaysBefore: 3,
         installments: [
-          { amount: '333.33', promiseDate: '2027-01-15' },
-          { amount: '333.33', promiseDate: '2027-02-15' },
-          { amount: '333.34', promiseDate: '2027-03-01' },
+          { amount: '333', promiseDate: '2027-01-15' },
+          { amount: '333', promiseDate: '2027-02-15' },
+          { amount: '334', promiseDate: '2027-03-01' },
         ],
       },
       null,
@@ -89,11 +89,11 @@ test('task 9: a promise can be a schedule of instalments (one row each), and the
   assert.equal(all.find((x) => x.id === first.id)?.status, 'CANCELLED', 'the earlier lump-sum promise is replaced');
   const live = all.filter((x) => x.status === 'PENDING').sort((a, b) => a.promiseDate.localeCompare(b.promiseDate));
   assert.deepEqual(
-    live.map((x) => [x.installmentNo, x.installmentOf, x.promisedAmount.slice(0, 6)]),
+    live.map((x) => [x.installmentNo, x.installmentOf, String(Number(x.promisedAmount))]),
     [
-      [1, 3, '333.33'],
-      [2, 3, '333.33'],
-      [3, 3, '333.34'],
+      [1, 3, '333'],
+      [2, 3, '333'],
+      [3, 3, '334'],
     ],
   );
   assert.equal(split.installmentNo, 1);

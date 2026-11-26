@@ -1,5 +1,6 @@
 // M09 Credit & Collections screens: the follow-up list for the day, promises to pay, the cheque register, ageing, overdue interest, write-offs, settlement discounts, reminders and
 // the franchise's credit settings. Each tab shows only when the signed-in role holds its permission (the API checks again); every number comes from the API.
+import { wholeField } from '../customer-rules.js';
 import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, section, table, toast } from '../ui.js';
 import { money } from '../ui.js';
@@ -63,7 +64,7 @@ export async function collectionsPage(ctx) {
         fields: [
           { name: 'outcome', label: 'What happened', type: 'select', required: true, options: OUTCOMES },
           { name: 'note', label: 'Note', type: 'textarea', hint: 'Required for a dispute' },
-          { name: 'promiseAmount', label: 'Promised amount (for a promise)', type: 'number' },
+          { name: 'promiseAmount', label: 'Promised amount (for a promise)', ...wholeField('Amount') },
           { name: 'promiseDate', label: 'Promised date (for a promise)', type: 'date' },
         ],
         submit: (x) =>
@@ -138,7 +139,7 @@ export async function collectionsPage(ctx) {
         title: 'Record a promise to pay',
         fields: [
           { name: 'customerId', label: 'Customer', type: 'select', required: true, options: cs },
-          { name: 'amount', label: 'Amount promised', type: 'number', required: true },
+          { name: 'amount', label: 'Amount promised', required: true, ...wholeField('Amount') },
           { name: 'promiseDate', label: 'Promised date', type: 'date', required: true },
           { name: 'note', label: 'Note', type: 'textarea' },
         ],

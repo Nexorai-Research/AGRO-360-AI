@@ -85,27 +85,30 @@ test('purchase plan lines: parsed one per line, and the errors name the line', (
   );
 });
 
-test('instalments: months keep the day where the month has it, the last instalment takes the paise left over', () => {
+test('instalments: months keep the day where the month has it, the last instalment takes the rupees left over', () => {
   assert.equal(lib.addMonthsIso('2026-01-31', 1), '2026-02-28');
   assert.equal(lib.addMonthsIso('2026-11-15', 3), '2027-02-15');
   const s = lib.splitInstallments('1000.00', 3, '2026-12-01', 1);
   assert.deepEqual(s, [
-    { amount: '333.33', promiseDate: '2026-12-01' },
-    { amount: '333.33', promiseDate: '2027-01-01' },
-    { amount: '333.34', promiseDate: '2027-02-01' },
+    { amount: '333', promiseDate: '2026-12-01' },
+    { amount: '333', promiseDate: '2027-01-01' },
+    { amount: '334', promiseDate: '2027-02-01' },
   ]);
   assert.equal(
-    s.reduce((t, x) => t + Math.round(Number(x.amount) * 100), 0),
-    100000,
+    s.reduce((t, x) => t + Number(x.amount), 0),
+    1000,
   );
+  assert.throws(() => lib.splitInstallments('100.50', 3, '2026-12-01'), /whole number/);
+  assert.throws(() => lib.splitInstallments('2', 3, '2026-12-01'), /too small/);
   assert.throws(() => lib.splitInstallments('0', 3, '2026-12-01'), /amount/);
   assert.throws(() => lib.splitInstallments('100', 1, '2026-12-01'), /2 to 12/);
   assert.throws(() => lib.splitInstallments('100', 3, ''), /first instalment date/);
 });
 
 test('quick-fill shares of the outstanding amount', () => {
-  assert.equal(lib.shareOf('1000', 25), '250.00');
-  assert.equal(lib.shareOf('1000', 100), '1000.00');
-  assert.equal(lib.shareOf('333.33', 50), '166.67');
-  assert.equal(lib.shareOf(0, 50), '0.00');
+  assert.equal(lib.shareOf('1000', 25), '250');
+  assert.equal(lib.shareOf('1000', 100), '1000');
+  assert.equal(lib.shareOf('333.33', 50), '166');
+  assert.equal(lib.shareOf('94.50', 100), '94', 'never more than is owed');
+  assert.equal(lib.shareOf(0, 50), '');
 });
