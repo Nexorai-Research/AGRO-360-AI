@@ -254,7 +254,7 @@ export function kpiCard(cfg) {
   const kids = [
     cfg.icon ? h('span', { class: 'rcard-ico' }, ico(cfg.icon)) : null,
     h('span', { class: 'rcard-label' }, cfg.label),
-    h('span', { class: 'rcard-value num' }, cfg.value),
+    h('span', { class: String(cfg.value).startsWith('-₹') ? 'rcard-value num money-neg' : 'rcard-value num' }, cfg.value),
     cfg.badge ? chip(cfg.badge, cfg.badgeTone ?? 'off') : null,
     cfg.delta !== null && cfg.delta !== undefined && cfg.delta !== ''
       ? h('span', { class: Number(cfg.delta) >= 0 ? 'tile-up' : 'tile-down' }, `${Number(cfg.delta) >= 0 ? '+' : ''}${cfg.delta}% vs before`)

@@ -191,7 +191,15 @@ export async function salesAnalysis(tx: Tx, a: ReportAccess, f: SalesFilter) {
       margin: margin ? t.margin : null,
       marginPct: margin ? pct(t.margin, t.netSales) : null,
     },
-    previous: { from: prev.from, to: prev.to, netSales: pt.netSales, changePct: changePct(t.netSales, pt.netSales) },
+    previous: {
+      from: prev.from,
+      to: prev.to,
+      netSales: pt.netSales,
+      changePct: changePct(t.netSales, pt.netSales),
+      discount: pt.discount,
+      bills: pt.bills,
+      margin: margin ? pt.margin : null,
+    },
     asOf: new Date().toISOString(),
   };
 }

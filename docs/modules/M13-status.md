@@ -54,3 +54,11 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 ## Needs another module or a decision
 
 M16 jobs and M14 channels (UC-234), M01 billing and M15 AI cost (UC-225), M07 draft-start time (UC-238) and deliveries (UC-224), PDF / XLSX libraries (M07-OD-09), Finance sign-off of the formulas.
+
+## Reports screen changes, owner PDF "Report and analysis - all modules" (2026-11-26)
+
+- Header and tabs stay readable and all tabs are visible; money on the report screens carries the rupee sign; filters show what is narrowing the report.
+- Graphs under Sales (by group, day or month trend, earlier period), Collections, Expiry & damage and Staff; dashboard cards open their full report.
+- Sales analysis `previous` now also gives discount, bills and margin (margin only with `reports.financial`).
+- Migration 0100: staff and cashier names are resolved by the sign-in subject; they showed "Unknown".
+- Not done: the new labels are English only; browser checks were by script, not an owner QA sign-off.

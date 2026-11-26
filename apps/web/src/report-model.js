@@ -45,7 +45,7 @@ export const ALERT = {
 };
 
 /** 'attention' (an alert with something in it), 'activity' (a figure with activity) or 'quiet' (no activity, or not enough data). */
-export const tileKind = (t) => (t.state === 'OK' ? (ALERT[t.id] ? 'attention' : 'activity') : 'quiet');
+export const tileKind = (t) => (t.state === 'OK' ? (ALERT[t.id] || (t.unit !== 'percent' && Number(t.value) < 0) ? 'attention' : 'activity') : 'quiet');
 
 /** What share of the whole each value is, in percent with one decimal; negative values count as zero. */
 export const shares = (values) => {
@@ -69,3 +69,35 @@ export function niceScale(min, max, count = 4) {
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Math.abs(v) < step / 1e6 ? 0 : Math.round(v * 1e6) / 1e6);
   return { lo, hi, ticks };
 }
+
+const RUPEES = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Money on the report screens: rupee sign, Indian grouping, two decimals, the minus before the sign; a dash when there is no figure (never a made-up zero). */
+export const rupee = (v) => {
+  if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '-';
+  const x = Number(v);
+  return `${x < 0 ? '-' : ''}₹${RUPEES.format(Math.abs(x))}`;
+};
+
+/** A tax rate without padding zeros: "5.0000" -> "5%", "2.5000" -> "2.5%". */
+export const ratePct = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? '-' : `${Number(v)}%`);
+
+/** One point per day (or per month for a range longer than 31 days) from `from` to `to`; a day or month with no row is zero, so a quiet one shows as a gap in sales and not as a missing date. */
+export const trendPoints = (rows, from, to, key) => {
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+  const monthly = days > 31;
+  const by = new Map((rows ?? []).map((r) => [String(r.label), num(r[key])]));
+  const labels = [];
+  for (let i = 0; i < days; i++) {
+    const day = new Date(Date.parse(`${from}T00:00:00Z`) + i * 86400000).toISOString().slice(0, 10);
+    const label = monthly ? day.slice(0, 7) : day;
+    if (labels[labels.length - 1] !== label) labels.push(label);
+  }
+  return labels.map((label) => ({ label: monthly ? label : label.slice(5), value: by.get(label) ?? 0 }));
+};
+
+/** The choices that are narrowing a report, in words: the search text and each filter's chosen option. Empty = nothing is filtered. */
+export const activeFilters = (search, filters) => [
+  ...(String(search ?? '').trim() ? [`Search: ${String(search).trim()}`] : []),
+  ...filters.filter((f) => f.value).map((f) => `${f.label}: ${f.text}`),
+];

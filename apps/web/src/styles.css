@@ -5554,6 +5554,95 @@ input[type='month']:not(dialog input) {
 .season-line {
   margin: 0.4rem 0 1rem;
 }
+
+/* ---- Reports & analytics only (.reports-screen): readable header and tabs, rupee figures, filter feedback, card drill cue, graphs ---- */
+.reports-screen .page-head {
+  translate: none !important; /* the parallax drift and fade made the title faint and cut off under the tabs */
+  opacity: 1 !important;
+}
+.reports-screen .page-head h1,
+.reports-screen .page-head p,
+.reports-screen .tabs .tab:not(.on),
+.reports-screen .rsection-head p,
+.reports-screen .rcard-label {
+  color: var(--ink);
+}
+.reports-screen .tabs.tabs-fill {
+  flex-wrap: wrap; /* every tab stays visible: the row used to cut off the last ones */
+  overflow: visible;
+  border-radius: 14px;
+}
+.reports-screen .tabs.tabs-fill .tab {
+  flex: 0 0 auto; /* a second row starts at the left instead of spreading two tabs across it */
+}
+.reports-screen .num,
+.reports-screen td {
+  font-variant-numeric: tabular-nums;
+}
+.reports-screen .money-neg,
+.money-neg {
+  color: var(--danger);
+}
+.reports-screen .toolbar.report-bar:not(.report-filters) {
+  width: fit-content;
+  max-width: 100%;
+}
+.reports-screen .rcard.tone-warn {
+  border-left-color: #c77700;
+}
+.reports-screen .rcard.tone-bad {
+  border-left-color: var(--danger);
+}
+.reports-screen .rcard.tone-ok {
+  border-left-color: var(--ok);
+}
+.reports-screen .rcard.clickable::after {
+  content: '\2192'; /* an arrow: the card opens its figures */
+  align-self: flex-end;
+  margin-top: auto;
+  color: var(--brand);
+  font-weight: 700;
+}
+.reports-screen .filter-summary,
+.reports-screen .jump-links,
+.reports-screen .graph-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.6rem;
+}
+.reports-screen .jump-links {
+  flex-direction: row; /* the app lays every nav out as a column; these are one line */
+  flex: none;
+}
+.reports-screen .filter-summary:empty {
+  display: none;
+}
+.reports-screen .badge-filter {
+  font-family: inherit;
+  background: none;
+  cursor: pointer;
+}
+.reports-screen .badge-filter[aria-pressed='true'],
+.reports-screen .graph-views [aria-pressed='true'] {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.reports-screen .rsection,
+.reports-screen .drill-card {
+  scroll-margin-top: 80px;
+}
+.reports-screen .report-graph {
+  margin-top: 1rem;
+}
+.reports-screen {
+  padding-bottom: 56px; /* room under the last note or row, so the floating Ask AI button never sits on it at the end of the page */
+}
+.reports-screen .rcard.clickable:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 dialog.modal.fullscreen {
   width: 100vw;
   height: 100vh;
