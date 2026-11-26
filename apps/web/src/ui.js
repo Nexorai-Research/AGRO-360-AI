@@ -750,7 +750,8 @@ export function stepperInput(input, step = 1) {
   const bump = (dir) => {
     const min = input.min === '' ? -Infinity : Number(input.min);
     const max = input.max === '' ? Infinity : Number(input.max);
-    const next = Math.min(max, Math.max(min, Math.round((num(input.value) + dir * step) * 10000) / 10000));
+    const raw = Math.min(max, Math.max(min, Math.round((num(input.value) + dir * step) * 10000) / 10000));
+    const next = input.dataset.whole === undefined ? raw : Math.round(raw);
     input.value = String(next);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -1138,6 +1139,30 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           live.className = bad ? 'live-hint bad' : 'live-hint';
           input.setAttribute('aria-invalid', bad && m ? 'true' : 'false');
         });
+      }
+      // `validate(value)` returns what is wrong ('' when fine): the words appear under the box and the form cannot be saved. `refuseKeys` are not typed at all.
+      if (f.validate) {
+        const hint = h('small', { class: 'live-hint', 'aria-live': 'polite' });
+        const say = (msg) => {
+          hint.textContent = msg;
+          hint.className = msg ? 'live-hint bad' : 'live-hint';
+          input.setAttribute('aria-invalid', msg ? 'true' : 'false');
+        };
+        const check = () => {
+          const msg = f.validate(input.value) || '';
+          input.setCustomValidity(msg);
+          say(msg);
+        };
+        input.addEventListener('input', check);
+        input.addEventListener('change', check);
+        input.setCustomValidity(f.validate(input.value) || '');
+        if (f.refuseKeys)
+          input.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || !f.refuseKeys.keys.includes(e.key)) return;
+            e.preventDefault();
+            say(f.refuseKeys.message);
+          });
+        live = hint;
       }
       // The browser draws select lists and calendars itself, below the control when there is room. Bring the control to the top of the scrolling form
       // when it is focused so the list always has room below it and is not clipped by the dialog edge.

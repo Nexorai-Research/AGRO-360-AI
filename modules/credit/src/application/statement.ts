@@ -14,6 +14,16 @@ import { LANGUAGES } from '../domain/collections.ts';
 type Lang = (typeof LANGUAGES)[number];
 const LABELS: Record<Lang, Record<string, string>> = {
   en: {
+    details: 'Customer details',
+    mobile: 'Mobile',
+    village: 'Village',
+    statement: 'Statement',
+    asOn: 'As on',
+    totalDebit: 'Total debit',
+    totalCredit: 'Total credit',
+    outstanding: 'Outstanding balance',
+    history: 'Transaction history',
+    none: 'No transactions in this period.',
     title: 'Statement of account',
     customer: 'Customer',
     period: 'Period',
@@ -46,6 +56,16 @@ const LABELS: Record<Lang, Record<string, string>> = {
     OTHER: 'Entry',
   },
   hi: {
+    details: 'ग्राहक विवरण',
+    mobile: 'मोबाइल',
+    village: 'गाँव',
+    statement: 'विवरण पत्र',
+    asOn: 'दिनांक तक',
+    totalDebit: 'कुल नामे',
+    totalCredit: 'कुल जमा',
+    outstanding: 'बकाया शेष',
+    history: 'लेन-देन का इतिहास',
+    none: 'इस अवधि में कोई लेन-देन नहीं।',
     title: 'खाता विवरण',
     customer: 'ग्राहक',
     period: 'अवधि',
@@ -78,6 +98,16 @@ const LABELS: Record<Lang, Record<string, string>> = {
     OTHER: 'प्रविष्टि',
   },
   mr: {
+    details: 'ग्राहक तपशील',
+    mobile: 'मोबाइल',
+    village: 'गाव',
+    statement: 'विवरणपत्र',
+    asOn: 'या तारखेपर्यंत',
+    totalDebit: 'एकूण नावे',
+    totalCredit: 'एकूण जमा',
+    outstanding: 'बाकी रक्कम',
+    history: 'व्यवहार इतिहास',
+    none: 'या कालावधीत कोणताही व्यवहार नाही.',
     title: 'खाते विवरण',
     customer: 'ग्राहक',
     period: 'कालावधी',
@@ -185,6 +215,28 @@ export async function customerStatement(
     asOn,
   };
 }
+/** The page's own styles. They are inside the document so a shared link and a printout need nothing else; the app shows the same document through a constructable style sheet. */
+const STATEMENT_CSS = `
+body{margin:0;padding:24px;font:14px/1.6 system-ui,'Segoe UI','Noto Sans Devanagari','Nirmala UI',sans-serif;color:#10261a;background:#f3f7f4}
+.sheet{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;background:#1b7a45;color:#fff;border-radius:12px;padding:18px 22px}
+.head h1{font-size:22px;margin:0;line-height:1.3}.head h2{font-size:15px;margin:2px 0 0;font-weight:500}.head p{margin:0;font-size:13px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.box{background:#fff;border:1px solid #d9e1db;border-radius:12px;padding:14px 18px}
+.box h3{margin:0 0 8px;font-size:13px;color:#1b7a45}
+.box dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}.box dt{color:#4b5f54}.box dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.card{background:#fff;border:1px solid #d9e1db;border-left:4px solid #1b7a45;border-radius:10px;padding:12px 14px;color:#4b5f54;font-size:13px}
+.card b{display:block;margin-top:4px;font-size:19px;color:#10261a;font-variant-numeric:tabular-nums}.card.due{border-left-color:#b4232a}.card.due b{color:#b4232a}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:640px}th,td{padding:9px 10px;border-bottom:1px solid #e3eae5;text-align:left;vertical-align:top}
+th{background:#eef3ef;font-size:12px;color:#33483c}tbody tr:nth-child(even) td{background:#fafcfa}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.total td{font-weight:700;background:#eef3ef}
+.muted{color:#4b5f54;font-size:12px;margin:0}
+@media (max-width:560px){.head{padding:14px}body{padding:10px}.box{padding:12px}}
+@page{size:A4;margin:12mm}
+@media print{.sheet{max-width:none;gap:10px}body{padding:0;background:#fff;font-size:12px}.head{background:#fff;color:#10261a;border:1px solid #10261a}.scroll{overflow:visible}table{min-width:0}tr,.card,.box{break-inside:avoid}thead{display:table-header-group}}
+`;
 export async function renderStatementHtml(
   tx: Tx,
   customerId: string,
@@ -196,21 +248,31 @@ export async function renderStatementHtml(
   const rows = s.lines
     .map(
       (l) =>
-        `<tr><td>${esc(l.date)}</td><td>${esc(l.label)}</td><td>${esc(l.document ?? '')}</td><td class="n">${dec(l.debit) ? money(l.debit) : ''}</td><td class="n">${dec(l.credit) ? money(l.credit) : ''}</td><td class="n">${money(l.balance)}</td></tr>`,
+        `<tr><td>${esc(l.date)}</td><td>${esc(l.document ?? '-')}</td><td>${esc(l.label)}</td><td class="n">${dec(l.debit) ? money(l.debit) : ''}</td><td class="n">${dec(l.credit) ? money(l.credit) : ''}</td><td class="n">${money(l.balance)}</td></tr>`,
     )
     .join('');
   const closing = dec(s.closing);
+  const total = (k: 'debit' | 'credit'): string =>
+    money(
+      toFixed(
+        s.lines.reduce((t, l) => add(t, dec(l[k])), 0n),
+        4,
+      ),
+    );
+  const rupees = (v: string): string => `₹${v}`;
+  const period = s.from || s.to ? `${s.from ?? ''} - ${s.to ?? s.asOn}` : L.all!;
+  const row = (term: string, value: string | null): string => (value ? `<dt>${esc(term)}</dt><dd>${esc(value)}</dd>` : '');
+  const card = (title: string, value: string, cls = ''): string => `<div class="card${cls}">${esc(title)}<b>${esc(value)}</b></div>`;
   return `<!doctype html><html lang="${s.language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(L.title)} - ${esc(s.customer.name)}</title>
-<style>body{font:14px/1.45 system-ui,'Noto Sans Devanagari',sans-serif;margin:24px;color:#14201a}h1{font-size:20px;margin:0}h2{font-size:15px;margin:2px 0 14px;font-weight:500}table{border-collapse:collapse;width:100%;margin-top:14px}
-th,td{border-bottom:1px solid #d9e1db;padding:6px 8px;text-align:left}th{background:#eef3ef;font-size:12px}.n{text-align:right;font-variant-numeric:tabular-nums}.sum{margin-top:16px;display:flex;gap:24px;flex-wrap:wrap}
-.sum div{border:1px solid #d9e1db;border-radius:8px;padding:8px 14px}.sum b{display:block;font-size:17px}.muted{color:#5b6b61;font-size:12px;margin-top:14px}</style></head><body>
-<h1>${esc(co?.tradeName ?? co?.legalName ?? '')}</h1><h2>${esc(L.title)}</h2>
-<p><b>${esc(L.customer)}:</b> ${esc(s.customer.name)}${s.customer.village ? ', ' + esc(s.customer.village) : ''}<br><b>${esc(L.period)}:</b> ${s.from || s.to ? esc(`${s.from ?? ''} - ${s.to ?? s.asOn}`) : esc(L.all)}</p>
-<table><thead><tr><th>${esc(L.date)}</th><th>${esc(L.particulars)}</th><th>${esc(L.document)}</th><th class="n">${esc(L.debit)}</th><th class="n">${esc(L.credit)}</th><th class="n">${esc(L.balance)}</th></tr></thead><tbody>
-<tr><td colspan="5"><b>${esc(L.opening)}</b></td><td class="n"><b>${money(s.opening)}</b></td></tr>${rows}
-<tr><td colspan="5"><b>${esc(L.closing)}</b></td><td class="n"><b>${money(s.closing)}</b></td></tr></tbody></table>
-<div class="sum"><div>${esc(closing >= 0n ? L.owes : L.owedToYou)}<b>Rs. ${money(toFixed(closing < 0n ? -closing : closing, 4))}</b></div><div>${esc(L.dueNow)}<b>Rs. ${money(s.overdue)}</b></div>${dec(s.onAccount) > 0n ? `<div>${esc(L.onAccount)}<b>Rs. ${money(s.onAccount)}</b></div>` : ''}</div>
-<p class="muted">${esc(L.note)} (${esc(s.asOn)})</p></body></html>`;
+<style>${STATEMENT_CSS}</style></head><body><div class="sheet">
+<div class="head"><div><h1>${esc(co?.tradeName ?? co?.legalName ?? '')}</h1><h2>${esc(L.title)}</h2></div><p>${esc(L.asOn)}: ${esc(s.asOn)}</p></div>
+<div class="two"><section class="box"><h3>${esc(L.details)}</h3><dl>${row(L.customer!, s.customer.name)}${row(L.village!, s.customer.village)}${row(L.mobile!, s.customer.mobile)}</dl></section>
+<section class="box"><h3>${esc(L.statement)}</h3><dl>${row(L.period!, period)}${row(closing >= 0n ? L.owes! : L.owedToYou!, rupees(money(toFixed(closing < 0n ? -closing : closing, 4))))}${row(L.dueNow!, rupees(money(s.overdue)))}${dec(s.onAccount) > 0n ? row(L.onAccount!, rupees(money(s.onAccount))) : ''}</dl></section></div>
+<div class="cards">${card(L.opening!, rupees(money(s.opening)))}${card(L.totalDebit!, rupees(total('debit')))}${card(L.totalCredit!, rupees(total('credit')))}${card(L.outstanding!, rupees(money(toFixed(closing > 0n ? closing : 0n, 4))), closing > 0n ? ' due' : '')}${card(L.closing!, rupees(money(s.closing)))}</div>
+<section class="box"><h3>${esc(L.history)}</h3><div class="scroll"><table><thead><tr><th>${esc(L.date)}</th><th>${esc(L.document)}</th><th>${esc(L.particulars)}</th><th class="n">${esc(L.debit)}</th><th class="n">${esc(L.credit)}</th><th class="n">${esc(L.balance)}</th></tr></thead><tbody>
+<tr class="total"><td colspan="5">${esc(L.opening)}</td><td class="n">${money(s.opening)}</td></tr>${rows || `<tr><td colspan="6">${esc(L.none)}</td></tr>`}
+<tr class="total"><td colspan="3">${esc(L.closing)}</td><td class="n">${total('debit')}</td><td class="n">${total('credit')}</td><td class="n">${money(s.closing)}</td></tr></tbody></table></div></section>
+<p class="muted">${esc(L.note)}</p></div></body></html>`;
 }
 
 // ---- secure link ---------------------------------------------------------------------------------------------------------------------------------------------

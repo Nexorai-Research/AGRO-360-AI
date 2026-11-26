@@ -216,6 +216,9 @@ export function parseKyc(body: unknown, mask: (s: string) => string): KycInput {
   const docType = r.oneOf('docType', KYC_TYPES, true);
   const number = r.str('number', { min: 1, max: 40, nullable: true });
   const expiresOn = r.date('expiresOn', { nullable: true });
+  // a document that has already expired is not accepted; "today" is the date in India, where the franchise is
+  const todayIndia = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  if (expiresOn && expiresOn < todayIndia) r.fail('expiresOn', 'Past dates are not allowed for document expiry.');
   const filename = r.str('filename', { min: 1, max: 200, required: true });
   const b64 = r.str('contentBase64', { min: 1, max: 14_000_000, pattern: /^[A-Za-z0-9+/]*={0,2}$/, msg: 'must be the file as base64', required: true });
   r.done();
@@ -324,11 +327,36 @@ export function parseHousehold(
     ...(members ? { members } : {}),
   };
 }
+/** The relations offered for another phone number of a customer. */
+export const CONTACT_RELATIONS = [
+  'Father',
+  'Mother',
+  'Brother',
+  'Sister',
+  'Son',
+  'Daughter',
+  'Spouse',
+  'Relative',
+  'Friend',
+  'Business Partner',
+  'Other',
+] as const;
+/** Letters of any language with their vowel signs, spaces and the marks names use. No digits. */
+const PERSON_NAME = /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u;
+
 export function parseContact(body: unknown): { name: string; phone: string; relation: string | null; isPrimary: boolean } {
   const r = new Reader(body, ['name', 'phone', 'relation', 'isPrimary']);
-  const name = r.str('name', { min: 1, max: 120, required: true });
-  const phone = r.str('phone', { min: 10, max: 10, pattern: /^[0-9]{10}$/, msg: 'must be a 10-digit mobile number', required: true });
-  const relation = r.str('relation', { max: 40, nullable: true });
+  const name = r.str('name', { min: 1, max: 120, required: true, pattern: PERSON_NAME, msg: 'Name can contain letters only.' });
+  const phone = r.str('phone', {
+    min: 10,
+    max: 10,
+    pattern: /^[6-9][0-9]{9}$/,
+    msg: 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.',
+    required: true,
+  });
+  const typed = r.str('relation', { max: 40, nullable: true });
+  const relation = typed ? CONTACT_RELATIONS.find((x) => x.toLowerCase() === typed.toLowerCase()) : null;
+  if (typed && !relation) r.fail('relation', `must be one of: ${CONTACT_RELATIONS.join(', ')}`);
   const isPrimary = r.bool('isPrimary') ?? false;
   r.done();
   return { name: name!, phone: phone!, relation: relation ?? null, isPrimary };
@@ -376,6 +404,7 @@ export function parseApplication(body: unknown): ApplicationInput {
   const batchNo = r.str('batchNo', { max: 60, nullable: true });
   const invoiceId = r.uuid('invoiceId', { nullable: true });
   const qty = r.decimal('qty', { dp: 3, positive: true, required: true, max: '999999999' });
+  if (qty && !Number.isInteger(Number(qty))) r.fail('qty', 'Quantity must be a whole number. Decimal values are not allowed.');
   const unit = r.str('unit', { min: 1, max: 20, required: true });
   const areaValue = r.decimal('areaValue', { dp: 4, positive: true, nullable: true, max: '1000000' });
   const areaUnit = r.oneOf('areaUnit', AREA_UNITS);

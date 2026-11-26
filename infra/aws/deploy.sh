@@ -18,6 +18,11 @@ flock -n 9 || { echo "another deploy is running" >&2; exit 1; }
 dc() { docker compose --env-file "$APP_DIR/.env" -f infra/aws/compose.yml "$@"; }
 log() { echo "[deploy] $*"; }
 
+# KYC files and bank numbers are sealed with this key. Made once and kept: a new key could not read what the old one sealed.
+if ! grep -q '^KYC_ENCRYPTION_KEY=.' "$APP_DIR/.env" 2>/dev/null; then
+  sed -i '/^KYC_ENCRYPTION_KEY=$/d' "$APP_DIR/.env" 2>/dev/null || true
+  echo "KYC_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$APP_DIR/.env"
+fi
 set -a; . "$APP_DIR/.env"; set +a
 export PUBLIC_HOST="${PUBLIC_URL#https://}" # unchanged: an http:// URL stays a scheme-qualified Caddy site address
 grep -q ^PUBLIC_HOST= "$APP_DIR/.env" || echo "PUBLIC_HOST=$PUBLIC_HOST" >> "$APP_DIR/.env"

@@ -14,9 +14,9 @@ test('a promise can be a schedule of instalments that add up to the amount, in r
     promiseDate: '2027-02-01',
     remindDaysBefore: 3,
     installments: [
-      { amount: '333.33', promiseDate: '2026-12-01' },
-      { amount: '333.33', promiseDate: '2027-01-01' },
-      { amount: '333.34', promiseDate: '2027-02-01' },
+      { amount: '333', promiseDate: '2026-12-01' },
+      { amount: '333', promiseDate: '2027-01-01' },
+      { amount: '334', promiseDate: '2027-02-01' },
     ],
   });
   assert.equal(p.installments?.length, 3);

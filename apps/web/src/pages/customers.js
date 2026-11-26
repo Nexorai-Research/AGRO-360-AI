@@ -1,5 +1,7 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
+import { CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
+import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
 import {
   action,
@@ -1169,7 +1171,7 @@ async function customerPage(ctx, id) {
         title: 'Promise to pay',
         intro: 'Any future date can be chosen: promises 3, 6 or 12 months out are normal when payment follows the harvest.',
         fields: [
-          { name: 'amount', label: 'Amount promised', type: 'number', required: true, stepBy: 500, attrs: { min: '0.01' } },
+          { name: 'amount', label: 'Amount promised', required: true, stepBy: 500, ...wholeField('Amount') },
           { name: 'promiseDate', label: 'Promised date', type: 'date', required: true, attrs: { min: tomorrow } },
           { name: 'split', label: 'Split into instalments', type: 'checkbox' },
           {
@@ -1264,7 +1266,7 @@ async function customerPage(ctx, id) {
                 maxMb: 10,
               }
             : null,
-          { name: 'limitCovered', label: 'Amount covered', type: 'number', required: true, stepBy: 1000, attrs: { min: '0.01' } },
+          { name: 'limitCovered', label: 'Amount covered', required: true, stepBy: 1000, ...wholeField('Amount Covered') },
         ].filter(Boolean),
         submit: async (x) => {
           // the file is stored like any other customer document (encrypted, access-logged, in the audit trail) and its id goes into the guarantor's document reference
@@ -1295,12 +1297,8 @@ async function customerPage(ctx, id) {
         fields: [{ name: 'reason', label: 'Reason', required: true }],
         submit: (x) => api('POST', '/credit/settlements', { body: { customerId: id, reason: x.reason } }),
       });
-    const statement = async () => {
-      const text = await apiText(`/customers/${id}/statement.html`);
-      const url = URL.createObjectURL(new Blob([text], { type: 'text/html' }));
-      window.open(url, '_blank', 'noopener');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-    };
+    // shown inside the app: a separate tab would inherit the app's style policy and lose the statement's own styles
+    const statement = async () => statementViewer(await apiText(`/customers/${id}/statement.html`));
     const share = () =>
       formDialog({
         title: 'Share the statement',
@@ -1847,7 +1845,12 @@ async function customerPage(ctx, id) {
                   })),
                 },
                 { name: 'number', label: 'Document number' },
-                { name: 'expiresOn', label: 'Expires on', type: 'date' },
+                {
+                  name: 'expiresOn',
+                  label: 'Expires on',
+                  type: 'date',
+                  attrs: { min: today() },
+                },
                 { name: 'file', label: 'File (PDF / JPEG / PNG up to 10 MB)', type: 'file', required: true, accept: '.pdf,.jpg,.jpeg,.png', maxMb: 10 },
               ],
               submit: async (x) => {
@@ -2141,9 +2144,21 @@ async function customerPage(ctx, id) {
               formDialog({
                 title: 'Link a phone',
                 fields: [
-                  { name: 'name', label: 'Name', required: true },
-                  { name: 'phone', label: 'Mobile (10 digits, starts 6-9)', required: true },
-                  { name: 'relation', label: 'Relation' },
+                  { name: 'name', label: 'Name', required: true, validate: personNameProblem },
+                  {
+                    name: 'phone',
+                    label: 'Mobile (10 digits, starts 6-9)',
+                    required: true,
+                    validate: contactMobileProblem,
+                    attrs: { maxlength: 10, inputmode: 'numeric' },
+                  },
+                  {
+                    name: 'relation',
+                    label: 'Relation',
+                    type: 'select',
+                    searchable: false,
+                    options: [{ value: '', label: '-' }, ...CONTACT_RELATIONS.map((x) => ({ value: x, label: x }))],
+                  },
                 ],
                 submit: async (x) => api('POST', `/customers/${id}/contacts`, { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
               }).then((r) => r && show()),
@@ -2196,7 +2211,7 @@ async function customerPage(ctx, id) {
               fields: [
                 { name: 'productName', label: 'Product', required: true },
                 { name: 'batchNo', label: 'Batch number' },
-                { name: 'qty', label: 'Quantity', type: 'number', required: true, stepBy: 1, attrs: { min: '0' } },
+                { name: 'qty', label: 'Quantity', required: true, stepBy: 1, ...wholeField('Quantity') },
                 {
                   name: 'unit',
                   label: 'Unit',

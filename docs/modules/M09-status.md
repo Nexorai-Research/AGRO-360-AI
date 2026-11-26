@@ -31,3 +31,10 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 ## Needs another module or a decision
 
 M14 (an SMS / WhatsApp provider: reminders and statements stay queued), M16 (the daily pass runs in the API process under `CRM_SCHEDULE_MINUTES`; a worker is not built), a PDF library (M07-OD-09), D2803-OD-01 interest in scope, rates and legal limits (the code ships with interest off), D2803-OD-02 group exposure, D2803-OD-03 post-dated cheques in exposure, D2803-OD-04 harvest-linked model (built as expected harvest plus grace days), M07-OD-07 thresholds for automatic holds, approval limits by role for write-off and settlement (CR-50: permissions instead of an approval queue).
+
+## Customer owner PDF (2026-11-26)
+
+- Statement redesigned (customer details, summary cards, transaction table, print and phone layouts). The app now shows it in a viewer: a separate tab lost every style to the page's style policy.
+- Promised amounts (also instalments and call outcomes) and guarantor cover are whole rupees; the shortcuts and instalment split produce whole rupees.
+- Contacts: name in letters, 10-digit mobile starting 6-9, relation from a list. Applied quantity is a whole number. A new KYC document cannot be already expired (editing an old record is unchanged).
+- KYC upload: the AWS deploy now passes `KYC_ENCRYPTION_KEY` to the API and creates it once if missing.
