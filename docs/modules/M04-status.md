@@ -46,3 +46,7 @@ Legend: DONE / PARTIAL / PENDING / BLOCKED (another module or a decision is need
 ## Needs another module or a decision
 
 M06 (GRN/batch capture), M07 (tax use, farmer id, recommendation, daily cap, POS), M08 (customer links), M11 (tax engine, banned list), storage decision (images/SDS), library decision (XLSX, PDF), approval threshold, M04-OD-01..09 in ADR 0006.
+
+## Operations owner PDF (2026-11-26)
+
+- View-only popups show one Close button; the Cancel beside it did the same thing. Applies to every view popup that uses the shared form dialog. Forms keep Cancel.
