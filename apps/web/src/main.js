@@ -10,6 +10,7 @@ import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
 import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
+import { menuOnSide, setMenuOnSide } from './menu-place.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage } from './pages/platform.js';
 import { franchiseAccessPage } from './pages/franchise-access.js';
@@ -279,11 +280,29 @@ async function start() {
   );
   const hide = h(
     'button',
-    { type: 'button', class: 'nav-hide', 'aria-expanded': 'true' },
+    { type: 'button', class: 'nav-hide', 'aria-expanded': 'true', 'aria-label': 'Hide menu', title: 'Hide menu' },
     h('span', { 'aria-hidden': 'true' }, ico('chevron-up')),
-    h('span', {}, 'Hide'),
+    h('span', { class: 'nav-btn-text' }, 'Hide'),
   );
-  const navbar = h('div', { class: 'navbar' }, nav, hide);
+  // where the menu sits: the top bar as before, or a list down the left side. The white header is the same either way.
+  // along the top both buttons are icons only (named by tooltip), so they take no room from the menu; down the side they carry their words
+  const placeText = h('span', { class: 'nav-btn-text' });
+  const place = h('button', { type: 'button', class: 'nav-place' }, h('span', { 'aria-hidden': 'true' }, ico('replace')), placeText);
+  const applyPlace = (side) => {
+    shell.classList.toggle('sidemenu', side);
+    const name = t(side ? 'Top menu' : 'Side menu');
+    placeText.textContent = name;
+    place.title = name;
+    place.setAttribute('aria-label', name);
+  };
+  place.addEventListener('click', () => {
+    const side = !shell.classList.contains('sidemenu');
+    setMenuOnSide(side);
+    applyPlace(side);
+    route().catch((e) => toast(e.message, 'err')); // draws the menu again for its new place
+  });
+  applyPlace(menuOnSide());
+  const navbar = h('div', { class: 'navbar' }, nav, place, hide);
   // once the blue bar is hidden it is gone completely; this small tab (shown only then) brings it back
   const show = h(
     'button',
