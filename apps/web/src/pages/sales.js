@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, peekHandoff, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
+import { salesDashboard } from './sales-dashboard.js';
 
 // the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
 const today = () => {
@@ -24,7 +25,7 @@ const titleCase = (s) =>
 const st = (s) => badge(titleCase(s), KIND[s]);
 const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
 
-let tab = 'counter';
+let tab = null;
 
 /** "Rs 1,050.00 is overdue, the oldest for 30 days." from the error details; the server's own sentence only when the details are missing. */
 const overdueText = (e) => {
@@ -62,6 +63,7 @@ export async function salesPage(ctx) {
     });
   };
   const tabs = [
+    ['dashboard', 'Dashboard', can('reports.sales')],
     ['counter', 'Counter', can('sales.pos.use')],
     ['invoices', 'Invoices', can('sales.view')],
     ['customers', 'Customers', can('customer.view')],
@@ -71,7 +73,8 @@ export async function salesPage(ctx) {
   ].filter((t) => t[2]);
   const handed = peekHandoff();
   if (handed?.tab && tabs.some((t) => t[0] === handed.tab)) tab = handed.tab;
-  if (!tabs.some((t) => t[0] === tab)) tab = tabs[0]?.[0] ?? 'invoices';
+  // a person who bills opens on the counter, not on the figures
+  if (!tabs.some((t) => t[0] === tab)) tab = (tabs.find((t) => t[0] === 'counter') ?? tabs[0])?.[0] ?? 'invoices';
 
   const view = h('div');
   // ---- automatic day-end reminder: a countdown with Postpone, shown above every tab to people who can close the day ----------------------------------
@@ -1307,7 +1310,15 @@ export async function salesPage(ctx) {
     );
   };
 
-  const TABS = { counter, invoices, customers, receipts, shifts, reports };
+  const TABS = {
+    dashboard: () => salesDashboard(ctx, (k) => tabs.some((t) => t[0] === k) && ((tab = k), show())),
+    counter,
+    invoices,
+    customers,
+    receipts,
+    shifts,
+    reports,
+  };
   const refresh = async () => {
     await lookup();
     await show();

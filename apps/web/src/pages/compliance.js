@@ -1,5 +1,6 @@
 // M11 Compliance & Tax, GST side: GSTR-1 / GSTR-3B / HSN summary, input credit (register, GSTR-2B import, reconciliation, blocked credit), reverse charge and TDS / TCS.
 // Every figure comes from the API (built from the sales and purchase registers); nothing here is a return filed with the portal. The agri-compliance screens are in compliance-agri.js.
+import { complianceDashboard } from './compliance-dashboard.js';
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, section, table, toast, filteredTable, rowBtns, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
@@ -869,6 +870,7 @@ export async function compliancePage(ctx) {
     'Compliance & tax',
     'Return data, input credit and regulatory records for a qualified person to review. Nothing here is filed with a portal.',
     [
+      ['dashboard', 'Dashboard', can('compliance.gst.view') || can('compliance.registers.view'), (show) => complianceDashboard(ctx, show)],
       ['gstr1', 'GSTR-1', can('compliance.gst.view'), gstr1Tab],
       ['gstr3b', 'GSTR-3B', can('compliance.gst.view'), gstr3bTab],
       ['hsn', 'HSN summary', can('compliance.gst.view'), hsnTab],

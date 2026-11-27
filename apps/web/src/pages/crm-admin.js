@@ -1,5 +1,6 @@
 // M08 back-office screens: complaints board, villages & territories, crop master, groups, import / merge / segments, loyalty, consent registry, events & greetings.
 // Each screen is a set of tabs; a tab shows only when the signed-in role holds its permission (the API checks again).
+import { complaintsDashboard } from './complaints-dashboard.js';
 import { api, qs } from '../api.js';
 import { config } from '../config.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
@@ -56,6 +57,7 @@ export function tabbed(ctx, name, title, sub, tabs) {
 export async function complaintsPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   return tabbed(ctx, 'complaints', 'Complaints', 'Tickets from farmers, with the date each is due.', [
+    ['dashboard', 'Dashboard', true, (show) => complaintsDashboard(ctx, show)],
     [
       'board',
       'Open tickets',

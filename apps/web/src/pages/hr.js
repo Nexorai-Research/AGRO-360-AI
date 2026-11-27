@@ -3,6 +3,7 @@
 import { api, qs } from '../api.js';
 import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
+import { hrDashboard } from './hr-dashboard.js';
 import { ask, facts, listTab, localDay, modal, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { kpiGrid } from './finance-ui.js';
 import { advanceTotals, leaveByType, scheduleText } from '../hr-model.js';
@@ -1072,6 +1073,7 @@ export async function hrPage(ctx) {
     'Staff & payroll',
     'Employees, attendance, leave, pay and field work. Pay figures are visible only to people with the salary permission.',
     [
+      ['dashboard', 'Dashboard', can('hr.employee.manage') || can('hr.attendance.view'), (show) => hrDashboard(ctx, show)],
       ['employees', 'Employees', can('hr.employee.manage'), employeesTab], // the list itself needs hr.employee.manage on the server
       ['attendance', 'Attendance', can('hr.attendance.self') || can('hr.attendance.view') || can('hr.attendance.manage'), attendanceTab],
       ['leave', 'Leave', can('hr.leave.self') || can('hr.leave.approve'), leaveTab],

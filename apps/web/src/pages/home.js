@@ -189,7 +189,7 @@ function interactive(el, { label, onPick, onShow, onHide }) {
 }
 
 /** Ranked bars (customers who owe, biggest stock lines): each row is a link with a tooltip. rows: { name, shown, total, note? }. */
-function rankList(items, { warm = false, tip, pick, label }) {
+export function rankList(items, { warm = false, tip, pick, label }) {
   const max = Math.max(...items.map((r) => r.total), 1);
   const wrap = h('div', { class: 'pd-chart-wrap' });
   const t = hoverTip(wrap);
@@ -198,7 +198,7 @@ function rankList(items, { warm = false, tip, pick, label }) {
     { class: 'pd-rank' },
     items.map((r) => {
       const fill = h('i', {});
-      fill.style.width = `${Math.max(4, (r.total / max) * 100)}%`;
+      fill.style.width = r.total > 0 ? `${Math.max(4, (r.total / max) * 100)}%` : '0'; // nothing owed draws no bar
       const li = h(
         'li',
         {},
@@ -244,7 +244,7 @@ function ring(parts, size, stroke, centre) {
   return el;
 }
 
-function barChart(days) {
+export function barChart(days, summary = 'Sales for the last seven days. Move over a bar for the details.') {
   const W = 560;
   const H = 210;
   const padL = 8;
@@ -257,7 +257,7 @@ function barChart(days) {
     viewBox: `0 0 ${W} ${H}`,
     class: 'pd-chart',
     role: 'img',
-    'aria-label': 'Sales for the last seven days. Move over a bar for the details.',
+    'aria-label': summary,
   });
   for (let g = 0; g <= 3; g++) {
     const y = padT + ((H - padT - padB) * g) / 3;
