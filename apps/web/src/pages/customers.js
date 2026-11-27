@@ -1,5 +1,6 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
+import { customersDashboard } from './customers-dashboard.js';
 import { CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
 import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
@@ -90,6 +91,9 @@ async function editCustomerDialog(id, cats) {
 }
 
 /** One list screen of customers with the filters of the territory model; a row opens the customer page. */
+// which of the two views of the Customers screen is open (kept while the app stays loaded)
+let customersView = 'list';
+
 export async function customersPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   const id = ctx.sub?.[0];
@@ -101,7 +105,38 @@ export async function customersPage(ctx) {
     api('GET', '/villages?limit=1000').catch(() => ({ items: [] })),
     api('GET', '/territories').catch(() => ({ items: [] })),
   ]);
+  const viewTabs = () =>
+    h(
+      'div',
+      { class: 'tabs', role: 'tablist' },
+      [
+        ['list', 'Customer list'],
+        ['dashboard', 'Dashboard'],
+      ].map(([key, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: `tab${key === customersView ? ' on' : ''}`,
+            'aria-selected': key === customersView ? 'true' : 'false',
+            onClick: () => ((customersView = key), load()),
+          },
+          label,
+        ),
+      ),
+    );
   async function load() {
+    if (customersView === 'dashboard') {
+      const host = h('div', {}, h('p', { class: 'muted' }, 'Loading...'));
+      root.replaceChildren(page('Customers', 'Farmers and business customers of your franchise: one record for every branch.', viewTabs(), host));
+      try {
+        host.replaceChildren(await customersDashboard(ctx, () => ((customersView = 'list'), load())));
+      } catch (e) {
+        host.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, e.message));
+      }
+      return;
+    }
     const r = await api('GET', `/customers${qs({ ...f, limit: 500 })}`);
     const sel = (name, all, items) =>
       h(
@@ -114,6 +149,7 @@ export async function customersPage(ctx) {
       page(
         'Customers',
         'Farmers and business customers of your franchise: one record for every branch.',
+        viewTabs(),
         h(
           'div',
           { class: 'toolbar' },

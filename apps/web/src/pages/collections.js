@@ -5,6 +5,7 @@ import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, section, table, toast } from '../ui.js';
 import { money } from '../ui.js';
 import { tabbed } from './crm-admin.js';
+import { collectionsDashboard } from './collections-dashboard.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const KIND = {
@@ -846,6 +847,7 @@ export async function collectionsPage(ctx) {
   };
 
   return tabbed(ctx, 'collections', 'Collections', 'Overdue dues, promises, cheques, interest, write-offs and reminders.', [
+    ['dashboard', 'Dashboard', can('reports.receivables'), (show) => collectionsDashboard(ctx, show)],
     ['tasks', 'Follow-up', can('credit.followup'), tasksTab],
     ['promises', 'Promises', can('credit.promise'), promisesTab],
     ['cheques', 'Cheques', can('customer.ledger.view'), chequesTab],

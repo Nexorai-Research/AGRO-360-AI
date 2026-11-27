@@ -4,6 +4,7 @@ import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, filteredTable, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
+import { purchaseDashboard } from './purchase-dashboard.js';
 
 const KIND = {
   ACTIVE: 'ok',
@@ -44,7 +45,7 @@ const titleCase = (s) =>
 const st = (s) => badge(titleCase(s), KIND[s]);
 const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
 
-let tab = 'orders';
+let tab = 'dashboard';
 
 export async function purchasePage(ctx) {
   const root = h('div');
@@ -1345,6 +1346,7 @@ export async function purchasePage(ctx) {
   }
 
   const TABS = [
+    ['dashboard', 'Dashboard', () => purchaseDashboard(ctx, (k) => ((tab = k), show()))],
     ['orders', 'Orders', ordersTab],
     ['receipts', 'Receipts', receiptsTab],
     ['bills', 'Bills & returns', billsTab],

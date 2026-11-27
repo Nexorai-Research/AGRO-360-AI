@@ -1,5 +1,6 @@
 // M10 Accounting & Finance screens: chart of accounts, vouchers (journal, payment, receipt, contra), opening balances, bank accounts, periods, cost centres, settings and the financial
 // reports with the control-account reconciliation. Each tab shows only when the signed-in role holds its permission (the API checks again); every figure comes from the API.
+import { financeDashboard } from './finance-dashboard.js';
 import { api, apiText, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
@@ -1450,6 +1451,7 @@ export async function financePage(ctx) {
   };
 
   return tabbed(ctx, 'finance', 'Accounting', 'Chart of accounts, vouchers, bank accounts, periods and the financial reports.', [
+    ['dashboard', 'Dashboard', can('finance.account.view'), (show) => financeDashboard(ctx, show)],
     ['accounts', 'Chart of accounts', can('finance.account.view'), accountsTab],
     ['vouchers', 'Vouchers', can('finance.account.view'), vouchersTab],
     ['opening', 'Opening balances', can('finance.account.view'), openingTab],

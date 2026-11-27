@@ -2,9 +2,11 @@
 // Screens only shape the experience; the API authorises and validates every call. Quantities travel as text so no precision is lost.
 // NOT yet exercised in a real browser (see docs/modules/M05-status.md): API behaviour is covered by tests, the screens are not.
 import { api, qs } from '../api.js';
+import { inventoryDashboard } from './inventory-dashboard.js';
 import { action, badge, confirmDialog, filteredTable, formDialog, h, page, peekHandoff, rowBtns, section, toast, viewDialog } from '../ui.js';
 
 const TABS = [
+  { key: 'dashboard', label: 'Dashboard', need: 'inventory.view' },
   { key: 'stock', label: 'Stock', need: 'inventory.view' },
   { key: 'ledger', label: 'Stock ledger', need: 'inventory.view' },
   { key: 'opening', label: 'Opening stock', need: 'inventory.opening' },
@@ -104,7 +106,17 @@ export async function inventoryPage(ctx) {
   const whOptions = (filter = () => true) => lookups.warehouses.filter(filter).map((w) => ({ value: w.id, label: `${w.name} (${w.kind})` }));
   const branchOptions = () => lookups.branches.map((b) => ({ value: b.id, label: b.name }));
 
-  const views = { stock, ledger, opening, adjust, transfer, expiry, reorder, valuation };
+  const views = {
+    dashboard: () => inventoryDashboard(ctx, (key) => tabs.some((t) => t.key === key) && ((current = key), show())),
+    stock,
+    ledger,
+    opening,
+    adjust,
+    transfer,
+    expiry,
+    reorder,
+    valuation,
+  };
   async function show() {
     const body = h('div', {}, h('p', { class: 'muted' }, 'Loading...'));
     root.replaceChildren(

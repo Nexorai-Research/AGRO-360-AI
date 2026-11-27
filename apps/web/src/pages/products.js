@@ -1,5 +1,6 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
+import { productsDashboard } from './products-dashboard.js';
 import { api, qs } from '../api.js';
 import {
   plainText,
@@ -22,6 +23,7 @@ import {
 } from '../ui.js';
 
 const TABS = [
+  ['dashboard', 'Dashboard'],
   ['products', 'Products'],
   ['categories', 'Categories'],
   ['brands', 'Brands'],
@@ -1751,6 +1753,13 @@ export async function productsPage(ctx) {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? `request failed (${r.status})`);
     return r.text();
   }
+
+  sections.dashboard = () =>
+    productsDashboard(ctx, (k) => {
+      tab = k;
+      currentDetail = null;
+      render();
+    });
 
   const root = h('div');
   async function render() {

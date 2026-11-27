@@ -7210,3 +7210,90 @@ tr.row-hl td {
     --nav-pad-y: 10px; /* phones: tighter spacing, the same text size */
   }
 }
+
+/* Collections dashboard: two cards a row; tiles, links and to-do rows are buttons because they switch tabs. */
+.pd-grid.pd-halves {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .pd-grid.pd-halves {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pd button.pd-kpi,
+.pd .pd-todo button {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pd button.pd-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.pd .pd-todo button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid transparent;
+}
+.pd .pd-todo button:hover {
+  border-color: var(--brand);
+}
+.pd .pd-todo button.done b {
+  background: #2e9e4f;
+}
+.pd .pd-stackcol {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+/* the four tiles: one row, two by two, or one under another; never three and a stray */
+.pd .pd-kpis.pd-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 1100px) {
+  .pd .pd-kpis.pd-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .pd .pd-kpis.pd-four {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.pd .pd-four .pd-kpi small {
+  overflow: visible;
+  white-space: normal;
+}
+/* ageing bars: the same colours Home uses for each age; the label and amount say it too */
+.pd .pd-bar.age-ok i {
+  background: var(--c-green);
+}
+.pd .pd-bar.age-info i {
+  background: var(--c-blue);
+}
+.pd .pd-bar.age-warn i {
+  background: #f2b01e;
+}
+.pd .pd-bar.age-warn2 i {
+  background: var(--c-orange);
+}
+.pd .pd-bar.age-bad i {
+  background: var(--c-red);
+}
+.pd .pd-bar.age-bad2 i {
+  background: #9b1c2c;
+}
+
+.pd-below-tabs {
+  margin-top: 16px;
+}
