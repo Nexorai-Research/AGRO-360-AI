@@ -4,6 +4,7 @@ import { h } from './ui.js';
 import { ico } from './icons.js';
 import { dateLocales, t } from './i18n.js';
 import { replaceable } from './replaceable.js';
+import { menuOnSide } from './menu-place.js';
 
 const COLLAPSE_KEY = 'agro360.sidebar';
 export const sidebarCollapsed = () => {
@@ -93,13 +94,15 @@ export function renderNav(nav, routes, current) {
       d.querySelector('button')?.setAttribute('aria-expanded', 'false');
     }
   };
+  // down the side a group stays open until its own button closes it; a narrow window shows the top menu, so it behaves as the top menu
+  const asSide = () => !!nav.closest('.sidemenu') && matchMedia('(min-width: 901px)').matches;
   if (menuListeners) {
     document.removeEventListener('click', menuListeners.click);
     document.removeEventListener('keydown', menuListeners.key);
   }
   menuListeners = {
-    click: (e) => !nav.contains(e.target) && closeAll(),
-    key: (e) => e.key === 'Escape' && closeAll(),
+    click: (e) => !asSide() && !nav.contains(e.target) && closeAll(),
+    key: (e) => e.key === 'Escape' && !asSide() && closeAll(),
   };
   document.addEventListener('click', menuListeners.click);
   document.addEventListener('keydown', menuListeners.key);
@@ -126,6 +129,7 @@ export function renderNav(nav, routes, current) {
           'aria-current': current?.path === 'home' ? 'page' : null,
         },
         ico('home'),
+        h('span', { class: 'nav-home-text' }, t(home.label)),
       ),
     );
   for (const g of groupRoutes(rest)) {
@@ -144,7 +148,7 @@ export function renderNav(nav, routes, current) {
     const menu = h(
       'div',
       { class: 'dd-menu' },
-      g.items.map((x) => link(x, { onClick: closeAll })),
+      g.items.map((x) => link(x, { onClick: () => !asSide() && closeAll() })),
     );
     const dd = h('div', { class: 'dd' }, btn, menu);
     btn.addEventListener('click', (e) => {
@@ -165,7 +169,7 @@ export function renderNav(nav, routes, current) {
     let leaveTimer = 0;
     const openHover = () => {
       clearTimeout(leaveTimer);
-      if (dd.classList.contains('open')) return;
+      if (asSide() || dd.classList.contains('open')) return;
       closeAll();
       dd.classList.add('open');
       dd.dataset.hover = '1';
@@ -173,7 +177,7 @@ export function renderNav(nav, routes, current) {
     };
     dd.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && openHover());
     dd.addEventListener('pointerleave', (e) => {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || asSide()) return;
       clearTimeout(leaveTimer);
       leaveTimer = setTimeout(() => {
         delete dd.dataset.hover;
@@ -181,6 +185,10 @@ export function renderNav(nav, routes, current) {
         btn.setAttribute('aria-expanded', 'false');
       }, 220);
     });
+    if (active && menuOnSide()) {
+      dd.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+    }
     items.push(dd);
   }
   nav.replaceChildren(...items);

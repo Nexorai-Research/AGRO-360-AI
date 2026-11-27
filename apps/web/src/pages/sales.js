@@ -25,6 +25,7 @@ import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 import { openCashDashboard } from './record-dashboards.js';
 import { salesDashboard } from './sales-dashboard.js';
+import { invoiceBoard } from './invoice-board.js';
 
 // the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
 const today = () => {
@@ -695,7 +696,66 @@ export async function salesPage(ctx) {
     return kinds;
   };
   let autoOpen = handed?.openNumber ?? null; // a click on a bill number on the Home dashboard opens that bill once
+  // Two ways to see the same invoices, chosen by the person and remembered on this device: the plain list, or the board with cards and filters
+  const LAYOUT_KEY = 'agro360.sales.invoiceLayout';
+  let layout = 'list';
+  try {
+    if (localStorage.getItem(LAYOUT_KEY) === 'board') layout = 'board';
+  } catch {
+    /* blocked storage: the list */
+  }
+  const chooseLayout = (key) => {
+    layout = key;
+    try {
+      localStorage.setItem(LAYOUT_KEY, key);
+    } catch {
+      /* not remembered */
+    }
+    return show();
+  };
+  const layoutSwitch = (shown) =>
+    h(
+      'div',
+      { class: 'layout-switch', role: 'group', 'aria-label': 'View' },
+      [
+        ['list', 'List view'],
+        ['board', 'Dashboard view'],
+      ].map(([key, label]) =>
+        h(
+          'button',
+          { type: 'button', class: `tab${key === shown ? ' on' : ''}`, 'aria-pressed': key === shown ? 'true' : 'false', onClick: () => chooseLayout(key) },
+          label,
+        ),
+      ),
+    );
   const invoices = async () => {
+    // arriving from a link that carries a search or a bill to open uses the list, which understands it
+    const arrived = autoOpen || peekHandoff();
+    const shown = arrived ? 'list' : layout;
+    const body = shown === 'board' ? await invoiceBoardView() : await invoiceList();
+    return h('div', {}, layoutSwitch(shown), body);
+  };
+  const invoiceBoardView = async () => {
+    if (!lookups.modes) await lookup();
+    return invoiceBoard({
+      today: today(),
+      view: viewInvoice,
+      branchName: (id) => lookups.branches.find((b) => b.id === id)?.name,
+      create: can('sales.pos.use') ? () => ((tab = 'counter'), show()) : null,
+      menu: (i) =>
+        [
+          can('sales.invoice.print') ? { label: 'Print', run: () => openPrint(i.id) } : null,
+          can('finance.account.view') && i.status !== 'DRAFT'
+            ? { label: 'Entries', run: () => showEntries({ sourceType: 'sales.invoice', sourceId: i.id }) }
+            : null,
+          can('sales.return') && i.status === 'FINALIZED' ? { label: 'Return', run: async () => (await returnFlow(i), await show()) } : null,
+          can('sales.invoice.cancel') && i.status === 'FINALIZED'
+            ? { label: 'Delete', danger: true, run: async () => (await cancelInvoiceFlow(i)) && (await show()) }
+            : null,
+        ].filter(Boolean),
+    });
+  };
+  const invoiceList = async () => {
     if (!lookups.modes) await lookup();
     const r = await api('GET', `/sales/invoices${qs({ limit: 100 })}`);
     const want = autoOpen && r.items.find((x) => x.number === autoOpen);
