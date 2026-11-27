@@ -3,7 +3,7 @@
 import { h, table } from '../ui.js';
 import { ico } from '../icons.js';
 import { money, plain, put } from './compliance-ui.js';
-import { niceScale, num, qty, rowMatches, shares } from '../report-model.js';
+import { figureSize, niceScale, num, qty, rowMatches, shares } from '../report-model.js';
 
 export { num, qty, rowMatches };
 
@@ -50,7 +50,7 @@ export const chip = (label, tone = 'off') => h('span', { class: `chip ${tone}` }
  * A bar chart. items: [{ label, value }]. Vertical bars with a value axis suit dates and short names; horizontal bars suit long names.
  * Negative values hang below the zero line. Returns an element, or a short sentence when there is nothing to compare.
  */
-export function barChart(items, { format = fmt.money, horizontal = false, title = 'Chart', max = 31 } = {}) {
+export function barChart(items, { format = fmt.money, horizontal = false, title = 'Chart', max = 31, frame = false } = {}) {
   const rows = (items ?? []).filter((r) => Number.isFinite(Number(r.value))).slice(0, max);
   if (!rows.length)
     return emptyState(
@@ -59,7 +59,9 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
       'There are no figures for this period.',
       'Pick a wider period, or record some activity, and the chart appears here.',
     );
-  if (rows.every((r) => Number(r.value) === 0))
+  // `frame` keeps the axes and a zero baseline even when there is nothing to draw, so a quiet period still reads as a chart
+  const flat = rows.every((r) => Number(r.value) === 0);
+  if (flat && !(frame && !horizontal))
     return emptyState('activity', 'Nothing to compare yet', 'Every figure is zero for this period.', 'Once there is activity, the bars are drawn here.');
   if (horizontal) {
     const top = Math.max(...rows.map((r) => Math.abs(Number(r.value))), 0) || 1;
@@ -82,7 +84,7 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
   const hi0 = Math.max(0, ...vals);
   const lo0 = Math.min(0, ...vals);
   const pad = (hi0 - lo0 || 1) * 0.16;
-  const scale = niceScale(lo0 < 0 ? lo0 - pad : 0, hi0 > 0 ? hi0 + pad : 0);
+  const scale = niceScale(lo0 < 0 ? lo0 - pad : 0, flat ? 100 : hi0 > 0 ? hi0 + pad : 0);
   const hi = scale.hi;
   const lo = scale.lo;
   const span = hi - lo || 1;
@@ -254,7 +256,11 @@ export function kpiCard(cfg) {
   const kids = [
     cfg.icon ? h('span', { class: 'rcard-ico' }, ico(cfg.icon)) : null,
     h('span', { class: 'rcard-label' }, cfg.label),
-    h('span', { class: String(cfg.value).startsWith('-₹') ? 'rcard-value num money-neg' : 'rcard-value num' }, cfg.value),
+    h(
+      'span',
+      { class: ['rcard-value num', String(cfg.value).startsWith('-₹') ? 'money-neg' : '', figureSize(cfg.value)].filter(Boolean).join(' ') },
+      cfg.value,
+    ),
     cfg.badge ? chip(cfg.badge, cfg.badgeTone ?? 'off') : null,
     cfg.delta !== null && cfg.delta !== undefined && cfg.delta !== ''
       ? h('span', { class: Number(cfg.delta) >= 0 ? 'tile-up' : 'tile-down' }, `${Number(cfg.delta) >= 0 ? '+' : ''}${cfg.delta}% vs before`)
@@ -323,6 +329,16 @@ export function breakdownTabs(tabs, { empty = 'Nothing to show for this period.'
       h(
         'ol',
         { class: 'breakdown-list' },
+        // the column names: the leading number is the rank, the percentage is the share of the rows listed here
+        h(
+          'li',
+          { class: 'bl-head' },
+          h('span', { class: 'rank' }, 'Rank'),
+          h('span', { class: 'bl-label' }, 'Name'),
+          h('span', {}),
+          h('span', { class: 'bl-share' }, 'Share'),
+          h('span', { class: 'bl-val' }, String(fmtV(t.rows[0].value)).includes('₹') ? 'Amount' : 'Value'),
+        ),
         ...t.rows.map((r, i) => {
           const share = r.sharePct !== undefined && r.sharePct !== null ? num(r.sharePct) : auto[i];
           return h(

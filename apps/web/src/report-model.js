@@ -101,3 +101,29 @@ export const activeFilters = (search, filters) => [
   ...(String(search ?? '').trim() ? [`Search: ${String(search).trim()}`] : []),
   ...filters.filter((f) => f.value).map((f) => `${f.label}: ${f.text}`),
 ];
+
+/** How long a card figure is, so a long one is set smaller and stays on one line inside its card: '' | 'long' | 'xlong'. */
+export const figureSize = (text) => {
+  const length = String(text ?? '').length;
+  return length > 15 ? 'xlong' : length > 11 ? 'long' : '';
+};
+
+/** The largest entries (money in or out) across several account ledgers, the largest first: what to look at when a balance seems wrong. */
+export const biggestEntries = (ledgers, top = 20) =>
+  (ledgers ?? [])
+    .flatMap((l) =>
+      (l.entries ?? []).map((e) => ({
+        account: l.name,
+        date: e.date,
+        what:
+          e.narration ||
+          e.voucherNo ||
+          String(e.purpose || e.sourceType || '')
+            .replace(/[._]/g, ' ')
+            .toLowerCase(),
+        in: num(e.debit),
+        out: num(e.credit),
+      })),
+    )
+    .sort((a, b) => Math.max(b.in, b.out) - Math.max(a.in, a.out) || String(b.date).localeCompare(String(a.date)))
+    .slice(0, top);
