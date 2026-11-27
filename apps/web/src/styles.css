@@ -7297,3 +7297,68 @@ tr.row-hl td {
 .pd-below-tabs {
   margin-top: 16px;
 }
+
+/* ---- Owner and Branch dashboards: figures stay inside their cards, rows fill the width, filters and jumps show their state ---- */
+.rcard {
+  min-width: 0;
+  container-type: inline-size;
+}
+.rcard .rcard-value {
+  max-width: 100%;
+  white-space: nowrap; /* a minus sign is never left on a line of its own */
+}
+.rcard .rcard-value.long {
+  font-size: min(1.4rem, 11cqi);
+}
+.rcard .rcard-value.xlong {
+  font-size: min(1.25rem, 9cqi);
+}
+/* two cards in a section share the row instead of leaving most of it empty */
+.dash-body .rcards {
+  display: flex;
+  flex-wrap: wrap;
+}
+.dash-body .rcard {
+  flex: 1 1 210px;
+  min-height: 128px;
+}
+.reports-screen .report-filters label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.reports-screen .report-filters select.chosen {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand);
+}
+.reports-screen .jump-links [aria-current='true'] {
+  background: var(--brand);
+  color: var(--brand-ink);
+  border-color: var(--brand);
+}
+.reports-screen .jump-target {
+  scroll-margin-top: 80px;
+}
+.reports-screen .jumped {
+  animation: jumped 1.6s ease-out;
+  border-radius: 0.8rem;
+}
+@keyframes jumped {
+  0%,
+  40% {
+    outline: 3px solid var(--brand);
+    outline-offset: 4px;
+  }
+  100% {
+    outline: 3px solid transparent;
+    outline-offset: 4px;
+  }
+}
+.breakdown-list li.bl-head {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.breakdown-list li.bl-head .rank {
+  font-size: inherit;
+}

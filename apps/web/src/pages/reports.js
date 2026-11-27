@@ -21,7 +21,7 @@ import {
   rowMatches,
 } from './report-kit.js';
 import { barsChart, highlightRow } from './report-charts.js';
-import { ALERT, activeFilters, lastDays, ratePct, rupee, tileKind, trendPoints } from '../report-model.js';
+import { ALERT, activeFilters, biggestEntries, lastDays, ratePct, rupee, tileKind, trendPoints } from '../report-model.js';
 
 // Money on every report carries the rupee sign. The chart kit is shared with other screens, so the format is set here and not in the kit.
 const money = rupee;
@@ -2496,7 +2496,14 @@ function tileCard(t, drill) {
     label: t.label,
     value: tileText(t),
     tone,
-    ...(t.state === 'INSUFFICIENT_DATA' ? { badge: 'Not enough data' } : t.state === 'NO_ACTIVITY' ? { badge: 'No activity' } : {}),
+    // every card that is counted in the summary badges says which one it belongs to
+    ...(t.state === 'INSUFFICIENT_DATA'
+      ? { badge: 'Not enough data' }
+      : t.state === 'NO_ACTIVITY'
+        ? { badge: 'No activity' }
+        : tileKind(t) === 'attention'
+          ? { badge: 'Needs attention', badgeTone: tone ?? 'warn' }
+          : {}),
     delta: t.changePct,
     ...(negative ? { hint: 'Below zero. Open the card and check the entries behind it.' } : {}),
     drill,
@@ -2515,6 +2522,15 @@ const badgeButton = (label, tone, value, status, redraw) =>
     },
     label,
   );
+/** Marks the section that was jumped to, so it is clear where the page moved. */
+function jumpTo(button, target) {
+  for (const b of button.parentElement.querySelectorAll('button')) b.removeAttribute('aria-current');
+  button.setAttribute('aria-current', 'true');
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  target.classList.remove('jumped');
+  void target.offsetWidth; // restarts the highlight when the same section is chosen again
+  target.classList.add('jumped');
+}
 /** Links that scroll to each section on screen. */
 const jumpLinks = (sections) =>
   sections.length > 1
@@ -2523,7 +2539,7 @@ const jumpLinks = (sections) =>
         { class: 'jump-links', 'aria-label': 'Jump to a section' },
         h('span', { class: 'muted' }, 'Jump to'),
         ...sections.map(([title, el]) =>
-          h('button', { type: 'button', class: 'btn small', onClick: () => el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, title),
+          h('button', { type: 'button', class: 'btn small', title: 'Scroll to this section', onClick: (e) => jumpTo(e.currentTarget, el) }, title),
         ),
       )
     : null;
@@ -2532,6 +2548,7 @@ function dashboardBody(list, groups, search, section, status, drillOf$, redraw, 
   const cards = groupedTiles(list, groups, search.value, section.value, status.value, drillOf$);
   const shown = cards.reduce((sum, el) => sum + el.querySelectorAll('.rcard').length, 0);
   const parts = activeFilters(search.value, [chosen(section, 'Section'), chosen(status, 'Show')]);
+  for (const el of [section, status]) el.classList.toggle('chosen', el.value !== '');
   const clear = () => {
     search.value = section.value = status.value = '';
     redraw();
@@ -2570,8 +2587,15 @@ const summaryLine = (list, status, redraw) => {
   );
 };
 const searchBar = (placeholder) => h('input', { type: 'search', class: 'report-search', placeholder, 'aria-label': placeholder });
-const pick = (label, options) =>
-  h('select', { 'aria-label': label }, h('option', { value: '' }, label), ...options.map(([v, l]) => h('option', { value: v }, l)));
+const pick = (label, all, options) =>
+  h('select', { 'aria-label': label }, h('option', { value: '' }, all), ...options.map(([v, l]) => h('option', { value: v }, l)));
+const filterBar = (search, section, status) =>
+  h('div', { class: 'toolbar report-bar report-filters' }, search, h('label', {}, 'Section ', section), h('label', {}, 'Show ', status));
+/** Refresh says that it happened: the figures may well be the same as before. */
+const refresh = (load) =>
+  action('Refresh', async () => {
+    if (await load()) toast(`Figures refreshed at ${new Date().toLocaleTimeString()}`);
+  });
 
 const ownerTab = (ctx, show) => async () => {
   const branches = await branchOptions(true);
@@ -2584,14 +2608,15 @@ const ownerTab = (ctx, show) => async () => {
   const search = searchBar('Search a figure, such as sales or stock');
   const section = pick(
     'Section',
+    'All sections',
     OWNER_GROUPS.map(([k, t]) => [k, t]),
   );
-  const status = pick('Show', [
+  const status = pick('Show', 'All figures', [
     ['attention', 'Needs attention'],
     ['activity', 'With activity'],
     ['quiet', 'No activity'],
   ]);
-  const body = h('div');
+  const body = h('div', { class: 'dash-body' });
   let last = null;
   // opens the full report that belongs to a figure: the same dates and branch the dashboard is showing, and (for inventory) the matching report
   const open = (link, carry) => {
@@ -2718,7 +2743,48 @@ const ownerTab = (ctx, show) => async () => {
         empty: 'No batch expires in the next 90 days.',
       });
     }
+    if (id === 'cash_position' && ctx.perms.includes('finance.account.view')) return cashDrill(base, d, q);
     return openDrill({ ...base, note: t.hint ?? 'This figure has no further breakdown; the number above is the whole story.' });
+  };
+  /** The accounts that make up Cash and bank, and the largest entries of the period behind them. */
+  const cashDrill = async (base, d, q) => {
+    const accounts = (await api('GET', '/finance/accounts?cashBank=true&active=true')).items;
+    const ledgers = await Promise.all(
+      accounts.map((a) => api('GET', `/reports/general-ledger${qs({ accountId: a.id, from: d.from, to: d.to, branchId: q.branchId, limit: 5000 })}`)),
+    );
+    const view = openDrill({
+      ...base,
+      chart: { heading: 'Balance by account', title: 'Balance', items: ledgers.map((l) => ({ label: l.name, value: l.closing })), horizontal: true },
+      columns: [
+        text$('Account', 'name'),
+        money$('At the start', 'opening'),
+        money$('Money in', 'debit'),
+        money$('Money out', 'credit'),
+        money$('Balance', 'closing'),
+      ],
+      rows: ledgers,
+      empty: 'No cash or bank account is set up.',
+      note: 'The figure is the balance as it stands: choosing another period does not change it.',
+      link: { label: 'Open Accounting', run: () => (location.hash = '#/finance') },
+    });
+    const rows = biggestEntries(ledgers);
+    // placed under the account table, above the note and the button
+    if (rows.length)
+      [...view.body.querySelectorAll('.drill-card')].at(-1).after(
+        h(
+          'section',
+          { class: 'drill-card' },
+          h('h3', {}, `Largest entries, ${d.from} to ${d.to}`),
+          ledgers.some((l) => l.truncated)
+            ? h('p', { class: 'muted' }, 'This period has more entries than can be read at once; shorten it to see them all.')
+            : null,
+          scroll(
+            table([text$('Date', 'date'), text$('Account', 'account'), text$('What', 'what'), money$('Money in', 'in'), money$('Money out', 'out')], rows, '', {
+              tools: false,
+            }),
+          ),
+        ),
+      );
   };
   const draw = () => {
     if (!last) return;
@@ -2738,9 +2804,9 @@ const ownerTab = (ctx, show) => async () => {
           ? `One bar for every day up to ${d.to}; a day with no bills is zero. Best day: ${best.label} at ${m(best.value)}.`
           : 'No bills in the last 14 days.',
       ),
-      barChart(trend, { title: 'Net sales, last 14 days', horizontal: false }),
+      barChart(trend, { title: 'Net sales, last 14 days', horizontal: false, frame: true }),
     );
-    const sourceHead = h('h3', {}, 'Where the sales came from');
+    const sourceHead = h('h3', { class: 'jump-target' }, 'Where the sales came from');
     put(
       body,
       h(
@@ -2779,6 +2845,7 @@ const ownerTab = (ctx, show) => async () => {
       if (mine !== ticket) return; // a newer choice was made while this one loaded
       last = got;
       draw();
+      return true;
     } catch (e) {
       if (mine === ticket) put(body, h('p', { class: 'form-error' }, e.message));
     }
@@ -2790,8 +2857,8 @@ const ownerTab = (ctx, show) => async () => {
   return h(
     'div',
     {},
-    h('div', { class: 'toolbar report-bar' }, h('label', {}, 'Period ', period), h('label', {}, 'Branch ', branch), action('Refresh', load)),
-    h('div', { class: 'toolbar report-bar report-filters' }, search, section, status),
+    h('div', { class: 'toolbar report-bar' }, h('label', {}, 'Period ', period), h('label', {}, 'Branch ', branch), refresh(load)),
+    filterBar(search, section, status),
     body,
   );
 };
@@ -2802,14 +2869,15 @@ const branchDashTab = (ctx, show) => async () => {
   const search = searchBar('Search a figure, such as stock or approvals');
   const section = pick(
     'Section',
+    'All sections',
     BRANCH_GROUPS.map(([k, t]) => [k, t]),
   );
-  const status = pick('Show', [
+  const status = pick('Show', 'All figures', [
     ['attention', 'Needs attention'],
     ['activity', 'With activity'],
     ['quiet', 'No activity'],
   ]);
-  const body = h('div');
+  const body = h('div', { class: 'dash-body' });
   let last = null;
   const drillFor = (t) => async () => {
     const d = last;
@@ -2986,6 +3054,7 @@ const branchDashTab = (ctx, show) => async () => {
       if (mine !== ticket) return; // the branch was changed again while this one loaded
       last = got;
       draw();
+      return true;
     } catch (e) {
       if (mine === ticket) put(body, h('p', { class: 'form-error' }, e.message));
     }
@@ -2993,13 +3062,7 @@ const branchDashTab = (ctx, show) => async () => {
   sel.addEventListener('change', load);
   for (const el of [search, section, status]) el.addEventListener(el === search ? 'input' : 'change', draw);
   load();
-  return h(
-    'div',
-    {},
-    h('div', { class: 'toolbar report-bar' }, h('label', {}, 'Branch ', sel), action('Refresh', load)),
-    h('div', { class: 'toolbar report-bar report-filters' }, search, section, status),
-    body,
-  );
+  return h('div', {}, h('div', { class: 'toolbar report-bar' }, h('label', {}, 'Branch ', sel), refresh(load)), filterBar(search, section, status), body);
 };
 
 export async function reportsPage(ctx) {
