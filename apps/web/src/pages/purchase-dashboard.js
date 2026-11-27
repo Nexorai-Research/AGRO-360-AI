@@ -28,7 +28,7 @@ export async function purchaseDashboard(ctx, go) {
           icon: 'wallet',
           label: 'To pay suppliers',
           value: pay ? rs(pay.total) : '—',
-          note: pay ? `${pay.supplierCount} suppliers${pay.advance ? ` · advance paid ${rs(pay.advance)}` : ''}` : 'Could not load',
+          note: !pay ? 'Could not load' : pay.advance ? `${pay.supplierCount} suppliers · advance paid ${rs(pay.advance)}` : `${pay.supplierCount} suppliers`,
           open: () => go('payments'),
         })
       : null,
