@@ -271,8 +271,9 @@ export function landing({ message, onSignIn, onTheme }) {
   const lang = async (code) => {
     setLang(code);
     await useLanguage(code);
-    select.value = code;
-    band.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.code === code));
+    // read the choice again: the person may have picked another language while this one was loading
+    select.value = getLang();
+    band.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.code === getLang()));
   };
   const select = h(
     'select',

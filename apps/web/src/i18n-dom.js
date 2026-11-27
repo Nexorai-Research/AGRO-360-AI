@@ -151,20 +151,44 @@ function walk(root) {
   }
 }
 
+/** Puts back the English that a translation replaced. Text the screen has changed since is left as it is now. */
+function restore(root) {
+  const back = (node) => {
+    const rec = seen.get(node);
+    if (!rec) return;
+    if (node.nodeType === 3) {
+      if (node.nodeValue === rec.out) node.nodeValue = rec.src;
+    } else {
+      for (const [a, was] of Object.entries(rec)) if (node.getAttribute(a) === was.out) node.setAttribute(a, was.src);
+    }
+    seen.delete(node);
+  };
+  back(root);
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) back(n);
+}
+
+let turn = 0; // only the newest choice may translate: an earlier dictionary can still be loading when the person picks again
+
 /** Loads the dictionary of `lang` and translates the page now and from here on. English (or a language with no dictionary yet) switches it off. */
 export async function useLanguage(lang) {
+  const mine = ++turn;
   translator = null;
+  // back to English first, so the next language reads the English words and not the last translation of them
+  observer?.disconnect();
+  restore(document.body);
   if (lang && lang !== 'en' && /^[a-z]{2,3}$/.test(lang)) {
     try {
       const mod = await import(`./i18n/${lang}.js`);
+      if (mine !== turn) return false;
       const t = makeTranslator(mod.D ?? {});
       if (t.size) translator = t;
     } catch {
+      if (mine !== turn) return false;
       translator = null; // no dictionary for this language: the screens stay English
     }
   }
   if (!translator) {
-    observer?.disconnect();
     observer = null;
     return false;
   }
