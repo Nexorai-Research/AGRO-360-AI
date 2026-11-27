@@ -5,6 +5,7 @@ import { api, qs } from '../api.js';
 import { action, badge, fmtDate, formDialog, h, table, toast } from '../ui.js';
 import { barChartModel } from '../chart-model.js';
 import { tabbed } from './crm-admin.js';
+import { aiDashboard } from './ai-dashboard.js';
 import { shelfTab, trainingTab, voiceTab } from './ai-staff.js';
 import { ocrTab } from './ai-ocr.js';
 import { cropMapTab, expansionTab, villagesTab } from './ai-analytics.js';
@@ -1235,6 +1236,7 @@ export async function aiPage(ctx) {
     'Advice from your own data. It never changes anything by itself: a person approves, and nothing is sent without a person.',
     [
       ['inbox', 'Inbox', can('ai.assistant.use'), (s) => inboxTab(ctx, s)],
+      ['dashboard', 'Dashboard', can('ai.assistant.use'), (s) => aiDashboard(ctx, s)],
       ['digest', 'Today', can('ai.assistant.use'), (s) => digestTab(ctx, s)],
       ['recs', 'Recommendations', can('ai.recommendation.view'), (s) => recsTab(ctx, s)],
       ['reports', 'Reports', can('ai.assistant.use'), () => reportsTab()],

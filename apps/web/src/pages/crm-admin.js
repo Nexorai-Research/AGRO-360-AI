@@ -1,6 +1,8 @@
 // M08 back-office screens: complaints board, villages & territories, crop master, groups, import / merge / segments, loyalty, consent registry, events & greetings.
 // Each screen is a set of tabs; a tab shows only when the signed-in role holds its permission (the API checks again).
 import { complaintsDashboard } from './complaints-dashboard.js';
+import { engagementDashboard } from './engagement-dashboard.js';
+import { territoriesDashboard } from './territories-dashboard.js';
 import { api, qs } from '../api.js';
 import { config } from '../config.js';
 import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, page, section, table, toast } from '../ui.js';
@@ -251,6 +253,7 @@ export async function territoriesPage(ctx) {
           );
         },
       ],
+      ['dashboard', 'Dashboard', true, (show) => territoriesDashboard(ctx, show)],
       [
         'territories',
         'Territories & officers',
@@ -810,6 +813,7 @@ export async function engagementPage(ctx) {
         );
       },
     ],
+    ['dashboard', 'Dashboard', true, (show) => engagementDashboard(ctx, show)],
     [
       'consent',
       'Consent',
