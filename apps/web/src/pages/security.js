@@ -1,5 +1,6 @@
 // M02 UC-025/026 policy, UC-404 events, UC-403 incidents - the franchise security centre.
 import { api, qs } from '../api.js';
+import { securityDashboard } from './security-dashboard.js';
 import { plainText, action, badge, fmtDate, formDialog, h, page, place, section, table, toast } from '../ui.js';
 
 const ROLES = ['franchise_admin', 'branch_manager', 'accountant', 'inventory_keeper', 'purchase_officer', 'hr_manager', 'field_officer', 'auditor', 'cashier'];
@@ -9,8 +10,43 @@ const NEXT = { OPEN: ['INVESTIGATING', 'RESOLVED'], INVESTIGATING: ['RESOLVED', 
 export async function securityPage(ctx) {
   const root = h('div');
   let statusFilter = '';
+  // the Security centre itself, or the Dashboard view beside it
+  let shown = 'centre';
+  const title = 'Security centre';
+  const subtitle = 'Password rules, two-factor requirements, suspicious-activity incidents and the sign-in event log.';
+  const viewTabs = () =>
+    h(
+      'div',
+      { class: 'tabs', role: 'tablist' },
+      [
+        ['centre', 'Security'],
+        ['dashboard', 'Dashboard'],
+      ].map(([key, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: `tab${key === shown ? ' on' : ''}`,
+            'aria-selected': key === shown ? 'true' : 'false',
+            onClick: () => ((shown = key), load()),
+          },
+          label,
+        ),
+      ),
+    );
 
   async function load() {
+    if (shown === 'dashboard') {
+      const host = h('div', {}, h('p', { class: 'muted' }, 'Loading...'));
+      root.replaceChildren(page(title, subtitle, viewTabs(), host));
+      try {
+        host.replaceChildren(await securityDashboard(ctx, () => ((shown = 'centre'), load())));
+      } catch (e) {
+        host.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, e.message));
+      }
+      return;
+    }
     const [policy, incidents, events] = await Promise.all([
       api('GET', '/settings/security'),
       api('GET', `/security/incidents${qs({ status: statusFilter })}`),
@@ -34,8 +70,9 @@ export async function securityPage(ctx) {
 
     root.replaceChildren(
       page(
-        'Security centre',
-        'Password rules, two-factor requirements, suspicious-activity incidents and the sign-in event log.',
+        title,
+        subtitle,
+        viewTabs(),
         section(
           'Password & 2FA policy',
           h(
