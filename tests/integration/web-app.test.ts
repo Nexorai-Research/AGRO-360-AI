@@ -48,13 +48,30 @@ test('serves modules and styles; unknown files are 404; routes fall back to the 
   assert.equal((await fetch(base + '/', { method: 'POST' })).status, 405);
 });
 
+// The syntax check compiles each ES module as a function body, so the module syntax must be removed first: import statements, the `export` keyword in front of a declaration, and
+// export lists (`export { a, b };`, also `export { a } from './x.js';`, which report-kit.js uses). Anything else is left as it is, so a real syntax error still fails.
+const asScriptBody = (src: string): string =>
+  src
+    .replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?$/gm, '')
+    .replace(/^export\s*\{[^}]*\}(\s*from\s+['"][^'"]+['"])?\s*;?[ \t]*$/gm, '')
+    .replace(/^export\s+(async\s+function|function|const|class)/gm, '$1');
+
+test('the module-syntax stripper of the syntax check removes export lists and keeps real syntax errors', () => {
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...a: string[]) => unknown;
+  const ok =
+    "import { h } from '../ui.js';\nconst a = 1;\nconst b = 2;\nexport { a, b };\nexport { h as hh } from '../ui.js';\nexport const c = 3;\nexport function d() { return a; }\n";
+  assert.doesNotThrow(() => new AsyncFunction(asScriptBody(ok)));
+  assert.doesNotMatch(asScriptBody(ok), /\bexport\b/);
+  assert.throws(() => new AsyncFunction(asScriptBody('const a = ;\nexport { a };\n')), SyntaxError, 'a real syntax error still fails');
+  assert.throws(() => new AsyncFunction(asScriptBody('export default 1;\n')), SyntaxError, 'a form the stripper does not handle still fails loudly');
+});
+
 test('source files are valid JavaScript and none can inject markup or run dynamic code', () => {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...a: string[]) => unknown;
   for (const f of files(join(root, 'src')).filter((x) => x.endsWith('.js') && !x.includes(`${sep}vendor${sep}`))) {
     // vendor/ holds the third-party three.js bundle (built by npm run web:vendor), which is not our source
     const src = readFileSync(f, 'utf8');
     assert.doesNotMatch(src, /\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML|document\.write|\beval\(|new Function\(/, `${f}: unsafe DOM/code API`);
-    const body = src.replace(/^import[\s\S]*?from\s+['"][^'"]+['"];?$/gm, '').replace(/^export\s+(async\s+function|function|const|class)/gm, '$1');
-    assert.doesNotThrow(() => new AsyncFunction(body), `${f}: syntax`);
+    assert.doesNotThrow(() => new AsyncFunction(asScriptBody(src)), `${f}: syntax`);
   }
 });

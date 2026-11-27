@@ -399,8 +399,10 @@ async function giveCash(f: F, amount: number): Promise<void> {
 
 test('cash outlook: payroll shows only with hr.salary.view, GST only with compliance.gst.view, a missing figure is said, the bank cross-check flags a difference, nothing is written into M10, M11 or M12', async () => {
   await giveCash(A, 100_000);
+  // The latest run is LAST month's, so the expected payment is this month's, due on its last day: always within the 30-day horizon checked below. The earlier fixture used
+  // "20 days ago", which is this month from the 21st onwards; the next payment then fell at the end of NEXT month (more than 30 days away) and the test failed on those days.
   await a(
-    `INSERT INTO hr.payroll_run (tenant_id, id, run_no, period, status, employee_count, gross_total, net_total, prepared_by, approved_by, journal_id) VALUES ($1, $2, 'PR-H1', to_char(${TODAY} - 20, 'YYYY-MM'), 'PAID', 5, 130000, 123456, $3, $4, $5)`,
+    `INSERT INTO hr.payroll_run (tenant_id, id, run_no, period, status, employee_count, gross_total, net_total, prepared_by, approved_by, journal_id) VALUES ($1, $2, 'PR-H1', to_char(${TODAY} - interval '1 month', 'YYYY-MM'), 'PAID', 5, 130000, 123456, $3, $4, $5)`,
     [A.id, uuidv7(), uuidv7(), uuidv7(), uuidv7()],
   );
   const before = await foreign(A);
