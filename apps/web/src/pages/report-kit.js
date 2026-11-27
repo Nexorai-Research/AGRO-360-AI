@@ -3,6 +3,7 @@
 import { h, table } from '../ui.js';
 import { ico } from '../icons.js';
 import { money, plain, put } from './compliance-ui.js';
+import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 import { figureSize, niceScale, num, qty, rowMatches, shares } from '../report-model.js';
 
 export { num, qty, rowMatches };
@@ -50,7 +51,7 @@ export const chip = (label, tone = 'off') => h('span', { class: `chip ${tone}` }
  * A bar chart. items: [{ label, value }]. Vertical bars with a value axis suit dates and short names; horizontal bars suit long names.
  * Negative values hang below the zero line. Returns an element, or a short sentence when there is nothing to compare.
  */
-export function barChart(items, { format = fmt.money, horizontal = false, title = 'Chart', max = 31, frame = false } = {}) {
+export function barChart(items, { format = fmt.money, horizontal = false, title = 'Chart', max = 31, frame = false, rank = true } = {}) {
   const rows = (items ?? []).filter((r) => Number.isFinite(Number(r.value))).slice(0, max);
   if (!rows.length)
     return emptyState(
@@ -65,18 +66,30 @@ export function barChart(items, { format = fmt.money, horizontal = false, title 
     return emptyState('activity', 'Nothing to compare yet', 'Every figure is zero for this period.', 'Once there is activity, the bars are drawn here.');
   if (horizontal) {
     const top = Math.max(...rows.map((r) => Math.abs(Number(r.value))), 0) || 1;
-    return h(
+    const ordered = rank && !isSequence(rows.map((r) => r.label)) ? byRank(rows, (r) => r.value) : asTheyCome(rows);
+    const chart = h(
       'div',
       { class: 'bars chart-h', role: 'img', 'aria-label': title },
-      ...rows.map((r) =>
-        h(
-          'div',
-          { class: 'bar-row' },
-          h('span', { class: 'bar-label', title: String(r.label) }, String(r.label)),
-          h('progress', { max: 100, value: Math.round((Math.abs(Number(r.value)) / top) * 100), class: Number(r.value) < 0 ? 'neg' : null }),
-          h('span', { class: 'bar-val num' }, format(r.value)),
+      ...ordered.map(({ row: r, step }) =>
+        rankColour(
+          h(
+            'div',
+            { class: 'bar-row' },
+            h('span', { class: 'bar-label', title: String(r.label) }, String(r.label)),
+            h(
+              'span',
+              { class: 'hb-track' },
+              bar(h('span', { class: `hb-fill${Number(r.value) < 0 ? ' neg' : ''}` }), barShare(r.value, top)),
+              h('span', { class: 'bar-val num' }, format(r.value)),
+            ),
+          ),
+          step,
         ),
       ),
+    );
+    return scaleBars(
+      chart,
+      rows.map((r) => format(r.value)),
     );
   }
   const vals = rows.map((r) => Number(r.value));
@@ -147,7 +160,7 @@ export function compareChart(labels, values, format = fmt.money) {
     { class: 'compare' },
     barChart(
       labels.map((l, i) => ({ label: l, value: values[i] })),
-      { format, horizontal: true, title: labels.join(' against ') },
+      { format, horizontal: true, title: labels.join(' against '), rank: false }, // this period and the one before: not a contest
     ),
     change === null
       ? h('p', { class: 'muted' }, 'There is nothing from the earlier period to compare with.')

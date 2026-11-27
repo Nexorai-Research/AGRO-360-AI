@@ -771,3 +771,194 @@ main:focus-visible {
     animation: none;
   }
 }
+
+/* ---- horizontal bar charts: name, a solid bar from one start, the figure right after its end ------------------------------------------ */
+.pd-rank {
+  gap: 14px;
+  container-type: inline-size;
+}
+.pd-rank li {
+  display: grid;
+  grid-template-columns: minmax(6rem, 32%) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 14px;
+}
+.pd-rank .rk-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.pd-rank small.late {
+  grid-column: 1 / -1;
+}
+.hb-track,
+.rc-track:not(.group),
+.rc-line {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* figures in one typewriter face, so the room kept for them (counted in characters) is exact */
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 0.85rem;
+}
+.hb-track b,
+.hb-track .bar-val,
+.rc-track .rc-val {
+  margin-left: 12px;
+  font-family: inherit;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.pd-rank .hb-track .pd-bar,
+.hb-fill,
+.rc-track .rc-seg {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: calc((100% - var(--bar-room, 8ch) - 12px) * var(--share, 0));
+  height: 22px;
+  min-height: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.pd-rank .hb-track .pd-bar {
+  background: transparent;
+}
+.hb-fill {
+  background-color: #00c951;
+}
+.hb-fill.neg {
+  background-color: #fb2c36;
+}
+.pd-rank .hb-track .pd-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background-image: none;
+  background-color: #00c951;
+}
+.pd-rank .hb-track .pd-bar.warm i,
+.pd-rank .hb-track .pd-bar.tone-orange i,
+.pd-rank .hb-track .pd-bar.age-warn i {
+  background-color: #f0b100;
+}
+.pd-rank .hb-track .pd-bar.age-warn2 i {
+  background-color: #ff6900;
+}
+.pd-rank .hb-track .pd-bar.tone-red i,
+.pd-rank .hb-track .pd-bar.age-bad i {
+  background-color: #fb2c36;
+}
+.pd-rank .hb-track .pd-bar.age-bad2 i {
+  background-color: #c10007;
+}
+.pd-rank .hb-track .pd-bar.age-info i {
+  background-color: #2b7fff;
+}
+.pd-rank .hb-track .pd-bar.tone-purple i {
+  background-color: #8e51ff;
+}
+.chart-h,
+.obs-hover-wrap.bars {
+  display: grid;
+  gap: 14px;
+}
+.bar-row {
+  grid-template-columns: minmax(7rem, 14rem) minmax(0, 1fr);
+  gap: 14px;
+}
+.rc-rows {
+  gap: 10px;
+}
+.rc-row {
+  grid-template-columns: minmax(7rem, 14rem) minmax(0, 1fr);
+}
+.rc-track:not(.group) {
+  min-height: 22px;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+/* the parts of a stacked bar touch each other and are rounded only at the two ends */
+.rc-track:not(.group) .rc-seg {
+  border-radius: 0;
+}
+.rc-track:not(.group) .rc-seg:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.rc-track:not(.group) .rc-seg:nth-last-child(2) {
+  border-radius: 0 4px 4px 0;
+}
+.rc-track:not(.group) .rc-seg:first-child:nth-last-child(2) {
+  border-radius: 4px;
+}
+.rc-line {
+  min-height: 16px;
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+.rc-line .rc-seg {
+  height: 16px;
+}
+.rc-s0 {
+  background-color: #00c951;
+}
+.rc-s1 {
+  background-color: #2b7fff;
+}
+.rc-s2 {
+  background-color: #f0b100;
+}
+.rc-s3 {
+  background-color: #8e51ff;
+}
+.rc-seg.neg {
+  background-color: #fb2c36;
+}
+.bar-row.clickable:hover .hb-fill,
+.bar-row.obs-hot:hover .hb-fill,
+.bar-row.obs-hot:focus-visible .hb-fill {
+  filter: brightness(1.12);
+}
+/* a narrow card puts the name above its bar */
+@container (max-width: 330px) {
+  .pd-rank li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
+}
+@media (max-width: 760px) {
+  .bar-row,
+  .rc-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+/* the figure after a bar takes only its own width (elsewhere .num keeps a wide minimum for table columns) */
+.hb-track .bar-val.num,
+.rc-track .rc-val.num,
+.rc-line .rc-val.num {
+  min-width: 0;
+  margin-left: 12px;
+}
+.rc-line .rc-val {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ---- ranked bars: the biggest is green, then the colour moves on step by step through teal, blue and violet to pink --------------------- */
+.ranked {
+  --rank: hsl(calc(145 + var(--rank-step, 0) * 205) 78% 48%);
+}
+.pd-rank li.ranked .hb-track .pd-bar i {
+  background-color: var(--rank);
+}
+.bar-row.ranked .hb-track .hb-fill:not(.neg),
+.rc-row.ranked .rc-track .rc-seg:not(.neg) {
+  background-color: var(--rank);
+}

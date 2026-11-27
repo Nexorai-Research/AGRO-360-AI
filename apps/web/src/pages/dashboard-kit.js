@@ -32,10 +32,11 @@ export function card(title, sub, body, { open, openLabel = 'View all ›' } = {}
 export const nothing = (text) => h('p', { class: 'muted' }, text);
 
 /** Ranked bars. rows: { name, shown, total, details?: [label, value][], note?, tone?, open? }. An empty list says `empty`. */
-export function bars(rows, { empty, open, warm = false }) {
+export function bars(rows, { empty, open, warm = false, rank = true }) {
   if (!rows.some((r) => r.total > 0)) return nothing(empty);
   return rankList(rows, {
     warm,
+    rank,
     tip: (r) => [r.name, r.details ?? [['Value', r.shown]], r.open || open ? 'Click to open' : ''],
     pick: (r) => (r.open ?? open)?.(),
     label: (r) => `${r.name}: ${r.shown}`,

@@ -3,6 +3,7 @@
 // The figures come from the rows the caller passes in, so a chart always shows what the table below it shows; with nothing to draw it says so (no sample data).
 import { h } from '../ui.js';
 import { emptyState } from './report-kit.js';
+import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 
 const COLOURS = 6; // classes rc-s0 ... rc-s5; more series than that share the last colour
 
@@ -49,24 +50,29 @@ export function barsChart({ rows, series, mode = 'single', title, format = (v) =
         )
       : null;
   const picked = { el: null };
+  // biggest first: by the one value, by the whole of a stacked bar, or by the first series when they stand side by side
+  const size = (r) => (mode === 'stack' ? total(r) : num(r.values[series[0].key]));
+  const ordered = isSequence(shown.map((r) => r.label)) ? asTheyCome(shown) : byRank(shown, size);
   const list = h(
     'div',
     { class: 'rc-rows' },
-    shown.map((r) => {
+    ordered.map(({ row: r, step }) => {
       const label = h('span', { class: 'rc-label', title: r.label }, r.label);
       const bars = series
         .map((s, i) => ({ s, i, v: num(r.values[s.key]) }))
         .filter((x) => mode !== 'single' || x.i === 0)
         .map(({ s, i, v }) => {
           const seg = h('span', { class: `rc-seg rc-s${Math.min(i, COLOURS - 1)}${v < 0 ? ' neg' : ''}`, title: null });
-          seg.style.width = `${Math.max(v === 0 ? 0 : 1.5, (Math.abs(v) / top) * 100)}%`;
+          bar(seg, barShare(v, top));
           return { s, v, seg };
         });
+      const valueText = mode === 'single' ? format(bars[0].v) : mode === 'stack' ? format(total(r)) : bars.map((b) => format(b.v)).join(' · ');
+      const figure = (text) => h('span', { class: 'rc-val num' }, text);
+      // each figure stands right after the end of its bar: one per series when side by side, one for the whole when stacked
       const track =
         mode === 'group'
-          ? h('div', { class: 'rc-track group' }, ...bars.map((b) => h('div', { class: 'rc-line' }, b.seg)))
-          : h('div', { class: 'rc-track' }, ...bars.map((b) => b.seg));
-      const valueText = mode === 'single' ? format(bars[0].v) : mode === 'stack' ? format(total(r)) : bars.map((b) => format(b.v)).join(' · ');
+          ? h('div', { class: 'rc-track group' }, ...bars.map((b) => h('div', { class: 'rc-line' }, b.seg, figure(format(b.v)))))
+          : h('div', { class: 'rc-track' }, ...bars.map((b) => b.seg), figure(valueText));
       const row = h(
         'div',
         {
@@ -77,7 +83,6 @@ export function barsChart({ rows, series, mode = 'single', title, format = (v) =
         },
         label,
         track,
-        h('span', { class: 'rc-val num' }, valueText),
       );
       row.addEventListener('pointermove', (e) => showTip(r, e, row));
       row.addEventListener('pointerleave', () => (tip.hidden = true));
@@ -93,9 +98,14 @@ export function barsChart({ rows, series, mode = 'single', title, format = (v) =
         row.addEventListener('click', pick);
         row.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), pick()));
       }
-      return row;
+      // with several series the colours name the series, so only a single series is coloured by rank
+      return rankColour(row, mode === 'single' ? step : null);
     }),
   );
+  const figures = shown.flatMap((r) =>
+    mode === 'group' ? series.map((s) => format(num(r.values[s.key]))) : [format(mode === 'stack' ? total(r) : num(r.values[series[0].key]))],
+  );
+  scaleBars(list, figures);
   wrap.append(...[legend, list, tip].filter(Boolean)); // a missing legend must not print as the word "null"
   return wrap;
 }
