@@ -1,6 +1,6 @@
 // DEV-ONLY: creates the franchise directory (system roles + users linked to the Keycloak dev users) for the two demo tenants, so that tenant tokens are
 // authorised by the M02 directory instead of the transitional token-role path (CR-025). Idempotent. Requires `env:seed` and `env:keycloak` first.
-import { Pool } from '#db';
+import { Pool, assertDeveloperDatabase } from '#db';
 import { withTenant } from '#kernel';
 import { identityProvisioner, SYSTEM_ROLES } from '#identity';
 import { orgProvisioner } from '#org';
@@ -27,6 +27,7 @@ const kcUser = async (username: string): Promise<string> => {
 // Demo plan + subscriptions (admin connection, DEV ONLY): every module on, every limit unlimited. Without a plan a franchise has NO entitlements (default deny).
 const admin = new Pool({ connectionString: PG.adminUrl, max: 1 });
 try {
+  await assertDeveloperDatabase(admin, process.env.AGRO_DEV_DB_TOKEN); // only YOUR marked developer database
   const MODULES = [
     'catalogue',
     'inventory',

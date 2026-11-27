@@ -1,9 +1,10 @@
 // DEV ONLY: fills platform.app_event with ~45 days of believable, clearly synthetic usage for the demo franchise users, so the User Application Observability screens have something to show.
 // Each user gets a different pattern (steady, struggling, slow connection, narrow use, gone quiet, never signed in). Re-running first removes rows this script wrote earlier (correlation_id 'seed-obs').
-import { Pool } from '#db';
+import { Pool, assertDeveloperDatabase } from '#db';
 
 const url = process.env.PG_DEV_ADMIN_URL ?? 'postgres://postgres:postgres@localhost:5433/agro360';
 const pool = new Pool({ connectionString: url, max: 1 });
+await assertDeveloperDatabase(pool, process.env.AGRO_DEV_DB_TOKEN); // only YOUR marked developer database
 let s = 12345;
 const rnd = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
 const pick = <T>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)]!;

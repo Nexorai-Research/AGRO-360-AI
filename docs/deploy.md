@@ -11,7 +11,7 @@ The GitHub Actions workflows (`ci`, `post-merge-tests`, `deploy`) have been remo
 The app (api + worker + web) runs in two slots, **blue** (api 4000, web 5173) and **green** (api 4100, web 5273). `db`, `redis` and `keycloak` are shared and never restarted.
 
 1. Build the new image and start it in the **idle** slot while the live slot keeps serving users.
-2. Run `seed-dev` / Keycloak bootstrap / `seed-directory` with the new code.
+2. Check the migration status **read-only** (`migrate-approved.ts --status`, only if `MIGRATION_DATABASE_URL` is in the server `.env`) and run the Keycloak bootstrap. **A deploy no longer applies migrations, seeds data or sets database passwords** (WP-T3b deployment safety): a recorded migration whose file changed stops the deploy; pending migrations are reported and left for the separate approved operation (`docs/assistant/WP-T3B_DEPLOYMENT_SAFETY_REMEDIATION.md`). The server `.env` must now define `PG_APP_PASSWORD`, `PG_PLATFORM_PASSWORD`, `PG_RELAY_PASSWORD` and `PG_SUPERUSER_PASSWORD` (the current values; nothing here sets or changes them).
 3. Wait until the idle slot answers `/api/v1/health/ready` and the web server answers `/`; the worker must be running without restarts.
 4. Write `infra/aws/upstreams.caddy` for the new slot and run `caddy reload` (graceful, no dropped connections).
 5. Smoke-test through the real public URL.

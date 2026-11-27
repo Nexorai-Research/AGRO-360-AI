@@ -2,12 +2,22 @@
 // Safe to re-run. Never run against a non-dev database.
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { Pool, migrate } from '#db';
+import { Pool, assertDeveloperDatabase, migrate } from '#db';
 import { PG, TENANTS } from './dev-constants.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// WP-T3b deployment safety (D5): this script applies EVERY pending migration as the admin login, sets the application roles' passwords to the development values committed in this repository
+// and loads demo tenants. It is for a developer's own disposable database. A server deployment sets AGRO_DEPLOY_ENV (infra/aws/compose.yml), and there it refuses to run unless the person
+// at the keyboard states the consequences in AGRO_ALLOW_DEV_SEED. deploy.sh does not call it.
+if (process.env.AGRO_DEPLOY_ENV && process.env.AGRO_ALLOW_DEV_SEED !== 'I_ACCEPT_DEMO_DATA_DEV_PASSWORDS_AND_UNAPPROVED_MIGRATIONS') {
+  console.error(
+    `refusing to seed: AGRO_DEPLOY_ENV="${process.env.AGRO_DEPLOY_ENV}" marks a server deployment. This script would apply unapproved migrations, set committed development passwords and load demo data.`,
+  );
+  process.exit(2);
+}
 const pool = new Pool({ connectionString: PG.adminUrl, max: 2 });
 try {
+  await assertDeveloperDatabase(pool, process.env.AGRO_DEV_DB_TOKEN); // only YOUR marked developer database; governed and unmarked databases are refused
   const guard = await pool.query<{ current_database: string }>('select current_database()');
   if (guard.rows[0]?.current_database !== 'agro360') throw new Error('refusing to seed: not the dev database "agro360"');
 

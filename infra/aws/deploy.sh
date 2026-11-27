@@ -3,7 +3,7 @@
 #
 # Zero-downtime (blue/green on one host):
 #   1. build the new image and start the app in the IDLE slot (blue <-> green), next to the slot that is serving users
-#   2. migrate/seed with the new code, then health-check the idle slot
+#   2. check (read-only) the migration status, then health-check the idle slot. NO migration or seed is run here.
 #   3. point Caddy at it (graceful `caddy reload`, no dropped connections) and smoke-test through the public URL
 #   4. stop the old slot (it finishes in-flight requests first)
 # Any failure before step 4 rolls back: Caddy keeps/returns to the old slot, the half-started new slot is removed, and this script exits non-zero.
@@ -78,11 +78,23 @@ for i in $(seq 1 60); do
   sleep 5
 done
 
-# Schema + demo data + Keycloak realm, with the NEW code. All idempotent (the test environment uses the repo's dev seed data).
+# A deploy changes the APPLICATION only. It never applies a migration, never seeds, never inserts demo data and never sets a database password (WP-T3b deployment safety, finding D1 to D5).
+# Schema changes are a separate, approved operation: scripts/ops/migrate-approved.ts with a signed-off manifest (docs/assistant/WP-T3B_DEPLOYMENT_SAFETY_REMEDIATION.md).
+# Here the database is only LOOKED AT (read-only): a recorded migration whose file changed is a stop (exit 2); pending files are reported, not applied (exit 3 is normal: the new code runs first,
+# the approved migration follows it, so the new code must work on the old schema and the old code on the new one).
 export TARGET_SLOT="$TARGET"
-dc run --rm tools node scripts/env/seed-dev.ts || rollback "seed-dev"
+if grep -q '^MIGRATION_DATABASE_URL=' "$APP_DIR/.env" 2>/dev/null; then
+  mig_rc=0
+  dc run --rm tools node scripts/ops/migrate-approved.ts --status || mig_rc=$?
+  case "$mig_rc" in
+    0) log "migration status: nothing pending" ;;
+    3) log "NOTICE: migrations are pending and were NOT applied; they need an approved manifest (see docs/assistant/WP-T3B_DEPLOYMENT_SAFETY_REMEDIATION.md)" ;;
+    *) rollback "migration status reports a problem (exit $mig_rc): an applied migration changed, or the database could not be checked" ;;
+  esac
+else
+  log "NOTICE: migration status NOT CHECKED (MIGRATION_DATABASE_URL is not set in $APP_DIR/.env); no migration is applied by this script either way"
+fi
 dc run --rm tools node scripts/env/keycloak-bootstrap.ts || rollback "keycloak-bootstrap"
-dc run --rm tools node scripts/env/seed-directory.ts || rollback "seed-directory"
 
 # ---- start the new slot next to the live one and wait until it is healthy ----
 dc up -d "api-$TARGET" "worker-$TARGET" "web-$TARGET"

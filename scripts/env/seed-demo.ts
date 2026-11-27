@@ -3,7 +3,7 @@
 // so running it again replays what exists instead of duplicating it. Needs: `npm run env:up && npm run env:keycloak && npm run env:seed`, the API on :4000 (started with
 // AI_APPROVAL_SECRET set, 32+ characters) and the dev database. It refuses to run against anything but the dev database "agro360". DEV ONLY.
 import { createHash } from 'node:crypto';
-import { Pool } from '#db';
+import { Pool, assertDeveloperDatabase } from '#db';
 import { KEYCLOAK, PG, TENANT_A, TENANT_B } from './dev-constants.ts';
 
 const API = process.env.API_URL ?? 'http://localhost:4000/api/v1';
@@ -78,6 +78,7 @@ const between = (lo: number, hi: number): number => lo + Math.floor(rand() * (hi
 const guard = new Pool({ connectionString: PG.adminUrl, max: 2 });
 const db = (await guard.query<{ current_database: string }>('select current_database()')).rows[0]!.current_database;
 if (db !== 'agro360') throw new Error(`refusing to seed demo data: connected to "${db}", not the dev database "agro360"`);
+await assertDeveloperDatabase(guard, process.env.AGRO_DEV_DB_TOKEN); // only YOUR marked developer database
 const health = await fetch(`${API}/health/ready`).catch(() => null);
 if (!health || !health.ok) throw new Error(`the API is not answering at ${API}; start it with: AI_APPROVAL_SECRET=<32+ chars> npm run api:dev`);
 

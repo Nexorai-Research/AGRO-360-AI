@@ -19,7 +19,7 @@ Applies to M16 (UC-276, UC-401, UC-402). Two layers exist; do not confuse them.
 
 Into an EMPTY database that has the same migrations, never into the live one.
 
-1. Create the recovery database and run the migrations (`npm run db:migrate` against it).
+1. Create the recovery database and run the migrations (a local recovery database: `PG_URL=… npm run db:migrate`; any shared or persistent recovery database: `scripts/ops/migrate-approved.ts` with an approved manifest, see docs/assistant/WP-T3B_DEPLOYMENT_SAFETY_REMEDIATION.md).
 2. Provision the franchise record first: insert the row in `platform.tenant` with the same id (the backup holds the franchise's rows, not the platform's record of the franchise).
 3. Run `node --import ./scripts/dev/register.mjs scripts/ops/restore-tenant.ts --file <path to .a360bk> --tenant <franchise id> --database-url <superuser url of the recovery database>`. It decrypts, checks the header, switches foreign-key triggers off for its own session, inserts every table, and prints the row counts. The role needs the right to set `session_replication_role` (a superuser).
 4. Run the integrity checks on the restored copy (`POST /integration/integrity/run`) and compare the printed counts with the backup record.
