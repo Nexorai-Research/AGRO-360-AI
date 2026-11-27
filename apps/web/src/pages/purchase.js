@@ -1,7 +1,22 @@
 // M06 Procurement & Suppliers screens (UC-091..110): suppliers with bank accounts and ledger, purchase orders, goods receipts, bills with the three-way match, returns and payments,
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, filteredTable, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
+import {
+  actionGroup,
+  action,
+  actionRow,
+  badge,
+  confirmDialog,
+  filteredTable,
+  formDialog,
+  h,
+  page,
+  foldActions,
+  rowBtns,
+  table,
+  toast,
+  viewDialog,
+} from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 import { openSupplierDashboard } from './record-dashboards.js';
@@ -296,7 +311,8 @@ export async function purchasePage(ctx) {
         ['Lead time', s.leadTimeDays === null || s.leadTimeDays === undefined ? null : `${s.leadTimeDays} days`],
         ['TDS / TCS', `${s.tdsApplicable ? 'TDS' : 'No TDS'} / ${s.tcsApplicable ? 'TCS' : 'No TCS'}`],
       ]);
-    const supplierActions = (s) =>
+    const supplierActions = (s) => foldActions(supplierButtons(s));
+    const supplierButtons = (s) =>
       h(
         'div',
         { class: 'row-actions' },
@@ -555,9 +571,7 @@ export async function purchasePage(ctx) {
         : null,
     ];
     const rowActions = (p) =>
-      h(
-        'div',
-        { class: 'action-groups' },
+      actionGroup(
         rowBtns([
           { label: 'View', run: () => viewOrder(p) },
           {
@@ -583,7 +597,7 @@ export async function purchasePage(ctx) {
             },
           },
         ]),
-        h('span', { class: 'row-actions' }, workflow(p)),
+        actionRow(workflow(p)),
       );
     return h(
       'div',
@@ -647,9 +661,7 @@ export async function purchasePage(ctx) {
     };
     const canDelete = (g) => (g.status === 'DRAFT' && can('purchase.grn.create')) || (g.status === 'RECEIVED' && can('purchase.grn.reverse'));
     const rowActions = (g) =>
-      h(
-        'div',
-        { class: 'action-groups' },
+      actionGroup(
         rowBtns([
           { label: 'View', run: () => viewGrn(g) },
           { label: 'Edit', disabled: true, why: 'A goods receipt cannot be edited. Delete a draft, or reverse a posted receipt, and receive again.' },
@@ -672,9 +684,7 @@ export async function purchasePage(ctx) {
             },
           },
         ]),
-        h(
-          'span',
-          { class: 'row-actions' },
+        actionRow(
           g.status === 'RECEIVED' && can('finance.account.view')
             ? action('Entries', () => showEntries({ sourceType: 'procurement.grn', sourceId: g.id }))
             : null,
@@ -901,9 +911,7 @@ export async function purchasePage(ctx) {
       ]);
     };
     const rowActions = (b) =>
-      h(
-        'div',
-        { class: 'action-groups' },
+      actionGroup(
         rowBtns([
           { label: 'View', run: () => viewBill(b) },
           {
@@ -927,9 +935,7 @@ export async function purchasePage(ctx) {
             },
           },
         ]),
-        h(
-          'span',
-          { class: 'row-actions' },
+        actionRow(
           b.status === 'POSTED' && can('finance.account.view')
             ? action('Entries', () => showEntries({ sourceType: 'procurement.bill', sourceId: b.id }))
             : null,
@@ -1353,7 +1359,8 @@ export async function purchasePage(ctx) {
     ['receipts', 'Receipts', receiptsTab],
     ['bills', 'Bills & returns', billsTab],
     ['payments', 'Payments', paymentsTab],
-    ['adjustments', 'Credit & debit notes', adjustmentsTab],
+    // the API lets only a person with the supplier ledger right read these, so only that person gets the tab
+    ...(can('purchase.supplier.ledger.view') ? [['adjustments', 'Credit & debit notes', adjustmentsTab]] : []),
     ['suppliers', 'Suppliers', suppliersTab],
     ['reports', 'Reports', reportsTab],
   ];
@@ -1371,7 +1378,8 @@ export async function purchasePage(ctx) {
             h(
               'button',
               {
-                class: k === cur[0] ? 'btn primary' : 'btn',
+                type: 'button',
+                class: `tab${k === cur[0] ? ' on' : ''}`,
                 role: 'tab',
                 'aria-selected': k === cur[0] ? 'true' : 'false',
                 onClick: () => ((tab = k), show()),

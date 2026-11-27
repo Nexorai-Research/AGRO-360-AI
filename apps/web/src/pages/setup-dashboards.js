@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { fmtDate } from '../ui.js';
 import { words } from '../area-models.js';
+import { formLabel } from '../admin-labels.js';
 import { attempt, bars, card, dashboard, failed, nothing, tile, todo } from './dashboard-kit.js';
 import { accountModel, configModel, customerToolsModel, settingsModel } from '../admin-models.js';
 
@@ -175,11 +176,9 @@ export async function configurationDashboard(ctx, toScreen) {
   const [list, menu] = await Promise.all([api('GET', '/config/fields'), api('GET', '/config/menu')]);
   const screens = await Promise.all(list.items.map((s) => api('GET', `/config/fields/${s.screen}`)));
   const m = configModel(screens, menu.items);
-  // "users.create" reads as "Users: create"
-  const formName = (id) => words(id).replace('.', ': ');
   const per = (key, empty) =>
     bars(
-      m.screens.map((s) => ({ name: formName(s.screen), total: s[key], shown: String(s[key]) })),
+      m.screens.map((s) => ({ name: formLabel(s.screen), total: s[key], shown: String(s[key]) })),
       { empty, open: toScreen },
     );
 

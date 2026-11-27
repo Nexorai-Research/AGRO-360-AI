@@ -1,6 +1,7 @@
 // M15 AI & Intelligence screen: the inbox of what the scheduled runs found, today's digest, recommendations (ask, review the exact proposal, approve, create the requisition draft), the risk register with
 // cases, forecast accuracy and the owner's AI settings. The screen only shows and sends; every rule (who may see a finding, the approval bound to the exact proposal, the kill switch) is the API's.
 // Nothing here writes to another module except through the approval flow: the one thing the AI can create is a purchase requisition DRAFT, which a different person still approves in Purchases.
+import { actionLabel } from '../admin-labels.js';
 import { api, qs } from '../api.js';
 import { action, badge, fmtDate, formDialog, h, table, toast } from '../ui.js';
 import { barChartModel } from '../chart-model.js';
@@ -469,7 +470,7 @@ async function settingsTab(ctx, refresh) {
     h('h3', {}, 'What the AI did this month'),
     table(
       [
-        { title: 'Tool', render: (x) => x.tool },
+        { title: 'Tool', render: (x) => h('div', {}, actionLabel(x.tool), h('div', { class: 'muted small' }, x.tool)) },
         { title: 'Calls', render: (x) => x.calls },
       ],
       s.usage.byTool,

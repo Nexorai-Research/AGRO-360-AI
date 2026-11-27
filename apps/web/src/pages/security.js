@@ -1,5 +1,6 @@
 // M02 UC-025/026 policy, UC-404 events, UC-403 incidents - the franchise security centre.
 import { api, qs } from '../api.js';
+import { actionLabel, roleLabel } from '../admin-labels.js';
 import { securityDashboard } from './security-dashboard.js';
 import { plainText, action, badge, fmtDate, formDialog, h, page, place, section, table, toast } from '../ui.js';
 
@@ -47,23 +48,26 @@ export async function securityPage(ctx) {
       }
       return;
     }
-    const [policy, incidents, events] = await Promise.all([
+    const [policy, incidents, events, users] = await Promise.all([
       api('GET', '/settings/security'),
       api('GET', `/security/incidents${qs({ status: statusFilter })}`),
       api('GET', '/security/events?limit=50'),
+      // names for the event list; a person who may not read users sees the reference instead
+      ctx.perms.includes('identity.user.manage') ? api('GET', '/users?limit=200').catch(() => null) : null,
     ]);
+    const nameOf = new Map((users?.items ?? []).map((u) => [u.id, u.fullName || u.username]));
 
     const minLen = h('input', { type: 'number', min: 8, max: 64, value: policy.minLength });
     const hist = h('input', { type: 'number', min: 3, max: 24, value: policy.historyCount });
     const mfa = h(
       'div',
-      { class: 'checks' },
+      { class: 'checks role-grid' },
       ROLES.map((r) =>
         h(
           'label',
           { class: 'check' },
           h('input', { type: 'checkbox', value: r, checked: policy.mfaRequiredRoles.includes(r) ? true : null }),
-          h('span', {}, r),
+          h('span', {}, roleLabel(r)),
         ),
       ),
     );
@@ -78,7 +82,7 @@ export async function securityPage(ctx) {
           h(
             'p',
             { class: 'muted' },
-            'You can make the rules stricter than the platform minimum (8 characters, last 3 passwords) but never weaker. Enforcement inside the login system is pending decision M02-OD-05/06; the policy is stored and shown here.',
+            'You can make the rules stricter than the platform minimum (8 characters, last 3 passwords) but never weaker. The sign-in service does not apply these password rules yet: the policy is saved and shown here.',
           ),
           h(
             'div',
@@ -113,7 +117,7 @@ export async function securityPage(ctx) {
               'select',
               { onChange: (e) => ((statusFilter = e.target.value), load()) },
               [
-                ['', 'All'],
+                ['', 'All statuses'],
                 ['OPEN', 'Open'],
                 ['INVESTIGATING', 'Investigating'],
                 ['RESOLVED', 'Resolved'],
@@ -148,8 +152,8 @@ export async function securityPage(ctx) {
           table(
             [
               { title: 'When', render: (e) => fmtDate(e.at) },
-              { title: 'Event', render: (e) => e.type },
-              { title: 'User id', render: (e) => e.userRef ?? '-' },
+              { title: 'Event', render: (e) => actionLabel(e.type) },
+              { title: 'User', render: (e) => nameOf.get(e.userId) ?? e.userRef ?? '-' },
               { title: 'Location', render: (e) => place(e) },
             ],
             events.items,

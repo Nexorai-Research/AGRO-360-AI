@@ -1,5 +1,6 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
+import { branchLabel } from '../admin-labels.js';
 import { plainText, action, badge, fmtDate, formDialog, h, liveSearch, page, place, table, toast } from '../ui.js';
 import { usersDashboard } from './admin-dashboards.js';
 import { viewSwitch } from './view-switch.js';
@@ -26,7 +27,12 @@ export async function usersPage(ctx) {
           view.body(() => usersDashboard(ctx, view.back)),
         ),
       );
-    const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, order: 'newest', limit: 50, cursor })}`), api('GET', '/roles')]);
+    const [users, roles, branches] = await Promise.all([
+      api('GET', `/users${qs({ ...filter, order: 'newest', limit: 50, cursor })}`),
+      api('GET', '/roles'),
+      api('GET', '/branches').catch(() => null), // names only: without them the column counts the branches
+    ]);
+    const branchName = new Map((branches?.items ?? []).map((b) => [b.id, b.name]));
     loaded = cursor ? [...loaded, ...users.items] : users.items;
     more = users.next_cursor;
     const roleName = new Map(roles.items.map((r) => [r.id, r.name]));
@@ -47,7 +53,7 @@ export async function usersPage(ctx) {
           },
           { title: 'Mobile', render: (u) => h('span', { class: 'nowrap' }, u.mobile) },
           { title: 'Roles', render: (u) => u.roleIds.map((id) => roleName.get(id) ?? '?').join(', ') || '-' },
-          { title: 'Branches', render: (u) => (u.allBranches ? 'All branches' : u.branchIds.length ? `${u.branchIds.length} assigned` : 'None (no access)') },
+          { title: 'Branches', render: (u) => branchLabel(u, branchName) },
           { title: 'Status', render: (u) => badge(u.status.replace('_', ' '), STATUS_KIND[u.status]) },
           { title: '', heading: 'Actions', render: (u) => rowActions(u, roles.items) },
         ],
@@ -212,8 +218,9 @@ export async function usersPage(ctx) {
   function rowActions(u, roles) {
     const wrap = h('div', { class: 'row-actions grouped' });
     const main = h('div', { class: 'ra-line' });
+    // the two rare actions sit behind "More", so a row stays one line high
     const more = h('div', { class: 'ra-line' });
-    wrap.append(main, more);
+    wrap.append(main);
     main.append(
       action('Edit', () => edit(u, roles)),
       action('Sessions', () => sessions(u)),
@@ -254,6 +261,7 @@ export async function usersPage(ctx) {
         reason('Reset two-factor authentication', 'The user must enrol their authenticator again at next sign-in.', `/users/${u.id}:reset-2fa`, '2FA reset'),
       ),
     );
+    main.append(h('details', { class: 'more-actions' }, h('summary', { class: 'btn small' }, 'More'), more));
     return wrap;
   }
 

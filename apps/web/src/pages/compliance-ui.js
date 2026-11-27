@@ -1,6 +1,6 @@
 // Small helpers shared by the M11 screens (compliance.js and compliance-agri.js): figures, status badges, a period picker, file download and a generic list tab.
 import { api, qs } from '../api.js';
-import { action, badge, downloadBlob, filteredTable, formDialog, h, rowBtns, toast, money as baseMoney } from '../ui.js';
+import { actionGroup, actionRow, action, badge, downloadBlob, filteredTable, formDialog, h, rowBtns, toast, money as baseMoney } from '../ui.js';
 
 export const money = baseMoney; // the one shared formatter (ui.js), re-exported for the screens that already import it from here
 export const amt = (v) => h('span', { class: 'num' }, money(v));
@@ -157,9 +157,7 @@ export async function listTab(
   const rows = Array.isArray(r) ? r : (r[itemsKey] ?? []);
   const workflow = (row) =>
     rowActions.length
-      ? h(
-          'span',
-          { class: 'row-actions' },
+      ? actionRow(
           ...rowActions
             .filter((a) => !a.show || a.show(row))
             .map((a) => {
@@ -179,7 +177,7 @@ export async function listTab(
       ? [
           {
             heading: 'Actions',
-            render: (row) => (rowButtons ? h('div', { class: 'action-groups' }, rowBtns(rowButtons(row, show)), workflow(row)) : workflow(row)),
+            render: (row) => (rowButtons ? actionGroup(rowBtns(rowButtons(row, show)), workflow(row)) : workflow(row)),
           },
         ]
       : []),

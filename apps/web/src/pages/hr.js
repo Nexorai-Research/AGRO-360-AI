@@ -1,7 +1,7 @@
 // M12 Workforce & Payroll: employees, attendance (check-in), leave, salary structures, advances, field visits and the staff performance report. The payroll screens are in hr-payroll.js.
 // Salary and bank details are restricted personal data: the API only sends them to people who hold the salary permission, and the bank number always arrives masked.
 import { api, qs } from '../api.js';
-import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
+import { actionGroup, action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { openEmployeeDashboard } from './record-dashboards.js';
 import { hrDashboard } from './hr-dashboard.js';
@@ -179,9 +179,7 @@ export async function hrPage(ctx) {
             {
               title: 'Actions',
               render: (e) =>
-                h(
-                  'div',
-                  { class: 'action-groups inline' },
+                actionGroup(
                   can('hr.attendance.view') ? action('Dashboard', () => openEmployeeDashboard(ctx, e)) : null,
                   rowActions({
                     view: () => viewEmployee(e),

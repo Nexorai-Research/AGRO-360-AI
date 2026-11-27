@@ -827,6 +827,10 @@ export async function engagementPage(ctx) {
           api('GET', '/crm/consent/purposes'),
           can('privacy.consent.manage') ? api('GET', '/crm/consent/coverage') : { rows: [] },
         ]);
+        const named = new Map((p.items ?? []).map((x) => [x.code, x.name]));
+        const purposeName = (code) => named.get(code) ?? code;
+        const CHANNELS = { SMS: 'SMS', WHATSAPP: 'WhatsApp', EMAIL: 'Email', CALL: 'Phone call' };
+        const channelName = (code) => CHANNELS[code] ?? code;
         return h(
           'div',
           {},
@@ -913,8 +917,8 @@ export async function engagementPage(ctx) {
                 'Coverage: how many customers agreed',
                 table(
                   [
-                    { title: 'Purpose', render: (x) => x.purpose },
-                    { title: 'Channel', render: (x) => x.channel },
+                    { title: 'Purpose', render: (x) => purposeName(x.purpose) },
+                    { title: 'Channel', render: (x) => channelName(x.channel) },
                     { title: 'Agreed', render: (x) => String(x.granted) },
                     { title: 'Of customers', render: () => String(cov.activeCustomers) },
                     { title: '%', render: (x) => `${x.coveragePct}%` },

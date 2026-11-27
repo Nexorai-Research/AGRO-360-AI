@@ -7362,3 +7362,50 @@ tr.row-hl td {
 .breakdown-list li.bl-head .rank {
   font-size: inherit;
 }
+
+/* ---- administration screens: tidier rows, role grid, grouped company form, configuration labels ---- */
+.more-actions > summary {
+  display: block;
+  list-style: none;
+  cursor: pointer;
+}
+.more-actions > summary::-webkit-details-marker {
+  display: none;
+}
+.more-actions[open] > .ra-line {
+  margin-top: 6px;
+}
+.checks.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 16px;
+}
+.form-group h3 {
+  margin: 14px 0 8px;
+  font-size: 0.98rem;
+}
+.cfg-name {
+  min-width: 170px;
+}
+.lang-more summary {
+  margin-top: 6px;
+  cursor: pointer;
+  color: var(--brand);
+  font-size: 0.85rem;
+}
+.lang-more[open] summary {
+  margin-bottom: 6px;
+}
+
+/* the buttons behind "More" in a long row */
+.ra-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 260px;
+}
+/* opening More makes the row taller: the buttons beside it keep their own height */
+.row-actions:has(> .more-actions) {
+  align-items: flex-start;
+}

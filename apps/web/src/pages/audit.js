@@ -1,5 +1,6 @@
 // Franchise audit trail: who did what and when in this franchise. Read-only; the API only ever returns this franchise's events.
 import { api, qs } from '../api.js';
+import { actionLabel } from '../admin-labels.js';
 import { badge, fmtDate, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { auditDashboard } from './admin-dashboards.js';
 import { viewSwitch } from './view-switch.js';
@@ -96,7 +97,11 @@ export async function franchiseAuditPage(ctx) {
         table(
           [
             { title: 'When', hint: 'Time the action happened.', render: (x) => fmtDate(x.at) },
-            { title: 'Action', hint: 'The event or operation that was run, for example identity.user.create.', render: (x) => x.action },
+            {
+              title: 'Action',
+              hint: 'The event or operation that was run. The code under it is what the Action filter takes.',
+              render: (x) => h('div', {}, actionLabel(x.action), h('div', { class: 'muted small' }, x.action)),
+            },
             {
               title: 'User',
               hint: 'Who ran the action: the person, or system for a background job.',

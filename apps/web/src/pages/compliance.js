@@ -514,7 +514,7 @@ export async function compliancePage(ctx) {
       {},
       section(
         'Who is under reverse charge',
-        h('p', { class: 'muted' }, 'Applicability is your configuration, not built in. Ask your tax adviser which suppliers or products to add.'),
+        h('p', { class: 'muted' }, 'You decide who it applies to: nothing is added for you. Ask your tax adviser which suppliers or products to add.'),
         manage
           ? action('Add a rule', async () => {
               const [sup, cats] = await Promise.all([

@@ -1,23 +1,41 @@
 // Platform configuration (M03): per-franchise field configuration (hide / rename / require / reorder optional form fields) and menu configuration (rename and
 // reorder - a menu entry cannot be hidden: access decides what a person sees). Needs org.settings.manage.
 import { api } from '../api.js';
+import { formLabel } from '../admin-labels.js';
 import { forgetFieldConfig } from '../fieldconfig.js';
 import { LANGS } from '../i18n.js';
 import { action, h, page, section, toast } from '../ui.js';
 import { configurationDashboard } from './setup-dashboards.js';
 import { viewSwitch } from './view-switch.js';
 
+const MAIN_LANGS = ['en', 'hi', 'mr'];
 const num = (v) => (v === '' || v === undefined ? null : Number(v));
 
 function labelInputs(current) {
   const inputs = {};
+  for (const [code, name] of LANGS)
+    inputs[code] = h('input', { type: 'text', value: current?.[code] ?? '', placeholder: name, maxlength: 80, 'aria-label': `Label in ${name}` });
+  // the three languages most used here are shown; the others open on demand, so a row is not a screen high
+  const main = LANGS.filter(([code]) => MAIN_LANGS.includes(code));
+  const rest = LANGS.filter(([code]) => !MAIN_LANGS.includes(code));
   const box = h(
     'div',
-    { class: 'lang-labels' },
-    LANGS.map(([code, name]) => {
-      inputs[code] = h('input', { type: 'text', value: current?.[code] ?? '', placeholder: name, maxlength: 80, 'aria-label': `Label in ${name}` });
-      return inputs[code];
-    }),
+    {},
+    h(
+      'div',
+      { class: 'lang-labels' },
+      main.map(([code]) => inputs[code]),
+    ),
+    h(
+      'details',
+      { class: 'lang-more', open: rest.some(([code]) => current?.[code]) ? true : null },
+      h('summary', {}, `More languages (${rest.length})`),
+      h(
+        'div',
+        { class: 'lang-labels' },
+        rest.map(([code]) => inputs[code]),
+      ),
+    ),
   );
   const read = () =>
     Object.fromEntries(
@@ -34,7 +52,7 @@ async function fieldsSection() {
   const pick = h(
     'select',
     { 'aria-label': 'Screen', onChange: () => draw(pick.value) },
-    screens.items.map((s) => h('option', { value: s.screen }, s.screen)),
+    screens.items.map((s) => h('option', { value: s.screen }, formLabel(s.screen))),
   );
 
   async function draw(screen) {
@@ -55,7 +73,7 @@ async function fieldsSection() {
         cells: h(
           'tr',
           {},
-          h('td', {}, h('strong', {}, f.label), f.locked ? h('small', { class: 'muted' }, ' always shown and required') : null),
+          h('td', { class: 'cfg-name' }, h('strong', {}, f.label), f.locked ? h('div', { class: 'muted small' }, 'Always shown and required') : null),
           h('td', {}, visible),
           h('td', {}, required),
           h('td', {}, order),

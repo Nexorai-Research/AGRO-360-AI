@@ -2,8 +2,24 @@
 // Screens only shape the experience; the API authorises and validates every call. Quantities travel as text so no precision is lost.
 // NOT yet exercised in a real browser (see docs/modules/M05-status.md): API behaviour is covered by tests, the screens are not.
 import { api, qs } from '../api.js';
+import { actionLabel } from '../admin-labels.js';
 import { inventoryDashboard } from './inventory-dashboard.js';
-import { action, badge, confirmDialog, filteredTable, formDialog, h, page, peekHandoff, rowBtns, section, toast, viewDialog } from '../ui.js';
+import {
+  actionGroup,
+  action,
+  actionRow,
+  badge,
+  confirmDialog,
+  filteredTable,
+  formDialog,
+  h,
+  page,
+  peekHandoff,
+  rowBtns,
+  section,
+  toast,
+  viewDialog,
+} from '../ui.js';
 
 const TABS = [
   { key: 'dashboard', label: 'Dashboard', need: 'inventory.view' },
@@ -151,7 +167,7 @@ export async function inventoryPage(ctx) {
             x.businessDate,
             movementLabel(x.movementType),
             num(x.qty),
-            x.sourceType ? `${x.sourceType}${x.reasonCode ? ` (${titleCase(x.reasonCode)})` : ''}` : '-',
+            x.sourceType ? `${actionLabel(x.sourceType)}${x.reasonCode ? ` (${titleCase(x.reasonCode)})` : ''}` : '-',
           ]),
         )
       : null;
@@ -291,7 +307,7 @@ export async function inventoryPage(ctx) {
           { title: 'Warehouse', render: (m) => m.warehouseCode },
           { title: 'Qty', render: (m) => num(m.qty) },
           { title: 'Value', render: (m) => (m.value === null ? 'hidden' : money(m.value)) },
-          { title: 'Document', render: (m) => (m.sourceType ? `${m.sourceType}${m.reasonCode ? ` (${titleCase(m.reasonCode)})` : ''}` : '-') },
+          { title: 'Document', render: (m) => (m.sourceType ? `${actionLabel(m.sourceType)}${m.reasonCode ? ` (${titleCase(m.reasonCode)})` : ''}` : '-') },
           { title: 'Running balance', render: (m) => num(m.runningBalance) },
         ],
       }),
@@ -491,9 +507,7 @@ export async function inventoryPage(ctx) {
   }
   function adjustActions(a, viewAdjustment) {
     const deletable = ['DRAFT', 'SUBMITTED'].includes(a.status) && has('inventory.adjust.create');
-    return h(
-      'div',
-      { class: 'action-groups' },
+    return actionGroup(
       rowBtns([
         { label: 'View', run: () => viewAdjustment(a) },
         { label: 'Edit', disabled: true, why: 'An adjustment cannot be edited. Delete the draft and raise a new one.' },
@@ -510,9 +524,7 @@ export async function inventoryPage(ctx) {
           },
         },
       ]),
-      h(
-        'span',
-        { class: 'row-actions' },
+      actionRow(
         a.status === 'DRAFT' && has('inventory.adjust.create')
           ? action('Submit', () => api('POST', `/inventory/adjustments/${a.id}/submit`), { after: refresh })
           : null,
@@ -802,16 +814,14 @@ export async function inventoryPage(ctx) {
             {
               heading: 'Actions',
               render: (x) =>
-                h(
-                  'div',
-                  { class: 'action-groups' },
+                actionGroup(
                   rowBtns([
                     { label: 'View', run: () => viewExt(x) },
                     { label: 'Edit', disabled: true, why: 'A request cannot be edited. Approve or reject it, then raise a new one.' },
                     { label: 'Delete', danger: true, disabled: true, why: 'A request is decided with Approve or Reject; it is not deleted.' },
                   ]),
                   has('inventory.batch.extend.approve')
-                    ? h('span', { class: 'row-actions' }, [
+                    ? actionRow([
                         action(
                           'Approve',
                           async () => {
@@ -855,9 +865,7 @@ export async function inventoryPage(ctx) {
         await refresh();
       }
     };
-    return h(
-      'div',
-      { class: 'action-groups' },
+    return actionGroup(
       rowBtns([
         { label: 'View', run: () => viewBatch(b) },
         {
@@ -874,9 +882,7 @@ export async function inventoryPage(ctx) {
           why: 'A batch is never deleted (it is part of the stock history). Block it, or write the stock off under Transfers.',
         },
       ]),
-      h(
-        'span',
-        { class: 'row-actions' },
+      actionRow(
         b.status === 'ACTIVE' && has('inventory.batch.manage')
           ? action(
               'Block',
@@ -967,7 +973,7 @@ export async function inventoryPage(ctx) {
         h(
           'p',
           { class: 'muted small' },
-          'Alerts open once per product and branch and close themselves when stock recovers. Sending them by SMS/WhatsApp needs the communications module (not built).',
+          'Alerts open once per product and branch and close themselves when stock recovers. Sending them by SMS or WhatsApp is not available yet.',
         ),
       ),
       section(

@@ -148,7 +148,7 @@ export function openProductDashboard(ctx, p) {
       attempt(true, () => allRows('/inventory/batches', { product: p.id, withStockOnly: 'true' })),
       attempt(true, () => allRows(`/inventory/products/${p.id}/movements`, { from: since, to: today })),
       attempt(ctx.perms.includes('reports.sales'), () =>
-        api('GET', `/reports/sales/analysis${qs({ from: since, to: today, groupBy: 'product', limit: 5000 })}`),
+        api('GET', `/reports/sales/analysis${qs({ from: since, to: today, groupBy: 'product', limit: 2000 })}`),
       ),
     ]);
     const m = productModel({ stock: stock.data?.items, batches: batches.data?.items, movements: moves.data?.items }, { today });

@@ -18,7 +18,21 @@ const LIMITS = [
   ['credit_limit_amount', 'Credit limit you may set (amount)'],
 ];
 
-const AREA_NAMES = { ai: 'AI', crm: 'CRM', gst: 'GST', kyc: 'KYC', hr: 'HR', erp: 'ERP', api: 'API', sms: 'SMS', mfa: 'MFA' };
+const AREA_NAMES = {
+  pos: 'Billing counter',
+  org: 'Organisation',
+  agri: 'Agriculture',
+  comms: 'Messages',
+  ai: 'AI',
+  crm: 'CRM',
+  gst: 'GST',
+  kyc: 'KYC',
+  hr: 'HR',
+  erp: 'ERP',
+  api: 'API',
+  sms: 'SMS',
+  mfa: 'MFA',
+};
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const words = (s) => s.replace(/[._-]+/g, ' ').trim();
 /** "pricing" -> "Pricing", "ai" -> "AI" */

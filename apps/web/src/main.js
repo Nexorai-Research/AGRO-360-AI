@@ -24,6 +24,7 @@ import { settingsPage } from './pages/settings.js';
 import { securityPage } from './pages/security.js';
 import { franchiseAuditPage } from './pages/audit.js';
 import { documentsPage } from './pages/documents.js';
+import { integrationPage } from './pages/integration.js';
 import { configurationPage } from './pages/configuration.js';
 import { importHistoryPage } from './pages/import-history.js';
 import { openGstCalculator } from './pages/gst-calculator.js';
@@ -53,6 +54,14 @@ const TENANT_ROUTES = [
   { group: 'Administration', path: 'observability', label: OBSERVABILITY_NAME, page: observabilityPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'audit-log', label: 'Audit trail', page: franchiseAuditPage, need: 'identity.security.manage' },
   { group: 'Administration', path: 'documents', label: 'Documents', page: documentsPage, need: 'org.document.view' },
+  {
+    group: 'Administration',
+    path: 'integrations',
+    label: 'Integrations',
+    page: integrationPage,
+    need: undefined,
+    any: ['integration.health.view', 'integration.job.view', 'integration.connector.manage', 'integration.payment.use', 'integration.device.use'],
+  },
   { group: 'Operations', path: 'products', label: 'Products', page: productsPage, need: 'product.view' },
   { group: 'Operations', path: 'inventory', label: 'Inventory', page: inventoryPage, need: 'inventory.view' },
   { group: 'Operations', path: 'purchase', label: 'Purchases', page: purchasePage, need: 'purchase.view' },

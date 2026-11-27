@@ -6,6 +6,7 @@ import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
 import {
   action,
+  actionRow,
   badge,
   confirmDialog,
   downloadBlob,
@@ -2525,9 +2526,7 @@ export function complaintTable(items, can, refresh) {
         title: '',
         render: (c) =>
           can('customer.complaint.resolve')
-            ? h(
-                'span',
-                { class: 'row-actions' },
+            ? actionRow(
                 ...(NEXT[c.status] ?? []).map((to) =>
                   action(
                     to === 'IN_PROGRESS' ? (['RESOLVED', 'CLOSED'].includes(c.status) ? 'Reopen' : 'Start') : to === 'RESOLVED' ? 'Resolve' : 'Close',

@@ -5,7 +5,22 @@ import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
-import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, peekHandoff, rowBtns, table, toast, viewDialog } from '../ui.js';
+import {
+  actionGroup,
+  action,
+  badge,
+  confirmDialog,
+  filteredTable,
+  fmtDate,
+  formDialog,
+  h,
+  page,
+  peekHandoff,
+  rowBtns,
+  table,
+  toast,
+  viewDialog,
+} from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 import { openCashDashboard } from './record-dashboards.js';
@@ -156,7 +171,19 @@ export async function salesPage(ctx) {
   };
   const show = async () => {
     nav.replaceChildren(
-      ...tabs.map(([k, label]) => h('button', { class: `btn small${k === tab ? ' primary' : ''}`, onClick: () => ((tab = k), show()) }, label)),
+      ...tabs.map(([k, label]) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            class: `tab${k === tab ? ' on' : ''}`,
+            'aria-selected': k === tab ? 'true' : 'false',
+            onClick: () => ((tab = k), show()),
+          },
+          label,
+        ),
+      ),
     );
     view.replaceChildren(h('p', { class: 'muted' }, 'Loading...'));
     try {
@@ -166,7 +193,7 @@ export async function salesPage(ctx) {
     }
     loadBanner();
   };
-  const nav = h('div', { class: 'actions' });
+  const nav = h('div', { class: 'tabs', role: 'tablist' });
 
   // ---- counter (UC-111 / 112 / 114 / 116 / 117 / 121) ----------------------------------------------------------------------------------------
   const cart = { branchId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null }; // reservation: stock held for this customer that this bill takes (UC-082)
@@ -702,9 +729,7 @@ export async function salesPage(ctx) {
         {
           heading: 'Actions',
           render: (i) =>
-            h(
-              'div',
-              { class: 'action-groups' },
+            actionGroup(
               rowBtns([
                 { label: 'View', run: () => viewInvoice(i) },
                 { label: 'Edit', disabled: true, why: 'A finalized invoice cannot be edited. Use Return for a correction, or Delete to cancel it.' },
@@ -941,9 +966,7 @@ export async function salesPage(ctx) {
           {
             heading: 'Actions',
             render: (x) =>
-              h(
-                'div',
-                { class: 'action-groups' },
+              actionGroup(
                 rowBtns([
                   { label: 'View', run: () => viewReceipt(x) },
                   {
