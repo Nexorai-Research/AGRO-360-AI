@@ -4,6 +4,8 @@ import { api } from '../api.js';
 import { forgetFieldConfig } from '../fieldconfig.js';
 import { LANGS } from '../i18n.js';
 import { action, h, page, section, toast } from '../ui.js';
+import { configurationDashboard } from './setup-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 const num = (v) => (v === '' || v === undefined ? null : Number(v));
 
@@ -160,5 +162,13 @@ async function menuSection() {
 }
 
 export async function configurationPage(ctx) {
-  ctx.mount(page('Configuration', 'Tailor forms and the menu for your franchise.', await fieldsSection(), await menuSection()));
+  const root = h('div');
+  const view = viewSwitch('Forms & menu', () => draw());
+  const SUBTITLE = 'Tailor forms and the menu for your franchise.';
+  async function draw() {
+    const body = view.on ? [view.body(() => configurationDashboard(ctx, view.back))] : [await fieldsSection(), await menuSection()];
+    root.replaceChildren(page('Configuration', SUBTITLE, view.tabs(), ...body));
+  }
+  await draw();
+  ctx.mount(root);
 }

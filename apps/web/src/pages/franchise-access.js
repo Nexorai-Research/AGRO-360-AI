@@ -3,6 +3,8 @@
 import { api } from '../api.js';
 import { badge, h, page, toast } from '../ui.js';
 import { accessEditor } from './access.js';
+import { accessDashboard } from './platform-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 export async function franchiseAccessPage(ctx) {
   const root = h('div');
@@ -86,11 +88,29 @@ export async function franchiseAccessPage(ctx) {
     });
   }
 
+  const view = viewSwitch('Access', () => draw());
+  const SUBTITLE =
+    'Choose a franchise, then switch on the menus, pages and features it should get. There are no plans: a franchise sees exactly what you give it here.';
+  const openOne = async (id) => {
+    await view.back();
+    await choose(id).catch((e) => toast(e.message, 'err'));
+  };
+
   function draw() {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'Access control',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => accessDashboard(ctx, view.back, openOne)),
+        ),
+      );
     root.replaceChildren(
       page(
         'Access control',
-        'Choose a franchise, then switch on the menus, pages and features it should get. There are no plans: a franchise sees exactly what you give it here.',
+        SUBTITLE,
+        view.tabs(),
         h(
           'div',
           { class: 'ac' },
