@@ -12,6 +12,8 @@ export interface Cfg {
   cliPath: string;
   /** G22 / ACR-010: whether the model may ask for BUSINESS WRITES (class C tools: record_payment, add_customer). Off unless ASSISTANT_ALLOW_CHAT_WRITES=true: client-side confirmation is not server-side approval (WP-T3b). */
   allowWrites?: boolean;
+  /** D-T3b-04: the owner's limit for one receipt recorded through chat (ASSISTANT_CHAT_RECEIPT_LIMIT). Null or absent refuses every chat receipt (fail closed). */
+  chatReceiptLimit?: string | null;
 }
 
 /** The tools the browser knows how to run. A name here must exist in apps/web/src/assistant-tools.js. */

@@ -102,8 +102,10 @@ export class AssistantOrchestrator {
   }
 
   /** G22: business writes through the assistant (class C tools, and the browser's own typed write commands) are allowed only when the server says so; anything else is blocked. */
-  capabilities(): { chatWrites: boolean } {
-    return { chatWrites: this.cfg?.allowWrites === true };
+  capabilities(): { chatWrites: boolean; approvalRequired: boolean } {
+    const on = this.cfg?.allowWrites === true;
+    // ACR-015: when chat writes are on, every one of them goes through the server-side proposal, approval and execution; with them off there is nothing to approve
+    return { chatWrites: on, approvalRequired: on };
   }
 
   /** The answer of the model to the conversation so far: { content: blocks, stopReason, versions }. Every signed-in person may use it; what its tools can do is decided by the API. */

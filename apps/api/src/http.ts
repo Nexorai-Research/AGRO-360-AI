@@ -137,6 +137,8 @@ const STATUS: Record<string, number> = {
   IDEMPOTENCY_KEY_REUSED: 422,
   IDEMPOTENCY_IN_PROGRESS: 409,
   FORBIDDEN: 403,
+  // WP-T3b ACR-014: business writes through the assistant are switched off on this server
+  AI_WRITES_DISABLED: 403,
   MFA_REQUIRED: 403,
   FRESH_AUTH_REQUIRED: 403,
   NOT_FOUND: 404,
@@ -526,4 +528,29 @@ export function singleValued<T>(q: unknown, allowed: readonly string[]): T {
 export function requireFreshAuth(req: AuthedRequest, maxAgeSeconds = 900, now = Date.now()): void {
   if (req.authTime === undefined) return;
   if (now / 1000 - req.authTime > maxAgeSeconds) throw new DomainError('FRESH_AUTH_REQUIRED', 'please confirm it is you: sign in again to continue');
+}
+
+/** Largest accepted lead of `auth_time` over the server clock, in seconds. A claim from the future is not a recent login. */
+const AUTH_TIME_SKEW_SECONDS = 60;
+/**
+ * The STRICT step-up check (WP-T3b, D-T3b-05). Unlike `requireFreshAuth`, a token with no `auth_time`, or with one that is not a finite number, or that lies in the future, does NOT
+ * pass: the sign-in age cannot be judged, so the answer is "sign in again". `requireFreshAuth` is unchanged and keeps its fail-open behaviour for its existing callers.
+ * Observed on 2026-11-25: a development password-grant token from the realm carries no `auth_time`, so this check refuses such a token by design.
+ */
+export function requireStrictFreshAuth(req: AuthedRequest, maxAgeSeconds = 900, now = Date.now()): void {
+  const t = req.authTime;
+  const again = (): DomainError => new DomainError('FRESH_AUTH_REQUIRED', 'please confirm it is you: sign in again to continue');
+  if (typeof t !== 'number' || !Number.isFinite(t)) throw again();
+  if (t > now / 1000 + AUTH_TIME_SKEW_SECONDS) throw again();
+  if (now / 1000 - t > maxAgeSeconds) throw again();
+}
+
+/** True when the strict check passes (the form the assistant approval needs: the application layer receives a yes or a no). */
+export function strictFreshAuthOk(req: AuthedRequest, maxAgeSeconds = 900, now = Date.now()): boolean {
+  try {
+    requireStrictFreshAuth(req, maxAgeSeconds, now);
+    return true;
+  } catch {
+    return false;
+  }
 }

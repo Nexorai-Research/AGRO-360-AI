@@ -11,6 +11,7 @@ import { startCrmScheduler } from './scheduler.ts';
 import type { IntegrationRuntime } from './scheduler.ts';
 import { fetchSender, fileBackupStore } from './integration-runtime.ts';
 import { configureErrorSink } from './error-sink.ts';
+import { ASSISTANT_INTEGRITY_CHECKS } from '#ai';
 
 // Optional file holding only the AI assistant key (ANTHROPIC_API_KEY=...), git-ignored; real environment variables win over it.
 try {
@@ -33,6 +34,8 @@ const integration: IntegrationRuntime | null = cfg.integrationSecret
       backups: { secret: cfg.integrationSecret, store: cfg.backupDir ? fileBackupStore(cfg.backupDir) : null },
       messageSender,
       weather: weatherProvider,
+      // WP-T3b monitoring consumer: EXECUTED assistant proposals without their execute_ok event become CRITICAL integrity findings (and so the existing integrity alert)
+      extraChecks: [...ASSISTANT_INTEGRITY_CHECKS],
     }
   : null;
 const app = await createApp({

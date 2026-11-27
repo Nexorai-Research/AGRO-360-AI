@@ -15,7 +15,7 @@ import type { ProposalCaller, ProposeInput } from '../../modules/ai/src/applicat
 import { PROPOSAL_TTL_MS, checkApprove, checkExecute } from '../../modules/ai/src/domain/assistant-proposal.ts';
 import { payloadHash } from '../../modules/ai/src/domain/approval.ts';
 
-// WP-T3b first application slice against a real PostgreSQL (migration 0099): propose, get and cancel. Nothing here approves or executes, and every test that could
+// WP-T3b first application slice against a real PostgreSQL (migration 0100): propose, get and cancel. Nothing here approves or executes, and every test that could
 // let a business write slip through counts the business tables before and after.
 let db: TestDb;
 let w: World;
@@ -29,10 +29,17 @@ after(async () => {
   await db.drop();
 });
 
-const T0 = Date.parse('2026-12-01T10:00:00Z');
+// the proposal's birth time is the database clock (N6), so the simulated clock of these tests starts at the real time
+const T0 = Date.now();
 const MIN = 60_000;
 const as = (world: World, actorId: string) => ({ ...world.ctx, actorId });
 const run = <T>(world: World, actor: string, fn: (tx: Tx) => Promise<T>) => withTenant(db.app, as(world, actor), fn);
+/** Raw SQL as a person, bound the way the application functions bind (the database policies need it; an unbound statement sees no rows). */
+const bound = <T>(world: World, actor: string, fn: (tx: Tx) => Promise<T>) =>
+  run(world, actor, async (tx) => {
+    await tx.query(`SELECT set_config('app.actor_id', $1, true)`, [actor]);
+    return fn(tx);
+  });
 const caller = (extra: Partial<ProposalCaller> = {}): ProposalCaller => ({
   permissions: ['ai.assistant.use', 'customer.create', 'receipt.create'],
   branchScope: [],
@@ -51,6 +58,7 @@ const customerInput = (o: Partial<ProposeInput> = {}, name = 'Ramesh Patil'): Pr
   toolVersion: 1,
   policyVersion: 'ai-policy-1',
   chatReceiptLimit: 10000,
+  writesEnabled: true,
   ...o,
 });
 const receiptInput = (world: World, amount: unknown = '500.00', o: Partial<ProposeInput> = {}): ProposeInput => ({
@@ -66,6 +74,7 @@ const receiptInput = (world: World, amount: unknown = '500.00', o: Partial<Propo
   toolVersion: 1,
   policyVersion: 'ai-policy-1',
   chatReceiptLimit: 10000,
+  writesEnabled: true,
   ...o,
 });
 const code = async (p: Promise<unknown>): Promise<string> => {
@@ -79,11 +88,11 @@ const code = async (p: Promise<unknown>): Promise<string> => {
 const sqlState = code;
 const count = async (table: string, world: World = w) =>
   Number((await db.admin.query<{ n: string }>(`SELECT count(*) AS n FROM ${table} WHERE tenant_id = $1`, [world.tenantId])).rows[0]!.n);
-const rowOf = (id: string) => db.admin.query(`SELECT * FROM ai.assistant_proposal WHERE id = $1`, [id]).then((r) => r.rows[0]);
+const rowOf = (id: string) => db.admin.query(`SELECT * FROM ai.assistant_write_proposal WHERE id = $1`, [id]).then((r) => r.rows[0]);
 const eventsOf = (id: string) =>
   db.admin
     .query<{ event: string; from_state: string | null; to_state: string | null }>(
-      `SELECT event, from_state, to_state FROM ai.assistant_proposal_event WHERE proposal_id = $1 ORDER BY at, id`,
+      `SELECT event, from_state, to_state FROM ai.assistant_write_proposal_event WHERE proposal_id = $1 ORDER BY at, id`,
       [id],
     )
     .then((r) => r.rows);
@@ -91,7 +100,7 @@ const openCount = async (world: World, actor: string) =>
   Number(
     (
       await db.admin.query<{ n: string }>(
-        `SELECT count(*) AS n FROM ai.assistant_proposal WHERE tenant_id = $1 AND actor_id = $2 AND state IN ('PENDING','APPROVED')`,
+        `SELECT count(*) AS n FROM ai.assistant_write_proposal WHERE tenant_id = $1 AND actor_id = $2 AND state IN ('PENDING','APPROVED')`,
         [world.tenantId, actor],
       )
     ).rows[0]!.n,
@@ -131,7 +140,7 @@ test('a valid proposal is created for the authenticated person, bound to the has
 
 test('an invalid proposal is refused and leaves nothing behind', async () => {
   const me = uuidv7();
-  const open = await count('ai.assistant_proposal');
+  const open = await count('ai.assistant_write_proposal');
   const attempts: Array<[string, string, () => Promise<unknown>]> = [
     [
       'unknown field',
@@ -172,7 +181,7 @@ test('an invalid proposal is refused and leaves nothing behind', async () => {
     ],
   ];
   for (const [name, expected, call] of attempts) assert.equal(await code(call()), expected, name);
-  assert.equal(await count('ai.assistant_proposal'), open, 'no proposal row was written by any refused attempt');
+  assert.equal(await count('ai.assistant_write_proposal'), open, 'no proposal row was written by any refused attempt');
 });
 
 test('the payload is bound by its normalised form: the same arguments give the same hash, whatever the spelling; the stored row cannot be altered', async () => {
@@ -185,7 +194,7 @@ test('the payload is bound by its normalised form: the same arguments give the s
   const v2 = await run(w, b, (tx) => proposeAssistantWrite(tx, caller(), mk('500.00'), T0));
   assert.equal(v1.payloadHash, v2.payloadHash, '500 and "500.00" are one payload');
   const rec = await run(w, a, (tx) => loadOwnedProposalRecord(tx, v1.id));
-  const upd = (set: string) => sqlState(run(w, a, (tx) => tx.query(`UPDATE ai.assistant_proposal SET ${set} WHERE id = $1`, [v1.id])));
+  const upd = (set: string) => sqlState(bound(w, a, (tx) => tx.query(`UPDATE ai.assistant_write_proposal SET ${set} WHERE id = $1`, [v1.id])));
   assert.equal(await upd(`payload = '{"amount":"9999.00"}'`), '23000', 'the payload cannot be changed');
   assert.equal(await upd(`payload_hash = '${'c'.repeat(64)}'`), '23000', 'the hash cannot be changed');
   assert.equal(await upd(`actor_id = gen_random_uuid()`), '23000', 'the owner cannot be changed');
@@ -207,12 +216,16 @@ test('tenant isolation: another franchise cannot see or cancel the proposal, eve
   assert.equal((await rowOf(v.id)).state, 'PENDING', 'the other franchise did not supersede it');
 });
 
-test('per-person visibility (E3): inside one franchise only the proposing person can read or cancel; the tenant-level policy alone would let others read the row', async () => {
+test('per-person visibility (E3): inside one franchise only the proposing person can read or cancel, in the application and in the database', async () => {
   const me = uuidv7();
   const colleague = uuidv7();
   const v = await run(w, me, (tx) => proposeAssistantWrite(tx, caller(), customerInput(), T0));
-  const seenByRls = await run(w, colleague, (tx) => tx.query(`SELECT id FROM ai.assistant_proposal WHERE id = $1`, [v.id]));
-  assert.equal(seenByRls.rowCount, 1, 'documents the gap: row-level security is by tenant only, so the application layer must restrict');
+  const seenByRls = await bound(w, colleague, (tx) => tx.query(`SELECT id FROM ai.assistant_write_proposal WHERE id = $1`, [v.id]));
+  assert.equal(
+    seenByRls.rowCount,
+    0,
+    'the database policy alone already hides the proposal from the colleague (decision R-A); the application filter is a second layer',
+  );
   const missing = await code(run(w, colleague, (tx) => getAssistantProposal(tx, uuidv7(), T0)));
   const foreign = await code(run(w, colleague, (tx) => getAssistantProposal(tx, v.id, T0)));
   assert.equal(foreign, 'NOT_FOUND');
@@ -266,7 +279,7 @@ test('cancel: the owner cancels once, repeating changes nothing, and a cancelled
   assert.throws(() => checkApprove(rec, c, rec.payloadHash), { code: 'INVALID_TRANSITION' });
   assert.throws(() => checkExecute(rec, c), { code: 'INVALID_TRANSITION' });
   assert.equal(
-    await sqlState(run(w, me, (tx) => tx.query(`UPDATE ai.assistant_proposal SET state = 'APPROVED' WHERE id = $1`, [v.id]))),
+    await sqlState(bound(w, me, (tx) => tx.query(`UPDATE ai.assistant_write_proposal SET state = 'APPROVED' WHERE id = $1`, [v.id]))),
     '23000',
     'the database also refuses the way back',
   );
@@ -287,7 +300,9 @@ test('expiry (E7): an expired open proposal reads as EXPIRED, cannot be cancelle
   const c = { tenantId: w.tenantId, actorId: me, permissions: caller().permissions, branchScope: [], now: late };
   assert.throws(() => checkApprove(rec, c, rec.payloadHash), { code: 'INVALID_TRANSITION' }, 'an expired proposal cannot be approved');
   const fresh = await run(w, me, (tx) => proposeAssistantWrite(tx, caller(), customerInput(), late));
-  assert.equal(fresh.state, 'PENDING', 'a new proposal after expiry works');
+  // the simulated clock `late` is ahead of the database clock that now decides the new proposal's lifetime, so the new one is judged by the real time
+  assert.equal((await rowOf(fresh.id)).state, 'PENDING', 'a new proposal after expiry works');
+  assert.equal((await run(w, me, (tx) => getAssistantProposal(tx, fresh.id))).state, 'PENDING');
   assert.equal((await rowOf(v.id)).state, 'EXPIRED', 'the old one is now closed as EXPIRED');
   assert.equal((await rowOf(v.id)).superseded_by, null, 'expiry is not supersession');
   assert.deepEqual(
@@ -328,10 +343,16 @@ test('concurrency: simultaneous proposals by one person queue instead of failing
   );
   assert.equal(new Set(made.map((m) => m.id)).size, 6, 'every call succeeded with its own proposal (no unique-index failure)');
   assert.equal(await openCount(w, me), 1, 'exactly one open proposal remains');
-  const rows = await db.admin.query<{ state: string }>(`SELECT state FROM ai.assistant_proposal WHERE tenant_id = $1 AND actor_id = $2`, [w.tenantId, me]);
+  const rows = await db.admin.query<{ state: string }>(`SELECT state FROM ai.assistant_write_proposal WHERE tenant_id = $1 AND actor_id = $2`, [
+    w.tenantId,
+    me,
+  ]);
   assert.deepEqual(rows.rows.map((r) => r.state).sort(), ['PENDING', 'SUPERSEDED', 'SUPERSEDED', 'SUPERSEDED', 'SUPERSEDED', 'SUPERSEDED']);
   const live = (
-    await db.admin.query<{ id: string }>(`SELECT id FROM ai.assistant_proposal WHERE tenant_id = $1 AND actor_id = $2 AND state = 'PENDING'`, [w.tenantId, me])
+    await db.admin.query<{ id: string }>(`SELECT id FROM ai.assistant_write_proposal WHERE tenant_id = $1 AND actor_id = $2 AND state = 'PENDING'`, [
+      w.tenantId,
+      me,
+    ])
   ).rows[0]!.id;
   const results = await Promise.all([
     ...Array.from({ length: 4 }, () => run(w, me, (tx) => cancelAssistantProposal(tx, caller(), live, T0 + MIN))),
