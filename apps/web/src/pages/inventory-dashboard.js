@@ -47,7 +47,7 @@ export async function inventoryDashboard(ctx, go) {
       icon: 'calendar',
       label: 'Expiring in 90 days',
       value: expiry ? worth(expiry) : '—',
-      note: expiry ? `${batches(expiry.count)} with stock` : 'Could not load',
+      note: !expiry ? 'Could not load' : expiry.count === 1 ? '1 batch with stock' : `${expiry.count} batches with stock`,
       open: () => go('expiry'),
     }),
     tile({

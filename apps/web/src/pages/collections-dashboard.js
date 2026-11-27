@@ -28,7 +28,7 @@ export async function collectionsDashboard(ctx, show) {
       icon: 'wallet',
       label: 'Total dues',
       value: rs(dues.total),
-      note: `${dues.debtorCount} customers owe${dues.advance ? ` · advance held ${rs(dues.advance)}` : ''}`,
+      note: dues.advance ? `${dues.debtorCount} customers owe · advance held ${rs(dues.advance)}` : `${dues.debtorCount} customers owe`,
       open: () => show('aging'),
     }),
     tile({

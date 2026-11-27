@@ -190,6 +190,22 @@ const WORDS = [
   'Cashier',
   'Accountant',
   'Auditor',
+  // codes the dashboards turn into words
+  'Login success',
+  'Login failed',
+  'Account locked',
+  'Token reuse',
+  'Password reset',
+  'Mfa changed',
+  'Permission denied',
+  'Credit extension',
+  'Transaction',
+  'Stock out',
+  'Slow stock',
+  'Delivered',
+  'Product quality',
+  'Insecticide',
+  'Escalated supplier',
 ];
 for (const w of WORDS) phrases.add(w);
 
