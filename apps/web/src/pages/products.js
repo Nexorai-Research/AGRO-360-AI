@@ -1,6 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { productsDashboard } from './products-dashboard.js';
+import { openProductDashboard } from './record-dashboards.js';
 import { api, qs } from '../api.js';
 import {
   plainText,
@@ -636,6 +637,7 @@ export async function productsPage(ctx) {
           },
           'Back to list',
         ),
+        can('inventory.view') ? action('Dashboard', () => openProductDashboard(ctx, p)) : null,
         can('product.update')
           ? action(
               'Edit',

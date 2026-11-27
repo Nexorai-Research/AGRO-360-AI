@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { action, badge, confirmDialog, filteredTable, fmtDate, formDialog, h, page, peekHandoff, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
+import { openCashDashboard } from './record-dashboards.js';
 import { salesDashboard } from './sales-dashboard.js';
 
 // the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
@@ -1109,6 +1110,7 @@ export async function salesPage(ctx) {
         'div',
         { class: 'actions' },
         action('Open shift', open, { cls: 'btn primary', after: show }),
+        action('Cash dashboard', () => openCashDashboard(ctx, new Map(schedules.map((s) => [s.branchId, s.branchName])))),
         can('pos.dayend') ? action('Day-end', dayEnd, { after: show }) : null,
       ),
       filteredTable({

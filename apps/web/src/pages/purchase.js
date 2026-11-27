@@ -4,6 +4,7 @@ import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, filteredTable, formDialog, h, page, rowBtns, table, toast, viewDialog } from '../ui.js';
 import { money } from '../ui.js';
 import { showEntries } from './finance.js';
+import { openSupplierDashboard } from './record-dashboards.js';
 import { purchaseDashboard } from './purchase-dashboard.js';
 
 const KIND = {
@@ -300,6 +301,7 @@ export async function purchasePage(ctx) {
         'div',
         { class: 'row-actions' },
         action('View', () => viewSupplier(s)),
+        action('Dashboard', () => openSupplierDashboard(ctx, s)),
         can('purchase.supplier.ledger.view') ? action('Ledger', () => supplierLedger(s)) : null,
         action('Bank', () => banks(s)),
         can('purchase.supplier.manage') ? action('Edit', () => create(s)) : null,
