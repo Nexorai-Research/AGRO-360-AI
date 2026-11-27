@@ -4462,13 +4462,6 @@ button.tile.interactive.selected {
 .pd-rank li.pd-hot:focus-visible .pd-bar i {
   filter: brightness(1.2) saturate(1.1);
 }
-.pd-rank li.pd-hot:hover .pd-bar,
-.pd-rank li.pd-hot:focus-visible .pd-bar {
-  height: 9px;
-}
-.pd-bar {
-  transition: height 0.15s ease;
-}
 .pd-ring {
   overflow: visible;
 }

@@ -5,6 +5,7 @@
 import { api } from '../api.js';
 import { h, sendHandoff, toast } from '../ui.js';
 import { ico } from '../icons.js';
+import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 import { getLang } from '../i18n.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -189,26 +190,36 @@ function interactive(el, { label, onPick, onShow, onHide }) {
 }
 
 /** Ranked bars (customers who owe, biggest stock lines): each row is a link with a tooltip. rows: { name, shown, total, note? }. */
-export function rankList(items, { warm = false, tip, pick, label }) {
+export function rankList(items, { warm = false, tip, pick, label, rank = true }) {
   const max = Math.max(...items.map((r) => r.total), 1);
+  // a list whose colours already mean something (age, severity, stock state) or that runs in time keeps its order and colours
+  const ordered = rank && !items.some((r) => r.tone) && !isSequence(items.map((r) => r.name)) ? byRank(items, (r) => r.total) : asTheyCome(items);
   const wrap = h('div', { class: 'pd-chart-wrap' });
   const t = hoverTip(wrap);
   const list = h(
     'ul',
     { class: 'pd-rank' },
-    items.map((r) => {
-      const fill = h('i', {});
-      fill.style.width = r.total > 0 ? `${Math.max(4, (r.total / max) * 100)}%` : '0'; // nothing owed draws no bar
+    ordered.map(({ row: r, step }) => {
       const li = h(
         'li',
         {},
-        h('div', {}, h('span', {}, r.name), h('b', {}, r.shown)),
-        h('span', { class: `pd-bar${warm ? ' warm' : ''}${r.tone ? ` ${r.tone}` : ''}` }, fill),
+        h('span', { class: 'rk-name', title: r.name }, r.name),
+        h(
+          'span',
+          { class: 'hb-track' },
+          bar(h('span', { class: `pd-bar${warm ? ' warm' : ''}${r.tone ? ` ${r.tone}` : ''}` }, h('i', {})), barShare(r.total, max)), // nothing owed draws no bar
+          h('b', {}, r.shown),
+        ),
         r.note ? h('small', { class: 'late' }, r.note) : null,
       );
       const [title, rows, hint] = tip(r);
+      rankColour(li, step);
       return interactive(li, { label: label(r), onPick: () => pick(r), onShow: (e) => t.show(title, rows, e, li, hint), onHide: t.hide });
     }),
+  );
+  scaleBars(
+    list,
+    items.map((r) => r.shown),
   );
   wrap.append(list);
   return wrap;
@@ -1335,7 +1346,7 @@ export async function homePage(ctx, who = 'there') {
           draw: (rows) => {
             if (!rows.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
             return rankList(
-              rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null, tone: r.late > 0 ? 'tone-red' : '' })),
+              rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null })), // overdue is said in the note; the colour shows the place
               {
                 warm: true,
                 label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,

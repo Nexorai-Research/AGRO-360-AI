@@ -5,6 +5,7 @@ import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, iconAction, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
+import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 
 const nf = new Intl.NumberFormat();
 const num = (v) => (v === null || v === undefined ? '-' : nf.format(v));
@@ -65,7 +66,7 @@ function tile(label, value, note, kind, { onClick, hint, active } = {}) {
   );
 }
 
-/** Horizontal bars from one common zero. `rows` = [{ label, value, note }]. Built from <progress> so no inline style is needed (strict CSP). */
+/** Horizontal bars from one common zero. `rows` = [{ label, value, note }]. */
 /**
  * A small floating tooltip kept inside `wrap` (which must be positioned). show(lines, event, target) fills and places it near the pointer, or above the target for the keyboard; hide() removes it.
  * Positioned with the style properties (allowed by the page's style policy), never with inline style markup.
@@ -93,10 +94,15 @@ function floatTip(wrap) {
 function bars(rows, { empty = 'Nothing yet.', onPick, hint, tip } = {}) {
   if (!rows.length) return h('p', { class: 'empty' }, empty);
   const max = Math.max(1, ...rows.map((r) => r.value));
+  const ordered = isSequence(rows.map((r) => r.label)) ? asTheyCome(rows) : byRank(rows, (r) => r.value);
   const wrap = h('div', { class: 'bars obs-hover-wrap' });
   const t = floatTip(wrap);
+  scaleBars(
+    wrap,
+    rows.map((r) => r.note ?? num(r.value)),
+  );
   wrap.prepend(
-    ...rows.map((r) => {
+    ...ordered.map(({ row: r, step }) => {
       const row = h(
         'div',
         {
@@ -112,8 +118,12 @@ function bars(rows, { empty = 'Nothing yet.', onPick, hint, tip } = {}) {
             : { tabindex: 0 }),
         },
         h('span', { class: 'bar-label', title: r.label }, r.label),
-        h('progress', { max, value: r.value, 'aria-label': `${r.label}: ${r.value}` }),
-        h('span', { class: 'bar-val num' }, r.note ?? num(r.value)),
+        h(
+          'span',
+          { class: 'hb-track', role: 'img', 'aria-label': `${r.label}: ${r.value}` },
+          bar(h('span', { class: 'hb-fill' }), barShare(r.value, max)),
+          h('span', { class: 'bar-val num' }, r.note ?? num(r.value)),
+        ),
       );
       // the exact figures on hover and on keyboard focus; the native title of a clickable row would show a second, plain tooltip on top, so the custom one replaces it
       const lines = tip ? tip(r) : [r.label, r.note ?? num(r.value)];
@@ -122,7 +132,7 @@ function bars(rows, { empty = 'Nothing yet.', onPick, hint, tip } = {}) {
       row.addEventListener('focus', () => t.show(lines, null, row));
       row.addEventListener('blur', () => t.hide());
       row.removeAttribute('title');
-      return row;
+      return rankColour(row, step);
     }),
   );
   return wrap;
