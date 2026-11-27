@@ -3,11 +3,25 @@ import { api } from '../api.js';
 import { logout } from '../auth.js';
 import { getLang, LANGS } from '../i18n.js';
 import { plainText, action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
+import { accountDashboard } from './setup-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 export async function accountPage(ctx) {
   const root = h('div');
 
+  const view = viewSwitch('Account', () => load());
+  const SUBTITLE = 'Your preferences, the places you are signed in, and your registered devices.';
+
   async function load() {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'My account',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => accountDashboard(ctx, view.back)),
+        ),
+      );
     const [prefs, sessions, devices] = await Promise.all([
       api('GET', '/me/preferences'),
       api('GET', '/auth/sessions').catch((e) => ({ items: [], error: e.message })),
@@ -53,7 +67,8 @@ export async function accountPage(ctx) {
     root.replaceChildren(
       page(
         'My account',
-        'Your preferences, the places you are signed in, and your registered devices.',
+        SUBTITLE,
+        view.tabs(),
         section(
           'Preferences',
           form,

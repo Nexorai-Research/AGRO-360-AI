@@ -3,6 +3,8 @@ import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
 import { action, badge, downloadBlob, fmtDate, formDialog, h, page, table, toast } from '../ui.js';
+import { importDashboard } from './admin-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 const KIND = { Applied: 'ok', Checked: 'warn', Failed: 'bad' };
 
@@ -177,21 +179,23 @@ export async function importHistoryPage(ctx) {
     draw();
   });
 
-  ctx.mount(
-    page(
-      'Import history',
-      'Bulk imports of products: when, by whom, what happened. Download the report to see which rows failed and why.',
-      h(
-        'div',
-        { class: 'toolbar' },
-        statusSel,
-        h('label', { class: 'inline-date' }, h('span', {}, 'From'), from),
-        h('label', { class: 'inline-date' }, h('span', {}, 'To'), to),
-        clear,
-      ),
-      res,
-    ),
+  const root = h('div');
+  const switcher = viewSwitch('Imports', () => show());
+  const SUBTITLE = 'Bulk imports of products: when, by whom, what happened. Download the report to see which rows failed and why.';
+  const toolbar = h(
+    'div',
+    { class: 'toolbar' },
+    statusSel,
+    h('label', { class: 'inline-date' }, h('span', {}, 'From'), from),
+    h('label', { class: 'inline-date' }, h('span', {}, 'To'), to),
+    clear,
   );
+  function show() {
+    const body = switcher.on ? [switcher.body(() => importDashboard(ctx, switcher.back, displayStatus))] : [toolbar, res];
+    root.replaceChildren(page('Import history', SUBTITLE, switcher.tabs(), ...body));
+  }
+  ctx.mount(root);
+  show();
   try {
     await loadAll();
   } catch (e) {

@@ -3,6 +3,7 @@
 import { accessSection } from './access.js';
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
+import { settingsDashboard } from './setup-dashboards.js';
 
 const TABS = [
   ['company', 'Company'],
@@ -103,13 +104,22 @@ export async function settingsPage(ctx) {
   const perms = new Set(ctx.perms ?? []);
   const root = h('div');
   const tabs = TABS.filter(([k]) => (k !== 'company' || perms.has('org.company.manage')) && (k !== 'access' || perms.has('identity.user.manage')));
+  // the Dashboard is the second tab, so Settings still opens where it did
+  tabs.splice(1, 0, ['dashboard', 'Dashboard']);
   let tab = sessionStorageGet('agro360.settingsTab') || tabs[0]?.[0];
   if (!tabs.some(([k]) => k === tab)) tab = tabs[0]?.[0];
   const body = h('div');
   const can = (p) => perms.has(p);
 
   let branchNames = new Map();
+  const openTab = (key) => {
+    if (!tabs.some(([k]) => k === key)) return;
+    tab = key;
+    sessionStorageSet('agro360.settingsTab', key);
+    render();
+  };
   const sections = {
+    dashboard: () => settingsDashboard(ctx, openTab),
     access: () => accessSection(ctx),
     company: async () => {
       if (!can('org.company.manage')) return h('p', { class: 'empty' }, 'You do not have permission to view the company profile.');

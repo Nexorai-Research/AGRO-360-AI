@@ -2,6 +2,8 @@
 // Visible only to platform operators; the API refuses everyone else regardless of what this file shows.
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
+import { franchisesDashboard, platformAuditDashboard } from './platform-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' };
 
@@ -195,12 +197,25 @@ export async function franchisesPage(ctx) {
   const root = h('div');
   const filter = { q: '', status: '' };
 
+  const view = viewSwitch('Franchises', () => load());
+  const SUBTITLE = 'Every retailer on the platform. Contact details are masked unless you hold the PII permission.';
+
   async function load() {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'Franchises',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => franchisesDashboard(ctx, view.back, stateName)),
+        ),
+      );
     const list = await api('GET', `/platform/franchises${qs({ ...filter, limit: 100 })}`);
     root.replaceChildren(
       page(
         'Franchises',
-        'Every retailer on the platform. Contact details are masked unless you hold the PII permission.',
+        SUBTITLE,
+        view.tabs(),
         h(
           'div',
           { class: 'toolbar' },
@@ -581,12 +596,24 @@ export async function plansPage(ctx) {
 export async function auditPage(ctx) {
   const root = h('div');
   const filter = { action: '', franchiseId: '' };
+  const view = viewSwitch('Events', () => load());
+  const SUBTITLE = 'Every platform action: who, what, when and the outcome. Read-only.';
   async function load() {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'Audit trail',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => platformAuditDashboard(ctx, view.back)),
+        ),
+      );
     const a = await api('GET', `/platform/audit${qs({ ...filter, limit: 100 })}`);
     root.replaceChildren(
       page(
         'Audit trail',
-        'Every platform action: who, what, when and the outcome. Read-only.',
+        SUBTITLE,
+        view.tabs(),
         h(
           'div',
           { class: 'toolbar' },

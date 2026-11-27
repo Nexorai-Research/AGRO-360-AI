@@ -1,5 +1,6 @@
 // M08 back-office screens: complaints board, villages & territories, crop master, groups, import / merge / segments, loyalty, consent registry, events & greetings.
 // Each screen is a set of tabs; a tab shows only when the signed-in role holds its permission (the API checks again).
+import { customerToolsDashboard } from './setup-dashboards.js';
 import { complaintsDashboard } from './complaints-dashboard.js';
 import { engagementDashboard } from './engagement-dashboard.js';
 import { territoriesDashboard } from './territories-dashboard.js';
@@ -417,7 +418,7 @@ export async function territoriesPage(ctx) {
 // ---- groups, import, merge, segments ---------------------------------------------------------------------------------------------------------------------------------
 export async function customerToolsPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
-  return tabbed(ctx, 'ctools', 'Customer tools', 'Bring in old registers, clean up duplicates, build lists and manage groups.', [
+  const tools = [
     [
       'import',
       'Import customers',
@@ -742,7 +743,10 @@ export async function customerToolsPage(ctx) {
         );
       },
     ],
-  ]);
+  ];
+  // the Dashboard comes after the first tab the role may use, so the screen still opens where it did
+  tools.splice(tools.findIndex((x) => x[2]) + 1, 0, ['dashboard', 'Dashboard', true, (show) => customerToolsDashboard(ctx, show)]);
+  return tabbed(ctx, 'ctools', 'Customer tools', 'Bring in old registers, clean up duplicates, build lists and manage groups.', tools);
 }
 
 async function authHeader() {

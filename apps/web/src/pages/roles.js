@@ -3,6 +3,8 @@
 // and a Granted / Not granted filter, a bar that appears when something changed) and "Approval limits".
 import { api } from '../api.js';
 import { badge, confirmDialog, formDialog, h, page, toast } from '../ui.js';
+import { rolesDashboard } from './admin-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 import { ico } from '../icons.js';
 
 const LIMITS = [
@@ -34,7 +36,19 @@ export async function rolesPage(ctx) {
   let draft = new Set(); // what is ticked now, before saving
   let draftFor = null;
 
+  const switcher = viewSwitch('Roles', () => load());
+  const SUBTITLE = 'System roles are fixed. To change what a role can do, clone it and edit the copy. You can only grant permissions you hold yourself.';
+
   async function load() {
+    if (switcher.on)
+      return root.replaceChildren(
+        page(
+          'Roles & permissions',
+          SUBTITLE,
+          switcher.tabs(),
+          switcher.body(() => rolesDashboard(ctx, switcher.back)),
+        ),
+      );
     const [roles, perms] = await Promise.all([api('GET', '/roles'), api('GET', '/permissions')]);
     if (!selected || !roles.items.some((r) => r.id === selected)) selected = roles.items[0]?.id ?? null;
     const role = roles.items.find((r) => r.id === selected);
@@ -47,7 +61,8 @@ export async function rolesPage(ctx) {
     root.replaceChildren(
       page(
         'Roles & permissions',
-        'System roles are fixed. To change what a role can do, clone it and edit the copy. You can only grant permissions you hold yourself.',
+        SUBTITLE,
+        switcher.tabs(),
         h('div', { class: 'toolbar plain' }, h('button', { type: 'button', class: 'btn primary small', onClick: () => create(roles.items) }, 'New role')),
         h('div', { class: 'rp' }, side, main),
       ),

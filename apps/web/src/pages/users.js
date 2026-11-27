@@ -1,6 +1,8 @@
 // M02 UC-027 / UC-026 / UC-031 / UC-032: franchise users, their roles and branches, and the admin security actions.
 import { api, qs } from '../api.js';
 import { plainText, action, badge, fmtDate, formDialog, h, liveSearch, page, place, table, toast } from '../ui.js';
+import { usersDashboard } from './admin-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', PENDING_INVITE: 'warn', DEACTIVATED: 'off' };
 
@@ -11,7 +13,19 @@ export async function usersPage(ctx) {
   let loaded = [];
   let justAdded = null; // the person just created: shown at the top, highlighted, until the page is left or reloaded
 
+  const view = viewSwitch('Users', () => load());
+  const SUBTITLE = 'People who can sign in to your franchise. New users get an invitation email to set their own password.';
+
   async function load(cursor) {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'Users',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => usersDashboard(ctx, view.back)),
+        ),
+      );
     const [users, roles] = await Promise.all([api('GET', `/users${qs({ ...filter, order: 'newest', limit: 50, cursor })}`), api('GET', '/roles')]);
     loaded = cursor ? [...loaded, ...users.items] : users.items;
     more = users.next_cursor;
@@ -46,7 +60,8 @@ export async function usersPage(ctx) {
     root.replaceChildren(
       page(
         'Users',
-        'People who can sign in to your franchise. New users get an invitation email to set their own password.',
+        SUBTITLE,
+        view.tabs(),
         h(
           'div',
           { class: 'toolbar' },

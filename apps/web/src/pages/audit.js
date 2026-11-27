@@ -1,6 +1,8 @@
 // Franchise audit trail: who did what and when in this franchise. Read-only; the API only ever returns this franchise's events.
 import { api, qs } from '../api.js';
 import { badge, fmtDate, h, liveSearch, page, table, toast, viewDialog } from '../ui.js';
+import { auditDashboard } from './admin-dashboards.js';
+import { viewSwitch } from './view-switch.js';
 
 /** Start of a local day as an ISO instant; for an end date, the start of the next day (the API's `to` is exclusive). */
 const day = (v, end) => new Date(new Date(`${v}T00:00:00`).getTime() + (end ? 86_400_000 : 0)).toISOString();
@@ -65,11 +67,24 @@ export async function franchiseAuditPage(ctx) {
       ['Request id (for support)', x.correlationId ?? '-'],
     ]);
 
+  const view = viewSwitch('Events', () => draw());
+  const SUBTITLE = 'Every change in your franchise: who, what, when and the outcome. Read-only.';
+
   function draw() {
+    if (view.on)
+      return root.replaceChildren(
+        page(
+          'Audit trail',
+          SUBTITLE,
+          view.tabs(),
+          view.body(() => auditDashboard(ctx, view.back)),
+        ),
+      );
     root.replaceChildren(
       page(
         'Audit trail',
-        'Every change in your franchise: who, what, when and the outcome. Read-only.',
+        SUBTITLE,
+        view.tabs(),
         h(
           'div',
           { class: 'toolbar' },
