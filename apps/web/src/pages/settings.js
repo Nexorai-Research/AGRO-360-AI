@@ -3,6 +3,7 @@
 import { accessSection } from './access.js';
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
+import { openWarehouseDashboard } from './record-dashboards.js';
 import { settingsDashboard } from './setup-dashboards.js';
 
 const TABS = [
@@ -330,6 +331,7 @@ export async function settingsPage(ctx) {
                   'div',
                   { class: 'row-actions' },
                   action('View', () => viewWarehouse(w)),
+                  can('inventory.view') ? action('Dashboard', () => openWarehouseDashboard(ctx, w, branchNames.get(w.branchId))) : null,
                   action('Bins', () => bins(w)),
                   manage && w.status === 'ACTIVE' ? action('Edit', () => editWarehouse(w, branches.items)) : null,
                   manage && w.status === 'ACTIVE'

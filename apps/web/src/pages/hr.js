@@ -3,6 +3,7 @@
 import { api, qs } from '../api.js';
 import { action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
+import { openEmployeeDashboard } from './record-dashboards.js';
 import { hrDashboard } from './hr-dashboard.js';
 import { ask, facts, listTab, localDay, modal, plain, post, put, saveText, textOrNull, thisMonth } from './compliance-ui.js';
 import { kpiGrid } from './finance-ui.js';
@@ -181,6 +182,7 @@ export async function hrPage(ctx) {
                 h(
                   'div',
                   { class: 'action-groups inline' },
+                  can('hr.attendance.view') ? action('Dashboard', () => openEmployeeDashboard(ctx, e)) : null,
                   rowActions({
                     view: () => viewEmployee(e),
                     edit: can('hr.employee.manage')
