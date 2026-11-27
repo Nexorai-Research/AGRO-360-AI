@@ -7,11 +7,14 @@ import { rankList } from './home.js';
 export const rs = (v) => `₹${money(v)}`;
 
 export function tile({ tone, icon, label, value, note, open }) {
+  // the figure's length goes to the stylesheet, which sets a long amount smaller so that it stays inside its card
+  const body = h('span', { class: 'pd-kpi-body fit' }, h('span', { class: 'pd-kpi-label' }, label), h('strong', {}, value), h('small', {}, note));
+  body.style.setProperty('--figure-chars', String(String(value).length));
   return h(
     open ? 'button' : 'div',
     { class: `pd-kpi ${tone}`, ...(open ? { type: 'button', onClick: open } : {}) },
     h('span', { class: 'pd-kpi-ico', 'aria-hidden': 'true' }, ico(icon)),
-    h('span', { class: 'pd-kpi-body' }, h('span', { class: 'pd-kpi-label' }, label), h('strong', {}, value), h('small', {}, note)),
+    body,
   );
 }
 

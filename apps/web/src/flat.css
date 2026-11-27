@@ -962,3 +962,18 @@ main:focus-visible {
 .rc-row.ranked .rc-track .rc-seg:not(.neg) {
   background-color: var(--rank);
 }
+
+/* ---- dashboard cards: a long amount (₹-10,00,03,510.00) is set smaller to fit its card, and breaks rather than leaves it -------------- */
+.pd-kpi-body.fit {
+  container-type: inline-size;
+  min-width: 0;
+}
+.pd-kpi-body.fit strong {
+  /* a digit of this face is a little under 0.6 of the font size wide */
+  font-size: min(1.65rem, max(0.9rem, calc(100cqi / (var(--figure-chars, 1) * 0.58))));
+  overflow-wrap: anywhere;
+}
+/* the five cards of the invoice board keep their smaller largest size */
+.ib .pd-kpi-body.fit strong {
+  font-size: min(1.4rem, max(0.9rem, calc(100cqi / (var(--figure-chars, 1) * 0.58))));
+}
