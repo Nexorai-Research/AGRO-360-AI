@@ -1,7 +1,7 @@
 // M10 slice B screens: expenses, petty cash, bank reconciliation, budgets, the exception queue, year-end closing, accounting export and the analysis reports (cash flow, forecast, working
 // capital, consolidation, tax check, inter-branch). Each tab shows only when the signed-in role holds its permission (the API checks again); every figure comes from the API.
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
+import { actionGroup, action, badge, confirmDialog, downloadBlob, filteredTable, formDialog, h, rowBtns, section, table, toast, viewDialog } from '../ui.js';
 import { acctOptions, amt, ask, dateRangeInputs, kpiGrid, loadBase, localDay, modal, money, plain, put, st, titleCase } from './finance-ui.js';
 
 const branchOptions = (base, blank) => [...(blank ? [{ value: '', label: blank }] : []), ...base.branches.map((b) => ({ value: b.id, label: b.name }))];
@@ -816,9 +816,7 @@ export function budgetsTab(ctx) {
           {
             heading: 'Actions',
             render: (b) =>
-              h(
-                'div',
-                { class: 'action-groups' },
+              actionGroup(
                 rowBtns([
                   { label: 'View', run: () => view(b) },
                   {
@@ -938,9 +936,7 @@ export function exceptionsTab(ctx) {
           {
             heading: 'Actions',
             render: (x) =>
-              h(
-                'div',
-                { class: 'action-groups' },
+              actionGroup(
                 rowBtns([{ label: 'View', run: () => viewException(x) }]),
                 manage && x.status !== 'RESOLVED'
                   ? h(

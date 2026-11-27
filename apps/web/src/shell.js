@@ -44,6 +44,7 @@ const ICONS = {
   'audit-log': 'file',
   observability: 'activity',
   documents: 'file',
+  integrations: 'shield',
   products: 'package',
   inventory: 'building',
   purchase: 'cart',

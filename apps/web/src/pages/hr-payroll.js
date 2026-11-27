@@ -627,7 +627,7 @@ export function payrollTabs(ctx) {
   };
 
   return [
-    ['payroll', 'Payroll', can('hr.payroll.prepare') || can('hr.payroll.approve') || can('hr.payroll.pay'), runsTab],
+    ['payroll', 'Payroll', can('hr.payroll.prepare'), runsTab], // the list of runs needs the prepare right on the server
     ['payslips', 'Payslips', can('hr.payslip.self') || can('hr.payroll.pay') || can('hr.payroll.prepare'), payslipsTab],
     ['payments', 'Salary payments', can('hr.payroll.pay') || can('hr.payroll.approve'), paymentsTab],
     ['incentives', 'Incentives', can('hr.incentive.manage'), incentivesTab],

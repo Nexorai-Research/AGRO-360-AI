@@ -544,6 +544,7 @@ export async function financePage(ctx) {
                 { class: 'action-groups inline' },
                 rowBtns([
                   { label: 'View', run: () => viewAccount(a) },
+                  { label: 'Ledger', run: () => ledgerDialog(a, null, localDay()) },
                   { label: 'Edit', disabled: !manage, why: 'You need the finance.account.manage permission', run: () => edit(a) },
                   a.active
                     ? {
@@ -577,11 +578,6 @@ export async function financePage(ctx) {
                         },
                       },
                 ]),
-                h(
-                  'span',
-                  { class: 'row-actions' },
-                  action('Ledger', () => ledgerDialog(a, null, localDay())),
-                ),
               ),
           },
         ],

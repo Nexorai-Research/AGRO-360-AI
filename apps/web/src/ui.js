@@ -1,3 +1,4 @@
+import { splitActions } from './row-actions.js';
 import { applyFieldConfig } from './fieldconfig.js';
 import { isViewOnly } from './dialog-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
@@ -581,8 +582,44 @@ export function rowActions({ view, edit, remove, after, removeLabel = 'Delete', 
 }
 
 /** View / Edit / Delete buttons for a row. A button that cannot be used right now stays visible but disabled, with the reason as its tooltip, so every row looks the same. */
+export function foldActions(row) {
+  const kids = [...row.children].map((el) => ({ el, disabled: el.disabled === true, danger: el.classList.contains('danger') }));
+  const { shown, folded } = splitActions(kids);
+  if (folded.length)
+    row.replaceChildren(
+      ...shown.map((x) => x.el),
+      h(
+        'details',
+        { class: 'more-actions' },
+        h('summary', { class: 'btn small' }, 'More'),
+        h(
+          'div',
+          { class: 'ra-menu' },
+          folded.map((x) => x.el),
+        ),
+      ),
+    );
+  return row;
+}
+
+/** A row of action buttons that folds the rest behind More when it is long. */
+export const actionRow = (...kids) => foldActions(h('span', { class: 'row-actions' }, ...kids));
+
+/**
+ * A row whose buttons come in two or more groups (the standard View / Edit / Delete and the screen's own): they are put in one line and the
+ * line is folded when it is long. Anything that is not a button (a note such as "waiting for approval") stays in view after them.
+ */
+export function actionGroup(...kids) {
+  const parts = [...h('div', {}, ...kids).children].flatMap((el) => (el.classList.contains('row-actions') ? [...el.children] : [el]));
+  const buttons = parts.flatMap((el) => (el.tagName === 'DETAILS' ? [...el.querySelectorAll('button')] : el.tagName === 'BUTTON' ? [el] : []));
+  const notes = parts.filter((el) => el.tagName !== 'BUTTON' && el.tagName !== 'DETAILS');
+  const row = foldActions(h('span', { class: 'row-actions' }, ...buttons));
+  row.append(...notes);
+  return row;
+}
+
 export function rowBtns(items) {
-  return h(
+  const row = h(
     'span',
     { class: 'row-actions' },
     items.filter(Boolean).map((b) =>
@@ -606,6 +643,7 @@ export function rowBtns(items) {
       ),
     ),
   );
+  return foldActions(row);
 }
 /** Read-only details in a dialog: pairs of [label, value]. */
 export const viewDialog = (title, pairs) =>

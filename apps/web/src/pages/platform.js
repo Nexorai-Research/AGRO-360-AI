@@ -3,6 +3,7 @@
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, fmtDate, formDialog, h, liveSearch, page, section, table, toast } from '../ui.js';
 import { franchisesDashboard, platformAuditDashboard } from './platform-dashboards.js';
+import { actionLabel } from '../admin-labels.js';
 import { viewSwitch } from './view-switch.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' };
@@ -46,6 +47,7 @@ const STATES = {
   37: 'Andhra Pradesh',
   38: 'Ladakh',
 };
+const METRIC_NAMES = { branchCount: 'number of branches', userCount: 'number of users', lastActivityAt: 'last activity', storageBytes: 'storage used' };
 const titleOutcome = (o) =>
   String(o ?? '').charAt(0) +
   String(o ?? '')
@@ -279,7 +281,7 @@ export async function franchisesPage(ctx) {
           'No franchises yet.',
         ),
         list.unavailableMetrics?.length
-          ? h('p', { class: 'muted small' }, `Not yet reported (the owning modules are not built): ${list.unavailableMetrics.join(', ')}.`)
+          ? h('p', { class: 'muted small' }, `Not available yet in this list: ${list.unavailableMetrics.map((m) => METRIC_NAMES[m] ?? m).join(', ')}.`)
           : null,
       ),
     );
@@ -608,7 +610,12 @@ export async function auditPage(ctx) {
           view.body(() => platformAuditDashboard(ctx, view.back)),
         ),
       );
-    const a = await api('GET', `/platform/audit${qs({ ...filter, limit: 100 })}`);
+    const [a, known] = await Promise.all([
+      api('GET', `/platform/audit${qs({ ...filter, limit: 100 })}`),
+      api('GET', '/platform/franchises?limit=100').catch(() => null), // names only
+    ]);
+    const franchiseName = new Map((known?.items ?? []).map((f) => [f.id, f.displayName]));
+    const target = (x) => franchiseName.get(x.targetId) ?? `${x.targetType}${x.targetId ? ` ${x.targetId.slice(0, 8)}` : ''}`;
     root.replaceChildren(
       page(
         'Audit trail',
@@ -651,18 +658,18 @@ export async function auditPage(ctx) {
             { title: 'When', hint: 'Time the platform action happened.', render: (x) => fmtDate(x.at) },
             {
               title: 'Action',
-              hint: 'The event or operation that was run, for example platform.franchise.suspend.',
-              render: (x) => x.action,
+              hint: 'The event or operation that was run. The code under it is what the Action filter takes.',
+              render: (x) => h('div', {}, actionLabel(x.action), h('div', { class: 'muted small' }, x.action)),
             },
             {
               title: 'Target',
-              hint: 'The franchise, plan or other record the action was done to (its type and the start of its id).',
-              render: (x) => `${x.targetType}${x.targetId ? ` ${x.targetId.slice(0, 8)}` : ''}`,
+              hint: 'The franchise the action was done to; for other records, the type and the start of the id.',
+              render: target,
             },
             {
               title: 'Actor',
               hint: 'Who ran the action: the user id of the person, or "system" for a background job.',
-              render: (x) => (x.actorId ? x.actorId.slice(0, 8) : 'system'),
+              render: (x) => (x.actorId ? (x.actorId === ctx.userSub ? 'You' : x.actorId.slice(0, 8)) : 'system'),
             },
             {
               title: 'Outcome',

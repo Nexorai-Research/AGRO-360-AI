@@ -45,7 +45,11 @@ export async function branchOptions(blank = false) {
   return blank ? [{ value: '', label: 'All branches' }, ...opts] : opts;
 }
 export async function employeeOptions(query = '') {
-  const r = await api('GET', `/hr/employees${query}`);
+  // only HR may list employees: for someone who approves leave or advances without that right the list is empty, and the screen still opens
+  const r = await api('GET', `/hr/employees${query}`).catch((e) => {
+    if (e.status === 403) return { items: [] };
+    throw e;
+  });
   return (r.items ?? []).map((e) => ({ value: e.id, label: `${e.code ?? ''} ${e.name}`.trim() }));
 }
 export const emptyToNull = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : v);

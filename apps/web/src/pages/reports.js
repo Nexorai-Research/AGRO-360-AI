@@ -2,6 +2,7 @@
 // saved custom reports and the audit trail report. Every report is one GET with filters; the server decides what this person may see (margin, named customers, branches), this file only draws
 // what it is given. CSV download uses the same query with format=csv. Every tab shows its figures as grouped cards; a card opens a full-screen chart (report-kit.js). The search box and the
 // filters narrow what is on screen without asking the server again.
+import { actionLabel } from '../admin-labels.js';
 import { api, apiBlob, apiText, qs } from '../api.js';
 import { action, confirmDialog, downloadBlob, formDialog, h, sendHandoff, table, toast } from '../ui.js';
 import { dateRange, localDay, modal, plain, put, saveText, textOrNull } from './compliance-ui.js';
@@ -2063,7 +2064,7 @@ const auditTab = reportTab({
       key: 'type',
       label: 'Record type',
       options: [],
-      optionsFrom: (d) => [...new Set((d?.items ?? []).map((r) => r.targetType).filter(Boolean))].sort().map((t) => [t, t]),
+      optionsFrom: (d) => [...new Set((d?.items ?? []).map((r) => r.targetType).filter(Boolean))].sort().map((t) => [t, actionLabel(t)]),
       test: (r, val) => r.targetType === val,
     },
   ],
@@ -2115,8 +2116,8 @@ const auditTab = reportTab({
           [
             col('When', (r) => new Date(r.at).toLocaleString()),
             text$('Who', 'actorName'),
-            text$('Action', 'action'),
-            text$('Record type', 'targetType'),
+            col('Action', (r) => actionLabel(r.action)),
+            col('Record type', (r) => (r.targetType ? actionLabel(r.targetType) : '-')),
             col('Outcome', outcome),
           ],
           v.rows(items$),

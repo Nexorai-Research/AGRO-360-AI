@@ -105,10 +105,11 @@ export async function settingsPage(ctx) {
   const perms = new Set(ctx.perms ?? []);
   const root = h('div');
   const tabs = TABS.filter(([k]) => (k !== 'company' || perms.has('org.company.manage')) && (k !== 'access' || perms.has('identity.user.manage')));
-  // the Dashboard is the second tab, so Settings still opens where it did
-  tabs.splice(1, 0, ['dashboard', 'Dashboard']);
-  let tab = sessionStorageGet('agro360.settingsTab') || tabs[0]?.[0];
-  if (!tabs.some(([k]) => k === tab)) tab = tabs[0]?.[0];
+  // the Dashboard is the first tab, as on the other screens, but Settings still opens on the tab it opened on before
+  const first = tabs[0]?.[0];
+  tabs.unshift(['dashboard', 'Dashboard']);
+  let tab = sessionStorageGet('agro360.settingsTab') || first;
+  if (!tabs.some(([k]) => k === tab)) tab = first;
   const body = h('div');
   const can = (p) => perms.has(p);
 
@@ -169,9 +170,12 @@ export async function settingsPage(ctx) {
           bankIfsc: ifsc && !IFSC_RE.test(ifsc) ? 'Format: 4 letters, 0, then 6 letters or digits. Example: SBIN0001234' : null,
         };
       };
-      const showProblems = () => {
+      // a box complains once the person has typed in it, or on Save; a saved value that is wrong says so at once
+      const touched = new Set();
+      const showProblems = (all = false) => {
         const p = problems();
-        for (const [k, msg] of Object.entries(p)) {
+        for (const [k, found] of Object.entries(p)) {
+          const msg = all || touched.has(k) || inputs[k].value.trim() ? found : null;
           notes[k].textContent = msg ?? (inputs[k].value.trim() && k === 'gstin' ? 'Looks good' : '');
           notes[k].className = msg ? 'live-hint bad' : 'live-hint';
           inputs[k].setAttribute('aria-invalid', msg ? 'true' : 'false');
@@ -179,10 +183,15 @@ export async function settingsPage(ctx) {
         return Object.values(p).some(Boolean);
       };
       queueMicrotask(() => {
-        for (const k of ['gstin', 'pan', 'stateCode', 'bankIfsc', 'contactPhone']) inputs[k].addEventListener('input', showProblems);
+        for (const k of ['gstin', 'pan', 'stateCode', 'bankIfsc', 'contactPhone'])
+          inputs[k].addEventListener('input', () => {
+            touched.add(k);
+            showProblems();
+          });
         showProblems();
       });
       const isDirty = () => Object.entries(inputs).some(([k, el]) => el.value.trim() !== String(c[k] ?? ''));
+      const group = (title, ...fields) => h('div', { class: 'form-group' }, h('h3', {}, title), h('div', { class: 'grid2' }, ...fields));
       return section(
         'Company profile',
         h(
@@ -190,21 +199,29 @@ export async function settingsPage(ctx) {
           { class: 'muted' },
           'This identity is printed on every document. A GSTIN change applies to new documents only. Logo upload is pending the storage decision.',
         ),
-        h(
-          'div',
-          { class: 'grid2' },
+        group(
+          'Business identity',
           f('legalName', 'Legal name', c.legalName),
           f('tradeName', 'Trade name', c.tradeName),
           f('gstin', 'GSTIN', c.gstin, '15 characters; must contain the PAN'),
           f('pan', 'PAN', c.pan, '5 letters, 4 digits, 1 letter'),
           f('stateCode', 'State code', c.stateCode),
           f('address', 'Registered address', c.address),
+        ),
+        group(
+          'Contact',
           f('contactPhone', 'Phone *', c.contactPhone, '10 digits for a mobile; 11 digits with the STD code (starting 0) for a landline'),
           f('contactEmail', 'Email', c.contactEmail),
-          f('bankName', 'Bank name (invoice footer)', c.bankName),
+        ),
+        group(
+          'Bank details (printed at the foot of invoices)',
+          f('bankName', 'Bank name', c.bankName),
           f('bankAccountHolder', 'Account holder', c.bankAccountHolder),
           f('bankAccountNumber', 'Account number', c.bankAccountNumber),
           f('bankIfsc', 'IFSC', c.bankIfsc),
+        ),
+        group(
+          'Signatory',
           f('signatoryName', 'Authorised signatory', c.signatoryName),
           f('signatoryDesignation', 'Signatory designation', c.signatoryDesignation),
         ),
@@ -223,6 +240,7 @@ export async function settingsPage(ctx) {
                 )
                   return;
                 for (const [k, el] of Object.entries(inputs)) el.value = c[k] ?? '';
+                touched.clear();
                 showProblems();
               },
             },
@@ -231,7 +249,7 @@ export async function settingsPage(ctx) {
           action(
             'Save company profile',
             async () => {
-              if (showProblems()) throw new Error('Fix the highlighted fields before saving');
+              if (showProblems(true)) throw new Error('Fix the highlighted fields before saving');
               const patch = {};
               for (const [k, el] of Object.entries(inputs)) {
                 const v = el.value.trim();
