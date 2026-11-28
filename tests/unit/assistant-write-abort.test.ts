@@ -120,11 +120,29 @@ define('fetch', async (url: string, init: { method?: string; body?: string } = {
   if (read) reads.push(path);
   if (held.has(name)) await new Promise<void>((release) => waiting.push({ name, release }));
   if (init.method === 'POST' && (path === '/customers' || path === '/receipts')) {
-    writes.push(path);
+    writes.push(path === '/customers' ? 'DIRECT /customers' : path); // a direct customer write would break every assertion below
     return json(201, { id: CUSTOMER_ID });
   }
+  // the server's proposal lifecycle (WP-T3b C3): a customer is "written" only by execute
+  if (path === '/assistant/proposals') {
+    const args = JSON.parse(init.body!).arguments;
+    return json(201, {
+      proposalId: CUSTOMER_ID,
+      display: [['Name', args.name]],
+      payloadHash: 'a'.repeat(64),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      tier: null,
+      stepUp: { required: false, satisfied: true },
+    });
+  }
+  if (path.endsWith('/approval')) return json(200, { approvalId: CUSTOMER_ID, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  if (path.endsWith('/execute')) {
+    writes.push('/customers');
+    return json(200, { result: { ref: CUSTOMER_ID }, verification: { verified: true, record: { id: CUSTOMER_ID } } });
+  }
+  if (path.endsWith('/cancel')) return json(200, { state: 'REJECTED' });
   if (path === '/assistant/chat/stream') return json(404, {});
-  if (path === '/assistant/capabilities') return json(200, { chatWrites: writesOn });
+  if (path === '/assistant/capabilities') return json(200, { chatWrites: writesOn, approvalRequired: writesOn });
   if (path === '/assistant/chat') {
     if (replies === null) return json(503, {});
     sent.push(JSON.parse(init.body!));

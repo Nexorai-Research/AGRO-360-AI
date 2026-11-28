@@ -31,6 +31,7 @@ export function shrink(data) {
  * otherwise it resolves a reason ('cancelled', 'replaced', 'closed', 'aborted', 'expired') and nothing is done.
  * `confirmSession` is the same card for an action that is not a business write (sign-out), so the server's business-write switch does not apply to it; without it, sign-out is refused.
  * `prepareWrite()` ties a write that reads before it can show its card to the turn that asked: `ended()` is the reason once the person cancelled or the turn was stopped; `settle()` when the reading is over.
+ * `addCustomer(args)` adds a customer through the server's proposal and approval (assistant-customer-write.js); this file never writes a customer itself, and without it the tool refuses.
  * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
  */
 /** What the model is told when the person did not confirm. */
@@ -43,7 +44,7 @@ const notDone = (why) =>
         ? 'Not done: the request is no longer waiting. Nothing was changed.'
         : 'The person said no. Nothing was changed.';
 
-export function makeTools(ctx, confirm, confirmSession, prepareWrite) {
+export function makeTools(ctx, confirm, confirmSession, prepareWrite, addCustomer) {
   const customer = async (id) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
     return api('GET', `/customers/${id}`);
@@ -68,19 +69,20 @@ export function makeTools(ctx, confirm, confirmSession, prepareWrite) {
     async add_customer({ name, mobile, village, gstin }) {
       if (!ctx.perms.includes('customer.create')) return 'Refused: this role cannot add customers.';
       if (!name || !/^[6-9]\d{9}$/.test(String(mobile ?? ''))) return 'Not done: a name and a 10-digit mobile starting 6-9 are needed.';
-      const rows = [
-        ['Name', name],
-        ['Mobile', mobile],
-      ];
-      if (village) rows.push(['Village', village]);
-      if (gstin) rows.push(['GSTIN', gstin]);
-      const idem = newIdempotencyKey(); // one key per proposal: the call below is made once per confirmation
-      const said = await confirm(`Add customer ${name}?`, rows, 'Add customer');
-      if (said !== true) return notDone(said);
-      const body = { name: String(name), mobile: String(mobile), ...(village ? { village: String(village) } : {}), ...(gstin ? { gstin: String(gstin) } : {}) };
-      const made = await api('POST', '/customers', { body, headers: { 'Idempotency-Key': idem } });
-      toast(`Customer ${name} added.`);
-      return `Customer created${made?.id ? ` (id ${made.id})` : ''}.`;
+      if (!addCustomer) return notDone('blocked');
+      const out = await addCustomer({
+        name: String(name),
+        mobile: String(mobile),
+        ...(village ? { village: String(village) } : {}),
+        ...(gstin ? { gstin: String(gstin) } : {}),
+      });
+      if (out.status === 'done') {
+        toast(`Customer ${name} added.`);
+        return `Customer created (id ${out.ref}).`; // the id only: no more personal data goes back to the model
+      }
+      if (out.status === 'failed') return `Not done: ${out.message} Nothing was changed.`;
+      if (out.status === 'unknown') return `Unknown: ${out.message} Do not try again.`;
+      return notDone(out.status);
     },
     async record_payment({ customerId, amount, mode, reference }) {
       if (!ctx.perms.includes('receipt.create')) return 'Refused: this role cannot record payments.';

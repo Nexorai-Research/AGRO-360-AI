@@ -101,21 +101,38 @@ test('the browser has no path that confirms a pending action by words, and only 
   assert.equal(/activateCard\(/.test(tools + nlu + confirm), false, 'no other module can start an action');
 });
 
-test('the write tools bind one idempotency key to each proposal and resolve the branch before the card', () => {
+// WP-T3b C3: a customer is added only through the server's proposal and approval. Payments still use the direct call until C4.
+test('the payment tool binds one idempotency key to its card and resolves the branch before it', () => {
   const tools = strip(read('apps/web/src/assistant-tools.js'));
   const body = tools.slice(tools.indexOf('async record_payment'));
   assert.ok(body.indexOf("api('GET', '/branches')") < body.indexOf('await confirm('), 'the branch is chosen before the confirmation card');
-  assert.equal((tools.match(/newIdempotencyKey\(\)/g) ?? []).length, 2, 'one key per proposal in each write tool');
-  assert.equal((tools.match(/'Idempotency-Key': idem/g) ?? []).length, 2, 'each write call carries its proposal key');
+  assert.equal((tools.match(/newIdempotencyKey\(\)/g) ?? []).length, 1, 'one key in the one direct write tool left');
+  assert.equal((tools.match(/'Idempotency-Key': idem/g) ?? []).length, 1, 'that write call carries its key');
   assert.equal(/said !== true/.test(tools), true, 'only a true confirmation proceeds');
+});
+
+test('no assistant browser file writes a customer itself: it goes through the proposal client', () => {
+  const direct = /api\(\s*['"`](POST|PUT|PATCH|DELETE)['"`]\s*,\s*['"`]\/customers/;
+  assert.match("api('POST', '/customers', {})", direct, 'the rule sees the call it forbids');
+  for (const f of readdirSync(join(root, 'apps/web/src')).filter((n) => /^assistant.*\.js$/.test(n)))
+    assert.equal(direct.test(strip(read(`apps/web/src/${f}`))), false, f);
+  const flow = strip(read('apps/web/src/assistant-customer-write.js'));
+  assert.equal(/\bapi\(|\bfetch\(/.test(flow), false, 'the flow reaches the server only through the proposal client');
+  assert.match(flow, /said !== true/, 'only a true confirmation is approved');
 });
 
 // G22: every path that proposes a business write first asks the server whether it is allowed (and no answer means no).
 test('the browser asks the server before it proposes any business write, and fails closed', () => {
   const assistant = strip(read('apps/web/src/assistant.js'));
   assert.match(assistant, /const writesAllowed = async \(\) => \{[\s\S]*?catch \{\s*return false;/, 'writesAllowed fails closed');
+  assert.match(
+    assistant,
+    /const approvalAllowed = async \(\) => \{[\s\S]*?chatWrites === true && c\?\.approvalRequired === true;[\s\S]*?catch \{\s*return false;/,
+    'approvalAllowed needs both and fails closed',
+  );
   assert.match(assistant, /\/assistant\/capabilities/);
-  const rule = assistant.slice(assistant.indexOf('add_customer: async'), assistant.indexOf('// ---- the AI model ----'));
-  assert.equal((rule.match(/await writesAllowed\(\)/g) ?? []).length, 2, 'both typed write commands (add customer, receive payment) check the server first');
-  assert.match(assistant, /writesAllowed\(\)\.then\(\(on\) => \{\s*if \(!on\) return resolve\('blocked'\)/, 'the model tools check it too');
+  const rule = assistant.slice(assistant.indexOf('receive_payment: async'), assistant.indexOf('// ---- the AI model ----'));
+  assert.equal((rule.match(/await writesAllowed\(\)/g) ?? []).length, 1, 'the typed payment command checks the server first');
+  assert.match(assistant, /writesAllowed\(\)\.then\(\(on\) => \{\s*if \(!on\) return resolve\('blocked'\)/, 'the payment tool checks it too');
+  assert.match(assistant, /allowed: approvalAllowed/, 'the customer flow checks it before proposing');
 });

@@ -400,11 +400,14 @@ const root = join(import.meta.dirname, '..', '..');
 const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : [join(dir, f)]));
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
 
-test('the client is not wired: no file of the web app refers to it', () => {
+// WP-T3b C3 wired it for customer creation only.
+test('the client is used only by the assistant panel and its customer flow', () => {
   const users = files(join(root, 'apps/web'))
-    .filter((f) => /\.(js|html|json|webmanifest)$/.test(f) && !f.endsWith('assistant-proposals.js'))
-    .filter((f) => /assistant-proposals|createProposalClient|newProposalKeys/.test(readFileSync(f, 'utf8')));
-  assert.deepEqual(users, []);
+    .filter((f) => /.(js|html|json|webmanifest)$/.test(f) && !f.endsWith('assistant-proposals.js'))
+    .filter((f) => /assistant-proposals|createProposalClient|newProposalKeys/.test(readFileSync(f, 'utf8')))
+    .map((f) => f.slice(Math.max(f.lastIndexOf('/'), f.lastIndexOf(String.fromCharCode(92))) + 1))
+    .sort();
+  assert.deepEqual(users, ['assistant-customer-write.js', 'assistant.js']);
 });
 
 test('the client has no storage, no console, no token handling and no direct business endpoint', () => {

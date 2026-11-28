@@ -11,6 +11,8 @@ import { getLang } from './i18n.js';
 import { parseCommand, SPEECH_TAG, LANGUAGE_WORDS } from './assistant-nlu.js';
 import { createConfirmations, classifyReply, newIdempotencyKey } from './assistant-confirm.js';
 import { makeTools } from './assistant-tools.js';
+import { createProposalClient } from './assistant-proposals.js';
+import { addCustomerByProposal } from './assistant-customer-write.js';
 import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
 import { keepTurns } from './assistant-memory.js';
 import { readiness, browserFacts, permissionNotice, permissionState } from './assistant-env.js';
@@ -304,7 +306,47 @@ export function mountAssistant(ctx) {
         label,
       );
     });
-  const tools = makeTools(ctx, confirmAsk, confirmSession, prepareWrite);
+  // ---- WP-T3b C3: a customer is added only through the server's proposal and approval ----
+  const proposals = createProposalClient();
+  const MAX_CARD_LIFE = 10 * 60_000; // the server's proposal lifetime; the server's clock decides, this only ends the card
+  /** Chat writes are on AND the server says they go through approval. Any doubt, or any failure, is no. */
+  const approvalAllowed = async () => {
+    try {
+      const c = await api('GET', '/assistant/capabilities');
+      return c?.chatWrites === true && c?.approvalRequired === true;
+    } catch {
+      return false;
+    }
+  };
+  /** The card of a server proposal: the server's rows, and it ends when the proposal's time does. */
+  const confirmProposal = (text, rows, label, expiresAt) => {
+    const before = confirmations.pendingId();
+    const said = confirmSession(text, rows, label); // makes the card at once, unless the turn was stopped
+    const id = confirmations.pendingId();
+    if (!id || id === before) return said;
+    const life = Math.max(0, Math.min(Date.parse(expiresAt) - Date.now(), MAX_CARD_LIFE));
+    const timer = setTimeout(() => confirmations.invalidate('expired', id).forEach((x) => retire(x, 'expired')), life);
+    return said.finally(() => clearTimeout(timer));
+  };
+  /** Both ways of asking for a new customer (the model's tool and the typed command) end up here. `shown` is told when the card is on screen. */
+  const addCustomer = async (origin, args, shown) => {
+    const out = await addCustomerByProposal({
+      client: proposals,
+      origin,
+      args,
+      write: prepareWrite(), // before the first wait
+      allowed: approvalAllowed,
+      confirm: (rows, expiresAt) => {
+        const said = confirmProposal(`Add customer ${args.name}?`, rows, 'Add customer', expiresAt);
+        shown?.();
+        return said;
+      },
+    });
+    // said by the panel itself, not left to the model's wording: the person must not simply try again
+    if (out.status === 'unknown') bot({ text: out.message, kind: 'warn' });
+    return out;
+  };
+  const tools = makeTools(ctx, confirmAsk, confirmSession, prepareWrite, (args) => addCustomer('model', args));
 
   // ---- tasks ----
   const need = (perm, what) => {
@@ -502,29 +544,21 @@ export function mountAssistant(ctx) {
           text: `To add a customer I also need ${miss.join(' and ')}. Try: "add customer Ramesh Patil mobile 9876543210 village Wadgaon".`,
           kind: 'warn',
         });
-      const write = prepareWrite();
-      const on = await writesAllowed();
-      const ended = write.ended();
-      write.settle();
-      if (ended) return;
-      if (!on) return bot({ text: SWITCHED_OFF, kind: 'warn' });
-      const idem = newIdempotencyKey(); // one key per proposal
-      ask(
-        `Add customer ${c.name}, mobile ${c.mobile}${c.village ? `, village ${c.village}` : ''}?`,
-        async () => {
-          const body = { name: c.name, mobile: c.mobile, ...(c.village ? { village: c.village } : {}) };
-          const made = await api('POST', '/customers', { body, headers: { 'Idempotency-Key': idem } });
-          bot({ text: `Done. ${c.name} is added as a customer.`, link: made?.id ? { label: `Open ${c.name}`, run: () => ctx.openCustomer(made.id) } : null });
-          toast(`Customer ${c.name} added.`);
-        },
-        [
-          ['Name', c.name],
-          ['Mobile', c.mobile],
-          ['Village', c.village ?? '-'],
-        ],
-        undefined,
-        'Add customer',
-      );
+      const args = { name: c.name, mobile: c.mobile, ...(c.village ? { village: c.village } : {}) };
+      const report = (out) => {
+        if (out.status === 'blocked') return bot({ text: SWITCHED_OFF, kind: 'warn' });
+        if (out.status === 'failed') return bot({ text: `The customer was not added. ${out.message}`, kind: 'warn' });
+        if (out.status !== 'done') return; // the card says why it ended; an unknown outcome was already said
+        bot({ text: `Done. ${c.name} is added as a customer.`, link: { label: `Open ${c.name}`, run: () => ctx.openCustomer(out.ref) } });
+        toast(`Customer ${c.name} added.`);
+      };
+      // The turn is over once the card is on screen (or there will be none); the decision is reported when it is made.
+      await new Promise((shown) => {
+        addCustomer('typed', args, shown)
+          .then(report)
+          .catch((e) => bot({ text: `That did not work: ${e.message}`, kind: 'err' }))
+          .finally(shown);
+      });
     },
 
     receive_payment: async (c) => {
