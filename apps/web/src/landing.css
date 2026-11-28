@@ -1803,3 +1803,16 @@ html[data-theme='light'] .lp-progress {
     max-width: 7rem;
   }
 }
+
+/* In these scripts the headline runs long and, at the English size, slid up under the header. They get a smaller size that also follows the window's
+   height, and a wider column, so the whole headline stays in view. Other languages are unchanged. */
+html:is([lang='mr'], [lang='bn'], [lang='as'], [lang='te'], [lang='kn'], [lang='ta'], [lang='ml']) .sc-copy h1 {
+  max-width: 20ch;
+  font-size: clamp(1.9rem, min(4.2vw, 6.6vh), 4rem);
+  line-height: 1.2;
+}
+@media (max-width: 700px) {
+  html:is([lang='mr'], [lang='bn'], [lang='as'], [lang='te'], [lang='kn'], [lang='ta'], [lang='ml']) .sc-copy h1 {
+    font-size: clamp(1.6rem, 7vw, 2.2rem);
+  }
+}

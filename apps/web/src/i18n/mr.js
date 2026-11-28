@@ -9278,5 +9278,12 @@ export const D = {
  "Your unsaved edits will be replaced with the saved company profile.": "तुमची जतन न केलेली संपादने जतन केलेल्या कंपनी प्रोफाइलने बदलली जातील.",
  "ZAID": "झेड",
  "Zero means cash only. A limit above your own approval limit needs the franchise admin.": "शून्य म्हणजे फक्त रोख. तुमच्या स्वत:च्या मंजूरीच्या मर्यादेच्या वरची मर्यादा फ्रँचायझी ॲडमिनची आवश्यकता आहे.",
- "Zero-quantity rows are left out.": "शून्य-प्रमाणाच्या ओळी वगळल्या आहेत."
+ "Zero-quantity rows are left out.": "शून्य-प्रमाणाच्या ओळी वगळल्या आहेत.",
+ "Scroll": "स्क्रोल करा",
+ "SEE IT WORK": "ते काम करताना पाहा",
+ "Every counter, every bag, every rupee in step.": "प्रत्येक काउंटर, प्रत्येक पोते, प्रत्येक रुपया एकमेकांशी जुळलेला.",
+ "Batch & expiry": "बॅच आणि एक्सपायरी",
+ "GST billing": "जीएसटी बिलिंग",
+ "Light / dark theme": "लाइट / डार्क थीम",
+ "Switch between light and dark theme": "लाइट आणि डार्क थीममध्ये बदला"
 };
