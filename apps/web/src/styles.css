@@ -7690,6 +7690,10 @@ button.pd-kpi {
   .sidemenu .nav-place:hover {
     background: rgba(30, 115, 216, 0.1);
   }
+  /* the drop-down's light hover colour belongs to the white top menu: on the dark side menu it hid the light words */
+  :root[data-theme='dark'] .sidemenu .topnav .dd-menu a:hover {
+    background: rgba(140, 194, 255, 0.16);
+  }
   :root[data-theme='dark'] .sidemenu .topnav > a[aria-current='page'],
   :root[data-theme='dark'] .sidemenu .topnav > .dd > .nav-top[aria-current],
   :root[data-theme='dark'] .sidemenu .topnav .dd-menu a[aria-current='page'],
