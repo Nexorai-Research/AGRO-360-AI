@@ -1,0 +1,29 @@
+{
+  "target": {
+    "database": "agro360",
+    "role": "postgres",
+    "superuser": true,
+    "serverVersion": "16.16 (Debian 16.16-1.pgdg13+1)"
+  },
+  "applied": 98,
+  "pending": ["0100_m15_assistant_proposal.sql", "0101_m15_assistant_write_proposal_lifecycle_hardening.sql"],
+  "problems": [],
+  "warnings": [
+    {
+      "code": "APPLIED_WITHOUT_FILE",
+      "message": "0078_m15_assistant_conversations.sql is recorded as applied but has no file in this tree (another branch applied it)"
+    },
+    {
+      "code": "APPLIED_WITHOUT_FILE",
+      "message": "0079_m15_assistant_proposals_memory.sql is recorded as applied but has no file in this tree (another branch applied it)"
+    },
+    {
+      "code": "APPLIED_WITHOUT_FILE",
+      "message": "0080_m15_usage_detach.sql is recorded as applied but has no file in this tree (another branch applied it)"
+    },
+    {
+      "code": "APPLIED_WITHOUT_FILE",
+      "message": "0081_m15_usage_conversation_index.sql is recorded as applied but has no file in this tree (another branch applied it)"
+    }
+  ]
+}
