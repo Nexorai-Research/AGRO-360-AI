@@ -13,7 +13,7 @@ const COLOURS = 6; // classes rc-s0 ... rc-s5; more series than that share the l
  *   onPick?: (row: object) => void, empty?: [string, string, string], max?: number }} o
  * single: one bar per row (the first series); group: one thin bar per series in each row; stack: the series add up in one bar.
  */
-export function barsChart({ rows, series, mode = 'single', title, format = (v) => String(v), onPick, empty, max = 12 }) {
+export function barsChart({ rows, series, mode = 'single', title, format = (v) => String(v), onPick, empty, max = 12, rank = true }) {
   const shown = (rows ?? []).slice(0, max);
   const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
   const total = (r) =>
@@ -52,7 +52,7 @@ export function barsChart({ rows, series, mode = 'single', title, format = (v) =
   const picked = { el: null };
   // biggest first: by the one value, by the whole of a stacked bar, or by the first series when they stand side by side
   const size = (r) => (mode === 'stack' ? total(r) : num(r.values[series[0].key]));
-  const ordered = isSequence(shown.map((r) => r.label)) ? asTheyCome(shown) : byRank(shown, size);
+  const ordered = rank && !isSequence(shown.map((r) => r.label)) ? byRank(shown, size) : asTheyCome(shown);
   const list = h(
     'div',
     { class: 'rc-rows' },

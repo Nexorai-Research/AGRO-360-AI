@@ -1023,3 +1023,15 @@ main:focus-visible {
 .custom-actions {
   margin: 0 0 12px;
 }
+
+/* Customers report: the three graphs side by side where there is room */
+.customer-graphs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 14px;
+  align-items: start;
+  margin: 0 0 1.2rem;
+}
+.customer-graphs .rc-row {
+  grid-template-columns: minmax(6rem, 34%) minmax(0, 1fr);
+}
