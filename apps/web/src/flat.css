@@ -977,3 +977,49 @@ main:focus-visible {
 .ib .pd-kpi-body.fit strong {
   font-size: min(1.4rem, max(0.9rem, calc(100cqi / (var(--figure-chars, 1) * 0.58))));
 }
+
+/* ---- Reports: one toolbar row, cards that fill their row, small empty states ---------------------------------------------------------- */
+/* Sales carries the most controls: small text and narrow boxes keep them on one line down to a 1100px window */
+.reports-screen .toolbar.report-bar:not(.report-filters) {
+  gap: 8px 10px;
+  column-gap: 7px;
+  padding-inline: 10px;
+  font-size: 0.85rem;
+}
+.reports-screen .toolbar.report-bar:not(.report-filters) input[type='date'] {
+  width: 8.1rem;
+  padding-inline: 6px;
+}
+.reports-screen .toolbar.report-bar:not(.report-filters) select {
+  max-width: 7.4rem;
+  padding-inline: 6px;
+}
+.reports-screen .toolbar.report-bar:not(.report-filters) label {
+  gap: 4px;
+}
+.reports-screen .toolbar.report-bar:not(.report-filters) .btn {
+  padding-inline: 8px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.reports-screen .rcards {
+  display: flex;
+  flex-wrap: wrap;
+}
+.reports-screen .rcards .rcard {
+  flex: 1 1 210px;
+}
+.reports-screen .rcards .rcard:only-child {
+  max-width: 420px;
+}
+.reports-screen .empty-state {
+  gap: 0.15rem;
+  padding: 0.6rem 1rem;
+}
+.reports-screen .empty-state .empty-ico {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+.custom-actions {
+  margin: 0 0 12px;
+}

@@ -20,6 +20,7 @@ import {
   openDrill as kitOpenDrill,
   qty,
   rowMatches,
+  emptyState,
 } from './report-kit.js';
 import { barsChart, highlightRow } from './report-charts.js';
 import { ALERT, activeFilters, biggestEntries, lastDays, ratePct, rupee, tileKind, trendPoints } from '../report-model.js';
@@ -197,6 +198,7 @@ function reportTab(cfg) {
     const draw = () => {
       if (!last) return;
       put(body, cfg.render(last, view));
+      for (const { el } of filters) el.classList.toggle('chosen', el.value !== '');
       const parts = activeFilters(
         search.value,
         filters.map((f) => chosen(f.el, f.def.label)),
@@ -2416,36 +2418,43 @@ const customTab = async (ctx, show) => {
     ),
     h(
       'div',
-      { class: 'toolbar' },
+      { class: 'custom-actions' },
       action('New custom report', () => builder(datasets).then((x) => x && show()), { cls: 'btn primary small' }),
     ),
-    table(
-      [
-        text$('Name', 'name'),
-        col('Data', (r) => plain(r.dataset)),
-        col('Owner', (r) => (r.mine ? 'You' : 'Shared with you')),
-        col('', (r) =>
-          h(
-            'span',
-            { class: 'row-actions' },
-            action('Run', () => run(r)),
-            r.mine ? action('Change', () => builder(datasets, r).then((x) => x && show())) : null,
-            r.mine
-              ? action('Delete', async () => {
-                  if (await confirmDialog('Delete this report?', `"${r.name}" will no longer be available.`, 'Delete')) {
-                    await api('DELETE', `/reports/views/${r.id}`);
-                    toast('Deleted');
-                    show();
-                  }
-                })
-              : null,
-          ),
+    !items.length
+      ? emptyState(
+          'clipboard',
+          'No custom reports yet.',
+          'Choose sales, purchases, stock or receivables, pick the columns, and save it to run again.',
+          'Press "New custom report" to build the first one.',
+        )
+      : table(
+          [
+            text$('Name', 'name'),
+            col('Data', (r) => plain(r.dataset)),
+            col('Owner', (r) => (r.mine ? chip('Yours', 'ok') : chip('Shared with you', 'off'))),
+            col('', (r) =>
+              h(
+                'span',
+                { class: 'row-actions' },
+                action('Run', () => run(r)),
+                r.mine ? action('Change', () => builder(datasets, r).then((x) => x && show())) : null,
+                r.mine
+                  ? action('Delete', async () => {
+                      if (await confirmDialog('Delete this report?', `"${r.name}" will no longer be available.`, 'Delete')) {
+                        await api('DELETE', `/reports/views/${r.id}`);
+                        toast('Deleted');
+                        show();
+                      }
+                    })
+                  : null,
+              ),
+            ),
+          ],
+          items,
+          'No custom reports yet.',
+          { tools: false },
         ),
-      ],
-      items,
-      'No custom reports yet.',
-      { tools: false },
-    ),
   );
 };
 
