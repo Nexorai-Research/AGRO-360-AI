@@ -384,7 +384,8 @@ export async function staffProductivity(tx: Tx, a: ReportAccess, f: { from?: str
   const where = `"date" BETWEEN ${p.add(r.from)}::date AND ${p.add(r.to)}::date${branchClause(p, 'branch_id', a, branchId)}`;
   const sales = (
     await tx.query(
-      `SELECT cashier_id::text AS id, cashier AS name, count(DISTINCT doc_id) FILTER (WHERE kind = 'SALE')::int AS bills, round(coalesce(sum(value) FILTER (WHERE kind = 'SALE'),0),2)::text AS sales,
+      // net sales: return rows carry negative values, so the plain sum takes them off, as the sales report does
+      `SELECT cashier_id::text AS id, cashier AS name, count(DISTINCT doc_id) FILTER (WHERE kind = 'SALE')::int AS bills, round(coalesce(sum(value),0),2)::text AS sales,
               round(coalesce(sum(discount),0),2)::text AS discount, count(DISTINCT doc_id) FILTER (WHERE kind = 'RETURN')::int AS returns
          FROM reporting.ds_sales_lines WHERE ${where} GROUP BY cashier_id, cashier`,
       p.list,
