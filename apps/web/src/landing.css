@@ -249,8 +249,22 @@
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--line);
 }
+/* the open list sets its own surface and text: the page's translucent colours cannot be read there */
 .lp-lang option {
-  color: #111;
+  color: #eaf3ec;
+  background-color: #14231b;
+}
+.lp-lang option:checked {
+  color: #06210f;
+  background-color: #a6e35f;
+}
+html[data-theme='light'] .lp-lang option {
+  color: #11281b;
+  background-color: #ffffff;
+}
+html[data-theme='light'] .lp-lang option:checked {
+  color: #ffffff;
+  background-color: #35630f;
 }
 
 /* ---- hero ------------------------------------------------------------------------------------------------------------------------------ */
