@@ -2765,7 +2765,9 @@ dialog.modal::backdrop {
   width: 110px;
   padding: 4px 8px;
   border-radius: 8px;
-  color: #10261a;
+  /* text and background both from the theme: dark on white in light mode, light on dark in dark mode */
+  color: var(--ink);
+  background: var(--glass-solid);
 }
 .pd-goal-edit {
   align-self: flex-start;
