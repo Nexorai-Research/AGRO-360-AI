@@ -9,10 +9,11 @@ import { h, toast } from './ui.js';
 import { ico } from './icons.js';
 import { getLang } from './i18n.js';
 import { parseCommand, SPEECH_TAG, LANGUAGE_WORDS } from './assistant-nlu.js';
-import { createConfirmations, classifyReply, newIdempotencyKey } from './assistant-confirm.js';
+import { createConfirmations, classifyReply } from './assistant-confirm.js';
 import { makeTools } from './assistant-tools.js';
 import { createProposalClient } from './assistant-proposals.js';
-import { addCustomerByProposal } from './assistant-customer-write.js';
+import { writeByProposal, pickBranch, SIGN_IN_MESSAGE } from './assistant-write-flow.js';
+import { login } from './auth.js';
 import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
 import { keepTurns } from './assistant-memory.js';
 import { readiness, browserFacts, permissionNotice, permissionState } from './assistant-env.js';
@@ -182,14 +183,6 @@ export function mountAssistant(ctx) {
     caption(text);
     say(text);
   };
-  /** G22 / WP-T3b: may the assistant do business writes on this server? Asked every time a write is about to be proposed; any failure means NO (fails closed). */
-  const writesAllowed = async () => {
-    try {
-      return (await api('GET', '/assistant/capabilities'))?.chatWrites === true;
-    } catch {
-      return false;
-    }
-  };
   const SWITCHED_OFF =
     'Recording payments and adding customers through the assistant is switched off on this server. Please use the Receipts or Customers screen.';
   /** The card is finished (confirmed, cancelled, replaced, closed, aborted or expired): its controls stop working and it says why. */
@@ -275,25 +268,6 @@ export function mountAssistant(ctx) {
     return write;
   };
 
-  /** A confirmation card for the AI's tools: resolves true ONLY when the Confirm control is activated; otherwise it resolves the reason (cancelled, replaced, closed, aborted, expired). */
-  const confirmAsk = (text, rows, label) => {
-    const write = prepareWrite(); // before the first wait
-    return new Promise((resolve) => {
-      writesAllowed().then((on) => {
-        if (!on) return resolve('blocked'); // G22: the server has not allowed business writes through the assistant
-        const ended = write.ended();
-        if (ended) return resolve(ended); // the answer came too late: no card
-        write.settle();
-        ask(
-          text,
-          () => resolve(true),
-          rows,
-          (why) => resolve(why ?? 'cancelled'),
-          label,
-        );
-      });
-    }).finally(write.settle);
-  };
   /** The card for sign-out: not a business write, so no server switch. A turn that was already stopped gets no card (nothing would be left to end it). */
   const confirmSession = (text, rows, label) =>
     new Promise((resolve) => {
@@ -306,10 +280,10 @@ export function mountAssistant(ctx) {
         label,
       );
     });
-  // ---- WP-T3b C3: a customer is added only through the server's proposal and approval ----
+  // ---- WP-T3b C3/C4: a customer or a payment is written only through the server's proposal and approval ----
   const proposals = createProposalClient();
   const MAX_CARD_LIFE = 10 * 60_000; // the server's proposal lifetime; the server's clock decides, this only ends the card
-  /** Chat writes are on AND the server says they go through approval. Any doubt, or any failure, is no. */
+  /** G22: chat writes are on AND the server says they go through approval. Asked every time; any doubt, or any failure, is no. */
   const approvalAllowed = async () => {
     try {
       const c = await api('GET', '/assistant/capabilities');
@@ -328,25 +302,41 @@ export function mountAssistant(ctx) {
     const timer = setTimeout(() => confirmations.invalidate('expired', id).forEach((x) => retire(x, 'expired')), life);
     return said.finally(() => clearTimeout(timer));
   };
-  /** Both ways of asking for a new customer (the model's tool and the typed command) end up here. `shown` is told when the card is on screen. */
-  const addCustomer = async (origin, args, shown) => {
-    const out = await addCustomerByProposal({
+  /** Both ways of asking for a write (the model's tool and the typed command) end up here. `shown` is told when the card is on screen. */
+  const propose = async (action, origin, args, card, shown) => {
+    const out = await writeByProposal({
       client: proposals,
+      action,
       origin,
       args,
       write: prepareWrite(), // before the first wait
       allowed: approvalAllowed,
       confirm: (rows, expiresAt) => {
-        const said = confirmProposal(`Add customer ${args.name}?`, rows, 'Add customer', expiresAt);
+        const said = confirmProposal(card.title, rows, card.label, expiresAt);
         shown?.();
         return said;
       },
     });
-    // said by the panel itself, not left to the model's wording: the person must not simply try again
+    // said by the panel itself, not left to the model's wording
     if (out.status === 'unknown') bot({ text: out.message, kind: 'warn' });
+    if (out.status === 'signin') bot({ text: SIGN_IN_MESSAGE, kind: 'warn', link: { label: 'Sign in again', run: () => void login({ fresh: true }) } });
     return out;
   };
-  const tools = makeTools(ctx, confirmAsk, confirmSession, prepareWrite, (args) => addCustomer('model', args));
+  /** A typed command: its turn is over once the card is on screen (or there will be none); the decision is reported when it is made. */
+  const typedWrite = (action, args, card, report) =>
+    new Promise((shown) => {
+      propose(action, 'typed', args, card, shown)
+        .then(report)
+        .catch((e) => bot({ text: `That did not work: ${e.message}`, kind: 'err' }))
+        .finally(shown);
+    });
+  let personWords = ''; // what the person typed or said in the request being answered (not the model's text, not tool results)
+  const writes = {
+    words: () => personWords,
+    addCustomer: (args, card) => propose('customer.create', 'model', args, card),
+    recordPayment: (args, card) => propose('receipt.create', 'model', args, card),
+  };
+  const tools = makeTools(ctx, writes, confirmSession, prepareWrite);
 
   // ---- tasks ----
   const need = (perm, what) => {
@@ -545,26 +535,19 @@ export function mountAssistant(ctx) {
           kind: 'warn',
         });
       const args = { name: c.name, mobile: c.mobile, ...(c.village ? { village: c.village } : {}) };
-      const report = (out) => {
+      await typedWrite('customer.create', args, { title: `Add customer ${c.name}?`, label: 'Add customer' }, (out) => {
         if (out.status === 'blocked') return bot({ text: SWITCHED_OFF, kind: 'warn' });
         if (out.status === 'failed') return bot({ text: `The customer was not added. ${out.message}`, kind: 'warn' });
         if (out.status !== 'done') return; // the card says why it ended; an unknown outcome was already said
         bot({ text: `Done. ${c.name} is added as a customer.`, link: { label: `Open ${c.name}`, run: () => ctx.openCustomer(out.ref) } });
         toast(`Customer ${c.name} added.`);
-      };
-      // The turn is over once the card is on screen (or there will be none); the decision is reported when it is made.
-      await new Promise((shown) => {
-        addCustomer('typed', args, shown)
-          .then(report)
-          .catch((e) => bot({ text: `That did not work: ${e.message}`, kind: 'err' }))
-          .finally(shown);
       });
     },
 
     receive_payment: async (c) => {
       if (!need('receipt.create', 'recording payments')) return;
       const write = prepareWrite(); // covers the reads below too: the card comes only after all of them
-      const on = await writesAllowed();
+      const on = await approvalAllowed();
       if (write.ended()) return;
       if (!on) return bot({ text: SWITCHED_OFF, kind: 'warn' });
       if (!c.customer) return bot({ text: 'Whose payment? Try: "received 500 from Ramesh in cash".', kind: 'warn' });
@@ -575,25 +558,22 @@ export function mountAssistant(ctx) {
       if (write.ended()) return;
       write.settle();
       if (!branches.length) return bot({ text: 'There is no active branch to record the payment against.', kind: 'warn' });
-      const branch = branches[0];
-      const idem = newIdempotencyKey(); // one key per proposal
-      ask(
-        `Record ${inr(c.amount)} ${c.mode} received from ${cust.name}?`,
-        async () => {
-          const body = { customerId: cust.id, branchId: branch.id, modeCode: c.mode, amount: c.amount, receiptDate: day(new Date()) };
-          await api('POST', '/receipts', { body, headers: { 'Idempotency-Key': idem } });
-          bot({ text: `Done. ${inr(c.amount)} from ${cust.name} is recorded and applied to the oldest dues first.` });
-          toast('Receipt recorded.');
-        },
-        [
-          ['Customer', cust.name],
-          ['Amount', inr(c.amount)],
-          ['Mode', c.mode],
-          ['Branch', branch.name ?? branch.code ?? 'the first active branch'],
-        ],
-        undefined,
-        `Record ${inr(c.amount)}`,
-      );
+      const { branch } = pickBranch(branches, c.branch);
+      if (!branch)
+        return bot({
+          text: `${c.branch ? `"${c.branch}" does not match one branch. ` : ''}Which branch? Say it again with the branch at the end, for example: "received ${c.amount} from ${cust.name} in cash branch ${branches[0].name}".`,
+          rows: branches.map((b) => [b.name, b.code ?? '']),
+          kind: 'warn',
+        });
+      const args = { customerId: cust.id, branchId: branch.id, modeCode: c.mode, amount: c.amount };
+      const card = { title: `Record ${inr(c.amount)} ${c.mode} received from ${cust.name}?`, label: `Record ${inr(c.amount)}` };
+      await typedWrite('receipt.create', args, card, (out) => {
+        if (out.status === 'blocked') return bot({ text: SWITCHED_OFF, kind: 'warn' });
+        if (out.status === 'failed') return bot({ text: `The payment was not recorded. ${out.message}`, kind: 'warn' });
+        if (out.status !== 'done') return; // the card says why it ended; sign-in and unknown outcomes were already said
+        bot({ text: `Done. ${inr(c.amount)} from ${cust.name} is recorded and applied to the oldest dues first.` });
+        toast('Receipt recorded.');
+      });
     },
   };
 
@@ -691,6 +671,7 @@ export function mountAssistant(ctx) {
 
   async function handle(q) {
     busy = true;
+    personWords = q;
     turn = new AbortController();
     voiceState.set('thinking');
     status.textContent = 'Working...';

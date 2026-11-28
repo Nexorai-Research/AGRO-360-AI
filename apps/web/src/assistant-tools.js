@@ -6,9 +6,8 @@ import { toast } from './ui.js';
 import { scanPage, fillField, searchPage, highlight } from './assistant-page.js';
 import { findScreens } from './assistant-help.js';
 import { readAllowed } from './assistant-paths.js';
-import { newIdempotencyKey } from './assistant-confirm.js';
+import { pickBranchForModel, SIGN_IN_MESSAGE } from './assistant-write-flow.js';
 
-const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const MAX_RESULT = 7000;
 const MAX_ROWS = 25;
@@ -27,11 +26,11 @@ export function shrink(data) {
 }
 
 /**
- * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows, label)` shows a confirmation card and resolves true ONLY when the person activates the card's confirm control;
- * otherwise it resolves a reason ('cancelled', 'replaced', 'closed', 'aborted', 'expired') and nothing is done.
- * `confirmSession` is the same card for an action that is not a business write (sign-out), so the server's business-write switch does not apply to it; without it, sign-out is refused.
+ * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...).
+ * `writes` = { addCustomer(args, card), recordPayment(args, card) }: the only ways to write a business record, through the server's proposal and approval (assistant-write-flow.js).
+ * `writes.words()` is what the person typed or said in this request. This file never writes one itself; without `writes` those tools refuse.
+ * `confirmSession(text, rows, label)` shows the card for sign-out and resolves true ONLY for its confirm control; without it, sign-out is refused.
  * `prepareWrite()` ties a write that reads before it can show its card to the turn that asked: `ended()` is the reason once the person cancelled or the turn was stopped; `settle()` when the reading is over.
- * `addCustomer(args)` adds a customer through the server's proposal and approval (assistant-customer-write.js); this file never writes a customer itself, and without it the tool refuses.
  * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
  */
 /** What the model is told when the person did not confirm. */
@@ -44,7 +43,7 @@ const notDone = (why) =>
         ? 'Not done: the request is no longer waiting. Nothing was changed.'
         : 'The person said no. Nothing was changed.';
 
-export function makeTools(ctx, confirm, confirmSession, prepareWrite, addCustomer) {
+export function makeTools(ctx, writes, confirmSession, prepareWrite) {
   const customer = async (id) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
     return api('GET', `/customers/${id}`);
@@ -69,13 +68,9 @@ export function makeTools(ctx, confirm, confirmSession, prepareWrite, addCustome
     async add_customer({ name, mobile, village, gstin }) {
       if (!ctx.perms.includes('customer.create')) return 'Refused: this role cannot add customers.';
       if (!name || !/^[6-9]\d{9}$/.test(String(mobile ?? ''))) return 'Not done: a name and a 10-digit mobile starting 6-9 are needed.';
-      if (!addCustomer) return notDone('blocked');
-      const out = await addCustomer({
-        name: String(name),
-        mobile: String(mobile),
-        ...(village ? { village: String(village) } : {}),
-        ...(gstin ? { gstin: String(gstin) } : {}),
-      });
+      if (!writes?.addCustomer) return notDone('blocked');
+      const args = { name: String(name), mobile: String(mobile), ...(village ? { village: String(village) } : {}), ...(gstin ? { gstin: String(gstin) } : {}) };
+      const out = await writes.addCustomer(args, { title: `Add customer ${name}?`, label: 'Add customer' });
       if (out.status === 'done') {
         toast(`Customer ${name} added.`);
         return `Customer created (id ${out.ref}).`; // the id only: no more personal data goes back to the model
@@ -84,7 +79,7 @@ export function makeTools(ctx, confirm, confirmSession, prepareWrite, addCustome
       if (out.status === 'unknown') return `Unknown: ${out.message} Do not try again.`;
       return notDone(out.status);
     },
-    async record_payment({ customerId, amount, mode, reference }) {
+    async record_payment({ customerId, amount, mode, reference, branch }) {
       if (!ctx.perms.includes('receipt.create')) return 'Refused: this role cannot record payments.';
       const amt = Number(amount);
       if (!(amt > 0) || amt > 1e8) return 'Not done: the amount must be more than 0.';
@@ -102,28 +97,23 @@ export function makeTools(ctx, confirm, confirmSession, prepareWrite, addCustome
         write?.settle(); // confirm() takes over at once, with no wait in between
       }
       if (!branches.length) throw new Error('there is no active branch to record the payment against');
-      const branch = branches[0];
-      const rows = [
-        ['Customer', `${c.name}${c.mobile ? ` (${c.mobile})` : ''}`],
-        ['Amount', inr(amt)],
-        ['Mode', mode],
-        ['Branch', branch.name ?? branch.code ?? 'the first active branch'],
-      ];
-      if (reference) rows.push(['Reference', reference]);
-      const idem = newIdempotencyKey(); // one key per proposal
-      const said = await confirm(`Record ${inr(amt)} ${mode} from ${c.name}?`, rows, `Record ${inr(amt)}`);
-      if (said !== true) return notDone(said);
-      const body = {
-        customerId: c.id,
-        branchId: branch.id,
-        modeCode: mode,
-        amount: amt,
-        receiptDate: day(),
-        ...(reference ? { reference: String(reference) } : {}),
-      };
-      await api('POST', '/receipts', { body, headers: { 'Idempotency-Key': idem } });
-      toast('Receipt recorded.');
-      return `Receipt of ${inr(amt)} recorded for ${c.name}; it was applied to the oldest dues first.`;
+      // with several branches the model's choice needs the person's own words (never the model's, a record's or an earlier request's)
+      const picked = pickBranchForModel(branches, branch, writes?.words?.() ?? '').branch;
+      if (!picked) {
+        const names = branches.map((b) => (b.code ? `${b.name} (${b.code})` : b.name)).join(', ');
+        return `Not done: which branch? Ask the person to choose one of: ${names}. Never choose for them.`;
+      }
+      if (!writes?.recordPayment) return notDone('blocked');
+      const args = { customerId: c.id, branchId: picked.id, modeCode: mode, amount: amt, ...(reference ? { reference: String(reference) } : {}) };
+      const out = await writes.recordPayment(args, { title: `Record ${inr(amt)} ${mode} from ${c.name}?`, label: `Record ${inr(amt)}` });
+      if (out.status === 'done') {
+        toast('Receipt recorded.');
+        return `Receipt recorded (id ${out.ref}); it was applied to the oldest dues first.`;
+      }
+      if (out.status === 'signin') return `Not done: ${SIGN_IN_MESSAGE}`;
+      if (out.status === 'failed') return `Not done: ${out.message} Nothing was changed.`;
+      if (out.status === 'unknown') return `Unknown: ${out.message} Do not try again.`;
+      return notDone(out.status);
     },
     async find_screen({ query }) {
       const found = findScreens(ctx.routes, query);

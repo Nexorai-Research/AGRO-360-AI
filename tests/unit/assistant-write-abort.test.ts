@@ -106,6 +106,7 @@ const CUSTOMER = { id: CUSTOMER_ID, name: 'Ramesh Patil', mobile: '9876543210' }
 // The network. `replies` is what the model answers (null: no model, the typed rules answer). Requests named in `held` wait until the test releases them.
 let replies: unknown[][] | null = [];
 let writesOn = true;
+let proposedFor = '';
 let held = new Set<string>();
 let waiting: { name: string; release: () => void }[] = [];
 let writes: string[] = [];
@@ -120,15 +121,16 @@ define('fetch', async (url: string, init: { method?: string; body?: string } = {
   if (read) reads.push(path);
   if (held.has(name)) await new Promise<void>((release) => waiting.push({ name, release }));
   if (init.method === 'POST' && (path === '/customers' || path === '/receipts')) {
-    writes.push(path === '/customers' ? 'DIRECT /customers' : path); // a direct customer write would break every assertion below
+    writes.push(`DIRECT ${path}`); // a direct write would break every assertion below
     return json(201, { id: CUSTOMER_ID });
   }
   // the server's proposal lifecycle (WP-T3b C3): a customer is "written" only by execute
   if (path === '/assistant/proposals') {
-    const args = JSON.parse(init.body!).arguments;
+    const { action, arguments: args } = JSON.parse(init.body!);
+    proposedFor = action === 'receipt.create' ? '/receipts' : '/customers';
     return json(201, {
       proposalId: CUSTOMER_ID,
-      display: [['Name', args.name]],
+      display: [['Detail', String(args.name ?? args.amount)]],
       payloadHash: 'a'.repeat(64),
       expiresAt: new Date(Date.now() + 600_000).toISOString(),
       tier: null,
@@ -137,7 +139,7 @@ define('fetch', async (url: string, init: { method?: string; body?: string } = {
   }
   if (path.endsWith('/approval')) return json(200, { approvalId: CUSTOMER_ID, expiresAt: new Date(Date.now() + 600_000).toISOString() });
   if (path.endsWith('/execute')) {
-    writes.push('/customers');
+    writes.push(proposedFor); // the only way a record is written
     return json(200, { result: { ref: CUSTOMER_ID }, verification: { verified: true, record: { id: CUSTOMER_ID } } });
   }
   if (path.endsWith('/cancel')) return json(200, { state: 'REJECTED' });
@@ -279,6 +281,7 @@ for (const p of ALL)
     const s = start(p.model(), { hold: [p.wait] });
     s.type(p.say);
     await s.asked(p.wait);
+    held = new Set(); // later checks of the same flow are not held
     s.release(p.wait);
     await s.card();
     assert.deepEqual(writes, [], 'showing the card writes nothing');
@@ -297,6 +300,7 @@ for (const p of [...MODEL_PATHS, ...TYPED_PATHS])
     s.type(p.say);
     await s.asked();
     for (const word of ['yes', 'haan', 'ok']) s.type(word);
+    held = new Set();
     s.release();
     await s.card();
     await turns();
@@ -464,9 +468,9 @@ for (const p of PAYMENTS)
   test(`${p.name}: every request held in turn and released, without a cancel, still gives one card`, async () => {
     const s = start(p.model(), { hold: ['customer', 'branches', 'check'] });
     s.type(p.say);
-    for (let i = 0; i < 3; i++) {
-      await until(() => waiting.length > 0, 'a held request');
-      waiting.shift()!.release();
+    while (s.live().length === 0) {
+      await until(() => waiting.length > 0 || s.live().length === 1, 'a held request or the card');
+      waiting.shift()?.release();
     }
     await s.card();
     assert.deepEqual(writes, []);
