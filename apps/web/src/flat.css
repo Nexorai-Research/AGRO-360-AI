@@ -1035,3 +1035,143 @@ main:focus-visible {
 .customer-graphs .rc-row {
   grid-template-columns: minmax(6rem, 34%) minmax(0, 1fr);
 }
+
+/* ---- one line of tools above a list: search, date filters, drop-downs, Columns, Download CSV, then the page's own buttons ------------- */
+/* a row of buttons (or a lone button given a line) that takes in a list's tools */
+.tool-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.tool-line > .table-tools {
+  display: contents; /* its controls take their own places in the toolbar */
+}
+.tool-line.has-table-tools > *,
+.tool-line.has-table-tools > .table-tools > * {
+  order: 4;
+}
+.tool-line.has-table-tools > input[type='search'],
+.tool-line.has-table-tools > .table-tools > .table-search,
+.tool-line.has-table-tools > label:has(input[type='search']),
+.tool-line.has-table-tools > .table-tools > label:has(input[type='search']),
+.table-tools > .table-search {
+  order: 1;
+}
+.tool-line.has-table-tools > input:is([type='date'], [type='month']),
+.tool-line.has-table-tools > .table-tools > input:is([type='date'], [type='month']),
+.tool-line.has-table-tools > label:has(input:is([type='date'], [type='month'])),
+.tool-line.has-table-tools > .table-tools > label:has(input:is([type='date'], [type='month'])),
+.table-tools > input:is([type='date'], [type='month']),
+.table-tools > label:has(input:is([type='date'], [type='month'])) {
+  order: 2;
+}
+.tool-line.has-table-tools > select,
+.tool-line.has-table-tools > .table-tools > select,
+.tool-line.has-table-tools > label:has(select),
+.tool-line.has-table-tools > .table-tools > label:has(select),
+.table-tools > select,
+.table-tools > label:has(select) {
+  order: 3;
+}
+.tool-line.has-table-tools > .table-tools > .col-picker,
+.table-tools > .col-picker {
+  order: 6;
+}
+.tool-line.has-table-tools > .table-tools > button,
+.table-tools > button {
+  order: 7;
+}
+.tool-line.has-table-tools > button,
+.tool-line.has-table-tools > a.btn,
+.tool-line.has-table-tools > .row-actions,
+.tool-line.has-table-tools > details:not(.col-picker) {
+  order: 8;
+}
+/* inside the shared line the list's search no longer pushes itself to the far end */
+.tool-line > .table-tools > .table-search,
+.table-tools.has-filters > .table-search {
+  margin-left: 0;
+}
+.tool-line > .table-tools > .table-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+.tool-line.has-table-tools > .table-tools > .btn,
+.tool-line.has-table-tools > .table-tools > .col-picker > summary {
+  min-width: 0;
+}
+
+/* search, dates and drop-downs stay at the left; Columns, Download CSV and the page's buttons sit together at the right end */
+.tool-line.has-table-tools,
+.table-tools {
+  justify-content: flex-start;
+}
+.tool-line.has-table-tools > .table-tools > .col-picker,
+.table-tools > .col-picker {
+  margin-left: auto;
+}
+/* a line with no Columns button: the first of the page's buttons starts the right-hand group, the ones after it follow */
+.tool-line.has-table-tools:not(:has(.col-picker)) > :is(button, a.btn, .row-actions, details) {
+  margin-left: auto;
+}
+.tool-line.has-table-tools:not(:has(.col-picker)) > :is(button, a.btn, .row-actions, details) ~ :is(button, a.btn, .row-actions, details) {
+  margin-left: 0;
+}
+/* a list too short to have tools still keeps its Add / New button at the right of its toolbar */
+.toolbar:not(.report-bar):not(.has-table-tools) > button.btn.primary:last-child {
+  margin-left: auto;
+}
+/* when a line is too full to hold the right-hand group, a break puts the whole group on the next line */
+.tool-line.has-table-tools.split::after {
+  content: '';
+  flex-basis: 100%;
+  order: 5;
+}
+
+/* ---- the shared line is compact and even: one height for every control, so a full set of filters and buttons stays on one line -------- */
+/* named as strongly as the screens' own toolbar spacing (.topshell .content .toolbar), so that it does not part the line */
+.topshell .content .tool-line.has-table-tools {
+  gap: 8px;
+  padding-inline: 10px;
+}
+.tool-line.has-table-tools input:not([type='checkbox']),
+.tool-line.has-table-tools select,
+.tool-line.has-table-tools .btn {
+  box-sizing: border-box;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.tool-line.has-table-tools > input[type='search'],
+.tool-line.has-table-tools > .table-tools > .table-search {
+  flex: 1 1 170px;
+  min-width: 150px;
+  max-width: 320px;
+}
+.tool-line.has-table-tools input:is([type='date'], [type='month']) {
+  flex: 0 0 auto;
+  width: 8.9rem;
+  padding-inline: 8px;
+}
+.tool-line.has-table-tools > select,
+.tool-line.has-table-tools > .table-tools > select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 11rem;
+  padding-inline: 8px;
+}
+.tool-line.has-table-tools .btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+/* the main action (Enter bill, Add user, New product) is always the last, at the far right */
+.tool-line.has-table-tools > .btn.primary {
+  order: 9;
+}

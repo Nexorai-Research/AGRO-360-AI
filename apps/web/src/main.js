@@ -11,6 +11,7 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
+import { watchToolbars } from './toolbar-merge.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage } from './pages/platform.js';
 import { franchiseAccessPage } from './pages/franchise-access.js';
@@ -369,6 +370,8 @@ async function start() {
     watcher.observe(document.body, { childList: true, subtree: true });
     return () => watcher.disconnect();
   });
+  // a list's search, filters, Columns and Download CSV share one line with the page's toolbar above it
+  replaceable('shell-toolbar-merge', () => watchToolbars(document.body));
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {
