@@ -101,7 +101,7 @@
     "globals": "^17.14.0",
     "prettier": "^3.9.10",
     "three": "^0.187.0",
-    "typescript": "^5.8.3",
+    "typescript": "^7.0.2",
     "typescript-eslint": "^8.72.1"
   }
 }
