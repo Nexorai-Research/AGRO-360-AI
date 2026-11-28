@@ -9417,5 +9417,12 @@ export const D = {
  "Your unsaved edits will be replaced with the saved company profile.": "आपके सहेजे न गए संपादन सहेजे गए कंपनी प्रोफ़ाइल से बदल दिए जाएंगे।",
  "ZAID": "ज़ैद",
  "Zero means cash only. A limit above your own approval limit needs the franchise admin.": "शून्य का अर्थ केवल नकदी है। आपकी स्वयं की अनुमोदन सीमा से ऊपर की सीमा के लिए फ्रैंचाइज़ी व्यवस्थापक की आवश्यकता होती है।",
- "Zero-quantity rows are left out.": "शून्य-मात्रा वाली पंक्तियाँ छोड़ दी गई हैं।"
+ "Zero-quantity rows are left out.": "शून्य-मात्रा वाली पंक्तियाँ छोड़ दी गई हैं।",
+ "Scroll": "स्क्रॉल करें",
+ "SEE IT WORK": "इसे काम करते देखें",
+ "Every counter, every bag, every rupee in step.": "हर काउंटर, हर बोरी, हर रुपया एक साथ तालमेल में।",
+ "Batch & expiry": "बैच और एक्सपायरी",
+ "GST billing": "जीएसटी बिलिंग",
+ "Light / dark theme": "लाइट / डार्क थीम",
+ "Switch between light and dark theme": "लाइट और डार्क थीम के बीच बदलें"
 };
