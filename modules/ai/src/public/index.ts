@@ -140,3 +140,5 @@ export * from '../application/shelf.ts';
 export * from '../domain/search.ts';
 export * from '../application/search.ts';
 export * from '../domain/marketing.ts';
+export * from '../application/assistant-proposals.ts';
+export * from '../application/assistant-integrity.ts';

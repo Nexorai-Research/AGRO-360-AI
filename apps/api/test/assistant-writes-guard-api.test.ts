@@ -67,14 +67,18 @@ test('GET /assistant/capabilities tells the browser whether business writes are 
   const b = await on.person(0, 'cashier');
   const r1 = await get(off, a.token);
   assert.equal(r1.status, 200);
-  assert.deepEqual(await r1.json(), { chatWrites: false });
+  assert.deepEqual(await r1.json(), { chatWrites: false, approvalRequired: false });
   const r2 = await get(on, b.token);
-  assert.deepEqual(await r2.json(), { chatWrites: true });
+  assert.deepEqual(await r2.json(), { chatWrites: true, approvalRequired: true });
   assert.equal((await get(off, null)).status, 401);
   const none = await startAssistantHarness({ assistant: 'none' });
   try {
     const c = await none.person(0, 'cashier');
-    assert.deepEqual(await (await get(none, c.token)).json(), { chatWrites: false }, 'no assistant configured: writes are not allowed');
+    assert.deepEqual(
+      await (await get(none, c.token)).json(),
+      { chatWrites: false, approvalRequired: false },
+      'no assistant configured: writes are not allowed',
+    );
   } finally {
     await none.close();
   }

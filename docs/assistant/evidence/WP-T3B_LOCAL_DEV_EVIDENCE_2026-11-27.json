@@ -1,0 +1,276 @@
+{
+  "collector": "scripts/ops/collect-db-evidence.ts",
+  "environment": "developer-local-workstation",
+  "readOnlyVerified": true,
+  "identity": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "database": "agro360",
+        "login": "postgres",
+        "session_login": "postgres",
+        "server_version": "PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+        "port": 5432,
+        "collected_at": "2026-11-27T11:54:33.163Z",
+        "time_zone": "Etc/UTC",
+        "login_is_superuser": true
+      }
+    ]
+  },
+  "q1_history_columns": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "column_name": "version",
+        "data_type": "text"
+      },
+      {
+        "column_name": "checksum",
+        "data_type": "text"
+      },
+      {
+        "column_name": "applied_at",
+        "data_type": "timestamp with time zone"
+      }
+    ]
+  },
+  "q1_history_summary": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "rows": 102,
+        "first": "0001_kernel_and_tenancy.sql",
+        "last": "0098_tax_gst_calculator_permission.sql"
+      }
+    ]
+  },
+  "q1_rows": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "version": "0078_m14_communications.sql",
+        "checksum": "022fbc363ed1833091059439022e6138ba56899cf3cea0ca1c08d0569cdfb1e2",
+        "applied_at": "2026-11-25T14:00:30.510Z"
+      },
+      {
+        "version": "0078_m15_assistant_conversations.sql",
+        "checksum": "4989422e808d2947ed650e7a816d8ebf6b5142c2c8c0fe753544c005639b79bc",
+        "applied_at": "2026-11-16T17:55:46.479Z"
+      },
+      {
+        "version": "0079_m09_promise_installments.sql",
+        "checksum": "9cfbf66b7c7aaddcda23343ef6c30771eda383574f293a150ad2ed04759b210e",
+        "applied_at": "2026-11-25T14:00:31.016Z"
+      },
+      {
+        "version": "0079_m15_assistant_proposals_memory.sql",
+        "checksum": "52052cf0857cb94577a64d62d42de6dd05be5cd18b860a23dc40dcaf260387b4",
+        "applied_at": "2026-11-16T17:55:46.547Z"
+      },
+      {
+        "version": "0080_m08_interaction_corrections.sql",
+        "checksum": "fbc5f242bc5475f01e73d1b0a7e73c4cb1678edbbf727e78561d4c766e7ddbc2",
+        "applied_at": "2026-11-25T14:00:31.057Z"
+      },
+      {
+        "version": "0080_m15_usage_detach.sql",
+        "checksum": "ff085ac91715bfe0b6a21165ca62795ddc6d09109974a4e3c43638026a1b2294",
+        "applied_at": "2026-11-16T17:55:46.593Z"
+      },
+      {
+        "version": "0081_m08_kyc_10mb.sql",
+        "checksum": "e255ca70e0fcc571f749155d329d562d83326cd4c785cac0801a5f50e854c6ec",
+        "applied_at": "2026-11-25T14:00:31.135Z"
+      },
+      {
+        "version": "0081_m15_usage_conversation_index.sql",
+        "checksum": "781102bc0fbfb0040a99dded62f3336b73ac37f9e9e3007af9c60405a356dfb6",
+        "applied_at": "2026-11-16T17:55:46.603Z"
+      },
+      {
+        "version": "0088_m04_delete_unused_manufacturer_unit.sql",
+        "checksum": "e100b766fe7f9c047493c37405e435487da41c286181368cf83dfffa31515ee3",
+        "applied_at": "2026-11-25T14:00:31.295Z"
+      }
+    ]
+  },
+  "q1_governance_marker": {
+    "status": "NOT VERIFIED",
+    "reason": "relation \"public.migration_governance\" does not exist"
+  },
+  "q2_tables": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "schema": "ai",
+        "table": "assistant_proposal",
+        "relkind": "r",
+        "relpersistence": "p",
+        "owner": "postgres",
+        "rls": true,
+        "force_rls": true,
+        "estimated_rows": "-1"
+      },
+      {
+        "schema": "ai",
+        "table": "proposal_run",
+        "relkind": "r",
+        "relpersistence": "p",
+        "owner": "postgres",
+        "rls": true,
+        "force_rls": true,
+        "estimated_rows": "-1"
+      }
+    ]
+  },
+  "q3_policies": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "schemaname": "ai",
+        "tablename": "assistant_proposal",
+        "policyname": "tenant_isolation",
+        "permissive": "PERMISSIVE",
+        "roles": "{public}",
+        "cmd": "ALL",
+        "qual": "(tenant_id = shared.current_tenant())",
+        "with_check": "(tenant_id = shared.current_tenant())"
+      },
+      {
+        "schemaname": "ai",
+        "tablename": "proposal_run",
+        "policyname": "tenant_isolation",
+        "permissive": "PERMISSIVE",
+        "roles": "{public}",
+        "cmd": "ALL",
+        "qual": "(tenant_id = shared.current_tenant())",
+        "with_check": "(tenant_id = shared.current_tenant())"
+      }
+    ]
+  },
+  "q3_triggers": {
+    "status": "VERIFIED",
+    "rows": []
+  },
+  "q3_grants": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "table_schema": "ai",
+        "table_name": "assistant_proposal",
+        "grantee": "agro_app",
+        "privileges": "INSERT,SELECT,UPDATE"
+      },
+      {
+        "table_schema": "ai",
+        "table_name": "assistant_proposal",
+        "grantee": "postgres",
+        "privileges": "DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
+      },
+      {
+        "table_schema": "ai",
+        "table_name": "proposal_run",
+        "grantee": "agro_app",
+        "privileges": "DELETE,INSERT,SELECT,UPDATE"
+      },
+      {
+        "table_schema": "ai",
+        "table_name": "proposal_run",
+        "grantee": "postgres",
+        "privileges": "DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE"
+      }
+    ]
+  },
+  "q3_roles": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "rolname": "agro_app",
+        "rolsuper": false,
+        "rolbypassrls": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolcanlogin": true,
+        "rolreplication": false,
+        "rolconnlimit": -1
+      },
+      {
+        "rolname": "agro_platform",
+        "rolsuper": false,
+        "rolbypassrls": false,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolcanlogin": true,
+        "rolreplication": false,
+        "rolconnlimit": -1
+      },
+      {
+        "rolname": "agro_relay",
+        "rolsuper": false,
+        "rolbypassrls": true,
+        "rolcreaterole": false,
+        "rolcreatedb": false,
+        "rolcanlogin": true,
+        "rolreplication": false,
+        "rolconnlimit": -1
+      },
+      {
+        "rolname": "postgres",
+        "rolsuper": true,
+        "rolbypassrls": true,
+        "rolcreaterole": true,
+        "rolcreatedb": true,
+        "rolcanlogin": true,
+        "rolreplication": true,
+        "rolconnlimit": -1
+      }
+    ]
+  },
+  "q3_role_membership": {
+    "status": "VERIFIED",
+    "rows": []
+  },
+  "q3_schema_owners": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "nspname": "ai",
+        "owner": "postgres"
+      },
+      {
+        "nspname": "public",
+        "owner": "pg_database_owner"
+      },
+      {
+        "nspname": "shared",
+        "owner": "postgres"
+      }
+    ]
+  },
+  "q3_database_owner": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "datname": "agro360",
+        "owner": "postgres"
+      }
+    ]
+  },
+  "q5_exists": {
+    "status": "VERIFIED",
+    "rows": [
+      {
+        "event_table": null,
+        "proposal_table": null
+      }
+    ]
+  },
+  "q5_suspicious_events": {
+    "status": "NOT APPLICABLE",
+    "reason": "the WP-T3b event table does not exist in this database (catalog query q5_exists)"
+  },
+  "q4": {
+    "status": "NOT VERIFIED",
+    "reason": "API and job logins, pools and the credential mechanism cannot be read from the database; the Database Owner answers in words (request file section 3, Q4)"
+  }
+}

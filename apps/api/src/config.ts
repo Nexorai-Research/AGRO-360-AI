@@ -16,7 +16,15 @@ export interface ApiConfig {
   /** Signs M15 approval tokens (at least 32 characters); null = AI approve / execute answer 503 and nothing is executed. */
   aiSecret: string | null;
   /** Anthropic API key and model for the AI assistant; null = the assistant endpoint answers 503 and the web app uses its built-in rules. */
-  assistant: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string; allowWrites: boolean } | null;
+  assistant: {
+    provider: 'api' | 'claude-cli';
+    apiKey: string;
+    model: string;
+    baseUrl: string;
+    cliPath: string;
+    allowWrites: boolean;
+    chatReceiptLimit: string | null;
+  } | null;
   /** The forecast service for weather alerts (UC-257): WEATHER_PROVIDER=open-meteo (the default) or `none`; WEATHER_BASE_URL overrides the address. */
   weather: { provider: 'open-meteo'; baseUrl: string; timeoutMs: number } | null;
   /** The vision service for invoice / label / document reading (UC-266, UC-G09, UC-G10): VISION_PROVIDER=anthropic (the default when an assistant key exists) or `none`. Uses the assistant key. */
@@ -50,6 +58,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const issuer = env.OIDC_ISSUER ?? 'http://localhost:8081/realms/agro360';
   // ASSISTANT_ALLOW_CHAT_WRITES=true lets the model ask for business writes (record_payment, add_customer). Default OFF: until server-side approval exists (WP-T3b) the browser's confirmation is the only human check.
   const allowWrites = env.ASSISTANT_ALLOW_CHAT_WRITES === 'true';
+  // The owner's limit for one receipt recorded through chat (D-T3b-04): an amount with at most two decimals, else none, and none refuses every chat receipt.
+  const chatReceiptLimit =
+    env.ASSISTANT_CHAT_RECEIPT_LIMIT && /^\d{1,9}(\.\d{1,2})?$/.test(env.ASSISTANT_CHAT_RECEIPT_LIMIT.trim()) ? env.ASSISTANT_CHAT_RECEIPT_LIMIT.trim() : null;
   return {
     port: Number(env.API_PORT ?? 4000),
     databaseUrl: env.DATABASE_URL ?? `postgres://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}/${db}`,
@@ -81,7 +92,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     // ASSISTANT_PROVIDER=claude-cli uses the Claude Code program on this machine (local development only; refused in production); otherwise ANTHROPIC_API_KEY is used.
     assistant:
       env.ASSISTANT_PROVIDER === 'claude-cli' && env.NODE_ENV !== 'production'
-        ? { provider: 'claude-cli', apiKey: '', model: env.ASSISTANT_MODEL ?? '', baseUrl: '', cliPath: env.CLAUDE_CLI_PATH ?? 'claude', allowWrites }
+        ? {
+            provider: 'claude-cli',
+            apiKey: '',
+            model: env.ASSISTANT_MODEL ?? '',
+            baseUrl: '',
+            cliPath: env.CLAUDE_CLI_PATH ?? 'claude',
+            allowWrites,
+            chatReceiptLimit,
+          }
         : env.ANTHROPIC_API_KEY
           ? {
               provider: 'api',
@@ -90,6 +109,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
               baseUrl: env.ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com',
               cliPath: '',
               allowWrites,
+              chatReceiptLimit,
             }
           : null,
     vision:

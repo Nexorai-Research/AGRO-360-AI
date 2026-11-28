@@ -11,6 +11,26 @@ npm run verify        # typecheck + lint + all tests
 
 `env:setup` is idempotent: re-running it is always safe.
 
+**Once per developer database (WP-T3b first-apply guard):** `npm run db:migrate` and the seed scripts (`env:seed`, `env:directory`, `env:seed-demo`, `env:seed-observability`) accept only a database that YOU marked as your own developer database; every other database (the EC2 test server, staging, production, a colleague's) is refused even when it is reached as `localhost`. Mark yours once and put the printed token **in the environment of the shell you run the scripts from**. The scripts read environment variables only; they do **not** load `.env` by themselves, so a token that is only written in `.env` is not seen.
+
+```
+# bash
+PG_URL=postgres://<user>:<password>@localhost:5433/agro360 node scripts/dev/mark-developer-database.ts --database agro360 --i-own-this-database
+# prints AGRO_DEV_DB_TOKEN=<32 hex>
+export AGRO_DEV_DB_TOKEN=<32 hex> PG_URL=postgres://<user>:<password>@localhost:5433/agro360
+npm run db:migrate
+
+# PowerShell
+$env:PG_URL='postgres://<user>:<password>@localhost:5433/agro360'
+node scripts/dev/mark-developer-database.ts --database agro360 --i-own-this-database
+$env:AGRO_DEV_DB_TOKEN='<32 hex>'
+npm run db:migrate
+```
+
+To keep both values in your git-ignored `.env`, load it yourself (for example add them to your shell profile, or run a script as `node --env-file=.env scripts/migrate.ts`). The seeds use `PG_DEV_ADMIN_URL` for their login, the runner uses `PG_URL` (or `PG_DEV_ADMIN_URL`); both need `AGRO_DEV_DB_TOKEN`. A run that refuses prints `DEVELOPER_DATABASE_UNVERIFIED` or `MIGRATION_GOVERNED` and changes nothing.
+
+Never mark a shared or server database: that is exactly what the guard is there to prevent. Shared and server databases are changed only by `scripts/ops/migrate-approved.ts`.
+
 ## Toolchain (what is installed and verified)
 
 | Tool                                  | Version                         | Used for                                                                |

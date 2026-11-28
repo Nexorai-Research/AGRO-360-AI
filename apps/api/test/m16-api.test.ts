@@ -838,13 +838,27 @@ test('alerts over HTTP, and the generic CSV export connector runs under the conn
   assert.ok(cat.body.items.some((c: { key: string; local: boolean }) => c.key === 'csv-export' && c.local));
   const c = await call('POST', '/integration/connections', A.admin, { connectorKey: 'csv-export', name: 'Accounts CSV' }, key());
   assert.equal(c.status, 201);
+  // The range is relative to today: the voucher export refuses a `to` date later than tomorrow (modules/finance/src/domain/finance-b.ts), so a fixed end date such as 2027-03-31
+  // made this test pass or fail depending on the day it ran.
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
   const out = await call(
     'POST',
     `/integration/connections/${c.body.id}/call`,
     A.admin,
-    { operation: 'exportVouchers', input: { from: '2026-04-01', to: '2027-03-31' } },
+    { operation: 'exportVouchers', input: { from: day(-30), to: day(0) } },
     key(),
   );
   assert.equal(out.status, 200, JSON.stringify(out.body));
-  assert.ok(['SUCCEEDED', 'FAILED'].includes(out.body.status));
+  assert.ok(['SUCCEEDED', 'FAILED'].includes(out.body.status), JSON.stringify(out.body));
+  // the date rule itself is kept and visible: a range that ends in the future is refused by the export, not silently accepted
+  const future = await call(
+    'POST',
+    `/integration/connections/${c.body.id}/call`,
+    A.admin,
+    { operation: 'exportVouchers', input: { from: day(-30), to: day(3) } },
+    key(),
+  );
+  assert.equal(future.status, 200, JSON.stringify(future.body));
+  assert.notEqual(future.body.status, 'SUCCEEDED');
+  assert.match(JSON.stringify(future.body.error ?? {}), /cannot be in the future/);
 });

@@ -76,6 +76,7 @@ import { TerritoryScopeInterceptor } from './territory-scope.ts';
 import { CrmController } from './crm.controller.ts';
 import { CrmAdminController } from './crm-admin.controller.ts';
 import { AssistantController } from './assistant.controller.ts';
+import { AiAssistantWritesController } from './ai-assistant-writes.controller.ts';
 import { PortalController } from './portal.controller.ts';
 import { GATE_TTL_MS, TenantGate } from './tenant-gate.ts';
 import { MAX_JSON_BYTES, MAX_UPLOAD_JSON_BYTES, isDocumentUpload } from './body-limits.ts';
@@ -190,7 +191,15 @@ export interface AppDeps {
   /** Secret (32+ characters) that signs M15 approval tokens. Absent => AI approve / execute answer 503 AI_NOT_CONFIGURED. */
   aiSecret?: string;
   /** Anthropic key and model for the AI assistant (POST /assistant/chat). Absent => that endpoint answers 503 ASSISTANT_NOT_CONFIGURED. */
-  assistant?: { provider: 'api' | 'claude-cli'; apiKey: string; model: string; baseUrl: string; cliPath: string; allowWrites?: boolean };
+  assistant?: {
+    provider: 'api' | 'claude-cli';
+    apiKey: string;
+    model: string;
+    baseUrl: string;
+    cliPath: string;
+    allowWrites?: boolean;
+    chatReceiptLimit?: string | null;
+  };
   /** The forecast service for weather alerts (UC-257). Absent => no forecast is fetched and the weather answers say so. */
   weather?: WeatherProvider;
   /** The photo reader for shelf stock estimation (UC-G16). Absent => POST /ai/shelf-check answers 503 SHELF_VISION_NOT_CONFIGURED. */
@@ -245,6 +254,7 @@ export function buildAppModule(deps: AppDeps) {
       CrmController,
       CrmAdminController,
       AssistantController,
+      AiAssistantWritesController,
       PortalController,
       CustomerController,
       SalesController,
