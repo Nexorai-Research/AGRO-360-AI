@@ -29,6 +29,7 @@ export function shrink(data) {
 /**
  * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows, label)` shows a confirmation card and resolves true ONLY when the person activates the card's confirm control;
  * otherwise it resolves a reason ('cancelled', 'replaced', 'closed', 'aborted', 'expired') and nothing is done.
+ * `confirmSession` is the same card for an action that is not a business write (sign-out), so the server's business-write switch does not apply to it; without it, sign-out is refused.
  * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
  */
 /** What the model is told when the person did not confirm. */
@@ -41,7 +42,7 @@ const notDone = (why) =>
         ? 'Not done: the request is no longer waiting. Nothing was changed.'
         : 'The person said no. Nothing was changed.';
 
-export function makeTools(ctx, confirm) {
+export function makeTools(ctx, confirm, confirmSession) {
   const customer = async (id) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
     return api('GET', `/customers/${id}`);
@@ -143,7 +144,9 @@ export function makeTools(ctx, confirm) {
       return hidden ? 'Header hidden.' : 'Header shown.';
     },
     async sign_out() {
-      if (!(await confirm('Sign out now?', []))) return 'The person said no. Staying signed in.';
+      // Only the boolean true signs out. A reason such as 'cancelled' or 'blocked' is a non-empty string, so a truthiness test would treat a refusal as consent.
+      const said = await confirmSession?.('Sign out now?', []);
+      if (said !== true) return 'Not done: sign-out was not confirmed. Staying signed in.';
       setTimeout(() => ctx.logout(), 700);
       return 'Signing out.';
     },

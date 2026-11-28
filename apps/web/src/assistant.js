@@ -2,7 +2,7 @@
 // - Thinking: the server (POST /assistant/chat) asks the Claude model what to do next; the model answers in text or asks for a tool. If no AI key is set up on the server,
 //   or the service cannot be reached, the built-in rules (assistant-nlu.js) answer instead, so the panel always works.
 // - Doing: the tools (assistant-tools.js) run here in the browser through the normal API with the person's own sign-in, so the server's permission checks and audit trail
-//   apply exactly as on the screens. A task that changes data (a new customer, a payment, sign-out) is read back and only runs after a Yes (button, typed or spoken).
+//   apply exactly as on the screens. A new customer, a payment or sign-out is read back on a card and runs only when its confirm button is pressed; typed or spoken words never confirm.
 // - Voice: speech recognition for input, speech synthesis for the reply, in the language chosen for the screens (or the script of the reply) where the browser has a voice.
 import { api, apiStream, qs } from './api.js';
 import { h, toast } from './ui.js';
@@ -266,7 +266,19 @@ export function mountAssistant(ctx) {
         );
       });
     });
-  const tools = makeTools(ctx, confirmAsk);
+  /** The card for sign-out: not a business write, so no server switch. A turn that was already stopped gets no card (nothing would be left to end it). */
+  const confirmSession = (text, rows, label) =>
+    new Promise((resolve) => {
+      if (turn?.signal.aborted) return resolve('aborted');
+      ask(
+        text,
+        () => resolve(true),
+        rows,
+        (why) => resolve(why ?? 'cancelled'),
+        label,
+      );
+    });
+  const tools = makeTools(ctx, confirmAsk, confirmSession);
 
   // ---- tasks ----
   const need = (perm, what) => {
