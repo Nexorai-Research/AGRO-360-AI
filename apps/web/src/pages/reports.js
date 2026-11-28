@@ -549,7 +549,28 @@ const purchaseTab = reportTab({
             rows: dayRows(d),
           }),
         }),
-        kpiCard({ label: 'Previous period', icon: 'calendar', value: m(d.previous.value), hint: 'Purchases then' }),
+        kpiCard({
+          label: 'Previous period',
+          icon: 'calendar',
+          value: m(d.previous.value),
+          hint: 'Purchases then',
+          drill: async () => {
+            const then = await api(
+              'GET',
+              `/reports/purchases/analysis${qs({ from: d.previous.from, to: d.previous.to, branchId: v.branchId(), groupBy: d.groupBy })}`,
+            );
+            openDrill({
+              title: 'Previous period',
+              subtitle: `${d.previous.from} to ${d.previous.to} · ${v.branchName()}`,
+              headline: { label: 'Purchases then', value: m(d.previous.value) },
+              compare: { labels: PREV, values: [d.totals.value, d.previous.value] },
+              chart: { heading: `Purchases then by ${plain(d.groupBy)}`, title: 'Purchases', items: items(then.rows, 'label', 'value'), horizontal: true },
+              columns: [col(plain(d.groupBy), (r) => r.label), text$('Bills', 'bills'), money$('Value', 'value')],
+              rows: then.rows,
+              empty: 'Nothing was bought in the earlier period.',
+            });
+          },
+        }),
       ]),
       h(
         'section',
@@ -916,7 +937,21 @@ const inventoryTab = async () => {
             ...zeroChip(d.totals.value, 'No stock'),
             drill: stockDrill('Stock value', d.totals.value, items(rows, 'label', 'value'), cols.stock(d), rows),
           }),
-          kpiCard({ label: plain(d.groupBy).replace(/^./, (c) => c.toUpperCase()), value: String(rows.length), hint: 'in this view' }),
+          kpiCard({
+            label: plain(d.groupBy).replace(/^./, (c) => c.toUpperCase()),
+            value: String(rows.length),
+            hint: 'in this view',
+            drill: () =>
+              openDrill({
+                title: `${plain(d.groupBy)} in this view`,
+                subtitle: v.period(),
+                headline: { label: 'In this view', value: String(rows.length) },
+                chart: { heading: 'Stock value of each', title: 'Stock value', items: items(rows, 'label', 'value'), format: fmt.money, horizontal: true },
+                columns: cols.stock(d),
+                rows,
+                empty: 'Nothing is in this view.',
+              }),
+          }),
           kpiCard({
             label: 'Batches',
             value: String(sumOf(rows, 'batches')),
@@ -1632,6 +1667,59 @@ const lossTab = reportTab({
   },
 });
 
+/** Who bought, what they spend, how concentrated: one graph for each group of cards. `top` is the biggest customers left after the filters. */
+function customerGraphs(summary, concentration, top) {
+  const one = (title, help, rows, format, empty, rank) =>
+    h(
+      'section',
+      { class: 'drill-card' },
+      h('h3', {}, title),
+      h('p', { class: 'muted' }, help),
+      barsChart({ rows, series: [{ key: 'v', label: title }], title, format, rank, empty: [empty, 'Change the dates or the filters.', ''] }),
+    );
+  const row = (label, value, text) => ({ label, values: { v: value }, lines: [text] });
+  const top5 = num(concentration.top5SharePct);
+  const top10 = num(concentration.top10SharePct);
+  const shares$ = summary.customers
+    ? [
+        ['Top 5 customers', top5],
+        ['Customers 6 to 10', Math.max(0, Math.round((top10 - top5) * 10) / 10)],
+        ['Everyone else', Math.max(0, Math.round((100 - top10) * 10) / 10)],
+      ]
+    : [];
+  return h(
+    'div',
+    { class: 'customer-graphs' },
+    one(
+      'New against returning customers',
+      'Who bought in this period.',
+      [
+        row('New', summary.newCustomers, `${n(summary.newCustomers)} customers`),
+        row('Returning', summary.returningCustomers, `${n(summary.returningCustomers)} customers`),
+      ],
+      fmt.count,
+      'No customer bought',
+      false,
+    ),
+    one(
+      'Spend of the biggest customers',
+      'What they spend; point at a bar for the figure.',
+      top.slice(0, 10).map((r) => row(r.label, r.spend, `${m(r.spend)} in ${n(r.bills)} bills`)),
+      fmt.money,
+      'No spending to show',
+      true,
+    ),
+    one(
+      'Where the spending comes from',
+      'How concentrated it is, as shares of all customer spending.',
+      shares$.map(([label, value]) => row(label, value, `${value}% of spending`)),
+      fmt.percent,
+      'No spending to share out',
+      false,
+    ),
+  );
+}
+
 const customerTab = reportTab({
   path: '/reports/customers/analytics',
   csv: 'customer-analytics',
@@ -1748,12 +1836,40 @@ const customerTab = reportTab({
         card('Bills per customer', s.avgBillsPerCustomer, 'bills', fmt.count),
         card('Spend per customer', s.avgSpendPerCustomer, 'spend', fmt.money),
         card('Average bill', s.avgBillValue, 'avgBill', fmt.money),
-        kpiCard({ label: 'Walk-in sales (no customer)', value: m(s.walkInSales), ...zeroChip(s.walkInSales), hint: 'Sold without a customer record' }),
+        kpiCard({
+          label: 'Walk-in sales (no customer)',
+          value: m(s.walkInSales),
+          ...zeroChip(s.walkInSales),
+          hint: 'Sold without a customer record',
+          drill: async () => {
+            const r = await api('GET', `/reports/sales/analysis${qs({ from: d.from, to: d.to, branchId: v.branchId(), groupBy: 'customer', limit: 2000 })}`);
+            const walkIn = r.rows.filter((x) => x.key === 'walk-in');
+            const known = r.rows.filter((x) => x.key !== 'walk-in');
+            openDrill({
+              title: 'Walk-in sales (no customer)',
+              subtitle: v.period(),
+              headline: { label: 'Walk-in sales', value: m(s.walkInSales) },
+              chart: {
+                heading: 'Walk-in against recorded customers',
+                title: 'Net sales',
+                items: [
+                  { label: 'Walk-in', value: sumOf(walkIn, 'netSales') },
+                  { label: 'Recorded customers', value: sumOf(known, 'netSales') },
+                ],
+                horizontal: true,
+              },
+              columns: [text$('Customer', 'label'), text$('Bills', 'bills'), money$('Net sales', 'netSales')],
+              rows: [...walkIn, ...known],
+              empty: 'No sales in this period.',
+            });
+          },
+        }),
       ]),
       kpiSection('How concentrated', 'How much of the spending comes from the biggest customers.', [
         conc('Top 5 customers', d.concentration.top5SharePct),
         conc('Top 10 customers', d.concentration.top10SharePct),
       ]),
+      customerGraphs(s, d.concentration, v.rows(top, 'cust')),
       h('h3', {}, 'Biggest customers'),
       grid(
         table(
@@ -1870,7 +1986,21 @@ const staffTab = reportTab({
       {},
       h('p', { class: 'muted' }, v.period()),
       kpiSection('Sales by the team', 'What the staff billed in this period.', [
-        kpiCard({ label: 'Staff', value: String(rows.length), ...zeroChip(rows.length) }),
+        kpiCard({
+          label: 'Staff',
+          value: String(rows.length),
+          ...zeroChip(rows.length),
+          drill: () =>
+            openDrill({
+              title: 'Staff',
+              subtitle: v.period(),
+              headline: { label: 'Staff who billed or returned', value: String(rows.length) },
+              chart: { heading: 'Net sales by staff member', title: 'Net sales', items: items(rows, 'name', 'netSales'), horizontal: true },
+              columns: [text$('Staff', 'name'), text$('Bills', 'bills'), money$('Net sales', 'netSales'), text$('Returns', 'returns')],
+              rows,
+              empty: 'No bills in this period.',
+            }),
+        }),
         card('Bills', bills, 'bills', fmt.count),
         card('Net sales', sales, 'netSales', fmt.money),
         kpiCard({
@@ -2100,7 +2230,21 @@ const auditTab = reportTab({
       kpiSection('Activity', 'What happened in the system in this period.', [
         card('Events', (d.summary ?? []).reduce((t, s) => t + num(s.events), 0) || items$.length, 'events'),
         card('Failed', (d.summary ?? []).reduce((t, s) => t + num(s.failed), 0) || failed, 'failed', { tone: failed > 0 ? 'bad' : undefined }),
-        kpiCard({ label: 'Areas', value: String((d.summary ?? []).length), ...zeroChip((d.summary ?? []).length, 'None') }),
+        kpiCard({
+          label: 'Areas',
+          value: String((d.summary ?? []).length),
+          ...zeroChip((d.summary ?? []).length, 'None'),
+          drill: () =>
+            openDrill({
+              title: 'Areas',
+              subtitle: v.period(),
+              headline: { label: 'Areas with activity', value: String((d.summary ?? []).length) },
+              chart: { heading: 'Events by area', title: 'Events', items: area('events'), format: fmt.count, horizontal: true },
+              columns: areaCols,
+              rows: d.summary ?? [],
+              empty: 'No events in this period.',
+            }),
+        }),
       ]),
       d.summary?.length
         ? h(
