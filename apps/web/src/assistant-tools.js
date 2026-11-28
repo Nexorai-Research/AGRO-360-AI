@@ -30,6 +30,7 @@ export function shrink(data) {
  * The tools by name. `ctx` is the shell hooks (routes, go, applyTheme, ...); `confirm(text, rows, label)` shows a confirmation card and resolves true ONLY when the person activates the card's confirm control;
  * otherwise it resolves a reason ('cancelled', 'replaced', 'closed', 'aborted', 'expired') and nothing is done.
  * `confirmSession` is the same card for an action that is not a business write (sign-out), so the server's business-write switch does not apply to it; without it, sign-out is refused.
+ * `prepareWrite()` ties a write that reads before it can show its card to the turn that asked: `ended()` is the reason once the person cancelled or the turn was stopped; `settle()` when the reading is over.
  * Each tool returns a string for the model, or throws (the caller reports the error to the model so it can explain or retry).
  */
 /** What the model is told when the person did not confirm. */
@@ -42,7 +43,7 @@ const notDone = (why) =>
         ? 'Not done: the request is no longer waiting. Nothing was changed.'
         : 'The person said no. Nothing was changed.';
 
-export function makeTools(ctx, confirm, confirmSession) {
+export function makeTools(ctx, confirm, confirmSession, prepareWrite) {
   const customer = async (id) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(id))) throw new Error('customerId is not a valid id; look the customer up first');
     return api('GET', `/customers/${id}`);
@@ -86,9 +87,18 @@ export function makeTools(ctx, confirm, confirmSession) {
       const amt = Number(amount);
       if (!(amt > 0) || amt > 1e8) return 'Not done: the amount must be more than 0.';
       if (!MODES.has(mode)) return `Not done: the payment mode must be one of ${[...MODES].join(', ')}.`;
-      const c = await customer(customerId);
-      // The branch is resolved BEFORE the card so the card shows exactly what will be sent (it used to be chosen after the confirmation).
-      const branches = ((await api('GET', '/branches')).items ?? []).filter((b) => b.status === 'ACTIVE');
+      const write = prepareWrite?.(); // before the first read: "cancel" or a stopped turn ends the preparation here too
+      let c;
+      let branches;
+      try {
+        c = await customer(customerId);
+        if (write?.ended()) return notDone(write.ended());
+        // The branch is resolved BEFORE the card so the card shows exactly what will be sent (it used to be chosen after the confirmation).
+        branches = ((await api('GET', '/branches')).items ?? []).filter((b) => b.status === 'ACTIVE');
+        if (write?.ended()) return notDone(write.ended());
+      } finally {
+        write?.settle(); // confirm() takes over at once, with no wait in between
+      }
       if (!branches.length) throw new Error('there is no active branch to record the payment against');
       const branch = branches[0];
       const rows = [

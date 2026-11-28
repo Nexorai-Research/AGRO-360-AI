@@ -75,6 +75,8 @@ export function mountAssistant(ctx) {
   // WP-I17: confirmations. One proposal at a time; only its Confirm control can start the action (assistant-confirm.js). Words, typed or spoken, never confirm.
   const confirmations = createConfirmations();
   const cards = new Map(); // proposal id -> { run, no, box, buttons }
+  let preparing = null; // WP-T3b C1: the business write that is being checked and has no card yet
+  const cancelledTurns = new WeakSet(); // turns in which the person typed "cancel" while a write was being prepared: they make no more write cards
   let rec = null;
   let listening = false;
 
@@ -252,11 +254,34 @@ export function mountAssistant(ctx) {
     say(text); // the values are read aloud when voice is on; nothing invites a spoken yes
   };
 
+  /**
+   * WP-T3b C1: ties a business write to the turn that asked for it, from BEFORE the first wait until its card exists (ask() then ends the card with its turn). Call it before asking the
+   * server anything. `ended()` is null while the card may still be shown, else why it may not: the person typed "cancel", or the turn was stopped, closed or is no longer the current one.
+   */
+  const prepareWrite = () => {
+    const own = turn;
+    const write = {
+      cancel: () => {
+        if (own) cancelledTurns.add(own);
+      },
+      ended: () => (cancelledTurns.has(own) ? 'cancelled' : !own || own !== turn || own.signal.aborted ? 'aborted' : null),
+      settle: () => {
+        if (preparing === write) preparing = null;
+      },
+    };
+    preparing = write;
+    return write;
+  };
+
   /** A confirmation card for the AI's tools: resolves true ONLY when the Confirm control is activated; otherwise it resolves the reason (cancelled, replaced, closed, aborted, expired). */
-  const confirmAsk = (text, rows, label) =>
-    new Promise((resolve) => {
+  const confirmAsk = (text, rows, label) => {
+    const write = prepareWrite(); // before the first wait
+    return new Promise((resolve) => {
       writesAllowed().then((on) => {
         if (!on) return resolve('blocked'); // G22: the server has not allowed business writes through the assistant
+        const ended = write.ended();
+        if (ended) return resolve(ended); // the answer came too late: no card
+        write.settle();
         ask(
           text,
           () => resolve(true),
@@ -265,7 +290,8 @@ export function mountAssistant(ctx) {
           label,
         );
       });
-    });
+    }).finally(write.settle);
+  };
   /** The card for sign-out: not a business write, so no server switch. A turn that was already stopped gets no card (nothing would be left to end it). */
   const confirmSession = (text, rows, label) =>
     new Promise((resolve) => {
@@ -278,7 +304,7 @@ export function mountAssistant(ctx) {
         label,
       );
     });
-  const tools = makeTools(ctx, confirmAsk, confirmSession);
+  const tools = makeTools(ctx, confirmAsk, confirmSession, prepareWrite);
 
   // ---- tasks ----
   const need = (perm, what) => {
@@ -476,7 +502,12 @@ export function mountAssistant(ctx) {
           text: `To add a customer I also need ${miss.join(' and ')}. Try: "add customer Ramesh Patil mobile 9876543210 village Wadgaon".`,
           kind: 'warn',
         });
-      if (!(await writesAllowed())) return bot({ text: SWITCHED_OFF, kind: 'warn' });
+      const write = prepareWrite();
+      const on = await writesAllowed();
+      const ended = write.ended();
+      write.settle();
+      if (ended) return;
+      if (!on) return bot({ text: SWITCHED_OFF, kind: 'warn' });
       const idem = newIdempotencyKey(); // one key per proposal
       ask(
         `Add customer ${c.name}, mobile ${c.mobile}${c.village ? `, village ${c.village}` : ''}?`,
@@ -498,12 +529,17 @@ export function mountAssistant(ctx) {
 
     receive_payment: async (c) => {
       if (!need('receipt.create', 'recording payments')) return;
-      if (!(await writesAllowed())) return bot({ text: SWITCHED_OFF, kind: 'warn' });
+      const write = prepareWrite(); // covers the reads below too: the card comes only after all of them
+      const on = await writesAllowed();
+      if (write.ended()) return;
+      if (!on) return bot({ text: SWITCHED_OFF, kind: 'warn' });
       if (!c.customer) return bot({ text: 'Whose payment? Try: "received 500 from Ramesh in cash".', kind: 'warn' });
       const cust = await oneCustomer(c.customer);
-      if (!cust) return;
+      if (write.ended() || !cust) return;
       // The branch is resolved BEFORE the card so the card shows exactly what will be sent.
       const branches = (await api('GET', '/branches')).items?.filter((b) => b.status === 'ACTIVE') ?? [];
+      if (write.ended()) return;
+      write.settle();
       if (!branches.length) return bot({ text: 'There is no active branch to record the payment against.', kind: 'warn' });
       const branch = branches[0];
       const idem = newIdempotencyKey(); // one key per proposal
@@ -673,6 +709,12 @@ export function mountAssistant(ctx) {
     // While a confirmation is waiting (WP-I17): words never confirm. An exact negative cancels it; a message that only sounds like a yes or no is answered with a hint and does nothing; anything
     // else is a normal request and the confirmation stays waiting (it is never confirmed, cancelled or replaced by it).
     const waiting = confirmations.pendingId();
+    // WP-T3b C1: the same exact negative also cancels a write that is still being checked, so its card never appears.
+    if (preparing && !preparing.ended() && classifyReply(q) === 'negative') {
+      preparing.cancel();
+      preparing = null;
+      if (!waiting) return void bot({ text: END_NOTE.cancelled });
+    }
     if (waiting) {
       const kind = classifyReply(q);
       if (kind === 'negative') return void cancelCard(waiting);
