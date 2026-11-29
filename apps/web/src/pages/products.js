@@ -1,5 +1,6 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
+import { categoryTracking } from '../product-rules.js';
 import { productsDashboard } from './products-dashboard.js';
 import { openProductDashboard } from './record-dashboards.js';
 import { api, qs } from '../api.js';
@@ -234,6 +235,12 @@ export async function productsPage(ctx) {
         });
         for (const n of ['packUomId', 'baseUomId']) inputs[n].addEventListener('change', update);
         update();
+        // a new product follows its category's batch and expiry rule; the user can still change the two boxes afterwards
+        if (!p)
+          inputs.categoryId.addEventListener('change', () => {
+            const want = categoryTracking(r.categories.find((c) => c.id === inputs.categoryId.value));
+            for (const [name, on] of Object.entries(want)) inputs[name].checked = on;
+          });
       },
       submit: async (v) => {
         if ((v.packSize === '') !== (v.packUomId === '')) throw new Error('Pack size and Pack unit go together: fill in both, or leave both blank');
@@ -1452,12 +1459,12 @@ export async function productsPage(ctx) {
         'div',
         {},
         section(
-          `Products with no HSN (${miss.total})`,
-          h('p', { class: 'muted' }, 'This list must be empty before go-live.'),
+          `Products with no tax set up (${miss.total})`,
+          h('p', { class: 'muted' }, 'A bill cannot work out the tax of these products. This list must be empty before go-live.'),
           filteredTable({
             name: 'missing-hsn',
             rows: miss.items,
-            empty: 'None - every active product has an HSN or tax category.',
+            empty: 'None - a bill can work out the tax of every active product.',
             filters: [
               {
                 label: 'All categories',

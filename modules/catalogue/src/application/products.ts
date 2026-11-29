@@ -653,6 +653,7 @@ export async function assertSkusSellable(tx: Tx, skuIds: readonly string[]): Pro
 export interface Tracking {
   skuId: string;
   code: string;
+  name: string;
   status: string;
   purchasable: boolean;
   batchTracked: boolean;
@@ -661,12 +662,15 @@ export interface Tracking {
 }
 /** UC-055/056 for receipts: does the product need a batch and an expiry date, and may it be bought now? */
 export async function getTracking(tx: Tx, skuId: string): Promise<Tracking> {
-  const r = await tx.query(`SELECT id, code, status, purchasable, batch_tracked, expiry_tracked, shelf_life_months FROM catalogue.sku WHERE id = $1`, [skuId]);
+  const r = await tx.query(`SELECT id, code, name, status, purchasable, batch_tracked, expiry_tracked, shelf_life_months FROM catalogue.sku WHERE id = $1`, [
+    skuId,
+  ]);
   const x = r.rows[0];
   if (!x) throw notFound('product');
   return {
     skuId,
     code: x.code,
+    name: x.name,
     status: x.status,
     purchasable: x.purchasable,
     batchTracked: x.batch_tracked,

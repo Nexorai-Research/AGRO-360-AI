@@ -1,6 +1,6 @@
 import { DomainError, cmp, dec, mul, toFixed, uuidv7 } from '#kernel';
 import type { Tx } from '#kernel';
-import { resolveHsnTax, taxRateOn } from '#org';
+import { listHsnMap, resolveHsnTax, taxRateOn } from '#org';
 import {
   internalEan13,
   isInternalEan13,
@@ -11,6 +11,7 @@ import {
   parseUnits,
   quantityFitsPrecision,
   decimalPlaces,
+  taxGapMessage,
 } from '../domain/catalogue.ts';
 import type { BarcodeInput, BulkTaxInput, CompositionRow, PriceInput, TaxMappingInput, UnitRow } from '../domain/catalogue.ts';
 import { audit, businessToday, emit, fieldError, nextCounter, notFound } from './common.ts';
@@ -220,7 +221,15 @@ export interface ProductTax {
  */
 export async function taxFor(tx: Tx, skuId: string, onDate: string): Promise<ProductTax> {
   const m = await taxMappingOn(tx, skuId, onDate);
-  if (!m || (!m.hsnCode && !m.taxCode)) throw new DomainError('HSN_MISSING', 'this product has no HSN code or tax category on the document date', { skuId });
+  if (!m || (!m.hsnCode && !m.taxCode)) {
+    const first = await tx.query<{ d: string | null }>(
+      `SELECT to_char(min(effective_from), 'YYYY-MM-DD') AS d FROM catalogue.sku_tax
+        WHERE sku_id = $1 AND effective_from > $2::date AND (hsn_code IS NOT NULL OR tax_code IS NOT NULL)`,
+      [skuId, onDate],
+    );
+    const startsOn = m ? null : (first.rows[0]?.d ?? null); // a mapping that was cleared on this date is not "not started yet"
+    throw new DomainError('HSN_MISSING', taxGapMessage(startsOn, onDate), { skuId, startsOn });
+  }
   if (m.taxCode) {
     const rate = await taxRateOn(tx, m.taxCode, onDate);
     return { skuId, hsnCode: m.hsnCode, hsnMatched: null, taxCode: rate.code, kind: rate.kind, ratePct: rate.ratePct, mappingEffectiveFrom: m.effectiveFrom };
@@ -297,18 +306,24 @@ export async function bulkTaxUpdate(
   return { matched: rows.rows.length, changed, unchanged: rows.rows.length - changed, dryRun: input.dryRun, sample: rows.rows.slice(0, 20) };
 }
 
-/** UC-053 "Missing HSN report": active products with neither an HSN nor a tax category in force today. */
+/**
+ * UC-053 "Missing HSN report": active products whose tax a bill cannot work out today - no tax category, and either no HSN or an HSN the franchise has not mapped.
+ * The same rule as `taxFor`, so a product that a bill would refuse is on this list.
+ */
 export async function missingHsn(
   tx: Tx,
   o: { limit?: number; offset?: number } = {},
 ): Promise<{ total: number; items: { id: string; code: string; name: string; categoryName: string | null }[] }> {
   const today = await businessToday(tx);
+  const mapped = (await listHsnMap(tx)).current.map((m) => m.hsnCode);
   const base = `FROM catalogue.sku s LEFT JOIN catalogue.category c ON c.tenant_id = s.tenant_id AND c.id = s.category_id
     LEFT JOIN LATERAL (SELECT hsn_code, tax_code FROM catalogue.sku_tax x WHERE x.tenant_id = s.tenant_id AND x.sku_id = s.id AND x.effective_from <= $1::date ORDER BY effective_from DESC, created_at DESC LIMIT 1) t ON true
-    WHERE s.status = 'ACTIVE' AND (t.hsn_code IS NULL AND t.tax_code IS NULL)`;
-  const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n ${base}`, [today])).rows[0]!.n);
-  const r = await tx.query(`SELECT s.id, s.code, s.name, c.name AS category_name ${base} ORDER BY s.code LIMIT $2 OFFSET $3`, [
+    WHERE s.status = 'ACTIVE' AND t.tax_code IS NULL
+      AND (t.hsn_code IS NULL OR NOT (t.hsn_code = ANY($2::text[]) OR left(t.hsn_code, 6) = ANY($2::text[]) OR left(t.hsn_code, 4) = ANY($2::text[])))`;
+  const total = Number((await tx.query<{ n: string }>(`SELECT count(*)::text AS n ${base}`, [today, mapped])).rows[0]!.n);
+  const r = await tx.query(`SELECT s.id, s.code, s.name, c.name AS category_name ${base} ORDER BY s.code LIMIT $3 OFFSET $4`, [
     today,
+    mapped,
     Math.min(o.limit ?? 100, 500),
     o.offset ?? 0,
   ]);
