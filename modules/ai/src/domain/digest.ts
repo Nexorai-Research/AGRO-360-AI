@@ -122,7 +122,7 @@ export function buildDigest(i: DigestInput, opts: { max?: number; notScanned?: s
       kind: 'CASH_FLOW',
       severity: i.cash.severity === 'HIGH' ? 'HIGH' : 'MEDIUM',
       title: h.status === 'SHORTFALL' ? `Cash may run short within ${h.days} days` : `Cash may fall below the buffer within ${h.days} days`,
-      detail: `Projected ${h.projected} after ${h.inflow} expected in and ${h.outflow} due out. ${i.cash.assumptions[0] ?? ''}`,
+      detail: `Projected ${inr(h.projected)} after ${inr(h.inflow)} expected in and ${inr(h.outflow)} due out. ${i.cash.assumptions[0] ?? ''}`,
       subjectRef: 'cash',
       branchId: null,
       link: '/ai/cashflow',
@@ -252,4 +252,12 @@ export function weeklyInsights(i: WeeklyInput): Weekly {
     actions,
     notes,
   };
+}
+
+/** ₹3,21,217 or −₹3,21,217: an amount in a sentence a person reads (AUX-191). */
+export function inr(v: number | string): string {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  const body = Math.abs(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  return `${n < 0 ? '−' : ''}₹${body}`;
 }

@@ -401,3 +401,15 @@ test('isolation: another franchise sees nothing and cannot touch these warehouse
   assert.equal((await call('POST', '/inventory/opening', A.scopedTok, opening(A, { asOnDate: '2026-06-02' }), key())).status, 403);
   assert.equal((await call('GET', `/inventory/adjustments/${adj.id}`, A.scopedTok)).status, 404);
 });
+
+test('the stock ledger names the document behind a movement by its number', async () => {
+  type Movement = { sourceType: string | null; sourceId: string | null; sourceNo: string | null };
+  const items = (await call('GET', '/inventory/ledger?limit=200', A.adminTok)).body.items as Movement[];
+  const documents = [
+    ...(await call('GET', '/inventory/adjustments', A.adminTok)).body.items,
+    ...(await call('GET', '/inventory/transfers', A.adminTok)).body.items,
+  ] as { id: string; number: string }[];
+  const numbered = items.filter((m) => m.sourceType === 'stock_adjustment' || m.sourceType === 'stock_transfer');
+  assert.ok(numbered.length > 0, 'an adjustment or a transfer moved stock earlier in this file');
+  for (const m of numbered) assert.equal(m.sourceNo, documents.find((d) => d.id === m.sourceId)?.number);
+});

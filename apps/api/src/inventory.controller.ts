@@ -3,7 +3,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import type { RequestContext } from '#kernel';
-import { leadDaysForProduct } from '#procurement';
+import { leadDaysForProduct, purchaseDocumentNumbers } from '#procurement';
+import { salesDocumentNumbers } from '#sales';
+import { stockDocumentNumbers } from '#inventory';
 import { toRequestContext } from '#auth';
 import type { Pool } from '#db';
 import { getEffectiveLimit } from '#identity';
@@ -206,8 +208,8 @@ export class InventoryController {
       offset?: string;
     }>(q, ['product', 'branch', 'warehouse', 'batch', 'type', 'from', 'to', ...PAGE]);
     this.branchParam(req, f.branch);
-    return this.read(req, (tx) =>
-      ledger(tx, this.access(req), {
+    return this.read(req, async (tx) => {
+      const out = await ledger(tx, this.access(req), {
         skuId: f.product,
         branchId: f.branch,
         warehouseId: f.warehouse,
@@ -217,8 +219,16 @@ export class InventoryController {
         to: f.to,
         limit: num('limit', f.limit),
         offset: num('offset', f.offset),
-      }),
-    );
+      });
+      // the number of the document behind each movement, asked of the module that owns it (AUX-134)
+      const ids = [...new Set(out.items.map((m) => m.sourceId).filter((x): x is string => !!x))];
+      const numbers = new Map([
+        ...(await salesDocumentNumbers(tx, ids)),
+        ...(await purchaseDocumentNumbers(tx, ids)),
+        ...(await stockDocumentNumbers(tx, ids)),
+      ]);
+      return { ...out, items: out.items.map((m) => ({ ...m, sourceNo: m.sourceId ? (numbers.get(m.sourceId) ?? null) : null })) };
+    });
   }
   @Get('inventory/products/:id/movements')
   @RequirePermission('inventory.view')

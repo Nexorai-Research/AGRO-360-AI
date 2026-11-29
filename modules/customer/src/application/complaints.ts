@@ -398,7 +398,7 @@ export async function complaintTrends(
   const where = w.length ? 'WHERE ' + w.join(' AND ') : '';
   const rows = (
     await tx.query(
-      `SELECT category, severity, status, sla_breached_at IS NOT NULL AS breached, to_char(created_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM') AS month, rating, batch_no,
+      `SELECT category, severity, status, (sla_breached_at IS NOT NULL OR (status IN ('OPEN','IN_PROGRESS','ESCALATED_SUPPLIER') AND sla_due_at < now())) AS breached, -- the same late rule as the list and the dashboard to_char(created_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM') AS month, rating, batch_no,
               CASE WHEN resolved_at IS NOT NULL THEN extract(epoch FROM (resolved_at - created_at)) / 3600 END AS hours
          FROM customer.complaint c ${where}`,
       p,

@@ -43,14 +43,14 @@ export async function salesSignals(
   const inv = await tx.query<Record<string, any>>(
     `SELECT i.id, i.number, i.branch_id, i.finalized_at, extract(hour FROM i.finalized_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, i.finalized_by, u.full_name, i.customer_id,
             i.gross_total, i.discount_total, i.total, i.credit_amount
-       FROM sales.invoice i LEFT JOIN identity.user_account u ON u.tenant_id = i.tenant_id AND u.id = i.finalized_by
+       FROM sales.invoice i LEFT JOIN identity.user_account u ON u.tenant_id = i.tenant_id AND (u.id = i.finalized_by OR u.keycloak_sub = i.finalized_by)
       WHERE i.status = 'FINALIZED' AND i.invoice_date > (now() AT TIME ZONE 'Asia/Kolkata')::date - $1::int AND ($2::uuid[] IS NULL OR i.branch_id = ANY($2::uuid[]))
       ORDER BY i.finalized_at DESC LIMIT 20000`,
     [days, sc],
   );
   const ref = await tx.query<Record<string, any>>(
     `SELECT r.id, r.number, r.branch_id, r.invoice_id, r.customer_id, r.created_at, extract(hour FROM r.created_at AT TIME ZONE 'Asia/Kolkata')::int AS hour, r.created_by, u.full_name, r.total, r.refund_mode
-       FROM sales.sales_return r LEFT JOIN identity.user_account u ON u.tenant_id = r.tenant_id AND u.id = r.created_by
+       FROM sales.sales_return r LEFT JOIN identity.user_account u ON u.tenant_id = r.tenant_id AND (u.id = r.created_by OR u.keycloak_sub = r.created_by)
       WHERE r.return_date > (now() AT TIME ZONE 'Asia/Kolkata')::date - $1::int AND ($2::uuid[] IS NULL OR r.branch_id = ANY($2::uuid[]))
       ORDER BY r.created_at DESC LIMIT 5000`,
     [days, sc],

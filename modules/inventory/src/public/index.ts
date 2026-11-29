@@ -86,3 +86,4 @@ export { draftBranchTransfer } from '../application/ai-drafts.ts';
 export type { AiTransferDraft } from '../application/ai-drafts.ts';
 
 export { sellableStockAtBranch } from '../application/ai-agro.ts';
+export { stockDocumentNumbers } from '../application/document-numbers.ts';

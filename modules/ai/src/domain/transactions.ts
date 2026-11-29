@@ -71,7 +71,8 @@ const median = (a: readonly number[]): number => {
   return s.length % 2 ? (s[m] as number) : ((s[m - 1] as number) + (s[m] as number)) / 2;
 };
 const r2 = (n: number): number => Math.round(n * 100) / 100;
-const nm = (n: string | null, id: string | null): string => n ?? (id ? `user ${id.slice(0, 8)}` : 'an unknown user');
+// a person is named, never shown by an internal id: when the directory has no name the finding says "a staff member" (the id stays in the finding's data)
+export const nm = (n: string | null, _id: string | null): string => n ?? 'a staff member';
 /** The date in the shop's time zone (IST, UTC+5:30) of an instant. */
 export const istDay = (iso: string): string => new Date(Date.parse(iso) + 5.5 * 3600_000).toISOString().slice(0, 10);
 
