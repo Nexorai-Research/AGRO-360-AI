@@ -11,7 +11,17 @@
 // sees nothing. Not here, by decision: the retention job (E12: SI-04 open), scheduling of the expiry sweep, the HTTP endpoints (apps/api/src/ai-assistant-writes.controller.ts), the browser.
 import { DomainError, UUID_RE, uuidv7, writeAudit } from '#kernel';
 import type { Tx } from '#kernel';
-import { buildProposal, checkApprove, checkCancel, checkExecute, effectiveState, nextState } from '../domain/assistant-proposal.ts';
+import {
+  assertWithinChatLimit,
+  buildProposal,
+  checkApprove,
+  checkCancel,
+  checkExecute,
+  checkResultAccess,
+  effectiveState,
+  nextState,
+} from '../domain/assistant-proposal.ts';
+import { assertAiQuota, assertAiSwitchedOn } from './recommendations.ts';
 import type { ProposalAction, ProposalOrigin, ProposalRecord, ProposalState } from '../domain/assistant-proposal.ts';
 import type { RiskTier } from '../domain/risk.ts';
 
@@ -49,6 +59,10 @@ export interface ProposeInput {
 }
 
 export const WRITES_DISABLED = 'AI_WRITES_DISABLED';
+// WP-T3b C5, franchise controls (design 4.2 item 1): the franchise switch and the tool switch are checked at propose, approve and execute; the monthly quota only at propose,
+// so a write the person already confirmed is not lost to a used-up quota. get and cancel are never blocked by either.
+/** The tool code the franchise's AI switches know the assistant by (the same one the chat endpoint is guarded with). */
+export const ASSISTANT_SWITCH_TOOL = 'ai.assistant_chat';
 function assertWritesEnabled(on: unknown): void {
   if (on !== true) throw fail(WRITES_DISABLED, 'business writes through the assistant are switched off on this server');
 }
@@ -238,6 +252,8 @@ export async function proposeAssistantWrite(tx: Tx, caller: ProposalCaller, inpu
   assertWritesEnabled(input.writesEnabled);
   const actorId = actorOf(tx);
   await bindActor(tx);
+  await assertAiSwitchedOn(tx, ASSISTANT_SWITCH_TOOL);
+  await assertAiQuota(tx);
   const tenantId = await tenantOf(tx);
   const display = checkDisplay(input.display);
   const snap = buildProposal({
@@ -381,6 +397,7 @@ export async function approveAssistantProposal(
     throw e;
   }
   if (!verdict.changed) return { status: 'already_approved', proposal: toView(row, now) };
+  await assertAiSwitchedOn(tx, ASSISTANT_SWITCH_TOOL);
   if (STEP_UP_ACTIONS.has(record.action) && input.stepUpSatisfied !== true)
     throw fail('FRESH_AUTH_REQUIRED', 'please confirm it is you: sign in again to continue');
   await tx.query(
@@ -410,6 +427,8 @@ export type WritePorts = Readonly<Record<ProposalAction, WritePort>>;
 export interface ExecuteInput {
   ports: WritePorts;
   writesEnabled: boolean;
+  /** The chat receipt limit in force NOW (D-T3b-04). Absent or null refuses every receipt (fail closed). */
+  chatReceiptLimit?: string | number | null;
 }
 export type ExecuteOutcome =
   | { status: 'executed'; replayed: boolean; proposal: ProposalView; result: { ref: string }; verification: { verified: true; record: unknown } }
@@ -434,6 +453,7 @@ export async function executeAssistantProposal(
   const port = input.ports[record.action];
   if (!port) throw fail('AI_TOOL_UNKNOWN', `no port for ${String(record.action)}`);
   if (record.state === 'EXECUTED' && record.domainRef) {
+    checkResultAccess(record, { tenantId: await tenantOf(tx), actorId: actorOf(tx), permissions: caller.permissions, branchScope: caller.branchScope, now });
     const v = await port.verify(tx, record.domainRef, record.payload);
     if (!v.verified) throw fail('PAYLOAD_CHANGED', 'the record no longer matches the approved proposal');
     return {
@@ -445,6 +465,9 @@ export async function executeAssistantProposal(
     };
   }
   checkExecute(record, { tenantId: await tenantOf(tx), actorId: actorOf(tx), permissions: caller.permissions, branchScope: caller.branchScope, now });
+  // checked here, in the write's own transaction and before it: what is in force now, not when the proposal was made. A refusal leaves the proposal APPROVED and writes nothing.
+  await assertAiSwitchedOn(tx, ASSISTANT_SWITCH_TOOL);
+  assertWithinChatLimit(record.action, record.payload, input.chatReceiptLimit);
   await tx.query(`SAVEPOINT assistant_execute`);
   let ref: string;
   let created: unknown;
@@ -489,6 +512,15 @@ export async function executeAssistantProposal(
     result: { ref },
     verification: { verified: true, record: created },
   };
+}
+
+/**
+ * E4: a stored answer (the same Idempotency-Key) is returned without running executeAssistantProposal, so the API asks this first, every time: the proposal is the person's own AND they
+ * still hold what it needs.
+ */
+export async function assertMayReadProposalResult(tx: Tx, caller: ProposalCaller, id: string, now: number = Date.now()): Promise<void> {
+  const { record } = await loadOwned(tx, id);
+  checkResultAccess(record, { tenantId: await tenantOf(tx), actorId: actorOf(tx), permissions: caller.permissions, branchScope: caller.branchScope, now });
 }
 
 // ---------------------------------------------------------------- expiry sweep

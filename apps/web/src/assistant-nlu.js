@@ -305,7 +305,18 @@ export function parseCommand(text, screens = []) {
     !has(words, ['dues', 'baki', 'pending'])
   ) {
     const mode = words.map((w) => MODES[w]).find(Boolean) ?? 'CASH';
-    const who = leftover(words, [
+    // "... branch Pune": at most two words after "branch"; a payment mode or a filler word is not part of the name
+    const named = t.match(/(?:^|\s)(?:branch|shakha|शाखा)\s+([\p{L}\p{M}\p{N}-]+(?:\s[\p{L}\p{M}\p{N}-]+)?)/u);
+    const branchWords = [];
+    for (const w of named ? named[1].split(' ') : []) {
+      if (w in MODES || FILLER.has(w)) break;
+      branchWords.push(w);
+    }
+    const branch = branchWords.join(' ') || null;
+    const rest = branch
+      ? t.replace(named[0], named[0].slice(0, named[0].indexOf(named[1])).replace(/(?:branch|shakha|शाखा)\s+$/u, '') + named[1].slice(branch.length))
+      : t;
+    const who = leftover(rest.split(' '), [
       'received',
       'receive',
       'collect',
@@ -332,7 +343,7 @@ export function parseCommand(text, screens = []) {
       'जमा',
       'रुपये',
     ]);
-    return { intent: 'receive_payment', customer: cap(who), amount: findAmount(raw), mode, text: raw };
+    return { intent: 'receive_payment', customer: cap(who), amount: findAmount(branch ? rest : raw), mode, branch, text: raw };
   }
 
   // ---- questions about the business ----

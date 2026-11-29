@@ -198,7 +198,7 @@ const TRANSITIONS: Readonly<Record<ProposalState, Readonly<Partial<Record<Propos
 /** The only way a state changes. A terminal state never changes; the error carries the state so a client can tell "already executed" from "expired". */
 export function nextState(state: ProposalState, event: ProposalEvent): ProposalState {
   const to = TRANSITIONS[state][event];
-  if (!to) throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot ${event.replace('_', ' ')}`, { state });
+  if (!to) throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot ${event.replace('_', ' ')}`, { state, proposalState: state });
   return to;
 }
 
@@ -245,7 +245,7 @@ export function checkApprove(r: ProposalRecord, c: Caller, seenHash: unknown): {
   sameActor(r, c);
   const state = effectiveState(r, c.now);
   if (state !== 'PENDING' && state !== 'APPROVED')
-    throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot be approved`, { state });
+    throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot be approved`, { state, proposalState: state });
   if (typeof seenHash !== 'string' || seenHash !== r.payloadHash) throw new DomainError('PAYLOAD_CHANGED', 'what you approved is not what was proposed');
   assertIntegrity(r);
   authorizedNow(r, c);
@@ -255,8 +255,14 @@ export function checkApprove(r: ProposalRecord, c: Caller, seenHash: unknown): {
 export function checkExecute(r: ProposalRecord, c: Caller): void {
   sameActor(r, c);
   const state = effectiveState(r, c.now);
-  if (state !== 'APPROVED') throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot be executed`, { state });
+  if (state !== 'APPROVED')
+    throw new DomainError('INVALID_TRANSITION', `a ${state.toLowerCase()} proposal cannot be executed`, { state, proposalState: state });
   assertIntegrity(r);
+  authorizedNow(r, c);
+}
+/** Reading the stored result of a proposal again (E4): being the same person is not enough; the permissions and the branch scope must still be held now. */
+export function checkResultAccess(r: ProposalRecord, c: Caller): void {
+  sameActor(r, c);
   authorizedNow(r, c);
 }
 /** Cancel: only the person's own, only while open. */

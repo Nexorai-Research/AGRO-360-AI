@@ -101,21 +101,38 @@ test('the browser has no path that confirms a pending action by words, and only 
   assert.equal(/activateCard\(/.test(tools + nlu + confirm), false, 'no other module can start an action');
 });
 
-test('the write tools bind one idempotency key to each proposal and resolve the branch before the card', () => {
+// WP-T3b C3/C4: a customer or a payment is written only through the server's proposal and approval.
+test('no assistant browser file writes a customer or a receipt itself: both go through the proposal client', () => {
+  const direct = /api\(\s*['"`](POST|PUT|PATCH|DELETE)['"`]\s*,\s*['"`]\/(customers|receipts)/;
+  assert.match("api('POST', '/customers', {})", direct, 'the rule sees the call it forbids');
+  assert.match("api('POST', '/receipts', {})", direct, 'the rule sees the call it forbids');
+  for (const f of readdirSync(join(root, 'apps/web/src')).filter((n) => /^assistant.*\.js$/.test(n)))
+    assert.equal(direct.test(strip(read(`apps/web/src/${f}`))), false, f);
+  const flow = strip(read('apps/web/src/assistant-write-flow.js'));
+  assert.equal(/\bapi\(|\bfetch\(/.test(flow), false, 'the flow reaches the server only through the proposal client');
+  assert.match(flow, /said !== true/, 'only a true confirmation is approved');
+});
+
+test('the payment tool never takes the first branch, and picks one before anything is proposed', () => {
   const tools = strip(read('apps/web/src/assistant-tools.js'));
+  const assistant = strip(read('apps/web/src/assistant.js'));
+  assert.equal(/branches\[0\]\.id/.test(tools + assistant), false, 'no branch is taken by position');
   const body = tools.slice(tools.indexOf('async record_payment'));
-  assert.ok(body.indexOf("api('GET', '/branches')") < body.indexOf('await confirm('), 'the branch is chosen before the confirmation card');
-  assert.equal((tools.match(/newIdempotencyKey\(\)/g) ?? []).length, 2, 'one key per proposal in each write tool');
-  assert.equal((tools.match(/'Idempotency-Key': idem/g) ?? []).length, 2, 'each write call carries its proposal key');
-  assert.equal(/said !== true/.test(tools), true, 'only a true confirmation proceeds');
+  assert.ok(body.indexOf('pickBranchForModel(') > 0 && body.indexOf('pickBranchForModel(') < body.indexOf('writes.recordPayment('));
+  assert.ok(body.includes('pickBranchForModel(branches, branch, writes?.words?.()'), "the model's choice is checked against the person's words");
 });
 
 // G22: every path that proposes a business write first asks the server whether it is allowed (and no answer means no).
 test('the browser asks the server before it proposes any business write, and fails closed', () => {
   const assistant = strip(read('apps/web/src/assistant.js'));
-  assert.match(assistant, /const writesAllowed = async \(\) => \{[\s\S]*?catch \{\s*return false;/, 'writesAllowed fails closed');
+  assert.match(
+    assistant,
+    /const approvalAllowed = async \(\) => \{[\s\S]*?chatWrites === true && c\?\.approvalRequired === true;[\s\S]*?catch \{\s*return false;/,
+    'approvalAllowed needs both and fails closed',
+  );
   assert.match(assistant, /\/assistant\/capabilities/);
-  const rule = assistant.slice(assistant.indexOf('add_customer: async'), assistant.indexOf('// ---- the AI model ----'));
-  assert.equal((rule.match(/await writesAllowed\(\)/g) ?? []).length, 2, 'both typed write commands (add customer, receive payment) check the server first');
-  assert.match(assistant, /writesAllowed\(\)\.then\(\(on\) => \{\s*if \(!on\) return resolve\('blocked'\)/, 'the model tools check it too');
+  assert.match(assistant, /allowed: approvalAllowed/, 'the write flow checks it before proposing');
+  const rule = assistant.slice(assistant.indexOf('receive_payment: async'), assistant.indexOf('// ---- the AI model ----'));
+  assert.ok(rule.indexOf('await approvalAllowed()') > 0, 'the typed payment command asks before it reads anyone');
+  assert.ok(rule.indexOf('await approvalAllowed()') < rule.indexOf('oneCustomer('));
 });
