@@ -1,5 +1,6 @@
 // Machine translation (Google Translate web endpoint) plus hand-written phrases, of the English text in apps/web/i18n/source.json. Review with a native speaker.
 export const D = {
+  "Sell from": "कोणत्या गोदामातून विक्री",
  "- choose a person -": "- एक व्यक्ती निवडा -",
  "- committed": "- वचनबद्ध",
  "- exp {0}": "- मुदत {0}",

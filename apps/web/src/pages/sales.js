@@ -2,6 +2,7 @@
 // invoices (print, share, return, cancel), customers, receipts and ageing, shifts and day-end. The API authorises every call; this only hides what the user may not do.
 // These screens have not been exercised in a real browser yet - see the M07 tracker (CR-48); API behaviour is covered by tests.
 import { dateLocales } from '../i18n.js';
+import { branchWarehouses, chooseWarehouse, moveLines } from '../counter-stock.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
@@ -198,11 +199,25 @@ export async function salesPage(ctx) {
   const nav = h('div', { class: 'tabs', role: 'tablist' });
 
   // ---- counter (UC-111 / 112 / 114 / 116 / 117 / 121) ----------------------------------------------------------------------------------------
-  const cart = { branchId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null }; // reservation: stock held for this customer that this bill takes (UC-082)
+  const cart = { branchId: '', warehouseId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null }; // reservation: stock held for this customer that this bill takes (UC-082)
   const counter = async () => {
     if (!lookups.products) await lookup();
     cart.branchId ||= lookups.branches[0]?.id ?? '';
-    const whOf = (b) => lookups.warehouses.find((w) => w.branchId === b)?.id;
+    // the counter sells from one warehouse of the branch; the cashier picks it when the branch has more than one
+    const whPick = h('select', { 'aria-label': 'Sell from' });
+    const drawWarehouses = () => {
+      const list = branchWarehouses(lookups.warehouses, cart.branchId);
+      cart.warehouseId = chooseWarehouse(list, cart.warehouseId);
+      whPick.replaceChildren(...list.map((w) => h('option', { value: w.id, selected: w.id === cart.warehouseId || null }, w.name)));
+    };
+    drawWarehouses();
+    const sellFrom = () => {
+      cart.lines = moveLines(cart.lines, cart.warehouseId, cart.reservation);
+      cart.key = null;
+      drawLines();
+      preview();
+    };
+    whPick.addEventListener('change', () => ((cart.warehouseId = whPick.value), sellFrom()));
     const totals = h('div', { class: 'card' });
     const linesHost = h('div');
     let previewSeq = 0; // only the newest answer may draw the total: a slow older reply must not overwrite it
@@ -317,7 +332,7 @@ export async function salesPage(ctx) {
     productPick.addEventListener('change', () => {
       const p = lookups.products.find((x) => x.id === productPick.value);
       if (!p) return;
-      cart.lines.push({ skuId: p.id, name: `${p.code} ${p.name}`, warehouseId: whOf(cart.branchId), qty: '1' });
+      cart.lines.push({ skuId: p.id, name: `${p.code} ${p.name}`, warehouseId: cart.warehouseId, qty: '1' });
       productPick.value = '';
       drawLines();
       preview();
@@ -515,9 +530,10 @@ export async function salesPage(ctx) {
         { class: 'actions' },
         h(
           'select',
-          { onChange: (e) => ((cart.branchId = e.target.value), (cart.reservation = null), showReservation()) },
+          { onChange: (e) => ((cart.branchId = e.target.value), (cart.reservation = null), showReservation(), drawWarehouses(), sellFrom()) },
           opt(lookups.branches, 'id', (b) => b.name).map((o) => h('option', { value: o.value, selected: o.value === cart.branchId || null }, o.label)),
         ),
+        h('label', { class: 'counter-from' }, h('span', {}, 'Sell from'), ' ', whPick),
         custLabel,
         h('button', { class: 'btn small', onClick: pickCustomer }, 'Customer (F4)'),
         can('inventory.view') ? action('Reserved stock', useReservation) : null,
@@ -578,6 +594,7 @@ export async function salesPage(ctx) {
                       async () => {
                         const r = await api('GET', `/sales/held/${x.id}`);
                         cart.lines = (r.cart.lines ?? []).map((l) => ({ ...l, name: lookups.products.find((p) => p.id === l.skuId)?.name ?? l.skuId }));
+                        cart.warehouseId = cart.lines[0]?.warehouseId ?? cart.warehouseId; // a resumed bill shows the warehouse it was held with
                         // the customer and the bill discount belong to the held bill: a credit sale must not turn into a walk-in sale
                         cart.billDiscountPct = r.cart.billDiscountPct ?? '';
                         cart.customer = null;
