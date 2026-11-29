@@ -3,6 +3,7 @@
 // These screens have not been exercised in a real browser yet - see the M07 tracker (CR-48); API behaviour is covered by tests.
 import { dateLocales } from '../i18n.js';
 import { branchWarehouses, chooseWarehouse, moveLines } from '../counter-stock.js';
+import { billSummary, lineFigures } from '../counter-bill.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
@@ -18,6 +19,8 @@ import {
   page,
   peekHandoff,
   rowBtns,
+  searchableSelect,
+  stepperInput,
   table,
   toast,
   viewDialog,
@@ -213,12 +216,15 @@ export async function salesPage(ctx) {
     drawWarehouses();
     const sellFrom = () => {
       cart.lines = moveLines(cart.lines, cart.warehouseId, cart.reservation);
+      for (const l of cart.lines) l.stockText = undefined; // the other warehouse holds other stock
       cart.key = null;
       drawLines();
       preview();
     };
     whPick.addEventListener('change', () => ((cart.warehouseId = whPick.value), sellFrom()));
-    const totals = h('div', { class: 'card' });
+    const totals = h('div', { class: 'card counter-bill' });
+    let pay = async () => {}; // set below; the button is drawn first so the cart can switch it off while it is empty
+    const payBtn = action('Pay & finalize (F10)', () => pay(), { cls: 'btn primary' });
     const linesHost = h('div');
     let previewSeq = 0; // only the newest answer may draw the total: a slow older reply must not overwrite it
     const preview = async () => {
@@ -232,13 +238,18 @@ export async function salesPage(ctx) {
       try {
         const p = await api('POST', '/sales/invoices/preview', { body: command(false) });
         if (mine !== previewSeq) return;
+        // the bill in words with the rupee sign (AUX-146), and each line's rate and amount next to it (AUX-147)
+        const b = billSummary(p);
         totals.replaceChildren(
-          h('div', {}, `${p.docType.replace('_', ' ')} - place of supply ${p.placeOfSupply}`),
-          ...['gross', 'discount', 'taxable', 'cgst', 'sgst', 'igst', 'roundOff']
-            .filter((k) => Number(p.totals[k]) !== 0)
-            .map((k) => h('div', {}, `${k}: ${money(p.totals[k])}`)),
-          h('h2', {}, `Total ${money(p.totals.total)}`),
+          h('div', { class: 'bill-type muted' }, b.heading),
+          h(
+            'dl',
+            { class: 'bill-rows' },
+            b.rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+          ),
+          h('div', { class: 'bill-total' }, h('span', {}, 'Total'), h('strong', {}, b.total)),
         );
+        p.lines.forEach((pl, i) => cart.lines[i]?.figures?.(lineFigures(pl)));
         cart.total = p.totals.total;
       } catch (e) {
         if (mine === previewSeq) totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
@@ -268,25 +279,67 @@ export async function salesPage(ctx) {
       if (withKey && cart.reservation) body.reservationId = cart.reservation.id; // the server checks that it is active, unexpired and for a product and warehouse on this bill
       return body;
     };
+    // a line's rate and amount come from the server's preview; the cells are filled in place so typing in a box is never interrupted
+    const lineCell = (l, key) => {
+      const cell = h('span', { class: 'num' }, l.shown?.[key] ?? '…');
+      const prev = l.figures;
+      l.figures = (f) => {
+        prev?.(f);
+        l.shown = f;
+        cell.textContent = f[key];
+      };
+      return cell;
+    };
+    const loadStock = async (l) => {
+      l.stockText = '';
+      if (!can('inventory.view')) return;
+      try {
+        const r = await api('GET', `/inventory/stock${qs({ product: l.skuId, warehouse: l.warehouseId, limit: 50 })}`);
+        const rows = (r.items ?? []).filter((x) => x.warehouseId === l.warehouseId);
+        const total = rows.reduce((t, x) => t + Number(x.available ?? 0), 0);
+        const first = rows.find((x) => Number(x.available) > 0 && x.batchNo);
+        l.stockText = `In stock ${total.toLocaleString('en-IN')}${first ? ` · batch ${first.batchNo}${first.expiryDate ? `, expires ${fmtDate(first.expiryDate)}` : ''}` : ''}`;
+      } catch {
+        l.stockText = '';
+      }
+      if (l.stockCell) l.stockCell.textContent = l.stockText;
+    };
     const drawLines = () => {
+      for (const l of cart.lines) l.figures = null;
+      payBtn.disabled = !cart.lines.length; // nothing to pay for yet (AUX-148)
+      payBtn.title = cart.lines.length ? '' : 'Add a product first';
       linesHost.replaceChildren(
         table(
           [
-            { title: 'Product', render: (l) => l.name },
+            // what is in stock in the chosen warehouse, and the batch that goes first (AUX-147)
             {
-              title: 'Qty',
-              render: (l) =>
-                h('input', {
-                  type: 'number',
-                  step: 'any',
-                  min: '0',
-                  value: l.qty,
-                  style: 'width:6rem',
-                  onChange: (e) => ((l.qty = e.target.value), (cart.key = null), preview()),
-                }),
+              title: 'Product',
+              render: (l) => {
+                const note = h('div', { class: 'muted small' }, l.stockText ?? '');
+                l.stockCell = note;
+                if (l.stockText === undefined) loadStock(l);
+                return h('span', {}, l.name, note);
+              },
             },
             {
-              title: 'Price (blank = list)',
+              title: 'Qty',
+              // − and + beside the quantity (AUX-147)
+              render: (l) =>
+                stepperInput(
+                  h('input', {
+                    type: 'number',
+                    step: 'any',
+                    min: '0',
+                    name: 'quantity',
+                    value: l.qty,
+                    style: 'width:5rem',
+                    onChange: (e) => ((l.qty = e.target.value), (cart.key = null), preview()),
+                  }),
+                ).box,
+            },
+            { title: 'Rate', render: (l) => lineCell(l, 'rate') },
+            {
+              title: 'Price override',
               render: (l) =>
                 h('input', {
                   type: 'number',
@@ -310,6 +363,7 @@ export async function salesPage(ctx) {
                   onChange: (e) => ((l.discountPct = e.target.value), preview()),
                 }),
             },
+            { title: 'Amount', render: (l) => lineCell(l, 'amount') },
             {
               title: '',
               render: (l) =>
@@ -325,17 +379,22 @@ export async function salesPage(ctx) {
         ),
       );
     };
-    const productPick = h('select', {}, [
-      h('option', { value: '' }, 'Add a product...'),
+    // type a name or code (or scan a barcode that types the code) and press Enter, instead of scrolling one long list (AUX-145)
+    const productPick = h('select', { 'aria-label': 'Add a product' }, [
+      h('option', { value: '' }, 'Search or scan a product (name or code)…'),
       ...lookups.products.map((p) => h('option', { value: p.id }, `${p.code} - ${p.name}`)),
     ]);
+    const productSearch = searchableSelect(productPick, { placeholder: 'Search or scan a product (name or code)…' });
+    productSearch.box.classList.add('counter-search');
     productPick.addEventListener('change', () => {
       const p = lookups.products.find((x) => x.id === productPick.value);
       if (!p) return;
       cart.lines.push({ skuId: p.id, name: `${p.code} ${p.name}`, warehouseId: cart.warehouseId, qty: '1' });
       productPick.value = '';
+      productPick.dispatchEvent(new Event('change'));
       drawLines();
       preview();
+      productSearch.text.focus();
     });
     const custLabel = h('span');
     // UC-082: sell from stock reserved for this customer. The held product goes on the bill with the reserved quantity; the reservation is given back and consumed in the same transaction as the invoice.
@@ -428,7 +487,7 @@ export async function salesPage(ctx) {
         preview();
       }
     };
-    const pay = async () => {
+    pay = async () => {
       if (!cart.lines.length) throw new Error('The cart is empty.');
       await preview();
       const modeFields = lookups.modes.map((m) => ({ name: m.code, label: `${m.code} amount`, type: 'number' }));
@@ -521,6 +580,7 @@ export async function salesPage(ctx) {
     };
     const held = await api('GET', `/sales/held${qs({ branchId: cart.branchId })}`);
     drawLines();
+    setTimeout(() => productSearch.text.isConnected && productSearch.text.focus(), 0);
     preview();
     return h(
       'div',
@@ -560,11 +620,11 @@ export async function salesPage(ctx) {
               : h('span', {}, 'Ask your administrator to enable one.'),
           )
         : null,
-      productPick,
+      productSearch.box,
       linesHost,
       h(
         'label',
-        { class: 'field' },
+        { class: 'field counter-discount' },
         h('span', {}, 'Bill discount %'),
         h('input', {
           type: 'number',
@@ -576,7 +636,7 @@ export async function salesPage(ctx) {
         }),
       ),
       totals,
-      h('div', { class: 'actions' }, action('Pay & finalize (F10)', pay, { cls: 'btn primary' }), action('Hold', hold)),
+      h('div', { class: 'actions' }, payBtn, action('Hold', hold)),
       held.items.length
         ? h(
             'div',
@@ -752,19 +812,15 @@ export async function salesPage(ctx) {
     }
     return show();
   };
+  // one button switches the view, so there is no second row of tabs under the page tabs (AUX-149)
   const layoutSwitch = (shown) =>
     h(
       'div',
-      { class: 'layout-switch', role: 'group', 'aria-label': 'View' },
-      [
-        ['list', 'List view'],
-        ['board', 'Dashboard view'],
-      ].map(([key, label]) =>
-        h(
-          'button',
-          { type: 'button', class: `tab${key === shown ? ' on' : ''}`, 'aria-pressed': key === shown ? 'true' : 'false', onClick: () => chooseLayout(key) },
-          label,
-        ),
+      { class: 'view-toggle' },
+      h(
+        'button',
+        { type: 'button', class: 'btn small', onClick: () => chooseLayout(shown === 'list' ? 'board' : 'list') },
+        shown === 'list' ? 'Show as dashboard' : 'Show as list',
       ),
     );
   const invoices = async () => {
@@ -823,6 +879,13 @@ export async function salesPage(ctx) {
         { title: 'Date', render: (i) => i.invoiceDate },
         { title: 'Customer', render: (i) => i.customerName ?? 'Walk-in' },
         { title: 'Total', render: (i) => money(i.total) },
+        {
+          title: 'Paid by',
+          render: (i) =>
+            paidKinds(i)
+              .map((k) => ({ CASH: 'Cash', DIGITAL: 'UPI / card / bank', CREDIT: 'Credit' })[k] ?? k)
+              .join(', ') || '-',
+        },
         { title: 'Credit', render: (i) => (Number(i.creditAmount) ? money(i.creditAmount) : '') },
         { title: 'Status', render: (i) => st(i.status) },
         {
@@ -1276,8 +1339,9 @@ export async function salesPage(ctx) {
       }),
       can('pos.dayend')
         ? h(
-            'div',
-            {},
+            'details',
+            { class: 'fold' },
+            h('summary', {}, 'Automatic day-end settings and closed days'),
             h('h3', {}, 'Automatic day-end'),
             h(
               'p',
