@@ -1,6 +1,7 @@
 import { splitActions } from './row-actions.js';
 import { applyFieldConfig } from './fieldconfig.js';
 import { isViewOnly } from './dialog-rules.js';
+import { allowedNames, fileAllowed } from './file-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
 
@@ -811,7 +812,6 @@ export function stepperInput(input, step = 1) {
  * so a list of hundreds of entries never spills out of the box the way the browser's own drop-down does. The real <select> stays in the DOM (hidden)
  * as the value holder, so reading and validating the form work unchanged; setting select.value then firing `change` updates the text box.
  */
-const FILE_TYPES = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
 const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /**
@@ -819,11 +819,6 @@ const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Ma
  * Review (opens it in a new tab), Replace (pick another) and Remove (clear it). A bad file is refused with a message and not kept.
  */
 export function fileControl(input, { maxMb } = {}) {
-  const allowed = String(input.accept || '')
-    .split(',')
-    .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
-    .filter(Boolean)
-    .map((x) => FILE_TYPES[x] ?? x);
   const msg = h('small', { class: 'file-msg', role: 'alert' });
   const name = h('span', { class: 'file-name' });
   const review = h('button', { type: 'button', class: 'btn small' }, 'Review');
@@ -844,7 +839,7 @@ export function fileControl(input, { maxMb } = {}) {
     msg.textContent = '';
     if (!f) return show(false);
     let bad = null;
-    if (allowed.length && !allowed.includes(f.type)) bad = 'This file type is not allowed. Choose a PDF, JPEG or PNG file.';
+    if (!fileAllowed(input.accept, f)) bad = `This file type is not allowed. Allowed types: ${allowedNames(input.accept)}`;
     else if (maxMb && f.size > maxMb * 1048576) bad = `This file is ${fileSize(f.size)}. The limit is ${maxMb} MB.`;
     else if (f.size === 0) bad = 'This file is empty.';
     if (bad) {

@@ -178,10 +178,14 @@ export async function assertLicenceAllowsSale(
   if (res.state === 'VALID' || res.state === 'EXPIRING') return res;
   const allowed = override && override.canOverride && (await getSetting<boolean>(tx, 'licence.allow_override')) && override.reason.trim().length >= 10;
   if (!allowed)
-    throw new DomainError('LICENCE_INVALID', `no valid licence for category ${p.categoryCode} at this branch (${res.state})`, {
-      state: res.state,
-      categoryCode: p.categoryCode,
-    });
+    throw new DomainError(
+      'LICENCE_INVALID',
+      `no valid licence for category ${p.categoryCode} at this branch (${res.state}) - add or renew it in Settings, under Licences`,
+      {
+        state: res.state,
+        categoryCode: p.categoryCode,
+      },
+    );
   await audit(tx, 'org.licence.override', 'org.branch', p.branchId, { categoryCode: p.categoryCode, state: res.state, reason: override!.reason.trim() });
   return res;
 }

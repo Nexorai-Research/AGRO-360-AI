@@ -42,6 +42,7 @@ import { aiPage } from './pages/ai.js';
 import { OBSERVABILITY_NAME, observabilityPage, platformObservabilityPage } from './pages/observability.js';
 import { mountScene } from './scene.js';
 import { replaceable } from './replaceable.js';
+import { withScreenNeeds } from './screen-needs.js';
 import { startTelemetry, trackScreen } from './telemetry.js';
 import { startParallax } from './parallax.js';
 
@@ -167,6 +168,19 @@ function signInScreen(message) {
   app.append(landing({ message, onSignIn: () => login(), onTheme: applyTheme }));
 }
 
+const explainMissingNeeds = (ctx) =>
+  ctx.mount(
+    h(
+      'div',
+      { class: 'notice-bar', role: 'note' },
+      h(
+        'span',
+        {},
+        'This screen also needs the permission "View organisation configuration" (branches and warehouses). Ask your administrator to give it to you.',
+      ),
+    ),
+  );
+
 async function start() {
   setLang(storedLang() ?? 'en');
   await useLanguage(getLang()); // the sign-in page and every screen after it speak the language chosen last time
@@ -194,7 +208,11 @@ async function start() {
       const me = await api('GET', '/me');
       perms = me.permissions ?? [];
       api('POST', '/me/sign-in-seen', { body: {} }).catch(() => {}); // lets the security centre and audit trail show this sign-in
-      routes = TENANT_ROUTES.filter((r) => (r.any ? r.any.some((p) => perms.includes(p)) : r.need === null || perms.includes(r.need)));
+      routes = withScreenNeeds(
+        TENANT_ROUTES.filter((r) => (r.any ? r.any.some((p) => perms.includes(p)) : r.need === null || perms.includes(r.need))),
+        perms,
+        explainMissingNeeds,
+      );
       menuConfig = await api('GET', '/config/menu').catch(() => null); // names and order only; a failure just keeps the defaults
       const prefs = await api('GET', '/me/preferences').catch(() => null);
       if (prefs) {

@@ -217,8 +217,9 @@ export async function customersPage(ctx) {
         h('li', { class: n === 1 ? 'on' : '' }, '1. Basic details'),
         h('li', { class: n === 2 ? 'on' : '' }, '2. Land & farm (optional)'),
       );
+    let saved = false;
     const register = async (basic, land) => {
-      const { promo, villageMode: _vm, ...rest } = basic;
+      const { promo, villageMode: _vm, addAnother, ...rest } = basic;
       const body = Object.fromEntries(Object.entries(rest).filter(([, x]) => x !== '' && x !== false));
       if (promo) body.consents = [{ purpose: 'PROMOTIONAL', channel: 'SMS', granted: true }];
       let c;
@@ -260,7 +261,9 @@ export async function customersPage(ctx) {
           toast(`Customer registered, but the land details were not saved: ${e.message}. Add them from Farms & crops.`, 'err');
         }
       }
-      location.hash = `#/customers/${c.id}`;
+      saved = true;
+      if (addAnother) await load();
+      else location.hash = `#/customers/${c.id}`;
     };
     const basicFields = [
       { name: 'name', label: 'Name', required: true },
@@ -291,6 +294,7 @@ export async function customersPage(ctx) {
       { name: 'gstin', label: 'GSTIN (business customers)' },
       { name: 'sharedMobile', label: 'This phone is shared by family members', type: 'checkbox' },
       can('customer.consent') ? { name: 'promo', label: 'Agrees to offers and greetings by SMS', type: 'checkbox' } : null,
+      { name: 'addAnother', label: 'Add another customer after saving', type: 'checkbox' },
     ].filter(Boolean);
     // one of the two village inputs at a time: a choice between the master list and a custom name
     const villageToggle = ({ rows, form }) => {
@@ -327,7 +331,8 @@ export async function customersPage(ctx) {
       // with land capture the registration happens at step 2; without it step 1 registers
       submit: canLand ? async () => {} : (v) => register(v, null),
     });
-    if (!basic || !canLand) return;
+    if (!basic) return;
+    if (!canLand) return saved && basic.addAnother ? create(categories, vs) : undefined;
     const farmer = farmerCats.has(basic.categoryId);
     await formDialog({
       title: 'New customer: land & farm',
@@ -357,6 +362,8 @@ export async function customersPage(ctx) {
       submit: (land) => register(basic, land),
       secondary: { label: 'Skip for now', submit: () => register(basic, null) },
     });
+    // reopened only after a save: closing the second step leaves the person on the list
+    if (saved && basic.addAnother) await create(categories, vs);
   }
   ctx.mount(root);
   await load();

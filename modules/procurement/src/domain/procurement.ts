@@ -236,7 +236,7 @@ export function parseSupplier(body: unknown, mode: 'create' | 'update'): Supplie
     ...(create ? ['openingBalance', 'openingBalanceDate', 'openingBranchId'] : []),
   ]);
   const out = {} as SupplierInput;
-  const name = r.str('name', { min: 2, max: 120, required: create });
+  const name = r.str('name', { min: 2, max: 120, required: create, check: (v) => (/[<>]/.test(v) ? 'cannot contain < or >' : null) });
   if (name !== undefined) out.name = name as string;
   const type = r.oneOf('type', SUPPLIER_TYPES);
   if (type !== undefined) out.type = type;
