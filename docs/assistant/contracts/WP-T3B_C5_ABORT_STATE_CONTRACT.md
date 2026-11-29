@@ -70,11 +70,19 @@ When `GET` also fails, or shows `PENDING`/`APPROVED` and the server will not can
 - While a confirmed write has no result yet, the browser is asked to warn before the page is left (section 8).
 - On an error after approval: `GET`; if still open, `cancel`; if that is refused, `GET` once more.
 
-## 6. MD-03: no time limit on a hanging request (OWNER DECISION PENDING)
+## 6. MD-03: time limit on a hanging write (PROVISIONAL VALUE, not measured)
 
-**Status: PENDING OWNER DECISION. No value is chosen and none is implemented.** The owner decision register records MD-03 (numeric caps and timeouts) as pending, to be measured first (`closure/OWNER_DECISION_REGISTER.md`).
+**Value: 60 seconds** for each of: approval, execution, and each `get` and `cancel` that settles them (`WRITE_TIME_LIMIT_MS`, `assistant-write-flow.js`).
 
-Today `approval` and `execute` are waited for until the browser itself gives up. Meanwhile the panel starts no other write, "cancel" answers that it cannot cancel, and nothing is claimed. When a value is decided: a time limit must only start the reconciliation of section 2 (`GET`), never be read as failure and never repeat `execute`.
+**How it was decided.** On 2026-11-29 the session user instructed: no measurement exists, so use the standard value. Claude Code chose 60 seconds: it is what this repository already uses for its own outbound calls (`assistant-reasoning.ts`, the vision and model calls), and it is the documented default of nginx `proxy_read_timeout` and of the AWS Application Load Balancer idle timeout (checked from secondary sources, not the vendors' own pages). **It is not an industry standard for this operation and it is not measured.**
+
+**What this does not settle.** The owner decision register still shows MD-03 as pending, owner "Assistant Platform Lead", to be measured first; the register is not changed here. MD-03's other numbers (rate, idle, answer size) are untouched. The value is to be reviewed with measurements (C6 and C7).
+
+**Behaviour.** Running out of time is never failure and never cancellation: the request is not stopped and may still succeed. It only starts the reconciliation of section 2. `execute` is never repeated and no new proposal is made. An approval that answers late is never followed by an execution. If the state cannot be settled the outcome is **unknown**. In the worst case, where execute, get and cancel each hang, the person waits up to four limits (about 4 minutes) after the execution was sent.
+
+**Not bounded:** `propose` and the capability check (nothing can be written by them).
+
+**Server side:** no `statement_timeout` or request-processing limit is configured, so a server request can outlive the browser's wait.
 
 ## 7. What is checked, and when (decided and implemented 2026-11-29)
 
@@ -127,7 +135,7 @@ The proposal id, the hash and the idempotency keys live in the page's memory onl
 
 ## 9. Pending and limitations
 
-- **MD-03 (section 6): owner decision pending.** No time limit on a hanging request.
+- **MD-03 (section 6):** a provisional 60-second value is in the browser. The owner register is not updated and the value is not measured.
 - Run on 2026-11-29: `tests/integration/m15-assistant-approval.test.ts`, 7 of 7, on a disposable PostgreSQL 16 cluster with every migration and the application role. It does not switch AI off, exhaust a quota or lower the limit, and it makes no HTTP call.
 - **C6, not done:** database and HTTP integration tests: the 409 `state` over HTTP, the races of section 4, row security, triggers, idempotency under concurrency, and section 7 against real settings and real roles.
 - **C7, not done:** real browser, including how the leave-page warning actually behaves.

@@ -59,6 +59,20 @@ export function pickBranchForModel(branches, modelSaid, personWords) {
 const reason = (e) => (e?.fields?.length ? e.fields.map((f) => `${f.field}: ${f.message}`).join('; ') : e?.detail || 'The server did not accept it.');
 
 /**
+ * MD-03, PROVISIONAL: how long one approval, execution, or call that settles them is waited for. Not measured. 60 seconds is the value this repository uses for its own outbound calls
+ * and the documented default of common gateways (nginx proxy_read_timeout, AWS load balancer idle timeout). To be reviewed against real measurements.
+ */
+export const WRITE_TIME_LIMIT_MS = 60_000;
+/** Waits for one call no longer than the limit. The call is NOT stopped: it may still reach the server and succeed, so running out of time is only a reason to read the state. */
+function within(call, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('time limit'), { detail: 'The server did not answer in time.' })), ms);
+  });
+  return Promise.race([call, late]).finally(() => clearTimeout(timer));
+}
+
+/**
  * @param {object} d
  * @param {ReturnType<import('./assistant-proposals.js').createProposalClient>} d.client
  * @param {'customer.create'|'receipt.create'} d.action
@@ -67,9 +81,10 @@ const reason = (e) => (e?.fields?.length ? e.fields.map((f) => `${f.field}: ${f.
  * @param {{ended: () => string|null, settle: () => void}} d.write  ties the preparation to the turn that asked (WP-T3b C1)
  * @param {() => Promise<boolean>} d.allowed  the server's yes to chat writes through approval; any doubt is no
  * @param {(rows: ReadonlyArray<readonly [string, string]>, expiresAt: string) => Promise<true|string>} d.confirm  shows the card; true ONLY for its confirm control
+ * @param {number} [d.timeLimitMs]  how long each call after Confirm is waited for (MD-03)
  * @returns {Promise<WriteOutcome>}
  */
-export async function writeByProposal({ client, action, origin, args, write, allowed, confirm }) {
+export async function writeByProposal({ client, action, origin, args, write, allowed, confirm, timeLimitMs = WRITE_TIME_LIMIT_MS }) {
   let proposal;
   const keys = newProposalKeys();
   try {
@@ -103,20 +118,20 @@ export async function writeByProposal({ client, action, origin, args, write, all
     return { status: typeof said === 'string' ? said : 'cancelled' };
   }
   try {
-    await client.approve(id, { payloadHash: proposal.payloadHash, idempotencyKey: keys.approve });
-    const done = await client.execute(id, { idempotencyKey: keys.execute });
+    await within(client.approve(id, { payloadHash: proposal.payloadHash, idempotencyKey: keys.approve }), timeLimitMs);
+    const done = await within(client.execute(id, { idempotencyKey: keys.execute }), timeLimitMs);
     return { status: 'done', ref: done.ref };
   } catch (e) {
-    return settleByState(client, action, id, e);
+    return settleByState(client, action, id, e, timeLimitMs);
   }
 }
 
 /** Approval or execution did not clearly succeed: only the server's state says what happened. */
-async function settleByState(client, action, id, error) {
+async function settleByState(client, action, id, error, ms) {
   const unknown = { status: 'unknown', message: UNKNOWN_MESSAGE[action] };
   let state;
   try {
-    const view = await client.get(id);
+    const view = await within(client.get(id), ms);
     if (view.state === 'EXECUTED') return { status: 'done', ref: view.domainRef };
     state = view.state;
   } catch {
@@ -125,11 +140,11 @@ async function settleByState(client, action, id, error) {
   if (state === 'PENDING' || state === 'APPROVED') {
     // an execution may still be running: only a cancel the server accepts proves that nothing was, and nothing will be, written
     try {
-      await client.cancel(id);
+      await within(client.cancel(id), ms);
     } catch {
       // the server would not cancel: the state moved under us (an execution finished), or it cannot be reached. Read once more; never run anything again.
       try {
-        const view = await client.get(id);
+        const view = await within(client.get(id), ms);
         if (view.state === 'EXECUTED') return { status: 'done', ref: view.domainRef };
         if (view.state === 'PENDING' || view.state === 'APPROVED') return unknown;
       } catch {
