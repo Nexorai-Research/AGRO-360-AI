@@ -19,6 +19,7 @@ import {
   POLICY_VERSION,
   TOOL_VERSION,
   approveAssistantProposal,
+  assertMayReadProposalResult,
   cancelAssistantProposal,
   executeAssistantProposal,
   getAssistantProposal,
@@ -220,8 +221,14 @@ export class AiAssistantWritesController extends CrmBase {
     const b = closed(body ?? {}, ['proposalId', 'approvalId'], 'body');
     for (const k of ['proposalId', 'approvalId']) if (b[k] !== undefined && b[k] !== id) throw bad(`${k}: must equal the proposal in the path`);
     const caller = this.caller(req);
+    // E4: a repeat with the same key is answered from the stored response without running the function below, so authorization is checked here first, every time
+    await this.read(req, (tx) => assertMayReadProposalResult(tx, caller, id));
     const out = await this.write(req, res, this.scope(req, 'ai.assistant.execute'), (tx) =>
-      executeAssistantProposal(tx, caller, id, { ports: writePorts(caller.branchScope), writesEnabled: this.writesEnabled }),
+      executeAssistantProposal(tx, caller, id, {
+        ports: writePorts(caller.branchScope),
+        writesEnabled: this.writesEnabled,
+        chatReceiptLimit: this.receiptLimit,
+      }),
     );
     if (out.status === 'failed') throw new DomainError(out.code, out.message);
     return { result: out.result, verification: out.verification };

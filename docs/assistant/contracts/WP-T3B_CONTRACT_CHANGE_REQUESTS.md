@@ -79,3 +79,7 @@ ACR-016 (approved by the session user, text above) names the tables `ai.assistan
 ## Note 2026-11-27 (recorded by Claude Code; the text above is not changed)
 
 ACR-016 says "a one-time retention strip of the personal fields after 1 year (D-T3b-08)". The **representation** of that strip (which fields go, which stay) is owner-confirmed and enforced by the database. The **one-year period** is a recorded owner input only: not confirmed by counsel, SI-04 open, **not an approved and not a legally approved policy**, and enforced nowhere. See `../WP-T3B_SI04_D-T3B-08_DISCREPANCY_RESOLUTION.md`.
+
+## Note 2026-11-29: WP-T3b C5, abort-state contract (recorded by Claude Code; not an owner approval)
+
+See `WP-T3B_C5_ABORT_STATE_CONTRACT.md` (same folder). Approved by the session user on 2026-11-29 and implemented (E1, E2, E4): propose, approval and execute answer `AI_DISABLED` 503 or `AI_TOOL_UNKNOWN` 404 when the franchise or the tool switch is off; propose answers `AI_QUOTA_EXCEEDED` 429; execute answers `AI_TOOL_DENIED` 403 above the limit now in force, and re-checks permissions before a stored result. Also: `INVALID_TRANSITION` 409 from the assistant proposal endpoints now carries `state` in the body, as ACR-011 already says. Other modules' `INVALID_TRANSITION` bodies are unchanged. The frozen catalogues are not modified.

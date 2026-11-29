@@ -282,6 +282,20 @@ test('409: INVALID_TRANSITION carries no state, so none is invented; get() gives
   assert.equal((await client.get(ID)).state, 'EXPIRED');
 });
 
+test('409: a known state sent by the server is kept; anything else, or any other code, is not', async () => {
+  for (const state of P.PROPOSAL_STATES) {
+    reset(problem(409, 'INVALID_TRANSITION', { state }));
+    const e = await refusal(OPS.execute!);
+    assert.deepEqual([e.state, e.outcome], [state, 'unknown'], 'the outcome of execute stays unknown whatever the state says');
+  }
+  for (const body of [{ state: 'DONE' }, { state: 5 }, { state: null }]) {
+    reset(problem(409, 'INVALID_TRANSITION', body));
+    assert.equal('state' in (await refusal(OPS.approve!)), false, JSON.stringify(body));
+  }
+  reset(problem(409, 'PAYLOAD_CHANGED', { state: 'EXECUTED' }));
+  assert.equal('state' in (await refusal(OPS.approve!)), false);
+});
+
 test('409 idempotency in progress is unknown, not a refusal', async () => {
   for (const code of ['IDEMPOTENCY_IN_PROGRESS', 'IDEMPOTENCY_CONFLICT']) {
     reset(problem(409, code));

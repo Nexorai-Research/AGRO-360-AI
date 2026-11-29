@@ -99,7 +99,7 @@ export async function writeByProposal({ client, action, origin, args, write, all
   }
   const said = await confirm(proposal.display, proposal.expiresAt);
   if (said !== true) {
-    drop();
+    if (said !== 'expired') drop(); // an expiry is the server's to decide: the browser's clock only ends the card
     return { status: typeof said === 'string' ? said : 'cancelled' };
   }
   try {
@@ -127,7 +127,14 @@ async function settleByState(client, action, id, error) {
     try {
       await client.cancel(id);
     } catch {
-      return unknown;
+      // the server would not cancel: the state moved under us (an execution finished), or it cannot be reached. Read once more; never run anything again.
+      try {
+        const view = await client.get(id);
+        if (view.state === 'EXECUTED') return { status: 'done', ref: view.domainRef };
+        if (view.state === 'PENDING' || view.state === 'APPROVED') return unknown;
+      } catch {
+        return unknown;
+      }
     }
   }
   return { status: 'failed', message: reason(error) };

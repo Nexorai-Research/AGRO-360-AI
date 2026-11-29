@@ -136,13 +136,21 @@ export async function usageThisMonth(tx: Tx): Promise<{
     byTool: r.rows.map((x) => ({ tool: x.tool, calls: Number(x.calls) })),
   };
 }
-/** Kill switch, per-tool switch and quota: every AI call passes here first. Fails safe and visibly (D19): the core ERP is not affected. */
-export async function assertAiAllowed(tx: Tx, tool: string): Promise<void> {
+/** The franchise kill switch and the per-tool switch, without the quota: for a step that finishes something the person already asked for and confirmed (WP-T3b C5). */
+export async function assertAiSwitchedOn(tx: Tx, tool: string): Promise<void> {
   const s = await getSetting(tx);
   if (!s.enabled) throw fail('AI_DISABLED', 'AI is switched off for this franchise');
   if (s.disabledTools.includes(tool)) throw fail('AI_TOOL_UNKNOWN', 'unknown tool');
+}
+/** The monthly quota alone: for the start of something new. */
+export async function assertAiQuota(tx: Tx): Promise<void> {
   const u = await usageThisMonth(tx);
   if (u.used >= u.quota) throw fail('AI_QUOTA_EXCEEDED', 'the monthly AI quota is used up', { quota: u.quota });
+}
+/** Kill switch, per-tool switch and quota: every AI call passes here first. Fails safe and visibly (D19): the core ERP is not affected. */
+export async function assertAiAllowed(tx: Tx, tool: string): Promise<void> {
+  await assertAiSwitchedOn(tx, tool);
+  await assertAiQuota(tx);
 }
 /** UC-390: one row per call; inputs and outputs are kept as hashes plus a short summary, never the raw prompt. */
 export async function logInvocation(

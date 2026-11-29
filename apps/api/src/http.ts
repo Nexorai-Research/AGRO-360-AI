@@ -443,6 +443,8 @@ const STATUS: Record<string, number> = {
 function publicDetails(err: DomainError): Record<string, unknown> {
   const d = err.details ?? {};
   const out: Record<string, unknown> = {};
+  // WP-T3b C5 (ACR-011): the state of the person's own assistant proposal travels with the refusal. Marked by the proposal domain only, so no other module's error body changes.
+  if (err.code === 'INVALID_TRANSITION' && typeof d.proposalState === 'string') out.state = d.proposalState;
   if (Array.isArray(d.errors)) out.errors = d.errors;
   else if (typeof d.field === 'string') out.errors = [{ field: d.field, message: err.message.replace(`${err.code}: `, '') }];
   if (typeof d.currentVersion === 'number') out.currentVersion = d.currentVersion;

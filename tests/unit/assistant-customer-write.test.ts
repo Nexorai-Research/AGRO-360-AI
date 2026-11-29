@@ -336,16 +336,17 @@ for (const o of ORIGINS) {
     });
   }
 
-  t('a card ends when the proposal expires, and the proposal is cancelled', async (s) => {
-    expiresInMs = -1000;
+  // WP-T3b C5: the browser's clock only ends the card; expiry itself is the server's, so nothing is cancelled from here
+  t('a card ends when the proposal expires, and can no longer approve it', async (s) => {
+    expiresInMs = 40;
     s.type(o.say);
-    await until(() => /Expired\. Nothing was changed\./.test(s.text()), 'the card expires');
-    await s.seen('cancel');
+    for (let i = 0; i < 400 && !/Expired\. Nothing was changed\./.test(s.text()); i++) await new Promise((r) => setTimeout(r, 5));
+    assert.match(s.text(), /Expired\. Nothing was changed\./);
     s.cards()[0]!.fire('click');
     await s.idle();
     await turns();
     assert.equal(s.live().length, 0);
-    assert.deepEqual(s.names(), ['propose', 'cancel']);
+    assert.deepEqual(s.names(), ['propose']);
   });
 
   t('yes, haan and ok never approve', async (s) => {

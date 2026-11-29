@@ -112,7 +112,7 @@ async function approved(world: World, actor: string, input: ProposeInput = custo
   return v;
 }
 const exec = (world: World, actor: string, id: string, p: WritePort, at = T0 + 2 * MIN, c = caller(), writesEnabled = true) =>
-  run(world, actor, (tx) => executeAssistantProposal(tx, c, id, { ports: ports(p), writesEnabled }, at));
+  run(world, actor, (tx) => executeAssistantProposal(tx, c, id, { ports: ports(p), writesEnabled, chatReceiptLimit: 10000 }, at));
 
 test('approve: only the exact hash, only by the owner, once; a wrong hash is recorded as a security event and changes nothing', async () => {
   const me = uuidv7();

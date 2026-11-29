@@ -44,13 +44,15 @@ const CORRELATION_ID = /^[A-Za-z0-9._-]{8,64}$/; // packages/observability: any 
  * - `kind`: 'input' (refused here, nothing sent), 'signed-out' (401), 'forbidden' (403), 'not-found' (404), 'conflict' (409), 'invalid' (400 or 422), 'rate-limit' (429),
  *   'server' (5xx), 'network' (no answer), 'malformed' (an answer that cannot be believed), 'refused' (any other status).
  * - `outcome`: 'not-done' means this call changed nothing. 'unknown' means it may have: read the proposal with get() before saying anything about it or trying something new.
- * `code`, `detail`, `fields` and `correlationId` are the server's public problem fields. The server does not send a proposal state with an error.
+ * `code`, `detail`, `fields` and `correlationId` are the server's public problem fields.
+ * `state` is present only when the server sent one of the known states with an INVALID_TRANSITION; get() stays the way to settle what happened.
  */
 export class ProposalError extends Error {
-  constructor({ operation, kind, code, status = 0, detail = '', fields = [], correlationId = null, outcome }) {
+  constructor({ operation, kind, code, status = 0, detail = '', fields = [], correlationId = null, outcome, state }) {
     super(detail || code);
     this.name = 'ProposalError';
     Object.assign(this, { operation, kind, code, status, detail, fields, correlationId, outcome });
+    if (state) this.state = state;
   }
 }
 
@@ -81,6 +83,8 @@ function failure(operation, e, correlationId) {
       fields: e.fields.filter((f) => typeof f?.field === 'string' && typeof f?.message === 'string').map((f) => ({ field: f.field, message: f.message })),
       correlationId: typeof b.correlationId === 'string' ? b.correlationId : correlationId,
       outcome: outcomeOf(operation, e.status, code),
+      // never invented: kept only when the server names a known state with a refused transition
+      state: code === 'INVALID_TRANSITION' && PROPOSAL_STATES.includes(b.state) ? b.state : undefined,
     });
   }
   // fetch itself failed (offline, refused, CORS): the request may or may not have arrived. The original message is not carried over.

@@ -12,7 +12,7 @@ import { parseCommand, SPEECH_TAG, LANGUAGE_WORDS } from './assistant-nlu.js';
 import { createConfirmations, classifyReply } from './assistant-confirm.js';
 import { makeTools } from './assistant-tools.js';
 import { createProposalClient } from './assistant-proposals.js';
-import { writeByProposal, pickBranch, SIGN_IN_MESSAGE } from './assistant-write-flow.js';
+import { writeByProposal, pickBranch, SIGN_IN_MESSAGE, UNKNOWN_MESSAGE } from './assistant-write-flow.js';
 import { login } from './auth.js';
 import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
 import { keepTurns } from './assistant-memory.js';
@@ -298,27 +298,65 @@ export function mountAssistant(ctx) {
     const said = confirmSession(text, rows, label); // makes the card at once, unless the turn was stopped
     const id = confirmations.pendingId();
     if (!id || id === before) return said;
-    const life = Math.max(0, Math.min(Date.parse(expiresAt) - Date.now(), MAX_CARD_LIFE));
+    // For display only: the server decides expiry. It has only just made this proposal, so a time already past means this browser's clock is ahead.
+    const left = Date.parse(expiresAt) - Date.now();
+    const life = left > 0 ? Math.min(left, MAX_CARD_LIFE) : MAX_CARD_LIFE;
     const timer = setTimeout(() => confirmations.invalidate('expired', id).forEach((x) => retire(x, 'expired')), life);
     return said.finally(() => clearTimeout(timer));
   };
+  // WP-T3b C5: the state of writes in this panel
+  let saving = false; // a write was confirmed and its result is not in yet: it cannot be cancelled, and no other is started meanwhile
+  const writeTurns = new WeakSet(); // turns that asked for a write: they are never run again by the typed rules
+  const unknownTurns = new WeakSet(); // turns whose write ended unknown: they make no further proposal
+  // Best effort only: while a confirmed write has no result yet, ask the browser to warn before the page is left. It cannot stop a crash or a forced close, and it recovers nothing.
+  const warnLeave = (e) => {
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  const SAID = {
+    'customer.create': { done: 'Saved: the customer was added.', failed: 'The customer was not added.' },
+    'receipt.create': { done: 'Saved: the payment was recorded.', failed: 'The payment was not recorded.' },
+  };
   /** Both ways of asking for a write (the model's tool and the typed command) end up here. `shown` is told when the card is on screen. */
   const propose = async (action, origin, args, card, shown) => {
-    const out = await writeByProposal({
-      client: proposals,
-      action,
-      origin,
-      args,
-      write: prepareWrite(), // before the first wait
-      allowed: approvalAllowed,
-      confirm: (rows, expiresAt) => {
-        const said = confirmProposal(card.title, rows, card.label, expiresAt);
-        shown?.();
-        return said;
-      },
-    });
-    // said by the panel itself, not left to the model's wording
-    if (out.status === 'unknown') bot({ text: out.message, kind: 'warn' });
+    const own = turn;
+    if (own) writeTurns.add(own);
+    if (own && unknownTurns.has(own)) return { status: 'unknown', message: UNKNOWN_MESSAGE[action] };
+    if (saving) return { status: 'failed', message: 'The last one is still being saved. Wait for its result, then ask again.' };
+    let confirmed = false;
+    let out;
+    try {
+      out = await writeByProposal({
+        client: proposals,
+        action,
+        origin,
+        args,
+        write: prepareWrite(), // before the first wait
+        allowed: approvalAllowed,
+        confirm: (rows, expiresAt) => {
+          const said = confirmProposal(card.title, rows, card.label, expiresAt);
+          void said.then((v) => {
+            if (v !== true) return;
+            confirmed = saving = true;
+            globalThis.addEventListener?.('beforeunload', warnLeave);
+          });
+          shown?.();
+          return said;
+        },
+      });
+    } finally {
+      if (confirmed) {
+        saving = false;
+        globalThis.removeEventListener?.('beforeunload', warnLeave);
+      }
+    }
+    // said by the panel itself, not left to the model's wording: it may be stopped, fail or say something else
+    if (confirmed && origin === 'model' && out.status === 'done') bot({ text: SAID[action].done });
+    if (confirmed && origin === 'model' && out.status === 'failed') bot({ text: `${SAID[action].failed} ${out.message}`, kind: 'warn' });
+    if (out.status === 'unknown') {
+      if (own) unknownTurns.add(own);
+      bot({ text: out.message, kind: 'warn' });
+    }
     if (out.status === 'signin') bot({ text: SIGN_IN_MESSAGE, kind: 'warn', link: { label: 'Sign in again', run: () => void login({ fresh: true }) } });
     return out;
   };
@@ -687,6 +725,8 @@ export function mountAssistant(ctx) {
         } catch (e) {
           if (e.status === 429 || e?.name === 'AbortError' || turn?.signal.aborted) throw e; // rate limit, or the person spoke over it
           if (e.status === 503) ai = false;
+          // WP-T3b C5: running the same sentence through the typed rules would make a second proposal for a write already asked for
+          if (writeTurns.has(turn)) return void bot({ text: 'The AI service stopped answering. I have not run your request again.', kind: 'warn' });
           if (!noted) {
             noted = true;
             bot({
@@ -724,6 +764,11 @@ export function mountAssistant(ctx) {
     // While a confirmation is waiting (WP-I17): words never confirm. An exact negative cancels it; a message that only sounds like a yes or no is answered with a hint and does nothing; anything
     // else is a normal request and the confirmation stays waiting (it is never confirmed, cancelled or replaced by it).
     const waiting = confirmations.pendingId();
+    // WP-T3b C5: after Confirm the write is on its way: "cancel" must not seem to have stopped it
+    if (saving && classifyReply(q) === 'negative') {
+      bot({ text: 'That was already confirmed and sent, so I cannot cancel it. I will tell you the result.', kind: 'warn' });
+      if (!waiting) return;
+    }
     // WP-T3b C1: the same exact negative also cancels a write that is still being checked, so its card never appears.
     if (preparing && !preparing.ended() && classifyReply(q) === 'negative') {
       preparing.cancel();
