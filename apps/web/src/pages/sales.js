@@ -70,13 +70,14 @@ export async function salesPage(ctx) {
       api('GET', '/branches'),
       api('GET', '/warehouses'),
       can('product.view') ? api('GET', '/products?limit=500') : { items: [] },
-      api('GET', '/settings/payment-modes').catch(() => ({ items: [] })),
+      api('GET', '/settings/payment-modes').catch(() => null), // null: could not be read, which is not the same as none being on
     ]);
     Object.assign(lookups, {
       branches: branches.items.filter((b) => b.status === 'ACTIVE'),
       warehouses: warehouses.items.filter((w) => w.status === 'ACTIVE' && w.sellable),
       products: products.items ?? [],
-      modes: (modes.items ?? []).filter((m) => m.enabled && m.code !== 'CREDIT'),
+      modes: (modes?.items ?? []).filter((m) => m.enabled && m.code !== 'CREDIT'),
+      noPaymentMode: Boolean(modes) && !(modes.items ?? []).some((m) => m.enabled && m.code !== 'CREDIT'),
     });
   };
   const tabs = [
@@ -522,6 +523,27 @@ export async function salesPage(ctx) {
         can('inventory.view') ? action('Reserved stock', useReservation) : null,
         resLabel,
       ),
+      lookups.noPaymentMode
+        ? h(
+            'div',
+            { class: 'notice-bar', role: 'note' },
+            h('span', {}, 'No payment mode is enabled, so money cannot be taken for a bill.'),
+            can('org.payment_mode.manage')
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'btn primary small',
+                    onClick: () => {
+                      sessionStorage.setItem('agro360.settingsTab', 'payments');
+                      location.hash = '#/settings';
+                    },
+                  },
+                  'Open payment settings',
+                )
+              : h('span', {}, 'Ask your administrator to enable one.'),
+          )
+        : null,
       productPick,
       linesHost,
       h(
