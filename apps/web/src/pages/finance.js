@@ -682,6 +682,16 @@ export async function financePage(ctx) {
       c: h('input', { type: 'number', min: '0', step: '0.01', 'aria-label': `${a.name} credit` }),
     }));
     const plug = h('p', { class: 'muted' }, 'Enter balances; any difference goes to Opening balance equity.');
+    let find = '';
+    let every = false;
+    // an account with a figure typed stays visible, so nothing entered is ever hidden
+    const narrow = () => {
+      for (const r of rows) {
+        const filled = r.d.value || r.c.value;
+        const match = find ? `${r.a.code} ${r.a.name}`.toLowerCase().includes(find) : every || !['INCOME', 'EXPENSE'].includes(r.a.type);
+        r.tr.hidden = !filled && !match;
+      }
+    };
     const upd = () => {
       const d = rows.reduce((s, r) => s + Number(r.d.value || 0), 0);
       const c = rows.reduce((s, r) => s + Number(r.c.value || 0), 0);
@@ -695,6 +705,23 @@ export async function financePage(ctx) {
       'Opening balances',
       h('p', { class: 'muted' }, 'Cash, bank, fixed assets, loans and capital at go-live. Customer dues, supplier dues and stock open from their own screens.'),
       h('label', { class: 'field' }, h('span', {}, 'As on (the day before you start billing) *'), asOn),
+      // balance-sheet accounts first; income and expense accounts and a search are there when needed, so the form is not one long column (AUX-181)
+      h(
+        'div',
+        { class: 'toolbar' },
+        h('input', {
+          type: 'search',
+          placeholder: 'Find an account…',
+          'aria-label': 'Find an account',
+          onInput: (e) => ((find = e.target.value.trim().toLowerCase()), narrow()),
+        }),
+        h(
+          'label',
+          { class: 'check' },
+          h('input', { type: 'checkbox', onChange: (e) => ((every = e.target.checked), narrow()) }),
+          h('span', {}, 'Show income and expense accounts'),
+        ),
+      ),
       h(
         'table',
         { class: 'vlines' },
@@ -710,14 +737,15 @@ export async function financePage(ctx) {
         h(
           'tbody',
           {},
-          rows.map((r) =>
-            h(
-              'tr',
-              {},
-              h('td', { 'data-label': 'Account' }, `${r.a.code} - ${r.a.name}`),
-              h('td', { 'data-label': 'Debit' }, r.d),
-              h('td', { 'data-label': 'Credit' }, r.c),
-            ),
+          rows.map(
+            (r) =>
+              (r.tr = h(
+                'tr',
+                { hidden: ['INCOME', 'EXPENSE'].includes(r.a.type) || null },
+                h('td', { 'data-label': 'Account' }, `${r.a.code} - ${r.a.name}`),
+                h('td', { 'data-label': 'Debit' }, r.d),
+                h('td', { 'data-label': 'Credit' }, r.c),
+              )),
           ),
         ),
       ),

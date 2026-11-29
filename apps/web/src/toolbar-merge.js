@@ -33,7 +33,13 @@ export function mergeToolbars(root, moved, makeLine = () => document.createEleme
     if (home.isConnected && tools.isConnected) continue;
     if (!home.isConnected)
       tools.remove(); // the list was drawn again (with tools of its own) or the screen changed
-    else home.prepend(tools); // the controls were drawn again: back home, and up again below
+    else {
+      for (const b of tools.querySelectorAll?.('[data-twin-hidden]') ?? []) {
+        b.hidden = false;
+        delete b.dataset.twinHidden;
+      }
+      home.prepend(tools); // the controls were drawn again: back home, and up again below
+    }
     bar.classList.remove('has-table-tools');
     moved.delete(tools);
   }
@@ -53,7 +59,27 @@ export function mergeToolbars(root, moved, makeLine = () => document.createEleme
     bar.classList.add('tool-line');
     bar.classList.add('has-table-tools');
     bar.append(tools);
+    hideTwinButtons(bar, tools);
     moved.set(tools, { home, bar });
+  }
+}
+
+/** The page's own toolbar already has a button with the same words (its own "Download CSV"): the list's twin is hidden, so one line never shows two. */
+export function hideTwinButtons(bar, tools) {
+  if (typeof bar.querySelectorAll !== 'function') return;
+  const own = new Set([...bar.querySelectorAll('button')].filter((b) => !tools.contains(b)).map((b) => b.textContent.trim().toLowerCase()));
+  // the page already searches the server: the list's own "Search in this list" box would be a second, different search (AUX-013)
+  const ownSearch = [...bar.querySelectorAll('input[type="search"]')].some((i) => !tools.contains(i));
+  if (ownSearch)
+    for (const i of tools.querySelectorAll(':scope > input.table-search')) {
+      i.hidden = true;
+      i.dataset.twinHidden = '1';
+    }
+  for (const b of tools.querySelectorAll(':scope > button')) {
+    if (own.has(b.textContent.trim().toLowerCase())) {
+      b.hidden = true;
+      b.dataset.twinHidden = '1';
+    }
   }
 }
 

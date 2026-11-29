@@ -62,3 +62,4 @@ export { renderInvoicePdf } from '../application/invoice-pdf.ts';
 export { renderCreditNotePdf } from '../application/credit-note-pdf.ts';
 export { salesSignals } from '../application/ai-feeds.ts';
 export type { SalesSignalInvoice, SalesSignalRefund } from '../application/ai-feeds.ts';
+export { salesDocumentNumbers } from '../application/document-numbers.ts';

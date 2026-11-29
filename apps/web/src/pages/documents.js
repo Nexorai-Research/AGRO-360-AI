@@ -2,6 +2,7 @@
 // refuses a file already in the library.
 import { api, qs } from '../api.js';
 import { action, badge, confirmDialog, downloadBlob, fileToBase64, fmtDate, formDialog, h, iconAction, liveSearch, page, table, toast } from '../ui.js';
+import { foldActions } from '../ui.js';
 
 const STATUS = { ACTIVE: ['Active', 'ok'], EXPIRING_SOON: ['Expiring soon', 'warn'], EXPIRED: ['Expired', 'bad'], INACTIVE: ['Inactive', 'off'] };
 const CATEGORIES = ['GENERAL', 'LICENCE', 'CERTIFICATE', 'CONTRACT', 'INVOICE', 'COMPLIANCE', 'OTHER'];
@@ -138,7 +139,8 @@ export async function documentsPage(ctx) {
         ),
       );
     }
-    return wrap;
+    // Replace, Deactivate and Delete go behind More, so the red buttons do not sit next to Download (AUX-122)
+    return foldActions(wrap);
   }
 
   const select = (name, opts, all) =>
@@ -159,7 +161,13 @@ export async function documentsPage(ctx) {
     const tile = (title, n, status) =>
       h(
         'button',
-        { class: 'home-stat', type: 'button', onClick: () => ((filter.status = status), load().catch(show)) },
+        // only the card that matches the filter looks chosen (AUX-121)
+        {
+          class: 'home-stat',
+          type: 'button',
+          'aria-pressed': String((filter.status ?? '') === status),
+          onClick: () => ((filter.status = status), load().catch(show)),
+        },
         h('span', {}, title),
         h('strong', {}, String(n ?? 0)),
       );
@@ -216,7 +224,7 @@ export async function documentsPage(ctx) {
           'No documents match.',
           { tools: false },
         ),
-        more ? h('button', { class: 'btn', onClick: () => load(more).catch(show) }, 'Load more') : null,
+        more ? h('button', { class: 'btn load-more', onClick: () => load(more).catch(show) }, 'Load more') : null,
       ),
     );
   }

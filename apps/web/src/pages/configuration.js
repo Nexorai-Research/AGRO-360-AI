@@ -131,10 +131,12 @@ async function fieldsSection() {
 
 async function menuSection() {
   const cfg = await api('GET', '/config/menu');
+  let menuBox;
   const rows = cfg.items.map((m) => {
     const order = h('input', { type: 'number', min: 0, max: 999, value: m.sortOrder, 'aria-label': `${m.label} order` });
     const labels = labelInputs(m.labels);
     return {
+      label: m.label,
       read: () => ({ key: m.key, labels: labels.read(), sortOrder: num(order.value) }),
       cells: h('tr', {}, h('td', {}, h('strong', {}, m.label)), h('td', {}, order), h('td', {}, labels.box)),
     };
@@ -142,28 +144,45 @@ async function menuSection() {
   return section(
     'Menu',
     h('p', { class: 'muted' }, 'Rename and reorder menu entries. Entries cannot be hidden: what a person sees depends on their access.'),
-    h(
-      'div',
-      { class: 'table-wrap' },
+    // the 20 entries fold away until needed, with a search to find one, so the page is not 3,600 px long (AUX-160)
+    h('input', {
+      type: 'search',
+      class: 'table-search',
+      placeholder: 'Find a menu entry…',
+      'aria-label': 'Find a menu entry',
+      onInput: (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        if (q) menuBox.open = true;
+        for (const r of rows) r.cells.hidden = !!q && !r.label.toLowerCase().includes(q);
+      },
+    }),
+    (menuBox = h(
+      'details',
+      { class: 'menu-box', open: cfg.items.some((m) => Object.keys(m.labels ?? {}).length) ? true : null },
+      h('summary', {}, `Menu entries (${rows.length})`),
       h(
-        'table',
-        {},
+        'div',
+        { class: 'table-wrap' },
         h(
-          'thead',
+          'table',
           {},
           h(
-            'tr',
+            'thead',
             {},
-            ['Entry', 'Order', 'Name per language'].map((t) => h('th', {}, t)),
+            h(
+              'tr',
+              {},
+              ['Entry', 'Order', 'Name per language'].map((t) => h('th', {}, t)),
+            ),
+          ),
+          h(
+            'tbody',
+            {},
+            rows.map((r) => r.cells),
           ),
         ),
-        h(
-          'tbody',
-          {},
-          rows.map((r) => r.cells),
-        ),
       ),
-    ),
+    )),
     h(
       'div',
       { class: 'actions' },

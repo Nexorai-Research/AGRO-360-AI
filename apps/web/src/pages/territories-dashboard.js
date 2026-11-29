@@ -95,7 +95,7 @@ export async function territoriesDashboard(ctx, show) {
           ['Villages', String(r.villages)],
         ],
       })),
-      { empty: 'No territory has a customer yet.', open: toTerritories },
+      { empty: 'No territory has a customer yet: add villages to a territory under Territories & officers.', open: toTerritories }, // says what to do next (AUX-172)
     ),
     { open: toTerritories },
   );

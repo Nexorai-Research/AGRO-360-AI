@@ -16,11 +16,47 @@ export function countBy(list, keyOf, top = 8) {
     .slice(0, top);
 }
 
-/** "ESCALATED_SUPPLIER" -> "Escalated supplier": the API keeps capitals, the screen reads as words. */
+// short names people know in capitals (UPI, GST, A4, GRN), so "upi" or "Gst" never reaches the screen
+const ACRONYMS = new Set([
+  'upi',
+  'gst',
+  'gstin',
+  'hsn',
+  'sac',
+  'igst',
+  'cgst',
+  'sgst',
+  'tds',
+  'tcs',
+  'rcm',
+  'grn',
+  'po',
+  'pos',
+  'csv',
+  'pdf',
+  'a4',
+  'a5',
+  'sms',
+  'otp',
+  'neft',
+  'rtgs',
+  'imps',
+  'fifo',
+  'fefo',
+  'lifo',
+  'mrp',
+  'pan',
+  'ifsc',
+  'api',
+  'ai',
+  'id',
+]);
+/** "ESCALATED_SUPPLIER" -> "Escalated supplier", "BANK_TRANSFER" -> "Bank transfer", "upi" -> "UPI": the API keeps codes, the screen reads as words. */
 export const words = (s) =>
   String(s ?? '')
     .toLowerCase()
     .replaceAll('_', ' ')
+    .replace(/[a-z0-9]+/g, (w) => (ACRONYMS.has(w) ? w.toUpperCase() : w))
     .replace(/^[a-z]/, (c) => c.toUpperCase());
 
 /** The licence register: which need renewing, and which run out first. A revoked licence is not one to renew. */

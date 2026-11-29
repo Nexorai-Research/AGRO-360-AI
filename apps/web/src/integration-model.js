@@ -39,3 +39,12 @@ export function integrationModel({ health, alerts, jobs, connections, webhooks, 
     byDeviceKind: countBy(list(devices), (d) => words(d.kind)),
   };
 }
+
+/** How often a job runs, in words: 1440 minutes is "Daily", 60 is "Hourly" (AUX-126). */
+export function everyText(minutes) {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return '-';
+  if (m % 1440 === 0) return m === 1440 ? 'Daily' : `Every ${m / 1440} days`;
+  if (m % 60 === 0) return m === 60 ? 'Hourly' : `Every ${m / 60} hours`;
+  return `Every ${m} min`;
+}

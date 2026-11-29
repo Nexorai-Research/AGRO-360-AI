@@ -13,6 +13,10 @@ export async function franchiseAuditPage(ctx) {
   const filter = { action: '', actor: '', from: '', to: '' };
   let items = [];
   let more = null;
+  // the people of the franchise for the user filter; without the right to list users the filter just offers Everyone
+  const people = await api('GET', '/users')
+    .then((r) => r.items ?? [])
+    .catch(() => []);
 
   async function load(cursor) {
     const a = await api(
@@ -89,8 +93,20 @@ export async function franchiseAuditPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          text('action', 'Action, e.g. identity.user.unlock'),
-          text('actor', 'User id (from Users)'),
+          text('action', 'Action code, e.g. identity.user.unlock'),
+          // pick a person by name instead of typing an id (AUX-118)
+          h(
+            'select',
+            {
+              'aria-label': 'User',
+              onChange: (e) => {
+                filter.actor = e.target.value;
+                load().catch(show);
+              },
+            },
+            h('option', { value: '' }, 'Everyone'),
+            ...people.map((u) => h('option', { value: u.id, selected: u.id === filter.actor || null }, u.fullName || u.username)),
+          ),
           date('from', 'From'),
           date('to', 'To'),
         ),
@@ -100,7 +116,7 @@ export async function franchiseAuditPage(ctx) {
             {
               title: 'Action',
               hint: 'The event or operation that was run. The code under it is what the Action filter takes.',
-              render: (x) => h('div', {}, actionLabel(x.action), h('div', { class: 'muted small' }, x.action)),
+              render: (x) => h('div', { title: x.action }, actionLabel(x.action)), // the code is in the hover text, not on every row (AUX-119)
             },
             {
               title: 'User',
@@ -122,7 +138,7 @@ export async function franchiseAuditPage(ctx) {
           'No audit events match.',
           { tools: true, name: 'franchise-audit', onRow: details },
         ),
-        more ? h('button', { class: 'btn', onClick: () => load(more).catch(show) }, 'Load more') : null,
+        more ? h('button', { class: 'btn load-more', onClick: () => load(more).catch(show) }, 'Load older entries') : null, // fetches the next entries from the server; the pages below move through what is loaded (AUX-015)
       ),
     );
   }

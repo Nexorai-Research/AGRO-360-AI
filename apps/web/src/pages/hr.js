@@ -2,6 +2,8 @@
 // Salary and bank details are restricted personal data: the API only sends them to people who hold the salary permission, and the bank number always arrives masked.
 import { api, qs } from '../api.js';
 import { actionGroup, action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
+/** The screen's main create button in the green primary style, as on the other pages (AUX-173, AUX-204). */
+const asPrimary = (b) => ((b.className = 'btn primary'), b);
 import { tabbed } from './crm-admin.js';
 import { openEmployeeDashboard } from './record-dashboards.js';
 import { hrDashboard } from './hr-dashboard.js';
@@ -263,14 +265,16 @@ export async function hrPage(ctx) {
         { class: 'toolbar' },
         h('label', {}, 'Branch ', branch),
         can('hr.employee.manage')
-          ? action('New employee', async () => {
-              const ok = await formDialog({
-                title: 'New employee',
-                fields: await employeeFields(),
-                submit: (v) => (checkBank(v), post('/hr/employees', employeeBody(v), 'Employee added')),
-              });
-              if (ok) load();
-            })
+          ? asPrimary(
+              action('New employee', async () => {
+                const ok = await formDialog({
+                  title: 'New employee',
+                  fields: await employeeFields(),
+                  submit: (v) => (checkBank(v), post('/hr/employees', employeeBody(v), 'Employee added')),
+                });
+                if (ok) load();
+              }),
+            )
           : null,
       ),
       body,

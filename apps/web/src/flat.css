@@ -1175,3 +1175,391 @@ main:focus-visible {
 .tool-line.has-table-tools > .btn.primary {
   order: 9;
 }
+
+/* ---- UI/UX review fixes (AUX tickets). Placed last so they win over the rules above. ---------------------------------------------------- */
+
+/* AUX-001: the page leaves room under its last line for the floating Ask AI button, and on a laptop-size screen the button is a round icon */
+.topshell .content {
+  padding-bottom: 96px;
+}
+@media (max-width: 1499px) {
+  .ai-fab {
+    padding: 12px;
+  }
+  .ai-fab > span {
+    display: none;
+  }
+}
+
+/* AUX-002: a tab row stays on one line and scrolls sideways, with ‹ › buttons beside it (tabs-scroll.js) */
+.tabs-holder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-bottom: 16px;
+}
+.tabs-holder > .tabs {
+  margin-bottom: 0;
+}
+.tabs.tabs-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+.tabs.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+.tabs.tabs-scroll > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.tabs-arrow {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.tabs-arrow:hover {
+  background: var(--hover);
+}
+.tabs-arrow:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* AUX-006: More opens as a small menu over the page, so the row keeps its height and every button in it lines up */
+.row-actions,
+.row-actions:has(> .more-actions) {
+  align-items: center;
+}
+.more-actions {
+  position: relative;
+  margin: 0;
+}
+.more-actions > summary.btn {
+  margin: 0;
+}
+.more-actions > .ra-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 140px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  background: var(--card, var(--glass));
+  box-shadow: var(--shadow-lg);
+}
+.more-actions > .ra-menu .btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* AUX-009: no text below 12px */
+th,
+.table-wrap thead th,
+.pd-table th,
+.dash-label,
+.pd-kpi-label,
+.pd-kpi small,
+.pd-card header small,
+.pd-eyebrow,
+.pd-updated,
+.rcard-hint,
+.chip,
+.chart-axis,
+.chart-val,
+.obs-axis,
+.obs-lbl,
+.ib-sub,
+.pd-tag,
+.dash-chip,
+.dash-pill,
+.badge {
+  font-size: max(12px, 0.75rem);
+}
+
+/* AUX-011: the decorative background stays far behind the content */
+.flat-scene {
+  opacity: 0.25;
+}
+
+/* AUX-012: a date filter carries its label */
+.filter-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* AUX-155: in Access control the person's status sits under the name */
+.ac-person-text {
+  align-items: flex-start;
+}
+.ac-person-text .badge {
+  margin-top: 3px;
+  align-self: flex-start;
+}
+
+/* AUX-145..148: the billing counter - a wide product search, a compact bill discount, and a bill box with labelled amounts and a large total */
+.counter-search {
+  display: block;
+  max-width: 640px;
+  margin: 10px 0;
+}
+.counter-search .combo-input {
+  width: 100%;
+  min-height: 42px;
+  font-size: 1rem;
+}
+.field.counter-discount {
+  max-width: 180px;
+}
+.counter-bill .bill-type {
+  margin-bottom: 8px;
+}
+.counter-bill .bill-rows {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 24px;
+  max-width: 360px;
+  margin: 0 0 8px;
+}
+.counter-bill .bill-rows dt {
+  color: var(--muted);
+}
+.counter-bill .bill-rows dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.counter-bill .bill-total {
+  display: flex;
+  justify-content: space-between;
+  max-width: 360px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 1.4rem;
+}
+.counter-bill .bill-total strong {
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-198: branch names stay on one line in the branch comparison; AUX-199: the profit-leak tables get the full width, one under the other */
+.quiet-branches {
+  margin-top: 10px;
+}
+.quiet-branches summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.leak-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.table-wrap td[data-label='Branch'],
+.table-wrap td[data-label='Product'],
+.table-wrap td[data-label='Customer'],
+.table-wrap td[data-label='Supplier'] {
+  min-width: 9rem;
+}
+
+/* AUX-112: the role list shows every role on a laptop screen; AUX-116, AUX-158: filters and settings selects fit their content */
+.rp-roles {
+  max-height: none;
+  overflow: visible;
+}
+.toolbar select,
+.section > select,
+.card > select {
+  width: auto;
+  max-width: 100%;
+}
+
+/* AUX-008: figures that a chart could not compare, as a plain list */
+.pd-plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.pd-plain li > button,
+.pd-plain .pd-plain-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--glass-border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pd-plain .pd-plain-row {
+  cursor: default;
+}
+.pd-plain b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-121: a filter card looks chosen only when it is the active filter */
+.home-stat[aria-pressed='false'] {
+  border-color: var(--glass-border);
+  box-shadow: none;
+  transform: none;
+}
+.home-stat[aria-pressed='true'] {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand) inset;
+}
+
+/* AUX-132: paste boxes take the full width of their card */
+textarea.paste-box {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* AUX-165: ageing totals under the table */
+.ageing-totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-007: the plain KPI cards of Accounting, Payroll, Documents and Reports take the look of the dashboard tiles */
+.kpi-card,
+.home-stat,
+.rcard {
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.kpi-card .kpi-title,
+.home-stat > span:first-child,
+.rcard-label {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: max(12px, 0.72rem);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* AUX-101: the Quick actions column stays in view while the dashboard scrolls, instead of leaving an empty strip */
+.pd-side {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+}
+
+/* AUX-160: the menu entries of Configuration fold away */
+.menu-box > summary {
+  cursor: pointer;
+  margin: 8px 0;
+  font-weight: 600;
+}
+
+/* AUX-103, AUX-138: dashboard cards are as tall as their content, not stretched to their neighbour */
+.pd-grid > *,
+.pd-stackcol > * {
+  align-self: start;
+}
+
+/* AUX-004: totals under money columns */
+.table-wrap tfoot td {
+  font-weight: 700;
+  border-top: 2px solid var(--glass-border);
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-138, AUX-142, AUX-200: filter bars use compact controls so they stay on one line on a laptop */
+@media (min-width: 1100px) {
+  .table-tools select,
+  .toolbar select,
+  .tool-line select {
+    max-width: 170px;
+  }
+  .filter-date input,
+  .tool-line input[type='date'] {
+    max-width: 135px;
+  }
+  .tool-line,
+  .table-tools,
+  .toolbar {
+    row-gap: 8px;
+    column-gap: 8px;
+  }
+}
+
+.fold > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 12px 0 8px;
+}
+
+.view-toggle {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+/* AUX-159: General settings read as one column of sections */
+.policy-cards {
+  grid-template-columns: minmax(0, 680px);
+}
+
+/* AUX-015: one way of paging at a time - fetching more from the server is offered on the last page of what is loaded */
+.table-block:has(.pager button[aria-label='Next page']:not(:disabled)) ~ .load-more,
+.table-block:has(.pager button[aria-label='Next page']:not(:disabled)) ~ * .load-more,
+section:has(.pager button[aria-label='Next page']:not(:disabled)) ~ .load-more {
+  display: none;
+}
+
+/* AUX-200: the report's dates, downloads, search and filters in one strip */
+.report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+.report-controls > .toolbar {
+  margin: 0 !important;
+}
+.report-controls .report-filters {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.report-controls .report-search {
+  min-width: 160px;
+}
+.month-select {
+  max-width: 130px;
+}

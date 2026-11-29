@@ -9,7 +9,10 @@ export function toggleGraph({ title, help, series, rows, format, empty }) {
   const off = new Set();
   const host = h('div');
   const draw = () => {
-    const shown = series.filter((s) => !off.has(s.key));
+    const picked = series.filter((s) => !off.has(s.key));
+    // a series that is zero for everyone adds only stray "0" labels, so it is left out (AUX-203)
+    const busy = picked.filter((s) => rows.some((r) => Number(r.values?.[s.key]) !== 0));
+    const shown = busy.length ? busy : picked;
     host.replaceChildren(
       shown.length
         ? barsChart({ rows, series: shown, mode: 'group', title, format, empty, max: 30 })

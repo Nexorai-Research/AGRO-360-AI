@@ -217,3 +217,9 @@ export function visibleMetrics(permissions: readonly string[]): MetricDefinition
   const has = new Set(permissions);
   return METRICS.filter((m) => has.has(m.permission));
 }
+
+/** Bills per shift hour, or null when the shift time is too short to say anything (a few minutes of shift against a day of bills gave 21,600 an hour). */
+export const MIN_SHIFT_HOURS_FOR_RATE = 1;
+export function billsPerHour(bills: number, shiftHours: number): string | null {
+  return shiftHours >= MIN_SHIFT_HOURS_FOR_RATE ? (bills / shiftHours).toFixed(2) : null;
+}

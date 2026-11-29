@@ -14,4 +14,11 @@ export const wholeField = (label, min = 1) => ({
 
 export const CONTACT_RELATIONS = ['Father', 'Mother', 'Brother', 'Sister', 'Son', 'Daughter', 'Spouse', 'Relative', 'Friend', 'Business Partner', 'Other'];
 export const personNameProblem = (v) => (v === '' || /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u.test(v.trim()) ? '' : 'Name can contain letters only.');
+/** A customer's name: letters only and at least 3 of them, so a stray "as" is not saved as a farmer (AUX-163). */
+export const customerNameProblem = (v) => {
+  const t = String(v ?? '').trim();
+  if (t === '') return '';
+  if (t.replace(/[^\p{L}]/gu, '').length < 3) return 'Enter the full name (at least 3 letters).';
+  return personNameProblem(t);
+};
 export const contactMobileProblem = (v) => (v === '' || /^[6-9][0-9]{9}$/.test(v) ? '' : 'Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.');

@@ -543,3 +543,10 @@ test('champion-challenger: on a steadily rising series the 4-period average lags
   assert.ok(c.scores.find((s) => s.id === 'naive')!.wape! < c.scores.find((s) => s.id === 'baseline')!.wape! * 0.9);
   assert.match(c.note, /more accurate than the baseline/);
 });
+
+test('amounts in a digest sentence carry the rupee sign and Indian grouping', async () => {
+  const { inr } = await import('../../modules/ai/src/domain/digest.ts');
+  assert.equal(inr(-321217), '−₹3,21,217');
+  assert.equal(inr('396000'), '₹3,96,000');
+  assert.equal(inr(0), '₹0');
+});

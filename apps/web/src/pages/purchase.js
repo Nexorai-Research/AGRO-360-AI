@@ -317,8 +317,9 @@ export async function purchasePage(ctx) {
         'div',
         { class: 'row-actions' },
         action('View', () => viewSupplier(s)),
-        action('Dashboard', () => openSupplierDashboard(ctx, s)),
         can('purchase.supplier.ledger.view') ? action('Ledger', () => supplierLedger(s)) : null,
+        // the supplier dashboard sits with the less used actions under More (AUX-144)
+        action('Dashboard', () => openSupplierDashboard(ctx, s)),
         action('Bank', () => banks(s)),
         can('purchase.supplier.manage') ? action('Edit', () => create(s)) : null,
         can('purchase.supplier.manage') && s.status !== 'BLOCKED' ? action('Block', () => setStatus(s, 'BLOCKED')) : null,
@@ -563,7 +564,8 @@ export async function purchasePage(ctx) {
       ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status) && can('purchase.order.create')
         ? act('Revise', () => api('POST', `/procurement/purchase-orders/${p.id}/revise`))
         : null,
-      ['PART_RECEIVED', 'RECEIVED'].includes(p.status) && can('purchase.order.create')
+      // only a partly received order has a remaining quantity to close (AUX-140)
+      p.status === 'PART_RECEIVED' && can('purchase.order.create')
         ? act('Close', async () => {
             const x = await reason('Close the remaining quantity');
             if (x) await api('POST', `/procurement/purchase-orders/${p.id}/close`, { body: { reason: x.reason } });
@@ -1056,7 +1058,8 @@ export async function purchasePage(ctx) {
       rowBtns([
         { label: 'View', run: () => viewPayment(p) },
         {
-          label: 'Edit',
+          // a posted payment is never edited; the one change is setting its advance against open bills, so the button says that (AUX-141)
+          label: 'Allocate advance',
           disabled: !(Number(p.advance) > 0 && can('purchase.payment.create')),
           why: 'A payment cannot be changed. The only correction is to set an advance against open bills, and this payment has none.',
           run: async () => {
@@ -1259,10 +1262,25 @@ export async function purchasePage(ctx) {
         ['Total tax', money(tax(x))],
         ['Total', money(x.total)],
       ]);
-    return h(
+    // one report at a time, picked from the list; a search still looks through all of them (AUX-143)
+    const picker = h(
+      'select',
+      { 'aria-label': 'Report', onChange: () => showReport() },
+      h('option', { value: '0' }, 'Payables ageing'),
+      h('option', { value: '1' }, 'Pending order quantities'),
+      h('option', { value: '2' }, 'Purchase register'),
+      h('option', { value: 'all' }, 'All reports'),
+    );
+    let body;
+    const showReport = () => {
+      const searching = !!body.querySelector('input[type=search]')?.value.trim();
+      [...body.querySelectorAll(':scope > section')].forEach((s, i) => (s.hidden = !searching && picker.value !== 'all' && picker.value !== String(i)));
+    };
+    globalSearch.addEventListener('input', () => showReport());
+    body = h(
       'div',
       {},
-      h('div', { class: 'toolbar' }, globalSearch),
+      h('div', { class: 'toolbar' }, picker, globalSearch),
       h(
         'section',
         { class: 'card' },
@@ -1351,6 +1369,8 @@ export async function purchasePage(ctx) {
           : null,
       ),
     );
+    showReport();
+    return body;
   }
 
   const TABS = [

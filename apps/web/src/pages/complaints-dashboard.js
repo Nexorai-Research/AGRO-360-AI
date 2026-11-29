@@ -38,7 +38,14 @@ export async function complaintsDashboard(ctx, show) {
           icon: 'check-circle',
           label: 'Average time to resolve',
           value: t?.avgResolutionHours === null || t?.avgResolutionHours === undefined ? '—' : `${Math.round(t.avgResolutionHours)} h`,
-          note: !t ? 'Could not load' : t.avgRating === null ? 'No rating given yet' : `Average rating ${Number(t.avgRating).toFixed(1)}`,
+          // the note speaks about the time shown, and adds the rating only when there is one (AUX-169)
+          note: !t
+            ? 'Could not load'
+            : t.avgResolutionHours === null || t.avgResolutionHours === undefined
+              ? 'No complaint resolved yet'
+              : t.avgRating === null
+                ? 'From opened to resolved'
+                : `Average rating ${Number(t.avgRating).toFixed(1)}`,
         })
       : null,
   ];

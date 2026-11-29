@@ -1406,7 +1406,7 @@ export async function productsPage(ctx) {
               heading: 'Actions',
               render: (l) =>
                 rowBtns([
-                  { label: 'View', run: () => open(l) },
+                  // the code in the first column opens the list, so there is no second "View" (AUX-133)
                   manage
                     ? {
                         label: 'Edit',
@@ -1483,7 +1483,8 @@ export async function productsPage(ctx) {
                     { label: 'View', run: () => openProduct(x.id) },
                     manage
                       ? {
-                          label: 'Edit',
+                          // the one thing this list is for: set the product's tax (AUX-130)
+                          label: 'Set tax',
                           run: async () => {
                             if (await taxMappingDialog(x.id)) {
                               ok();
@@ -1572,7 +1573,13 @@ export async function productsPage(ctx) {
 
     io: async () => {
       const result = h('div');
-      const ta = h('textarea', { rows: 8, placeholder: 'Paste CSV here or choose a .csv or .xlsx file' });
+      // a full-width box with its own label (AUX-132)
+      const ta = h('textarea', {
+        rows: 8,
+        class: 'paste-box',
+        'aria-label': 'Product rows (CSV)',
+        placeholder: 'Paste CSV here or choose a .csv or .xlsx file',
+      });
       const file = h('input', { type: 'file', accept: '.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       let xlsx = null; // an Excel file is sent as it is (base64); a CSV file is shown in the box and can be edited
       const defaultPlaceholder = ta.placeholder;
@@ -1705,14 +1712,10 @@ export async function productsPage(ctx) {
 
     labels: async () => {
       const sheet = h('div', { class: 'label-sheet' });
-      const ta = h('textarea', { rows: 4, placeholder: 'One per line: product code, copies' });
+      const ta = h('textarea', { rows: 4, class: 'paste-box', 'aria-label': 'Labels to print', placeholder: 'One per line: product code, copies' });
       return section(
         'Print labels',
-        h(
-          'p',
-          { class: 'muted' },
-          'Product, price and barcode. Generate barcodes first on the product Barcodes tab. PDF output is pending; use Print (A4 sheet).',
-        ),
+        h('p', { class: 'muted' }, 'Product, price and barcode. Generate barcodes first on the product Barcodes tab, then print an A4 sheet.'),
         ta,
         h(
           'div',

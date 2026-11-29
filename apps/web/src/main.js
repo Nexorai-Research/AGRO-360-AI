@@ -12,6 +12,9 @@ import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
 import { watchToolbars } from './toolbar-merge.js';
+import { watchTabRows } from './tabs-scroll.js';
+import { watchEmptyLists } from './empty-hint.js';
+import { watchMonthInputs } from './month-select.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage } from './pages/platform.js';
 import { franchiseAccessPage } from './pages/franchise-access.js';
@@ -390,6 +393,12 @@ async function start() {
   });
   // a list's search, filters, Columns and Download CSV share one line with the page's toolbar above it
   replaceable('shell-toolbar-merge', () => watchToolbars(document.body));
+  // a tab row wider than the screen stays on one line with ‹ › buttons and keeps the chosen tab in view
+  replaceable('shell-tab-rows', () => watchTabRows(document.body));
+  // an empty list says how to add its first entry
+  replaceable('shell-empty-hints', () => watchEmptyLists(document.body));
+  // month boxes offer MM/YYYY like the dates
+  replaceable('shell-month-select', () => watchMonthInputs(document.body));
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {

@@ -170,3 +170,9 @@ test('credit extension: over the limit is HIGH, no limit and an old overdue bill
   );
   assert.equal(creditExtension([c({ outstanding: 99_999 })], [inv(1, { customerId: 'c1', creditAmount: 0 })]).length, 0);
 });
+
+test('a finding names the person and never shows an internal user id', async () => {
+  const { nm } = await import('../../modules/ai/src/domain/transactions.ts');
+  assert.equal(nm('Asha Owner', 'bb275962-6f8a-4f2f-bef7-6a72fea441c5'), 'Asha Owner');
+  assert.equal(nm(null, 'bb275962-6f8a-4f2f-bef7-6a72fea441c5'), 'a staff member');
+});

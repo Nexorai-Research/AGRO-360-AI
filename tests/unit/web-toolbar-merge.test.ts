@@ -180,3 +180,29 @@ test('the main action stands last, at the far right of the line', () => {
   const css = readFileSync(join(import.meta.dirname, '..', '..', 'apps', 'web', 'src', 'flat.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(css, /\.tool-line\.has-table-tools > \.btn\.primary\s*\{\s*order:\s*9/);
 });
+
+test("a list's Download CSV is hidden when the page's own toolbar already has one", () => {
+  const btn = (text: string) => ({ textContent: text, hidden: false, dataset: {} as Record<string, string> });
+  const pageCsv = btn('Download CSV');
+  const listCsv = btn('Download CSV');
+  const columns = btn('Columns');
+  const tools = {
+    contains: (b: unknown) => b === listCsv || b === columns,
+    querySelectorAll: (sel: string) => (sel.includes('input') ? [] : [listCsv, columns]),
+  };
+  const bar = { querySelectorAll: (sel: string) => (sel.includes('input') ? [] : [pageCsv, listCsv, columns]) };
+  (merge as any).hideTwinButtons(bar, tools);
+  assert.equal(listCsv.hidden, true);
+  assert.equal(columns.hidden, false);
+  assert.equal(pageCsv.hidden, false);
+});
+
+test("a list's own search box is hidden when the page already has a search box on that line", () => {
+  const pageSearch = { hidden: false, dataset: {} as Record<string, string> };
+  const listSearch = { hidden: false, dataset: {} as Record<string, string> };
+  const tools = { contains: (x: unknown) => x === listSearch, querySelectorAll: (sel: string) => (sel.includes('table-search') ? [listSearch] : []) };
+  const bar = { querySelectorAll: (sel: string) => (sel.includes('search') ? [pageSearch, listSearch] : []) };
+  (merge as any).hideTwinButtons(bar, tools);
+  assert.equal(listSearch.hidden, true);
+  assert.equal(pageSearch.hidden, false);
+});

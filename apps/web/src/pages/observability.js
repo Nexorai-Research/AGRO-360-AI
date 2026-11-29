@@ -3,6 +3,7 @@
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
+import { axisLabelAt } from '../chart-model.js';
 import { action, badge, confirmDialog, formDialog, h, iconAction, liveSearch, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
 import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
@@ -25,7 +26,45 @@ function ago(iso) {
 
 export const OBSERVABILITY_NAME = 'User Application Observability';
 const DAY_CHOICES = [7, 14, 30, 60, 90];
-const ADOPTION_KIND = { ACTIVE: 'ok', LIGHT: 'warn', AT_RISK: 'warn', DORMANT: 'bad', NEVER: 'bad', NEW: 'off' };
+// the screen a request belongs to, by the first part of its address; the address itself stays in the hover text (AUX-124)
+const SCREEN = {
+  auth: 'Sign-in',
+  me: 'My account',
+  users: 'Users',
+  roles: 'Roles & permissions',
+  audit: 'Audit trail',
+  documents: 'Documents',
+  settings: 'Settings',
+  branches: 'Settings > Branches',
+  warehouses: 'Settings > Warehouses',
+  products: 'Products',
+  'price-lists': 'Products > Price lists',
+  labels: 'Products > Labels',
+  inventory: 'Inventory',
+  procurement: 'Purchases',
+  sales: 'Sales',
+  customers: 'Customers',
+  credit: 'Collections',
+  complaints: 'Complaints',
+  villages: 'Villages',
+  finance: 'Accounting',
+  gst: 'Compliance & tax',
+  compliance: 'Compliance & tax',
+  ai: 'AI & intelligence',
+  assistant: 'AI assistant',
+  reports: 'Reports',
+  hr: 'Staff & payroll',
+  integration: 'Integrations',
+  reporting: 'Reports',
+};
+export const screenOf = (route) => {
+  const first = String(route ?? '')
+    .replace(/^\/?(api\/v1\/)?/, '')
+    .replace(/^#\//, '')
+    .split('/')[0];
+  return SCREEN[first] ?? route;
+};
+const ADOPTION_KIND = { ACTIVE: 'ok', LIGHT: 'warn', AT_RISK: 'warn', DORMANT: 'bad', NEVER: 'off', NEW: 'off' }; // an account never used is grey, not an alarm (AUX-125)
 const ADOPTION_LABEL = { ACTIVE: 'Active', LIGHT: 'Light use', AT_RISK: 'At risk', DORMANT: 'Dormant', NEVER: 'Never used', NEW: 'New account' };
 const SURFACE = {
   WEB: { label: 'Website', note: 'Screens opened in the browser' },
@@ -647,7 +686,11 @@ async function restoreIssue(i, reload) {
 function issuesTable(issues, manage = null) {
   return table(
     [
-      { title: 'Where', render: (i) => h('div', {}, h('strong', {}, i.route), h('div', { class: 'muted small' }, SURFACE[i.surface]?.label ?? i.surface)) },
+      {
+        title: 'Where',
+        render: (i) =>
+          h('div', { title: i.route }, h('strong', {}, screenOf(i.route)), h('div', { class: 'muted small' }, SURFACE[i.surface]?.label ?? i.surface)),
+      },
       { title: 'Errors', render: (i) => (i.errors ? badge(num(i.errors), 'bad') : '0') },
       { title: 'Warnings', render: (i) => (i.warnings ? badge(num(i.warnings), 'warn') : '0') },
       { title: 'Slow', render: (i) => (i.slow ? badge(num(i.slow), 'warn') : '0') },
@@ -775,7 +818,7 @@ function activityChart(daily, { onPick, picked }) {
         svg('rect', { class: 'obs-bar', x: bx, y: Math.min(top, base - 2), width: bar, height: Math.max(2, base - top), rx: 2 }),
         warnH ? svg('rect', { class: 'obs-cap-warn', x: bx, y: Math.min(top, base - 2) - warnH - (errH ? errH : 0), width: bar, height: warnH, rx: 2 }) : null,
         errH ? svg('rect', { class: 'obs-cap-err', x: bx, y: Math.min(top, base - 2) - errH, width: bar, height: errH, rx: 2 }) : null,
-        i % every === 0 || i === daily.length - 1 ? svg('text', { class: 'obs-xlabel', x: cx, y: H - 12, 'text-anchor': 'middle' }, shortDay(d.day)) : null,
+        axisLabelAt(i, daily.length, every) ? svg('text', { class: 'obs-xlabel', x: cx, y: H - 12, 'text-anchor': 'middle' }, shortDay(d.day)) : null,
       );
       g.addEventListener('pointerenter', () => show(d, cx));
       g.addEventListener('focus', () => show(d, cx));

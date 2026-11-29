@@ -16,6 +16,7 @@ import {
   today,
 } from './common.ts';
 import type { Range, ReportAccess } from './common.ts';
+import { billsPerHour } from '../domain/metrics.ts';
 import { customerSource, daySource, ensureSalesSummary } from './summary.ts';
 
 // UC-226 sales analysis, UC-229 product profitability, UC-238 staff productivity, UC-239 customer analytics. All read reporting.ds_sales_lines
@@ -429,7 +430,7 @@ export async function staffProductivity(tx: Tx, a: ReportAccess, f: { from?: str
       returns: (x?.returns as number | undefined) ?? 0,
       voids: voids.get(id) ?? 0,
       shiftHours: h > 0 ? h.toFixed(2) : null,
-      billsPerHour: h > 0 ? (bills / h).toFixed(2) : null,
+      billsPerHour: billsPerHour(bills, h),
       // The invoice stores no draft-start time (M07), so the average billing time cannot be measured yet.
       avgBillingMinutes: null as string | null,
     };

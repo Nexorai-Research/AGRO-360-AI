@@ -1,10 +1,21 @@
 // M02 UC-031 sessions, UC-033 preferences, UC-398 devices: everything a signed-in person manages about themselves.
 import { api } from '../api.js';
-import { logout } from '../auth.js';
+import { claims, logout } from '../auth.js';
 import { getLang, LANGS } from '../i18n.js';
 import { plainText, action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
 import { accountDashboard } from './setup-dashboards.js';
 import { viewSwitch } from './view-switch.js';
+
+/** The session this browser is signed in with (the sign-in token's session id). */
+const sessionOf = () => {
+  try {
+    return claims()?.sid ?? null;
+  } catch {
+    return null;
+  }
+};
+const APPS = { 'agro360-web': 'Web app', 'agro360-mobile': 'Mobile app', 'agro360-pos': 'Billing app' };
+const appName = (id) => (id ? (APPS[id] ?? id) : '-');
 
 export async function accountPage(ctx) {
   const root = h('div');
@@ -22,6 +33,7 @@ export async function accountPage(ctx) {
           view.body(() => accountDashboard(ctx, view.back)),
         ),
       );
+    const mySession = sessionOf();
     const [prefs, sessions, devices] = await Promise.all([
       api('GET', '/me/preferences'),
       api('GET', '/auth/sessions').catch((e) => ({ items: [], error: e.message })),
@@ -72,6 +84,7 @@ export async function accountPage(ctx) {
         section(
           'Preferences',
           form,
+          h('p', { class: 'muted small' }, 'Language here and in the box at the top of the page are the same setting.'), // AUX-107
           action(
             'Save preferences',
             async () => {
@@ -94,15 +107,25 @@ export async function accountPage(ctx) {
           table(
             [
               { title: 'Started', render: (s) => fmtDate(s.startedAt) },
-              { title: 'Last active', render: (s) => fmtDate(s.lastAccessAt) },
+              {
+                title: 'Last active',
+                render: (s) => h('span', {}, fmtDate(s.lastAccessAt), s.id === mySession ? h('span', {}, ' ', badge('This device', 'ok')) : ''),
+              },
               { title: 'Location', render: (s) => place(s) },
-              { title: 'Browser', render: (s) => s.browser ?? '-' },
+              // the sign-in service reports the app the session belongs to, not the browser (AUX-106)
+              { title: 'App', render: (s) => appName(s.browser) },
               {
                 title: '',
-                render: (s) => action('Sign out', () => api('DELETE', `/auth/sessions/${s.id}`).then(() => toast('Session ended')), { after: load }),
+                render: (s) =>
+                  s.id === mySession
+                    ? h('span', { class: 'muted small' }, 'Signed in here')
+                    : action('Sign out', () => api('DELETE', `/auth/sessions/${s.id}`).then(() => toast('Session ended')), { after: load }),
               },
             ],
-            sessions.items,
+            // newest first, this device at the top (AUX-105)
+            [...(sessions.items ?? [])].sort(
+              (a, b) => (b.id === mySession) - (a.id === mySession) || String(b.lastAccessAt ?? '').localeCompare(String(a.lastAccessAt ?? '')),
+            ),
             'No other sessions.',
           ),
           action(

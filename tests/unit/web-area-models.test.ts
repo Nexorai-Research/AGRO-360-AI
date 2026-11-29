@@ -81,3 +81,15 @@ test('customer categories: empty ones are not drawn', () => {
   assert.equal(r.total, 3);
   assert.deepEqual(r.categories, [{ name: 'Farmer', total: 3, spend: 10 }]);
 });
+
+test('codes read as words, with the short names people know in capitals', async () => {
+  // @ts-expect-error plain browser module without types
+  const { words: w } = await import('../../apps/web/src/area-models.js');
+  assert.equal(w('BANK_TRANSFER'), 'Bank transfer');
+  assert.equal(w('upi'), 'UPI');
+  assert.equal(w('grn'), 'GRN');
+  assert.equal(w('A4'), 'A4');
+  assert.equal(w('BILL_OF_SUPPLY'), 'Bill of supply');
+  assert.equal(w('gst'), 'GST');
+  assert.equal(w('Gov portal'), 'Gov portal');
+});
