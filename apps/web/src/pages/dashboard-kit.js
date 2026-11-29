@@ -1,10 +1,12 @@
 // The pieces every area dashboard is built from (Collections, Inventory, Purchases, Sales, Staff): headline tiles, cards, ranked bars and the to-do list.
 // They draw with the Home dashboard's styles; a tile or row that leads somewhere is a button, because it switches a tab on the same screen.
+import { barsTellNothing } from '../chart-model.js';
 import { h, money } from '../ui.js';
 import { ico } from '../icons.js';
 import { rankList } from './home.js';
 
-export const rs = (v) => `₹${money(v)}`;
+/** ₹1,234.00, and −₹5,000.00 (sign before the rupee) for a negative amount (AUX-004). */
+export const rs = (v) => (Number(v) < 0 ? `−₹${money(Math.abs(Number(v)))}` : `₹${money(v)}`);
 
 export function tile({ tone, icon, label, value, note, open }) {
   // the figure's length goes to the stylesheet, which sets a long amount smaller so that it stays inside its card
@@ -37,6 +39,17 @@ export const nothing = (text) => h('p', { class: 'muted' }, text);
 /** Ranked bars. rows: { name, shown, total, details?: [label, value][], note?, tone?, open? }. An empty list says `empty`. */
 export function bars(rows, { empty, open, warm = false, rank = true }) {
   if (!rows.some((r) => r.total > 0)) return nothing(empty);
+  // one bar, or bars all the same length, compare nothing: the figures are listed instead (AUX-008)
+  if (barsTellNothing(rows))
+    return h(
+      'ul',
+      { class: 'pd-plain' },
+      rows.map((r) => {
+        const go = r.open ?? open;
+        const body = [h('span', {}, r.name), h('b', {}, r.shown)];
+        return h('li', {}, go ? h('button', { type: 'button', onClick: () => go() }, ...body) : h('span', { class: 'pd-plain-row' }, ...body));
+      }),
+    );
   return rankList(rows, {
     warm,
     rank,

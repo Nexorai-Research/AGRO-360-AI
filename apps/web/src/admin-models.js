@@ -68,6 +68,7 @@ export function roleModel(roles, permissions, { top = 8 } = {}) {
     unused: list.filter((r) => !r.assignedUsers).length,
     withLimits: list.filter((r) => Object.keys(r.limits ?? {}).length).length,
     permissions: used.length,
+    permissionsOff: (permissions ?? []).length - used.length,
     byUsers: ranked((r) => r.assignedUsers ?? 0),
     byPermissions: ranked((r) => (r.permissions ?? []).length),
     byModule: countBy(used, (p) => areaName(p.module), top),

@@ -114,7 +114,9 @@ export async function customersDashboard(ctx, showList) {
           ? failed(analytics)
           : bars(
               a.villages.slice(0, 8).map((v) => ({
-                name: v.label,
+                // customers saved without a village are named as such and lead to the list, where the village can be filled in (AUX-162)
+                name: v.label === 'Unknown' ? 'No village recorded' : v.label,
+                open: v.label === 'Unknown' ? showList : undefined,
                 total: Number(v.netSales),
                 shown: rs(v.netSales),
                 details: [

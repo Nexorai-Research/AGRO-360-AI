@@ -24,6 +24,12 @@ import {
   thisMonth,
 } from './compliance-ui.js';
 
+// GSTR-1 reconciliation checks in words (AUX-185)
+const GSTR_CHECKS = {
+  'taxable-equals-register': 'Taxable value in the return matches the sales register',
+  'tax-equals-register': 'Tax in the return matches the sales register',
+};
+
 const TAX_COLS = [
   { title: 'Rate %', render: (r) => r.rate },
   { title: 'Taxable', render: (r) => amt(r.taxable) },
@@ -189,7 +195,8 @@ export async function compliancePage(ctx) {
           h(
             'p',
             { class: c.ok ? 'muted' : 'form-error' },
-            `${c.ok ? 'OK' : 'MISMATCH'}: ${plain(c.key)} (register ${money(c.expected)}, sections ${money(c.actual)})`,
+            // the check in words, not its code (AUX-185)
+            `${c.ok ? '✓' : '✗ Does not match:'} ${GSTR_CHECKS[c.key] ?? plain(c.key)} (register ${money(c.expected)}, return ${money(c.actual)})`,
           ),
         ),
         g.warnings.length ? section('Warnings', h('ul', {}, ...g.warnings.map((w) => h('li', {}, w.message)))) : null,
@@ -378,10 +385,47 @@ export async function compliancePage(ctx) {
           ],
           submit: (v) => post(`/gst/bills/${b.billId}/itc-decision`, v),
         }).then((x) => x && reload());
+      const withTax = reg.rows.filter((r) => r.status !== 'NO_TAX');
+      // one decision and reason for every bill with tax this month, instead of one dialog per bill (AUX-186)
+      const decideAll = () =>
+        formDialog({
+          title: `Input credit of ${withTax.length} bill${withTax.length === 1 ? '' : 's'}`,
+          intro: 'The same decision and reason are recorded on every bill with tax in this month. Bills without tax are left out.',
+          fields: [
+            {
+              name: 'decision',
+              label: 'Decision',
+              type: 'select',
+              value: 'CLAIM',
+              options: [
+                { value: 'CLAIM', label: 'Claim' },
+                { value: 'BLOCK', label: 'Block' },
+              ],
+            },
+            { name: 'reason', label: 'Reason', required: true },
+          ],
+          submit: async (v) => {
+            const failed = [];
+            for (const b of withTax)
+              await api('POST', `/gst/bills/${b.billId}/itc-decision`, { body: v }).catch((e) => failed.push(`${b.number}: ${e.message}`));
+            toast(
+              `${withTax.length - failed.length} decided${failed.length ? `, ${failed.length} not (${failed.slice(0, 3).join('; ')})` : ''}.`,
+              failed.length ? 'err' : 'ok',
+            );
+          },
+        }).then((x) => x && reload());
+      const noTax = reg.rows.length - withTax.length;
       return h(
         'div',
         {},
-        h('p', {}, `Tax on bills ${money(reg.totals.tax)}: eligible ${money(reg.totals.eligible)}, blocked ${money(reg.totals.blocked)}.`),
+        h(
+          'p',
+          {},
+          `Tax on bills ${money(reg.totals.tax)}: eligible ${money(reg.totals.eligible)}, blocked ${money(reg.totals.blocked)}.${noTax ? ` ${noTax} bill${noTax === 1 ? ' has' : 's have'} no tax and need no decision.` : ''}`,
+        ),
+        can('compliance.itc.manage') && withTax.length > 1
+          ? h('div', { class: 'toolbar' }, action(`Decide for all ${withTax.length} bills with tax`, decideAll))
+          : null,
         table(
           [
             { title: 'Bill', render: (r) => r.number },
@@ -390,7 +434,8 @@ export async function compliancePage(ctx) {
             { title: 'Tax', render: (r) => amt(r.tax) },
             { title: 'Status', render: (r) => st(r.status) },
             { title: 'Reason', render: (r) => r.reason ?? '' },
-            { title: '', render: (r) => (can('compliance.itc.manage') ? action('Decide', () => decide(r)) : '') },
+            // a bill without tax has no credit to claim or block, so it has no Decide button (AUX-186)
+            { title: '', render: (r) => (can('compliance.itc.manage') && r.status !== 'NO_TAX' ? action('Decide', () => decide(r)) : '') },
           ],
           reg.rows,
           'No purchase bills in this month.',

@@ -1,3 +1,6 @@
+import { localizeDatesIn } from './date-text.js';
+import { codeToWords } from './code-text.js';
+import { canTotal, isMoneyTitle, plainAmount, showAmount } from './money-columns.js';
 import { splitActions } from './row-actions.js';
 import { applyFieldConfig } from './fieldconfig.js';
 import { isViewOnly } from './dialog-rules.js';
@@ -230,7 +233,21 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
                 }
               : {}),
           },
-          columns.map((c, i) => h('td', { 'data-label': c.title || c.heading, hidden: hidden.has(i) || null }, c.render(r))),
+          columns.map((c, i) => {
+            const td = h('td', { 'data-label': c.title || c.heading, hidden: hidden.has(i) || null }, c.render(r));
+            // a stored code in a plain cell or badge reads as words (AUX-010)
+            if (!td.querySelector('input, select, button, a, textarea') && td.childNodes.length === 1) {
+              const target = td.firstChild.nodeType === 3 ? td.firstChild : td.firstChild.childNodes.length === 1 ? td.firstChild.firstChild : null;
+              if (target?.nodeType === 3) {
+                const shown = codeToWords(c.title, target.nodeValue);
+                if (shown !== target.nodeValue) target.nodeValue = shown;
+              }
+            }
+            const raw = td.textContent;
+            localizeDatesIn(td, fmtDate); // a date a screen wrote as YYYY-MM-DD follows the user's date format like every other date
+            if (td.textContent !== raw) td.dataset.sort = raw; // ...and the column still sorts by the real date
+            return td;
+          }),
         ),
       ),
     ),
@@ -246,6 +263,42 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       for (const td of cells) td.classList.add('num-col');
     }
   });
+  // money columns: ₹ on every amount, right aligned, and a totals row for the ones that can be added (AUX-004). The plain figure is kept for sorting and CSV.
+  const totalCols = [];
+  columns.forEach((c, i) => {
+    if (!isMoneyTitle(c.title)) return;
+    const cells = [...grid.tBodies[0].rows].map((r) => r.cells[i]);
+    const amounts = cells.map((td) => plainAmount(td.textContent));
+    if (!amounts.some((n) => n !== null) || cells.some((td, k) => amounts[k] === null && !/^[-—\s]*$|^hidden$/.test(td.textContent.trim()))) return;
+    cells.forEach((td, k) => {
+      td.classList.add('num-col');
+      if (amounts[k] === null) return;
+      td.dataset.sort = String(amounts[k]);
+      td.dataset.csv = td.textContent.trim();
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (plainAmount(n.nodeValue) !== null) n.nodeValue = showAmount(amounts[k]);
+    });
+    grid.tHead.rows[0].cells[i].classList.add('num-col');
+    if (canTotal(c.title) && rows.length > 1) totalCols.push(i);
+  });
+  const foot = totalCols.length
+    ? h(
+        'tfoot',
+        {},
+        h(
+          'tr',
+          { class: 'totals-row' },
+          columns.map((c, i) => h('td', { hidden: hidden.has(i) || null, class: totalCols.includes(i) ? 'num-col' : null })),
+        ),
+      )
+    : null;
+  if (foot) grid.append(foot);
+  const drawTotals = (shown) => {
+    if (!foot) return;
+    const label = columns.findIndex((c, i) => !totalCols.includes(i) && !hidden.has(i));
+    if (label >= 0) foot.rows[0].cells[label].textContent = 'Total';
+    for (const i of totalCols) foot.rows[0].cells[i].textContent = showAmount(shown.reduce((t, tr) => t + (Number(tr.cells[i].dataset.sort) || 0), 0));
+  };
   // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   let view = () => {}; // set below: re-applies the search text and the page after any change
@@ -259,7 +312,10 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       for (const other of grid.tHead.rows[0].cells) other.removeAttribute('aria-sort');
       th.setAttribute('aria-sort', dir);
       const body = grid.tBodies[0];
-      const sorted = [...body.rows].sort((a, b) => collator.compare(a.cells[i].innerText, b.cells[i].innerText) * (dir === 'ascending' ? 1 : -1));
+      const sorted = [...body.rows].sort(
+        (a, b) =>
+          collator.compare(a.cells[i].dataset.sort ?? a.cells[i].innerText, b.cells[i].dataset.sort ?? b.cells[i].innerText) * (dir === 'ascending' ? 1 : -1),
+      );
       body.append(...sorted);
       view();
     };
@@ -303,6 +359,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
         })
       : all;
     matched = new Set(match);
+    drawTotals(match);
     const pages = Math.max(1, Math.ceil(match.length / size));
     pageNo = Math.max(0, Math.min(pageNo, pages - 1));
     const first = pageNo * size;
@@ -395,7 +452,7 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
       onClick: () => {
         const idx = shownIdx().filter((i) => columns[i].title);
         // every row the search matches (all pages), not rows the search filtered out
-        const matrix = [...grid.tBodies[0].rows].filter((tr) => matched.has(tr)).map((tr) => idx.map((i) => tr.cells[i].innerText));
+        const matrix = [...grid.tBodies[0].rows].filter((tr) => matched.has(tr)).map((tr) => idx.map((i) => tr.cells[i].dataset.csv ?? tr.cells[i].innerText));
         download(
           `${opts.name ?? 'export'}.csv`,
           toCsv(
@@ -558,31 +615,33 @@ export function rowActions({ view, edit, remove, after, removeLabel = 'Delete', 
     }
   };
   const btn = (label, fn, cls = 'btn small') => h('button', { type: 'button', class: cls, 'aria-label': label, onClick: run(fn) }, label);
-  return h(
-    'span',
-    { class: 'row-actions' },
-    view ? btn('View', view) : null,
-    edit
-      ? btn('Edit', async () => {
-          await edit();
-          if (after) await after();
-        })
-      : null,
-    remove
-      ? btn(
-          removeLabel,
-          async () => {
-            if (!(await confirmDialog(`${removeLabel}?`, what ?? 'This cannot be undone from here.', removeLabel))) return;
-            await remove();
+  return foldActions(
+    h(
+      'span',
+      { class: 'row-actions' },
+      view ? btn('View', view) : null,
+      edit
+        ? btn('Edit', async () => {
+            await edit();
             if (after) await after();
-          },
-          'btn small danger',
-        )
-      : null,
+          })
+        : null,
+      remove
+        ? btn(
+            removeLabel,
+            async () => {
+              if (!(await confirmDialog(`${removeLabel}?`, what ?? 'This cannot be undone from here.', removeLabel))) return;
+              await remove();
+              if (after) await after();
+            },
+            'btn small danger',
+          )
+        : null,
+    ),
   );
 }
 
-/** View / Edit / Delete buttons for a row. A button that cannot be used right now stays visible but disabled, with the reason as its tooltip, so every row looks the same. */
+/** Folds a row's buttons: the ones that can be pressed stay in view; Delete-type buttons and ones that cannot be used right now (with the reason as their tooltip) go behind More. */
 export function foldActions(row) {
   const kids = [...row.children].map((el) => ({ el, disabled: el.disabled === true, danger: el.classList.contains('danger') }));
   const { shown, folded } = splitActions(kids);
@@ -694,17 +753,22 @@ export function filteredTable({ columns, rows, empty, name, filters = [], search
   const state = filters.map((f) => hand?.filters?.[f.key] ?? f.value ?? '');
   const sels = filters.map((f, i) =>
     f.type === 'date' || f.type === 'month'
-      ? h('input', {
-          type: f.type,
-          max: f.max || null,
-          value: f.value ?? null,
-          'aria-label': f.label,
-          title: f.label,
-          onChange: (e) => {
-            state[i] = e.target.value;
-            draw();
-          },
-        })
+      ? // a date box says what it is (AUX-012): its label stands beside it, not only in the hover text
+        h(
+          'label',
+          { class: 'filter-date' },
+          h('span', {}, f.label),
+          h('input', {
+            type: f.type,
+            max: f.max || null,
+            value: f.value ?? null,
+            'aria-label': f.label,
+            onChange: (e) => {
+              state[i] = e.target.value;
+              draw();
+            },
+          }),
+        )
       : h(
           'select',
           {

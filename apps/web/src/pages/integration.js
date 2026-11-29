@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { badge, fmtDate, h, money, section, table } from '../ui.js';
 import { actionLabel } from '../admin-labels.js';
 import { words } from '../area-models.js';
-import { integrationModel, safeUrl } from '../integration-model.js';
+import { everyText, integrationModel, safeUrl } from '../integration-model.js';
 import { tabbed } from './crm-admin.js';
 import { attempt, bars, card, dashboard, tile, todo } from './dashboard-kit.js';
 
@@ -96,6 +96,8 @@ async function integrationDashboard(ctx, show) {
       ...(devices
         ? [{ icon: 'alert', tone: 'orange', label: 'Trade scales past calibration', count: devices.data ? m.calibrationDue : undefined, open: to('devices') }]
         : []),
+      // an overdue recovery exercise is a to-do of its own, not grey text under a card (AUX-127)
+      ...(health?.data && m.recoveryOverdue ? [{ icon: 'alert', tone: 'orange', label: 'Recovery exercise overdue', count: 1, open: to('backups') }] : []),
       ...(backups
         ? [{ icon: 'ban', tone: 'red', label: 'Backup storage not set up', count: backups.data ? Number(!m.backupConfigured) : undefined, open: to('backups') }]
         : []),
@@ -170,9 +172,9 @@ const jobsTab = async () => {
     list(
       'Background jobs',
       [
-        { title: 'Job', render: (j) => h('div', {}, h('strong', {}, j.title), h('div', { class: 'muted small' }, j.key)) },
+        { title: 'Job', render: (j) => h('div', { title: j.key }, h('strong', {}, j.title)) }, // the job's code stays in the hover text (AUX-126)
         { title: 'Switched on', render: (j) => (j.enabled ? 'Yes' : 'No') },
-        { title: 'Every', render: (j) => `${j.intervalMinutes} min` },
+        { title: 'Runs', render: (j) => everyText(j.intervalMinutes) },
         { title: 'Last run', render: (j) => when(j.lastRun?.startedAt) },
         { title: 'Result', render: (j) => state(j.lastRun?.status) },
       ],

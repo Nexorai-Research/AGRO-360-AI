@@ -21,7 +21,12 @@ async function allProducts() {
 }
 
 export async function productsDashboard(ctx, go) {
-  const [all, drafts] = await Promise.all([allProducts(), attempt(true, () => api('GET', '/price-lists?status=DRAFT'))]);
+  const [all, drafts, noTax] = await Promise.all([
+    allProducts(),
+    attempt(true, () => api('GET', '/price-lists?status=DRAFT')),
+    // the same list as Tax mapping, so the card and the list always give one number (AUX-131)
+    attempt(true, () => api('GET', '/products/missing-hsn')),
+  ]);
   const m = productModel(all.items);
   const partial = all.items.length < all.total;
   const toList = () => go('products');
@@ -36,10 +41,10 @@ export async function productsDashboard(ctx, go) {
       open: toList,
     }),
     tile({
-      tone: m.missingHsn ? 'red' : 'green',
+      tone: (noTax?.data?.total ?? m.missingHsn) ? 'red' : 'green',
       icon: 'file',
-      label: 'Without HSN code',
-      value: String(m.missingHsn),
+      label: 'No tax set up',
+      value: String(noTax?.data?.total ?? m.missingHsn),
       note: 'A bill cannot work out their tax',
       open: () => go('tax'),
     }),
@@ -75,7 +80,7 @@ export async function productsDashboard(ctx, go) {
     'To complete',
     null,
     todo([
-      { icon: 'file', tone: 'red', label: 'Products without an HSN code', count: m.missingHsn, open: () => go('tax') },
+      { icon: 'file', tone: 'red', label: 'Products with no tax set up', count: noTax?.data?.total ?? m.missingHsn, open: () => go('tax') },
       { icon: 'rupee', tone: 'orange', label: 'Products without a selling price', count: m.noPrice, open: toList },
       { icon: 'alert', tone: 'blue', label: 'Products without a reorder level', count: m.noReorderLevel, open: toList },
       { icon: 'clipboard', tone: 'purple', label: 'Price lists still in draft', count: drafts.data?.items.length, open: () => go('prices') },

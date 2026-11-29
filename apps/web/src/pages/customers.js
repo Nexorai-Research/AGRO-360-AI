@@ -1,7 +1,8 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
+import { words } from '../area-models.js';
 import { customersDashboard } from './customers-dashboard.js';
-import { CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
+import { customerNameProblem, CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
 import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
 import {
@@ -61,7 +62,7 @@ async function editCustomerDialog(id, cats) {
   return formDialog({
     title: `Edit ${p.name}`,
     fields: [
-      { name: 'name', label: 'Name', value: p.name, required: true },
+      { name: 'name', label: 'Name', value: p.name, required: true, validate: customerNameProblem, attrs: { minlength: '3' } },
       { name: 'mobile', label: 'Mobile', value: p.mobile ?? '' },
       { name: 'altMobile', label: 'Alternate mobile', value: p.altMobile ?? '' },
       { name: 'village', label: 'Village', value: p.village ?? '' },
@@ -177,7 +178,7 @@ export async function customersPage(ctx) {
             { title: 'Code', render: (c) => h('a', { href: `#/customers/${c.id}` }, c.code) },
             { title: 'Name', render: (c) => c.name },
             { title: 'Mobile', render: (c) => c.mobile ?? '-' },
-            { title: 'Village', render: (c) => c.village ?? '-' },
+            { title: 'Village', render: (c) => c.village || '—' }, // an empty village reads the same on every row (AUX-161)
             { title: 'Category', render: (c) => c.categoryName ?? '' },
             { title: 'Status', render: (c) => st(c.status) },
             {
@@ -266,7 +267,7 @@ export async function customersPage(ctx) {
       else location.hash = `#/customers/${c.id}`;
     };
     const basicFields = [
-      { name: 'name', label: 'Name', required: true },
+      { name: 'name', label: 'Name', required: true, validate: customerNameProblem, attrs: { minlength: '3' } },
       { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true, attrs: { placeholder: '9XXXXXXXXX' } },
       { name: 'altMobile', label: 'Alternate mobile' },
       {
@@ -537,7 +538,7 @@ async function customerPage(ctx, id) {
           await formDialog({
             title: `Edit ${p.name}`,
             fields: [
-              { name: 'name', label: 'Name', value: p.name, required: true },
+              { name: 'name', label: 'Name', value: p.name, required: true, validate: customerNameProblem, attrs: { minlength: '3' } },
               { name: 'mobile', label: 'Mobile', value: p.mobile ?? '' },
               { name: 'altMobile', label: 'Alternate mobile', value: p.altMobile ?? '' },
               { name: 'village', label: 'Village', value: p.village ?? '' },
@@ -2520,24 +2521,25 @@ export function complaintTable(items, can, refresh) {
       { title: 'Customer', render: (c) => (c.customerName ? h('a', { href: `#/customers/${c.customerId}` }, c.customerName) : '-') },
       {
         title: 'Problem',
-        render: (c) => h('div', {}, c.category.replace('_', ' ').toLowerCase(), h('div', { class: 'muted small' }, c.description.slice(0, 80))),
+        render: (c) => h('div', {}, words(c.category), h('div', { class: 'muted small' }, c.description.slice(0, 80))),
       },
       { title: 'Batch', render: (c) => c.batchNo ?? '-' },
       {
         title: 'Severity',
-        render: (c) => badge(c.severity.toLowerCase(), c.severity === 'CRITICAL' || c.severity === 'HIGH' ? 'bad' : c.severity === 'MEDIUM' ? 'warn' : 'off'),
+        render: (c) => badge(words(c.severity), c.severity === 'CRITICAL' || c.severity === 'HIGH' ? 'bad' : c.severity === 'MEDIUM' ? 'warn' : 'off'),
       },
-      { title: 'Due', render: (c) => h('span', {}, fmtDate(c.slaDueAt), c.overdue ? ' ' : '', c.overdue ? badge('late', 'bad') : '') },
+      { title: 'Due', render: (c) => h('span', {}, fmtDate(c.slaDueAt), c.overdue ? ' ' : '', c.overdue ? badge('Late', 'bad') : '') },
       { title: 'Status', render: (c) => st(c.status) },
       {
         title: '',
         render: (c) =>
           can('customer.complaint.resolve')
             ? actionRow(
-                ...(NEXT[c.status] ?? []).map((to) =>
+                ...(NEXT[c.status] ?? []).map((to, i) =>
                   action(
                     to === 'IN_PROGRESS' ? (['RESOLVED', 'CLOSED'].includes(c.status) ? 'Reopen' : 'Start') : to === 'RESOLVED' ? 'Resolve' : 'Close',
                     () => move(c, to, ['RESOLVED', 'CLOSED'].includes(to) || ['RESOLVED', 'CLOSED'].includes(c.status)),
+                    { cls: i === 0 ? 'btn small primary' : 'btn small' }, // the next step stands out (AUX-170)
                   ),
                 ),
                 ['OPEN', 'IN_PROGRESS'].includes(c.status)

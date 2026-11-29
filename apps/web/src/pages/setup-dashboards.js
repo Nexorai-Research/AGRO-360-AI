@@ -143,10 +143,8 @@ export async function settingsDashboard(ctx, show) {
     ? card(
         'Company details to fill',
         'Used on bills and returns',
-        bars(
-          m.companyMissing.map((name) => ({ name, total: 1, shown: 'Missing' })),
-          { warm: true, empty: '', open: to('company') },
-        ),
+        // a checklist, not a bar chart: a full green bar read as "done" for a detail that is missing (AUX-153)
+        todo(m.companyMissing.map((name) => ({ icon: 'alert', tone: 'orange', label: name, count: 'Missing', open: to('company') }))),
       )
     : null;
   const byKind = card(

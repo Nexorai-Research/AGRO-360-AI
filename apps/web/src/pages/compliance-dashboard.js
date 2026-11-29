@@ -85,7 +85,12 @@ export async function complianceDashboard(ctx, show) {
                 ['Tax on sales', gst.liability],
                 ['Input credit', gst.credit],
                 ['Payable', gst.payable],
-              ].map(([name, v]) => ({ name, total: Math.max(0, v), shown: rs(v) })),
+              ].map(([name, v]) => ({
+                // returns larger than the month's sales make a figure negative; the line says so instead of showing a bare minus (AUX-184)
+                name: Number(v) < 0 ? `${name} (returns larger than sales)` : name,
+                total: Math.max(0, v),
+                shown: rs(v),
+              })),
               { empty: 'No sales or credit in this month.', open: () => show('gstr3b') },
             ),
         { open: () => show('gstr3b') },

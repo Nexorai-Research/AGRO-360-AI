@@ -1,4 +1,5 @@
 // Small helpers shared by the M10 screens (finance.js and finance-ops.js): figures, status badges, the wide dialog and the lists the forms need.
+import { withRupee } from '../counter-bill.js';
 import { api } from '../api.js';
 import { badge, formDialog, h, money as baseMoney } from '../ui.js';
 
@@ -24,7 +25,7 @@ export const kpiGrid = (cards) =>
         'div',
         { class: `kpi-card${c.tone ? ` ${c.tone}` : ''}` },
         h('div', { class: 'kpi-title' }, c.title),
-        h('div', { class: 'kpi-value' }, c.value),
+        h('div', { class: 'kpi-value' }, withRupee(c.value)), // amounts on cards carry ₹ like the dashboards (AUX-182, AUX-205)
         c.note ? h('div', { class: 'kpi-note muted small' }, c.note) : null,
       ),
     ),

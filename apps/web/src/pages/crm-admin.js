@@ -10,6 +10,9 @@ import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, pag
 import { money } from '../ui.js';
 import { complaintTable } from './customers.js';
 import { barChart } from './report-kit.js';
+import { words } from '../area-models.js';
+/** The screen's main create button in the green primary style, as on the other pages (AUX-173, AUX-204). */
+const asPrimary = (b) => ((b.className = 'btn primary'), b);
 
 const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
@@ -117,12 +120,12 @@ export async function complaintsPage(ctx) {
           section(
             'By category',
             barChart(
-              Object.entries(r.byCategory ?? {}).map(([k, v]) => ({ label: k.replace(/_/g, ' ').toLowerCase(), value: v })),
+              Object.entries(r.byCategory ?? {}).map(([k, v]) => ({ label: words(k), value: v })),
               { format: (v) => String(Math.round(Number(v))), title: 'Complaints by category' },
             ),
             table(
               [
-                { title: 'Category', render: (x) => x[0].replace(/_/g, ' ').toLowerCase() },
+                { title: 'Category', render: (x) => words(x[0]) },
                 { title: 'Complaints', render: (x) => String(x[1]) },
               ],
               Object.entries(r.byCategory ?? {}),
@@ -134,7 +137,7 @@ export async function complaintsPage(ctx) {
             'By severity',
             table(
               [
-                { title: 'Severity', render: (x) => x[0].toLowerCase() },
+                { title: 'Severity', render: (x) => words(x[0]) },
                 { title: 'Complaints', render: (x) => String(x[1]) },
               ],
               Object.entries(r.bySeverity ?? {}),
@@ -170,18 +173,20 @@ export async function territoriesPage(ctx) {
               ? h(
                   'div',
                   { class: 'actions' },
-                  action('Add village', () =>
-                    formDialog({
-                      title: 'New village',
-                      fields: [
-                        { name: 'stateCode', label: 'State code', value: '27', required: true },
-                        { name: 'district', label: 'District', required: true },
-                        { name: 'taluka', label: 'Taluka', required: true },
-                        { name: 'name', label: 'Village', required: true },
-                        { name: 'pin', label: 'PIN' },
-                      ],
-                      submit: async (x) => api('POST', '/villages', { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
-                    }).then((x) => x && show()),
+                  asPrimary(
+                    action('Add village', () =>
+                      formDialog({
+                        title: 'New village',
+                        fields: [
+                          { name: 'stateCode', label: 'State code', value: '27', required: true },
+                          { name: 'district', label: 'District', required: true },
+                          { name: 'taluka', label: 'Taluka', required: true },
+                          { name: 'name', label: 'Village', required: true },
+                          { name: 'pin', label: 'PIN' },
+                        ],
+                        submit: async (x) => api('POST', '/villages', { body: Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')) }),
+                      }).then((x) => x && show()),
+                    ),
                   ),
                   action('Import CSV', () =>
                     formDialog({
@@ -923,8 +928,9 @@ export async function engagementPage(ctx) {
                     { title: 'Of customers', render: () => String(cov.activeCustomers) },
                     { title: '%', render: (x) => `${x.coveragePct}%` },
                   ],
-                  cov.rows,
-                  'No data yet.',
+                  // when nobody has agreed to anything yet, one sentence says so instead of a table of zeros (AUX-175)
+                  cov.rows.some((x) => Number(x.granted) > 0) ? cov.rows : [],
+                  `None of the ${cov.activeCustomers} active customers has agreed to any message yet. Record a customer's consent on their page (Customers > open a customer > Consent).`,
                   { tools: false },
                 ),
               )

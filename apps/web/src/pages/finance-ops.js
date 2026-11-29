@@ -1058,7 +1058,8 @@ export function yearEndTab(ctx) {
               ],
             }),
             can('finance.yearend.close')
-              ? action(
+              ? closeYearButton(
+                  v.canClose,
                   'Close the year',
                   async () => {
                     const r = await ask(
@@ -1439,4 +1440,14 @@ export function analysisTab(ctx) {
     await go();
     return h('div', {}, bar, out);
   };
+}
+
+/** "Close the year" cannot be pressed while a check blocks closing; it says why (AUX-180). */
+function closeYearButton(canClose, ...args) {
+  const b = action(...args);
+  if (!canClose) {
+    b.disabled = true;
+    b.title = 'Fix every check marked "Blocks closing" first.';
+  }
+  return b;
 }

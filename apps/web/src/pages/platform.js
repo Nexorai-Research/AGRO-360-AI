@@ -5,48 +5,10 @@ import { action, badge, confirmDialog, fmtDate, formDialog, h, liveSearch, page,
 import { franchisesDashboard, platformAuditDashboard } from './platform-dashboards.js';
 import { actionLabel } from '../admin-labels.js';
 import { viewSwitch } from './view-switch.js';
+import { STATES } from '../gst-states.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' };
 
-// GST state codes (the two digits of a GSTIN) with their names: the table shows the name, the forms pick from this list.
-const STATES = {
-  '01': 'Jammu and Kashmir',
-  '02': 'Himachal Pradesh',
-  '03': 'Punjab',
-  '04': 'Chandigarh',
-  '05': 'Uttarakhand',
-  '06': 'Haryana',
-  '07': 'Delhi',
-  '08': 'Rajasthan',
-  '09': 'Uttar Pradesh',
-  10: 'Bihar',
-  11: 'Sikkim',
-  12: 'Arunachal Pradesh',
-  13: 'Nagaland',
-  14: 'Manipur',
-  15: 'Mizoram',
-  16: 'Tripura',
-  17: 'Meghalaya',
-  18: 'Assam',
-  19: 'West Bengal',
-  20: 'Jharkhand',
-  21: 'Odisha',
-  22: 'Chhattisgarh',
-  23: 'Madhya Pradesh',
-  24: 'Gujarat',
-  26: 'Dadra and Nagar Haveli and Daman and Diu',
-  27: 'Maharashtra',
-  29: 'Karnataka',
-  30: 'Goa',
-  31: 'Lakshadweep',
-  32: 'Kerala',
-  33: 'Tamil Nadu',
-  34: 'Puducherry',
-  35: 'Andaman and Nicobar Islands',
-  36: 'Telangana',
-  37: 'Andhra Pradesh',
-  38: 'Ladakh',
-};
 const METRIC_NAMES = { branchCount: 'number of branches', userCount: 'number of users', lastActivityAt: 'last activity', storageBytes: 'storage used' };
 const titleOutcome = (o) =>
   String(o ?? '').charAt(0) +

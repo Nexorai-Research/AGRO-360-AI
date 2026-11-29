@@ -161,7 +161,8 @@ export async function listTab(
           ...rowActions
             .filter((a) => !a.show || a.show(row))
             .map((a) => {
-              const button = action(a.label, () => a.run(row, show));
+              // the step that moves a record forward stands out from the others (AUX-202)
+              const button = action(a.label, () => a.run(row, show), { cls: /^(Approve|Resolve|Pay|Post)$/.test(a.label) ? 'btn small primary' : 'btn small' });
               const why = a.blocked?.(row);
               if (why) {
                 button.disabled = true;

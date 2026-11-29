@@ -472,7 +472,7 @@ async function settingsTab(ctx, refresh) {
     h('h3', {}, 'What the AI did this month'),
     table(
       [
-        { title: 'Tool', render: (x) => h('div', {}, actionLabel(x.tool), h('div', { class: 'muted small' }, x.tool)) },
+        { title: 'Tool', render: (x) => h('div', { title: x.tool }, actionLabel(x.tool)) }, // the code in the hover text (AUX-194)
         { title: 'Calls', render: (x) => x.calls },
       ],
       s.usage.byTool,
@@ -532,6 +532,7 @@ async function weatherTab(ctx, refresh) {
   const rules = (await api('GET', '/ai/weather/rules')).items;
   const setLocation = async (b) => {
     const cur = locs.find((l) => l.branchId === b.id);
+    const unset = branches.filter((x) => !locs.some((l) => l.branchId === x.id));
     const v = await formDialog({
       title: `Weather location of ${b.name}`,
       intro: 'The forecast is taken for this point. Only the latitude and longitude are sent to the weather service.',
@@ -539,11 +540,24 @@ async function weatherTab(ctx, refresh) {
         { name: 'name', label: 'Place name', required: true, value: cur?.name ?? b.name },
         { name: 'latitude', label: 'Latitude', type: 'number', step: 'any', required: true, value: cur?.latitude ?? '' },
         { name: 'longitude', label: 'Longitude', type: 'number', step: 'any', required: true, value: cur?.longitude ?? '' },
+        // branches in one area share the forecast: one entry can fill every branch that has no location yet (AUX-192)
+        ...(unset.length > 1 || (unset.length === 1 && unset[0].id !== b.id)
+          ? [
+              {
+                name: 'everyBranch',
+                label: `Also use it for the other ${unset.filter((x) => x.id !== b.id).length} branches with no location`,
+                type: 'checkbox',
+                value: false,
+              },
+            ]
+          : []),
       ],
-      submit: (val) =>
-        api('PUT', `/ai/weather/locations/${b.id}`, {
-          body: { name: val.name, latitude: Number(val.latitude), longitude: Number(val.longitude), ...(cur ? { expectedVersion: cur.version } : {}) },
-        }),
+      submit: async (val) => {
+        const body = { name: val.name, latitude: Number(val.latitude), longitude: Number(val.longitude) };
+        await api('PUT', `/ai/weather/locations/${b.id}`, { body: { ...body, ...(cur ? { expectedVersion: cur.version } : {}) } });
+        if (val.everyBranch === true || val.everyBranch === 'true')
+          for (const x of unset) if (x.id !== b.id) await api('PUT', `/ai/weather/locations/${x.id}`, { body });
+      },
     });
     if (v !== null) await refresh();
   };
@@ -1005,12 +1019,30 @@ async function advisoryTab(ctx, refresh) {
   const st = await api('GET', '/ai/agro/status');
   const branches = await branchOpts();
   const out = h('div', { id: 'agro-result' });
-  const crop = h('input', { name: 'crop', placeholder: 'Crop, e.g. Tomato', required: true, maxlength: 80 });
-  const stage = h('input', { name: 'stage', placeholder: 'Stage (optional)', maxlength: 60 });
-  const symptoms = h('textarea', { name: 'symptoms', rows: 3, maxlength: 1000, placeholder: 'What do you see on the plant?' });
-  const file = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', capture: 'environment' });
-  const branchSel = h('select', {}, h('option', { value: '' }, 'Branch (optional)'), ...branches.map((b) => h('option', { value: b.value }, b.label)));
-  const season = h('select', {}, h('option', { value: '' }, 'Any season'), ...AGRO_SEASONS.map((s) => h('option', { value: s }, s.toLowerCase())));
+  // every box names itself for screen readers and on hover, not only by its placeholder (AUX-193)
+  const crop = h('input', { name: 'crop', 'aria-label': 'Crop', title: 'Crop', placeholder: 'Crop, e.g. Tomato', required: true, maxlength: 80 });
+  const stage = h('input', { name: 'stage', 'aria-label': 'Crop stage', title: 'Crop stage', placeholder: 'Stage (optional)', maxlength: 60 });
+  const symptoms = h('textarea', {
+    name: 'symptoms',
+    class: 'paste-box',
+    'aria-label': 'Symptoms',
+    rows: 3,
+    maxlength: 1000,
+    placeholder: 'What do you see on the plant?',
+  });
+  const file = h('input', { type: 'file', 'aria-label': 'Photo of the plant', accept: 'image/jpeg,image/png,image/webp', capture: 'environment' });
+  const branchSel = h(
+    'select',
+    { 'aria-label': 'Branch' },
+    h('option', { value: '' }, 'Branch (optional)'),
+    ...branches.map((b) => h('option', { value: b.value }, b.label)),
+  );
+  const season = h(
+    'select',
+    { 'aria-label': 'Season' },
+    h('option', { value: '' }, 'Any season'),
+    ...AGRO_SEASONS.map((s) => h('option', { value: s }, s.charAt(0) + s.slice(1).toLowerCase())),
+  );
 
   const renderDiagnosis = (r) =>
     out.replaceChildren(

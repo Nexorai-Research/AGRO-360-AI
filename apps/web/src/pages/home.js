@@ -519,8 +519,10 @@ function lineChart(days) {
     );
     chart.append(hit);
   });
-  const last3 = days.slice(-3).reduce((a, d) => a + d.total, 0);
-  const prev3 = days.slice(-6, -3).reduce((a, d) => a + d.total, 0);
+  // today is not over yet, so the comparison uses the last 3 full days against the 3 before them (AUX-102)
+  const full = days.slice(0, -1);
+  const last3 = full.slice(-3).reduce((a, d) => a + d.total, 0);
+  const prev3 = full.slice(-6, -3).reduce((a, d) => a + d.total, 0);
   const trend = prev3 > 0 ? Math.round((last3 / prev3 - 1) * 100) : null;
   return h(
     'div',
@@ -530,8 +532,10 @@ function lineChart(days) {
       : h(
           'p',
           { class: `pd-trend ${trend >= 0 ? 'up' : 'down'}` },
-          fill(trend >= 0 ? '▲ {0}% against the 3 days before' : '▼ {0}% against the 3 days before', Math.abs(trend)),
+          fill(trend >= 0 ? '▲ {0}% in the last 3 full days against the 3 before' : '▼ {0}% in the last 3 full days against the 3 before', Math.abs(trend)),
         ),
+    // the chart's scale in words (AUX-103)
+    h('p', { class: 'muted small' }, fill('Highest day: {0}', inr(Math.max(...days.map((d) => d.total), 0)))),
     wrap,
   );
 }
@@ -600,7 +604,7 @@ function searchWindow(can) {
   const input = h('input', {
     type: 'search',
     class: 'pd-search-input',
-    placeholder: 'Search a customer, product, batch or bill',
+    placeholder: 'Find a customer, product, batch or bill (records)', // the header box finds screens; this one finds records (AUX-104)
     'aria-label': 'Search customers, products, batches and bills',
     autocomplete: 'off',
   });
