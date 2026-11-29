@@ -351,7 +351,7 @@ async function accuracyTab() {
     host.replaceChildren(h('p', { class: 'muted' }, 'Measuring...'));
     const d = await api('GET', `/ai/forecast/overview${qs({ branch: sel.value })}`);
     const s = d.summary;
-    host.replaceChildren(
+    const sections = [
       facts([
         ['Products measured', `${s.measured} of ${s.products}`],
         ['Forecast error (WAPE)', pct(s.wape)],
@@ -403,7 +403,9 @@ async function accuracyTab() {
         'The first snapshot is saved now; the scheduled scan adds one a day.',
         { tools: false },
       ),
-    );
+    ];
+    // replaceChildren writes a null child as the word "null", so a section with nothing to show is taken out first
+    host.replaceChildren(...sections.filter(Boolean));
   };
   sel.addEventListener('change', () => draw().catch((e) => toast(e.message, 'err')));
   await draw();

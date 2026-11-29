@@ -383,6 +383,16 @@ test('tax: HSN library, effective-dated mapping, taxFor by document date, missin
   const explicit = await create(A, { hsnCode: '9999', hsnConfirmed: true, taxCode: 'EXEMPT' });
   assert.equal((await run(A, (tx) => taxFor(tx, explicit.id, today))).kind, 'EXEMPT'); // explicit category wins
   assert.ok((await run(A, (tx) => missingHsn(tx))).items.some((x) => x.id === noHsn.id));
+  // an HSN alone is not enough: unmapped and without a tax category, a bill refuses the product, so the report must name it
+  const unmapped = await create(A, { hsnCode: '9998', hsnConfirmed: true });
+  await code(
+    run(A, (tx) => taxFor(tx, unmapped.id, today)),
+    'HSN_NOT_MAPPED',
+  );
+  const listed = (await run(A, (tx) => missingHsn(tx))).items.map((x) => x.id);
+  assert.ok(listed.includes(unmapped.id));
+  assert.ok(!listed.includes(p.id), 'a mapped HSN is enough');
+  assert.ok(!listed.includes(explicit.id), 'a tax category is enough');
   const dry = await run(A, (tx) => bulkTaxUpdate(tx, { effectiveFrom: today, skuIds: [noHsn.id], set: { taxCode: 'EXEMPT' }, dryRun: true }));
   assert.deepEqual([dry.matched, dry.changed, dry.dryRun], [1, 1, true]);
   assert.ok((await run(A, (tx) => missingHsn(tx))).items.some((x) => x.id === noHsn.id)); // dry run wrote nothing

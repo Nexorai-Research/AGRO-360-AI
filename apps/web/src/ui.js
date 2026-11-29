@@ -751,6 +751,8 @@ export function maskMobile(raw) {
   const d = String(raw ?? '').replace(/\D/g, '');
   return d.replace(/^[0-5]+/, '').slice(0, 10);
 }
+/** Pure: true when the mask took away leading digits (0-5), so the box shows less than was typed. */
+export const mobileStartDropped = (raw) => /^[0-5]/.test(String(raw ?? '').replace(/\D/g, ''));
 /** Pure: null when `v` is a complete Indian mobile number, otherwise a sentence that says what is wrong. Empty is valid unless `required`. */
 export function mobileProblem(v, required = false) {
   const d = String(v ?? '');
@@ -1166,9 +1168,13 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       if (input.tagName === 'INPUT' && /(^|[a-z])mobile$/i.test(String(f.name)) && f.mask !== false) {
         live = h('small', { class: 'live-hint', 'aria-live': 'polite' });
         input.addEventListener('input', () => {
+          const dropped = mobileStartDropped(input.value);
           const m = maskMobile(input.value);
           if (m !== input.value) input.value = m;
-          const bad = mobileProblem(m, false);
+          // digits that vanish need a reason, and an emptied box must not be reported only as "fill in this field"
+          const wrongStart = 'A mobile number starts with 6, 7, 8 or 9';
+          const bad = dropped ? wrongStart : mobileProblem(m, false);
+          input.setCustomValidity(dropped && !m ? wrongStart : '');
           live.textContent = bad ?? '';
           live.className = bad ? 'live-hint bad' : 'live-hint';
           input.setAttribute('aria-invalid', bad && m ? 'true' : 'false');

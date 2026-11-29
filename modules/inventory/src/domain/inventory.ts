@@ -342,3 +342,9 @@ export const MOVEMENT_TYPES = [
   'REVERSAL',
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
+
+/** What the cashier reads when a sale asks for more than the warehouse holds: the product and the warehouse by name, never an internal id. */
+export function shortStockMessage(p: { code: string; name: string; warehouse: string; requested: string; available: string }): string {
+  const plain = (q: string): string => (q.includes('.') ? q.replace(/\.?0+$/, '') : q);
+  return `not enough stock of ${p.code} ${p.name} in ${p.warehouse}: requested ${plain(p.requested)}, available ${plain(p.available)}`;
+}

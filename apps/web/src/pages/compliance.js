@@ -454,7 +454,7 @@ export async function compliancePage(ctx) {
         ? action('Block a product or category', async () => {
             const [skus, cats] = await Promise.all([
               api('GET', '/products?limit=200').catch(() => ({ items: [] })),
-              api('GET', '/categories').catch(() => ({ items: [] })),
+              api('GET', '/product-categories').catch(() => ({ items: [] })),
             ]);
             const ok = await formDialog({
               title: 'Block input credit',
@@ -518,8 +518,8 @@ export async function compliancePage(ctx) {
         manage
           ? action('Add a rule', async () => {
               const [sup, cats] = await Promise.all([
-                api('GET', '/suppliers?limit=200').catch(() => ({ items: [] })),
-                api('GET', '/categories').catch(() => ({ items: [] })),
+                api('GET', '/procurement/suppliers?limit=200').catch(() => ({ items: [] })),
+                api('GET', '/product-categories').catch(() => ({ items: [] })),
               ]);
               const ok = await formDialog({
                 title: 'New reverse charge rule',

@@ -7,6 +7,7 @@ import { assertCapacity } from './capacity.ts';
 import { refreshLowStock } from './alerts.ts';
 import { FEFO_SETTING, audit, warehouseFacts } from './common.ts';
 import { consumeReservation } from './reservations.ts';
+import { shortStockMessage } from '../domain/inventory.ts';
 
 export interface IssueRequest {
   lineId: string;
@@ -109,7 +110,11 @@ export async function issueForSale(
       remaining = sub(remaining, take);
     }
     if (cmp(remaining, 0n) > 0) {
-      throw new DomainError('STOCK_INSUFFICIENT', `requested ${line.qty}, available ${toFixed(available, 6)} for sku ${line.skuId}`, {
+      const product = await getTracking(tx, line.skuId);
+      const warehouse = (await warehouseFacts(tx, [line.warehouseId])).get(line.warehouseId)!;
+      const have = toFixed(available, 6);
+      const message = shortStockMessage({ code: product.code, name: product.name, warehouse: warehouse.name, requested: line.qty, available: have });
+      throw new DomainError('STOCK_INSUFFICIENT', message, {
         skuId: line.skuId,
         requested: line.qty,
         available: toFixed(available, 6),

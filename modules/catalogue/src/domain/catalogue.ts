@@ -1063,3 +1063,9 @@ export const IMPORT_COLUMNS = [
   'barcode',
 ] as const;
 export type ImportColumn = (typeof IMPORT_COLUMNS)[number];
+
+/** Why a document date has no tax for a product. A mapping that starts later is a different problem from a product that never had one. */
+export function taxGapMessage(startsOn: string | null, onDate: string): string {
+  if (!startsOn) return 'this product has no HSN code or tax category on the document date';
+  return `this product's HSN code and tax category start on ${startsOn}, but the document is dated ${onDate}. Use a document date of ${startsOn} or later`;
+}
