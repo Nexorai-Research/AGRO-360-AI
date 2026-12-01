@@ -4,6 +4,7 @@
 import { dateLocales } from '../i18n.js';
 import { branchWarehouses, chooseWarehouse, moveLines } from '../counter-stock.js';
 import { billSummary, lineFigures } from '../counter-bill.js';
+import { availableBySku, productChoiceText } from '../counter-choices.js';
 import { counterCustomer } from './counter-customer.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
@@ -303,6 +304,7 @@ export async function salesPage(ctx) {
         l.available = undefined;
       }
       cart.key = null;
+      loadChoices();
       drawLines();
       preview();
     };
@@ -362,10 +364,11 @@ export async function salesPage(ctx) {
       payBtn.disabled = !ready || walkInShort;
       payBtn.replaceChildren(h('span', {}, '✓ '), `Save bill · ₹${money(total)}`, h('small', { class: 'pay-key' }, 'F10'));
       payHint.className = `pay-hint${cart.problem || walkInShort ? ' bad' : ''}`;
+      // a problem with the bill is already written in the bill box above; it is not written a second time here
       payHint.textContent = !cart.lines.length
         ? 'Add an item first (type its name above and press Enter).'
         : cart.problem
-          ? cart.problem
+          ? 'Correct the problem shown above to save the bill.'
           : walkInShort
             ? 'A walk-in sale must be paid in full. Choose the customer (F4) to give the rest on credit.'
             : '';
@@ -634,9 +637,49 @@ export async function salesPage(ctx) {
     // the cursor waits in the box for a scan or typing; the list opens on a click or a key, so it does not cover the bill
     const productSearch = searchableSelect(productPick, { placeholder: 'Search or scan a product (name or code)…', openOnFocus: false });
     productSearch.box.classList.add('counter-search');
+    // each choice shows its price and what the chosen warehouse holds, so a product with nothing to sell is seen before it is picked
+    let stockBySku = null; // null while not known (still loading, or no right to see stock): then nothing is refused here
+    const labelChoices = () => {
+      for (const o of productPick.options) {
+        const p = o.value && lookups.products.find((x) => x.id === o.value);
+        if (p) o.textContent = productChoiceText(p, stockBySku ? (stockBySku.get(p.id) ?? 0) : null, (v) => `₹${money(v)}`);
+      }
+    };
+    let stockRead = 0;
+    async function loadChoices() {
+      const mine = ++stockRead;
+      const warehouse = cart.warehouseId;
+      stockBySku = null;
+      labelChoices();
+      if (!can('inventory.view') || !warehouse) return;
+      try {
+        const rows = [];
+        let total = 0;
+        do {
+          const r = await api('GET', `/inventory/stock${qs({ warehouse, limit: 200, offset: rows.length })}`);
+          total = Number(r.total ?? 0);
+          rows.push(...(r.items ?? []));
+          if (!r.items?.length) break;
+        } while (rows.length < Math.min(total, 2000));
+        if (mine !== stockRead || rows.length < total) return; // another warehouse was chosen meanwhile, or too many rows to know every product
+        stockBySku = availableBySku(rows);
+        labelChoices();
+      } catch {
+        /* not known: the line itself and the server still check */
+      }
+    }
+    loadChoices();
     productPick.addEventListener('change', () => {
       const p = lookups.products.find((x) => x.id === productPick.value);
       if (!p) return;
+      const held = cart.reservation?.skuId === p.id; // reserved stock is not "available", but this bill may sell it
+      if (stockBySku && !held && !((stockBySku.get(p.id) ?? 0) > 0)) {
+        productPick.value = '';
+        productPick.dispatchEvent(new Event('change'));
+        toast(`${p.name} is out of stock in this warehouse, so it was not added.`, 'err');
+        productSearch.text.focus();
+        return;
+      }
       cart.lines.push({ skuId: p.id, name: p.name, warehouseId: cart.warehouseId, qty: '1' }); // the name only, as on a line read back from the bill
       productPick.value = '';
       productPick.dispatchEvent(new Event('change'));

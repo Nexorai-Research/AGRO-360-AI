@@ -3,7 +3,7 @@
 import { words } from '../area-models.js';
 import { customersDashboard } from './customers-dashboard.js';
 import { findTaken } from './counter-customer.js';
-import { customerNameProblem, CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
+import { customerNameProblem, duplicateProblem, CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
 import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
 import {
@@ -115,6 +115,8 @@ if (typeof window !== 'undefined')
 export async function customersPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   const id = ctx.sub?.[0];
+  const startNew = ctx.intent === 'new' && can('customer.create'); // opened by the "Add customer" quick action
+  if (startNew) customersView = 'list';
   if (id) {
     customersView = 'list'; // back from a customer goes to the list it was opened from
     return customerPage(ctx, id);
@@ -248,13 +250,7 @@ export async function customersPage(ctx) {
       } catch (e) {
         // N1: plain words and the owner of the number, not the API's "send sharedMobile=true". The API does not say who it is, so it is looked up.
         if (e.body?.title !== 'DUPLICATE_MOBILE' && e.body?.title !== 'DUPLICATE_WARNING') throw e;
-        const m = await findTaken(e.body.title, body);
-        if (e.body.title === 'DUPLICATE_MOBILE')
-          throw new Error(
-            `${m ? `This mobile already belongs to ${m.name} (${m.code}).` : 'This mobile number is already registered.'} Open that customer instead, or tick "This phone is shared by family members" and save again.`,
-            { cause: e },
-          );
-        throw new Error(m ? `${e.message} (${m.code} ${m.name})` : e.message, { cause: e });
+        throw duplicateProblem(e.body.title, await findTaken(e.body.title, body));
       }
       toast(`Customer ${c.code} registered`);
       // Land and farm details are saved with the customer so the profile opens with its acreage; a failure here never undoes the registration
@@ -300,6 +296,8 @@ export async function customersPage(ctx) {
     const basicFields = [
       { name: 'name', label: 'Name', required: true, validate: customerNameProblem, attrs: { minlength: '3' } },
       { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true, attrs: { placeholder: '9XXXXXXXXX' } },
+      // next to the number it is about: it is the way past "this mobile already belongs to ..."
+      { name: 'sharedMobile', label: 'This phone is shared by family members', type: 'checkbox' },
       { name: 'altMobile', label: 'Alternate mobile' },
       {
         name: 'villageId',
@@ -324,12 +322,13 @@ export async function customersPage(ctx) {
       { name: 'pin', label: 'PIN code' },
       { name: 'language', label: 'Preferred language', type: 'select', options: LANGS },
       { name: 'gstin', label: 'GSTIN (business customers)' },
-      { name: 'sharedMobile', label: 'This phone is shared by family members', type: 'checkbox' },
+      // shown only after the server says a customer with this name is already in the village
+      { name: 'confirmDuplicate', label: 'This is a different person with the same name', type: 'checkbox', hidden: true },
       can('customer.consent') ? { name: 'promo', label: 'Agrees to offers and greetings by SMS', type: 'checkbox' } : null,
       { name: 'addAnother', label: 'Add another customer after saving', type: 'checkbox' },
     ].filter(Boolean);
     // one of the two village inputs at a time: a choice between the master list and a custom name
-    const villageToggle = ({ rows, form }) => {
+    const villageToggle = ({ rows, form }, mode) => {
       const mk = (value, label, on) =>
         h('label', { class: 'check' }, h('input', { type: 'radio', name: 'villageMode', value, checked: on ? true : null }), h('span', {}, label));
       const set = (mode) => {
@@ -350,58 +349,95 @@ export async function customersPage(ctx) {
       );
       group.addEventListener('change', (e) => e.target.name === 'villageMode' && set(e.target.value));
       rows.villageId.before(group);
-      set('master');
+      for (const r of group.querySelectorAll('input')) r.checked = r.value === mode;
+      set(mode);
       void form;
     };
-    const basic = await formDialog({
-      title: 'New customer',
-      submitLabel: canLand ? 'Next: land & farm' : 'Register',
-      screen: 'customers.create',
-      intro: canLand ? steps(1) : null,
-      fields: basicFields,
-      onOpen: villageToggle,
-      // with land capture the registration happens at step 2; without it step 1 registers
-      submit: canLand ? async () => {} : (v) => register(v, null),
-    });
-    if (!basic) return;
-    if (!canLand) return saved && basic.addAnother ? create(categories, vs) : undefined;
-    const farmer = farmerCats.has(basic.categoryId);
-    await formDialog({
-      title: 'New customer: land & farm',
-      submitLabel: 'Register customer',
-      intro: h(
-        'div',
-        {},
-        steps(2),
-        h(
-          'p',
-          { class: 'muted' },
-          farmer
-            ? 'This is a farmer category: please enter the land so the profile opens with its acreage. "Skip for now" registers without it.'
-            : 'Optional. Skip it for a customer who does not farm; land can be added later from Farms & crops.',
+    // what was typed survives going between the two steps; `refused` is a duplicate found when step 2 saved, shown on step 1 where it can be put right
+    // a confirmation already ticked stays on screen, so it is never sent without being seen
+    const typed = (fields, draft) =>
+      fields.map((f) => (f.name in draft ? { ...f, value: draft[f.name], hidden: f.name === 'confirmDuplicate' ? !draft[f.name] : f.hidden } : f));
+    // asked on "Next", so a taken number is said while its box is on screen; the server checks again when the customer is saved
+    const checkMobileFree = async (v) => {
+      if (v.sharedMobile) return;
+      const m = await findTaken('DUPLICATE_MOBILE', v);
+      if (m && !m.sharedMobile) throw duplicateProblem('DUPLICATE_MOBILE', m);
+    };
+    let basicDraft = {};
+    let landDraft = {};
+    let refused = null;
+    let basic = null;
+    for (;;) {
+      basic = await formDialog({
+        title: 'New customer',
+        submitLabel: canLand ? 'Next: land & farm' : 'Register',
+        screen: 'customers.create',
+        intro: canLand ? steps(1) : null,
+        fields: typed(basicFields, basicDraft),
+        onOpen: (d) => villageToggle(d, basicDraft.village && !basicDraft.villageId ? 'custom' : 'master'),
+        openError: refused,
+        // with land capture the registration happens at step 2; without it step 1 registers
+        submit: canLand ? checkMobileFree : (v) => register(v, null),
+      });
+      if (!basic) return;
+      if (!canLand) return saved && basic.addAnother ? create(categories, vs) : undefined;
+      basicDraft = basic;
+      refused = null;
+      let wentBack = false;
+      // a duplicate is put right on step 1, so it closes this step; any other failure stays here with what was typed
+      const finish = async (land) => {
+        if (land) landDraft = land;
+        try {
+          await register(basic, land);
+        } catch (e) {
+          if (!e.field) throw e;
+          refused = e;
+        }
+      };
+      const farmer = farmerCats.has(basic.categoryId);
+      await formDialog({
+        title: 'New customer: land & farm',
+        submitLabel: 'Register customer',
+        intro: h(
+          'div',
+          {},
+          steps(2),
+          h(
+            'p',
+            { class: 'muted' },
+            farmer
+              ? 'This is a farmer category: please enter the land so the profile opens with its acreage. "Skip for now" registers without it.'
+              : 'Optional. Skip it for a customer who does not farm; land can be added later from Farms & crops.',
+          ),
         ),
-      ),
-      fields: [
-        { name: 'areaValue', label: 'Land holding', type: 'number', stepBy: 0.5, required: farmer, attrs: { min: '0', inputmode: 'decimal' } },
-        { name: 'areaUnit', label: 'Unit', type: 'select', options: ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() })) },
-        { name: 'plotName', label: 'Farm / plot name', value: 'Main plot' },
-        { name: 'irrigationSource', label: 'Irrigation', type: 'select', options: [{ value: '', label: '-' }, ...irrigationOpts] },
-        crops.items.length
-          ? { name: 'cropId', label: 'Primary crop', type: 'select', options: [{ value: '', label: '-' }, ...opt(crops.items, 'id', 'name')] }
-          : null,
-        crops.items.length ? { name: 'season', label: 'Season', type: 'select', value: 'KHARIF', options: seasonOpts } : null,
-        crops.items.length
-          ? { name: 'sowingDate', label: 'Sowing date', type: 'date', value: localToday(), hint: 'Used only when a primary crop is chosen' }
-          : null,
-      ].filter(Boolean),
-      submit: (land) => register(basic, land),
-      secondary: { label: 'Skip for now', submit: () => register(basic, null) },
-    });
+        back: { label: 'Back', onBack: (land) => ((landDraft = land), (wentBack = true)) },
+        fields: typed(
+          [
+            { name: 'areaValue', label: 'Land holding', type: 'number', stepBy: 0.5, required: farmer, attrs: { min: '0', inputmode: 'decimal' } },
+            { name: 'areaUnit', label: 'Unit', type: 'select', options: ['ACRE', 'HECTARE', 'GUNTHA'].map((x) => ({ value: x, label: x.toLowerCase() })) },
+            { name: 'plotName', label: 'Farm / plot name', value: 'Main plot' },
+            { name: 'irrigationSource', label: 'Irrigation', type: 'select', options: [{ value: '', label: '-' }, ...irrigationOpts] },
+            crops.items.length
+              ? { name: 'cropId', label: 'Primary crop', type: 'select', options: [{ value: '', label: '-' }, ...opt(crops.items, 'id', 'name')] }
+              : null,
+            crops.items.length ? { name: 'season', label: 'Season', type: 'select', value: 'KHARIF', options: seasonOpts } : null,
+            crops.items.length
+              ? { name: 'sowingDate', label: 'Sowing date', type: 'date', value: localToday(), hint: 'Used only when a primary crop is chosen' }
+              : null,
+          ].filter(Boolean),
+          landDraft,
+        ),
+        submit: finish,
+        secondary: { label: 'Skip for now', submit: () => finish(null) },
+      });
+      if (!wentBack && !refused) break;
+    }
     // reopened only after a save: closing the second step leaves the person on the list
     if (saved && basic.addAnother) await create(categories, vs);
   }
   ctx.mount(root);
   await load();
+  if (startNew && root.isConnected) await create(cats.items, villages.items);
 }
 
 async function customerPage(ctx, id) {

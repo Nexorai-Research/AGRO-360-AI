@@ -99,18 +99,25 @@ export function complaintModel(tickets, { top = 8 } = {}) {
   };
 }
 
+/** What can be missing on a product. The dashboard counts with these and the product list filters with the same ones, so a link opens what it counted. */
+export const PRODUCT_GAPS = {
+  noPrice: { label: 'Without selling price', has: (p) => p.status === 'ACTIVE' && Boolean(p.sellable) && !(Number(p.sellingPrice) > 0) },
+  noReorderLevel: { label: 'Without reorder level', has: (p) => p.status === 'ACTIVE' && !(Number(p.reorderLevel) > 0) },
+  blocked: { label: 'Banned or blocked', has: (p) => p.status !== 'ARCHIVED' && Boolean(p.banned || p.saleBlocked) },
+};
+
 /** The product list: what is on sale and what is missing before it can be sold properly. Archived products are left out. */
 export function productModel(products, { top = 8 } = {}) {
   const list = (products ?? []).filter((p) => p.status !== 'ARCHIVED');
   const active = list.filter((p) => p.status === 'ACTIVE');
-  const noPrice = active.filter((p) => p.sellable && !(Number(p.sellingPrice) > 0));
+  const noPrice = list.filter(PRODUCT_GAPS.noPrice.has);
   return {
     active: active.length,
     inactive: list.length - active.length,
     missingHsn: active.filter((p) => !p.hsnCode).length,
     noPrice: noPrice.length,
-    noReorderLevel: active.filter((p) => !(Number(p.reorderLevel) > 0)).length,
-    blocked: list.filter((p) => p.banned || p.saleBlocked).length,
+    noReorderLevel: list.filter(PRODUCT_GAPS.noReorderLevel.has).length,
+    blocked: list.filter(PRODUCT_GAPS.blocked.has).length,
     byCategory: countBy(active, (p) => p.categoryName ?? 'No category', top),
     byType: countBy(active, (p) => (p.regulatedType === 'NONE' ? 'Not regulated' : words(p.regulatedType))),
     unpriced: noPrice.slice(0, top),

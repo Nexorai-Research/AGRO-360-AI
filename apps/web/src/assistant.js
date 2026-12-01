@@ -528,7 +528,8 @@ export function mountAssistant(ctx) {
     dues: async () => {
       if (!need('reports.receivables', 'viewing customer dues')) return;
       const r = await api('GET', `/reports/receivables/aging?asOn=${day(new Date())}`);
-      const rows = r.rows ?? [];
+      // a row with only an advance on account owes nothing (the same count as Home and Collections)
+      const rows = (r.rows ?? []).filter((x) => num(x.total) > 0);
       const total = Object.values(r.totals ?? {}).reduce((a, v) => a + num(v), 0);
       const top = [...rows].sort((a, b) => num(b.total) - num(a.total)).slice(0, 6);
       bot({

@@ -5117,12 +5117,19 @@ button.obs-surface.interactive:focus-visible {
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
 }
 
-/* ---- tables: a long name or code wraps inside its cell, and every column has the same gap ----------------------------------------------- */
+/* ---- tables: a long name wraps between its words, and every column has the same gap. A table short of room scrolls sideways. -------------- */
 .table-wrap th,
 .table-wrap td {
   padding: 12px 16px;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  /* break-word, not anywhere: a column is never narrowed until a word or a figure is cut in two */
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+/* an amount, a code or a date is one value (see cell-text.js) */
+.table-wrap td.atom,
+.table-wrap td .atom,
+.table-wrap td .num {
+  white-space: nowrap;
 }
 .table-wrap td {
   min-width: 4.5rem;

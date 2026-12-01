@@ -1,5 +1,6 @@
 // M06 Procurement & Suppliers screens (UC-091..110): suppliers with bank accounts and ledger, purchase orders, goods receipts, bills with the three-way match, returns and payments,
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
+import { orderLinesProblem } from '../purchase-order-rules.js';
 import { api, qs } from '../api.js';
 import {
   actionGroup,
@@ -67,6 +68,8 @@ let tab = 'dashboard';
 export async function purchasePage(ctx) {
   const root = h('div');
   const can = (p) => ctx.perms.includes(p);
+  const startNew = ctx.intent === 'new' && can('purchase.order.create'); // opened by the "Purchase order" quick action
+  if (startNew) tab = 'orders';
   const lookups = {};
   const lookup = async () => {
     const [suppliers, branches, warehouses, products, modes] = await Promise.all([
@@ -103,7 +106,7 @@ export async function purchasePage(ctx) {
         let input;
         if (f.type === 'select')
           input = h('select', { name: f.name, required: f.required }, [
-            h('option', { value: '' }, '-'),
+            h('option', { value: '' }, f.placeholder ?? '-'),
             ...f.options.map((o) => h('option', { value: o.value, selected: o.value === f.value || null }, o.label)),
           ]);
         else
@@ -245,6 +248,7 @@ export async function purchasePage(ctx) {
             } catch (x) {
               err.textContent = x.message;
               save.disabled = false;
+              requestAnimationFrame(() => err.scrollIntoView({ block: 'nearest' }));
             }
           },
         },
@@ -440,6 +444,7 @@ export async function purchasePage(ctx) {
           label: 'Supplier',
           type: 'select',
           required: true,
+          placeholder: 'Choose the supplier',
           value: po?.supplierId,
           options: opt(
             lookups.suppliers.filter((s) => s.status === 'ACTIVE'),
@@ -479,13 +484,15 @@ export async function purchasePage(ctx) {
         { name: 'expectedDate', label: 'Expected by', type: 'date', value: po?.expectedDate ?? '' },
       ],
       line: [
-        { name: 'skuId', label: 'Product', type: 'select', wide: true, options: productOptions() },
+        { name: 'skuId', label: 'Product', type: 'select', wide: true, placeholder: 'Choose the product', options: productOptions() },
         { name: 'qty', label: 'Quantity', type: 'number' },
         { name: 'rate', label: 'Rate', type: 'number' },
         { name: 'discountPct', label: 'Disc %', type: 'number' },
       ],
       rows: po ? po.lines.map((l) => ({ skuId: l.skuId, qty: qty(l.qty), rate: qty(l.rate), discountPct: qty(l.discountPct) })) : [{}],
       submit: async (val) => {
+        const problem = orderLinesProblem(val.lines);
+        if (problem) throw new Error(problem);
         const lines = val.lines.filter((l) => l.skuId).map((l) => clean({ skuId: l.skuId, qty: l.qty, rate: l.rate, discountPct: l.discountPct }));
         const b = clean({
           supplierId: val.supplierId,
@@ -499,7 +506,10 @@ export async function purchasePage(ctx) {
         else await api('POST', '/procurement/purchase-orders', { body: b });
       },
     });
-    if (v) await refresh();
+    if (v) {
+      toast(po ? 'Purchase order saved.' : 'Purchase order saved as a draft. Press Submit to send it for approval.');
+      await refresh();
+    }
   }
   async function receiveDialog(po) {
     const full = await api('GET', `/procurement/purchase-orders/${po.id}`);
@@ -715,7 +725,7 @@ export async function purchasePage(ctx) {
               h(
                 'div',
                 {},
-                h('strong', {}, orderName(p)),
+                h('strong', {}, p.number ?? 'No number yet'),
                 h(
                   'div',
                   { class: 'muted small' },
@@ -1550,4 +1560,5 @@ export async function purchasePage(ctx) {
   await lookup();
   ctx.mount(root);
   await show();
+  if (startNew && root.isConnected) await orderDialog(null); // not when the person closed the window while it was loading
 }

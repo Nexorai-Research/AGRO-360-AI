@@ -1432,6 +1432,11 @@ th,
   }
 }
 .counter-side > .pay-panel {
+  /* the panel is an <aside>: the old side-bar rules for every aside (sticky; fixed over the whole page on a narrow screen) are not for it.
+     Sticky inside this column pushed it down over the Hold button. */
+  position: static;
+  inset: auto;
+  z-index: auto;
   height: auto;
   min-height: 0;
 }
@@ -1456,6 +1461,10 @@ th,
 }
 .drawer .counter-side {
   position: static;
+}
+/* in the side window Hold sits on the left, away from the floating Ask AI button in the bottom right corner */
+.drawer .counter-side > .actions {
+  justify-content: flex-start;
 }
 /* the counter's customer box: who the bill is for, the search with its matches right under it, and the short new-customer form */
 .counter-side > .cust-box {

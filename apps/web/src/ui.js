@@ -7,6 +7,7 @@ import { isViewOnly } from './dialog-rules.js';
 import { allowedNames, fileAllowed } from './file-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
+import { JOINED_FIGURES, isAtom } from './cell-text.js';
 
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
 // so a hostile franchise name or incident note cannot inject markup (enforced by tests/integration/web-app.test.ts).
@@ -306,6 +307,17 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     if (label >= 0) foot.rows[0].cells[label].textContent = 'Total';
     for (const i of totalCols) foot.rows[0].cells[i].textContent = showAmount(shown.reduce((t, tr) => t + (Number(tr.cells[i].dataset.sort) || 0), 0));
   };
+  // a value that must not be cut in two (an amount, a code, a date) stays on one line, whether it is the whole cell or one part of it
+  for (const tr of grid.rows)
+    for (const td of tr.cells) {
+      if (td.tagName !== 'TD' || td.querySelector('input, select, textarea, button')) continue;
+      for (const el of [td, ...td.querySelectorAll('*')]) if (!el.children.length && isAtom(el.textContent)) el.classList.add('atom');
+      // a grade inside a product name ("NPK 10-26-26 50kg") is not broken at its hyphens either
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      const joined = [];
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (JOINED_FIGURES.test(n.nodeValue) && !isAtom(n.nodeValue)) joined.push(n);
+      for (const n of joined) n.replaceWith(...n.nodeValue.split(JOINED_FIGURES).map((part, i) => (i % 2 ? h('span', { class: 'atom' }, part) : part)));
+    }
   // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   let view = () => {}; // set below: re-applies the search text and the page after any change
@@ -1229,9 +1241,11 @@ export function searchableSelect(select, { placeholder = 'Type to search', openO
 /**
  * `warn(values)` may return a sentence (or a promise of one) when the entry is allowed but unusual; the person must confirm it before `submit` runs.
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
- * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
+ * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost. It is always scrolled into view; an
+ * error with a `field` property is shown right under that field (a hidden one is revealed). `openError` shows such an error as soon as the dialog opens.
+ * `back: { label, onBack(values) }` adds a button that hands over what is typed and closes the dialog (the previous step of a wizard).
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary }) {
+export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary, back, openError }) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
@@ -1377,6 +1391,18 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       resolve(val);
     };
     const save = h('button', { type: 'submit', class: 'btn primary' }, submitLabel);
+    // A long form scrolls: an error left at its end is out of view and the button then looks dead. It goes under the field it is about and is brought into view.
+    const showError = (x) => {
+      const i = fields.findIndex((f) => f.name === x.field);
+      err.textContent = friendlyFieldErrors(x.message, fields, inputs);
+      if (i >= 0) {
+        rows[i].hidden = false;
+        rows[i].after(err);
+        inputs[x.field].setAttribute('aria-invalid', 'true');
+        inputs[x.field].focus?.({ preventScroll: true });
+      } else form.querySelector('.form-body').append(err);
+      requestAnimationFrame(() => err.scrollIntoView({ block: 'center' }));
+    };
     // `secondary: { label, submit(values) }` adds a button that skips validation of the form's own required fields and runs `submit` instead ("Skip for now")
     let skipFlag = false;
     const skip = secondary
@@ -1406,6 +1432,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           save.disabled = true;
           if (skip) skip.disabled = true;
           err.textContent = '';
+          for (const el of Object.values(inputs)) el.removeAttribute('aria-invalid');
           try {
             const v = read();
             if (skipping) {
@@ -1429,7 +1456,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             if (submit) await submit(v);
             close(v);
           } catch (x) {
-            err.textContent = friendlyFieldErrors(x.message, fields, inputs);
+            showError(x);
             save.disabled = false;
             if (skip) skip.disabled = false;
           }
@@ -1442,6 +1469,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         { class: 'actions sticky' },
         // a view-only dialog has one way out: its Close button (Esc still works)
         isViewOnly({ submitLabel, fields, submit, secondary }) ? null : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
+        back ? h('button', { type: 'button', class: 'btn', onClick: () => (back.onBack(read()), close(null)) }, back.label) : null,
         skip,
         save,
       ),
@@ -1454,6 +1482,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
     if (onOpen) onOpen({ form, inputs, rows: Object.fromEntries(fields.map((f, i) => [f.name, rows[i]])) });
     // the first plain box gets the cursor; a searchable list is skipped, because focusing it opens its list and the dialog would shift under the Cancel button
     form.querySelector('input:not([type=hidden]):not(.combo-input):not(.tag-input),select:not(.combo-value),textarea')?.focus();
+    if (openError) showError(openError);
   });
 }
 
