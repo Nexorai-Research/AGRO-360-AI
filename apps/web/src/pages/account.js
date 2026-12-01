@@ -2,6 +2,7 @@
 import { api } from '../api.js';
 import { claims, logout } from '../auth.js';
 import { getLang, LANGS } from '../i18n.js';
+import { LOOK_PERMISSION, shopLookPicker } from '../platform-ui.js';
 import { plainText, action, badge, confirmDialog, fmtDate, formDialog, setDatePrefs, h, page, place, section, table, toast } from '../ui.js';
 import { accountDashboard } from './setup-dashboards.js';
 import { viewSwitch } from './view-switch.js';
@@ -84,6 +85,7 @@ export async function accountPage(ctx) {
         section(
           'Preferences',
           form,
+          ctx.perms.includes(LOOK_PERMISSION) ? shopLookPicker(ctx.userSub) : null,
           h('p', { class: 'muted small' }, 'Language here and in the box at the top of the page are the same setting.'), // AUX-107
           action(
             'Save preferences',

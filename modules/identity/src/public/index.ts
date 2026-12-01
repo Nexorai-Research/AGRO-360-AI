@@ -2,7 +2,7 @@
 // Ports: access resolution (permissions + branch scope for the request gate), role limits and approvals (called by domain services), the system-role
 // provisioner (registered in M01's ProvisionerRegistry) and the BranchDirectory port (implemented by M03).
 
-export { resolveSubjectAccess, identityProvisioner } from '../application/access.ts';
+export { resolveSubjectAccess, identityProvisioner, OPT_IN_PERMISSIONS } from '../application/access.ts';
 export type { BranchDirectory, SubjectAccess } from '../application/access.ts';
 export {
   createFirstAdmin,

@@ -4,7 +4,7 @@
 // filters narrow what is on screen without asking the server again.
 import { actionLabel } from '../admin-labels.js';
 import { api, apiBlob, apiText, qs } from '../api.js';
-import { action, confirmDialog, downloadBlob, formDialog, h, sendHandoff, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, downloadBlob, fmtDate, formDialog, h, sendHandoff, table, toast } from '../ui.js';
 import { dateRange, localDay, modal, plain, put, saveText, textOrNull } from './compliance-ui.js';
 import { tabbed } from './crm-admin.js';
 import { branchOptions } from './hr-ui.js';
@@ -3275,7 +3275,7 @@ export async function platformDashboardPage(ctx) {
     h(
       'div',
       { class: 'page' },
-      h('header', { class: 'page-head' }, h('h1', {}, 'Platform dashboard'), h('p', { class: 'muted' }, 'Franchises, plans and usage across the platform.')),
+      h('header', { class: 'page-head' }, h('h1', {}, 'Platform dashboard'), h('p', { class: 'muted' }, 'Franchises and usage across the platform.')),
       body,
     ),
   );
@@ -3293,10 +3293,27 @@ export async function platformDashboardPage(ctx) {
           ['Being set up', d.franchises.draft],
           ['New this month', d.growth.newThisMonth],
           ['New last month', d.growth.newLastMonth],
-        ].map(([label, v]) => h('div', { class: 'tile' }, h('span', { class: 'tile-label' }, label), h('span', { class: 'tile-value num' }, String(v)))),
+        ].map(([label, v]) =>
+          h(
+            'a',
+            { class: 'tile tile-link', href: '#/franchises' },
+            h('span', { class: 'tile-label' }, label),
+            h('span', { class: 'tile-value num' }, String(v)),
+          ),
+        ),
       ),
-      h('h3', {}, 'Plans in use'),
-      table([text$('Plan', 'plan'), text$('Franchises', 'franchises')], d.plans, 'No active franchises.', { tools: false }),
+      h(
+        'section',
+        { class: 'card start-here' },
+        h('h3', {}, 'Start here'),
+        h(
+          'ol',
+          {},
+          h('li', {}, h('a', { href: '#/franchises' }, 'Create a franchise'), ' (New franchise on the Franchises screen).'),
+          h('li', {}, h('a', { href: '#/franchise-access' }, 'Choose what it can use'), ' (Access control).'),
+          h('li', {}, h('a', { href: '#/franchises' }, 'Share the login'), ' ID and one-time password with the owner.'),
+        ),
+      ),
       h('h3', {}, 'Usage this month'),
       table(
         [col('Measure', (r) => plain(String(r.metric).replace('limit.', ''))), text$('Total', 'total'), text$('Franchises', 'franchises')],
@@ -3313,12 +3330,17 @@ export async function platformDashboardPage(ctx) {
       ),
       h('h3', {}, 'Newest franchises'),
       table(
-        [text$('Code', 'code'), text$('Name', 'name'), col('Status', (r) => plain(r.status)), col('Created', (r) => r.createdAt.slice(0, 10))],
+        [
+          text$('Code', 'code'),
+          text$('Name', 'name'),
+          col('Status', (r) => badge(r.status, { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' }[r.status])),
+          col('Created', (r) => fmtDate(r.createdAt.slice(0, 10))),
+        ],
         d.recentFranchises,
         '',
         { tools: false },
       ),
-      ...d.unavailable.map((u) => h('p', { class: 'muted' }, `${u.label}: not available. ${u.reason}`)),
+      ...d.unavailable.map((u) => h('p', { class: 'muted' }, `${u.label}: not available yet.`)),
     );
   } catch (e) {
     put(body, h('p', { class: 'form-error' }, e.message));

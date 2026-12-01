@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { createReadCache, dataVersion } from '../read-cache.js';
 import { duesModel } from '../collections-model.js';
-import { fmtDate, h, sendHandoff, toast } from '../ui.js';
+import { fmtDate, h, onPlatform, sendHandoff, toast } from '../ui.js';
 import { paidWords } from '../invoice-board-model.js';
 import { ico } from '../icons.js';
 import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
@@ -154,8 +154,13 @@ function sparkline(series) {
 function hoverTip(wrap) {
   const tip = h('div', { class: 'pd-tip', role: 'status', hidden: true });
   wrap.append(tip);
+  const onScroll = () => {
+    tip.hidden = true;
+    document.removeEventListener('scroll', onScroll, true);
+  };
   return {
     show(title, rows, e, target, hint) {
+      if (onPlatform()) document.addEventListener('scroll', onScroll, { capture: true, passive: true });
       tip.replaceChildren(
         h('strong', {}, title),
         ...rows.map(([k, v]) => h('span', {}, k, ' ', h('b', {}, v))),

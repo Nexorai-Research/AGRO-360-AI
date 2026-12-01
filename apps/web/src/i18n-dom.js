@@ -4,6 +4,9 @@
 // A phrase with a hole ("Invoice {0} - total {1}") matches any text of that shape and keeps the values. API errors such as "Mobile: must be 10-10 characters; Name: is required"
 // are translated part by part.
 
+/** The platform console has words of its own (src/i18n/platform/<code>.js); the shops' dictionaries stay as they are. */
+const onPlatform = () => typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('platform-console'));
+
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE', 'NOSCRIPT']);
 const ATTRS = ['placeholder', 'title', 'aria-label', 'alt', 'data-label'];
 const escapeRe = (s) => s.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');
@@ -71,7 +74,7 @@ export function makeTranslator(dict) {
     const sentences = core.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
     if (sentences.length > 1) out = sentences.map((s) => lookup(s) ?? pieces(s) ?? s).join(' ');
     else {
-      const sep = [' - ', ' · '].find((x) => core.includes(x));
+      const sep = (onPlatform() ? [' - ', ' · ', ' › '] : [' - ', ' · ']).find((x) => core.includes(x));
       const code = /^([A-Z]*[0-9][A-Z0-9-/]*)\s+([A-Z].*)$/.exec(core);
       if (sep) out = core.split(sep).map(one).join(sep);
       else if (code) out = `${code[1]} ${one(code[2])}`;
@@ -181,8 +184,11 @@ export async function useLanguage(lang) {
     try {
       const mod = await import(`./i18n/${lang}.js`);
       if (mine !== turn) return false;
+      const extra = await import(`./i18n/platform/${lang}.js`).catch(() => null);
+      if (mine !== turn) return false;
       const t = makeTranslator(mod.D ?? {});
-      if (t.size) translator = t;
+      const own = extra ? makeTranslator({ ...mod.D, ...extra.D }) : null;
+      if (t.size) translator = own ? { size: t.size, tr: (text) => (onPlatform() ? own : t).tr(text) } : t;
     } catch {
       if (mine !== turn) return false;
       translator = null; // no dictionary for this language: the screens stay English

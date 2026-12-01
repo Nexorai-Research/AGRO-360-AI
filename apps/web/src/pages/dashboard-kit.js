@@ -1,7 +1,7 @@
 // The pieces every area dashboard is built from (Collections, Inventory, Purchases, Sales, Staff): headline tiles, cards, ranked bars and the to-do list.
 // They draw with the Home dashboard's styles; a tile or row that leads somewhere is a button, because it switches a tab on the same screen.
 import { barsTellNothing } from '../chart-model.js';
-import { h, money } from '../ui.js';
+import { h, money, onPlatform } from '../ui.js';
 import { ico } from '../icons.js';
 import { rankList } from './home.js';
 
@@ -53,7 +53,7 @@ export function bars(rows, { empty, open, warm = false, rank = true }) {
   return rankList(rows, {
     warm,
     rank,
-    tip: (r) => [r.name, r.details ?? [['Value', r.shown]], r.open || open ? 'Click to open' : ''],
+    tip: (r) => [r.name, r.details ?? [[onPlatform() ? 'Count' : 'Value', r.shown]], r.open || open ? 'Click to open' : ''],
     pick: (r) => (r.open ?? open)?.(),
     label: (r) => `${r.name}: ${r.shown}`,
   });

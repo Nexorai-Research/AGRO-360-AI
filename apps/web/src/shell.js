@@ -1,6 +1,6 @@
 // Shell pieces shared by every screen: grouped navigation, breadcrumbs, command palette (Ctrl/Cmd+K) and the Access Denied state.
 // Like the rest of the web app this only shapes the screen - the API authorises every call itself.
-import { h } from './ui.js';
+import { h, onPlatform } from './ui.js';
 import { ico } from './icons.js';
 import { dateLocales, t } from './i18n.js';
 import { replaceable } from './replaceable.js';
@@ -66,6 +66,7 @@ const ICONS = {
   settings: 'sliders',
   configuration: 'sliders',
   franchises: 'store',
+  'franchise-access': 'shield',
   plans: 'clipboard',
   audit: 'file',
 };
@@ -133,8 +134,8 @@ export function renderNav(nav, routes, current) {
       ),
     );
   for (const g of groupRoutes(rest)) {
-    if (g.items.length === 1) {
-      items.push(link(g.items[0], { class: 'nav-top' }));
+    if (g.items.length === 1 || g.name === 'Platform') {
+      items.push(...g.items.map((x) => link(x, { class: 'nav-top' })));
       continue;
     }
     const active = !!current && g.items.some((x) => x.path === current.path);
@@ -253,7 +254,7 @@ export function commandPalette(routes, go) {
               h('button', { type: 'button', onClick: () => pick(r) }, h('span', {}, t(r.label)), h('small', {}, t(r.group ?? 'General'))),
             ),
           )
-        : [h('li', { class: 'muted' }, 'No matching screen')]),
+        : [h('li', { class: 'muted' }, onPlatform() ? 'No screen has that name. This search finds screens only.' : 'No matching screen')]),
     );
   };
   const close = () => dlg.open && dlg.close();
@@ -299,7 +300,7 @@ export function commandPalette(routes, go) {
 }
 
 /** Header tools: clock (in the user's own timezone), language, fullscreen, theme, GST calculator. */
-export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalculator }) {
+export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalculator, design = null }) {
   const clock = h('span', { class: 'clock', 'aria-hidden': 'true' });
   const tick = () => {
     const fmt = { hour: '2-digit', minute: '2-digit' };
@@ -347,7 +348,7 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalc
         ico('calculator'),
       )
     : null;
-  return h('div', { class: 'tools' }, clock, sel, full, theme, calc);
+  return h('div', { class: 'tools' }, clock, sel, full, theme, design, calc);
 }
 
 /** Signs the user out after `ms` without any keyboard, mouse or touch activity (the reference rule is 30 minutes). Checked against the clock, so a sleeping laptop cannot outlive it. */

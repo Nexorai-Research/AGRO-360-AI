@@ -2,8 +2,9 @@
 // the screen opens on; the screen's own tab (Roles, Users, ...) is beside it.
 import { h } from '../ui.js';
 
-export function viewSwitch(label, redraw) {
-  let shown = 'dashboard';
+// a screen that names its summary tab (the platform console) lists its records first and opens on them
+export function viewSwitch(label, redraw, summary) {
+  let shown = summary ? 'screen' : 'dashboard';
   const go = (key) => {
     shown = key;
     return redraw();
@@ -19,8 +20,15 @@ export function viewSwitch(label, redraw) {
         'div',
         { class: 'tabs', role: 'tablist' },
         [
-          ['dashboard', 'Dashboard'],
-          ['screen', label],
+          ...(summary
+            ? [
+                ['screen', label],
+                ['dashboard', summary],
+              ]
+            : [
+                ['dashboard', 'Dashboard'],
+                ['screen', label],
+              ]),
         ].map(([key, text]) =>
           h(
             'button',

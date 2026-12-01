@@ -69,6 +69,11 @@ export class KeycloakAdmin implements IdentityProvider {
     return { sub };
   }
 
+  async emailExists(email: string): Promise<boolean> {
+    const found = (await this.call('GET', `/users?email=${encodeURIComponent(email.toLowerCase())}&exact=true`)).data as Json[];
+    return found.length > 0;
+  }
+
   async sendInvite(sub: string): Promise<void> {
     await this.call('PUT', `/users/${sub}/execute-actions-email?lifespan=259200`, ['UPDATE_PASSWORD']); // 72 hours (UC-004 invite validity)
   }

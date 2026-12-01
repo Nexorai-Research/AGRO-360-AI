@@ -80,7 +80,7 @@ export async function franchiseAccessPage(ctx) {
       },
       note: c.restricted
         ? 'Only what is switched on here can be used by this franchise and its people. Turning something off hides it from them at once.'
-        : 'This franchise has not been restricted yet, so it can use everything. Saving turns the list on: from then on only what is ticked is available to it.',
+        : 'This franchise has not been restricted yet, so it can use everything (a new franchise starts with only the Administration menu and Settings). Saving turns the list on: from then on only what is ticked is available to it.',
       onSave: async (codes) => {
         await api('PUT', `/platform/franchises/${c.franchise.id}/access`, { body: { permissions: codes } });
       },
@@ -88,7 +88,7 @@ export async function franchiseAccessPage(ctx) {
     });
   }
 
-  const view = viewSwitch('Access', () => draw());
+  const view = viewSwitch('Access', () => draw(), 'Access summary');
   const SUBTITLE =
     'Choose a franchise, then switch on the menus, pages and features it should get. There are no plans: a franchise sees exactly what you give it here.';
   const openOne = async (id) => {

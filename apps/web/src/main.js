@@ -2,8 +2,8 @@
 // Which menus appear depends on the token (platform operator vs franchise user) and the permissions the API reports for the user.
 // This only shapes the screen; the API authorises every call itself.
 import { api } from './api.js';
-import { claims, init, login, logout, signedIn } from './auth.js';
-import { applyFieldRules, clear, confirmDialog, h, setDatePrefs, toast } from './ui.js';
+import { claims, init, login, logout, signedIn, takeSignOutNotice } from './auth.js';
+import { applyFieldRules, clear, confirmDialog, h, mayLeave, setDatePrefs, toast } from './ui.js';
 import { ico } from './icons.js';
 import { openDrawer } from './drawer.js';
 import { LANGS, getLang, setLang, storedLang, t } from './i18n.js';
@@ -12,6 +12,7 @@ import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
 import { menuResizer } from './menu-width.js';
+import { applyPlatformUi, applyShopLook, LOOK_PERMISSION, uiStyleButton } from './platform-ui.js';
 import { watchToolbars } from './toolbar-merge.js';
 import { watchTabRows } from './tabs-scroll.js';
 import { watchEmptyLists } from './empty-hint.js';
@@ -168,6 +169,8 @@ startParallax(); // scroll parallax for the landing page and every screen's titl
 mountScene().catch(() => {}); // the flat three.js background; without WebGL the plain flat page stays
 
 function signInScreen(message) {
+  document.body.classList.remove('platform-console');
+  applyPlatformUi(false);
   clear(app);
   app.append(landing({ message, onSignIn: () => login(), onTheme: applyTheme }));
 }
@@ -195,10 +198,12 @@ async function start() {
   } catch (e) {
     problem = e.message;
   }
-  if (!ok || !signedIn()) return signInScreen(problem);
+  if (!ok || !signedIn()) return signInScreen(problem ?? takeSignOutNotice());
 
   const c = claims();
   const isPlatform = Array.isArray(c?.roles) && c.roles.some((r) => r === 'platform_admin' || r === 'platform_support');
+  document.body.classList.toggle('platform-console', Boolean(isPlatform)); // platform.css: every rule there needs this class
+  applyPlatformUi(Boolean(isPlatform)); // which of its two designs
   const allRoutes = isPlatform ? PLATFORM_ROUTES : TENANT_ROUTES;
   let routes = allRoutes;
   let who = c?.preferred_username ?? c?.sub ?? 'user';
@@ -233,6 +238,8 @@ async function start() {
       return signInScreen(`Your account cannot use the application: ${e.message}`);
     }
   }
+  // the look this person chose on My account, for a franchise that has been given the choice; everyone else keeps the green look
+  if (!isPlatform && perms.includes(LOOK_PERMISSION)) applyShopLook(c?.sub);
 
   if (menuConfig) {
     const lang = getLang();
@@ -281,6 +288,7 @@ async function start() {
       languages: LANGS,
       lang: getLang(),
       onTheme: applyTheme,
+      design: isPlatform ? uiStyleButton() : null,
       onCalculator: perms.includes('tax.gst_calculator.use') ? openGstCalculator : null,
       onLang: (l) => {
         setLang(l);
@@ -364,6 +372,28 @@ async function start() {
   );
   clear(app);
   app.append(shell);
+  // platform.css: what sticks to the top of a long screen sticks below whatever is fixed there: the top menu, or the header above a side menu
+  if (isPlatform) {
+    const head = shell.querySelector('.brandbar');
+    const sizes = new ResizeObserver(() => {
+      const alongTop = navbar.offsetWidth > shell.clientWidth / 2;
+      const fixed = alongTop ? navbar.offsetHeight : navbar.offsetWidth ? head.offsetHeight : 0;
+      shell.style.setProperty('--p-head-h', `${head.offsetHeight}px`);
+      shell.style.setProperty('--p-menu-h', `${fixed}px`);
+    });
+    sizes.observe(navbar);
+    sizes.observe(head);
+  }
+  if (isPlatform)
+    replaceable('platform-column-menu', () => {
+      const close = (e) => {
+        if (e.type === 'keydown' && e.key !== 'Escape') return;
+        for (const d of document.querySelectorAll('details.col-picker[open]')) if (e.type === 'keydown' || !d.contains(e.target)) d.open = false;
+      };
+      document.addEventListener('keydown', close);
+      document.addEventListener('click', close);
+      return () => (document.removeEventListener('keydown', close), document.removeEventListener('click', close));
+    });
   // Validation by field name on every box the screens and dialogs draw (mobile, e-mail, PIN, GSTIN, amounts, percentages, no future dates for past events).
   document.querySelectorAll('.ai-fab, .ai-panel').forEach((n) => n.remove()); // a repaint (language change) mounts a fresh assistant
   if (!isPlatform)
@@ -441,8 +471,9 @@ async function start() {
   }
   if (!isPlatform) startTelemetry();
   replaceable('shell-route', () => {
-    window.addEventListener('hashchange', route);
-    return () => window.removeEventListener('hashchange', route);
+    const onAddress = (e) => mayLeave(e) && route();
+    window.addEventListener('hashchange', onAddress);
+    return () => window.removeEventListener('hashchange', onAddress);
   });
   paint(document.documentElement.dataset.themeChoice);
   await route();

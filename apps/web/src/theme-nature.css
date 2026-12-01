@@ -1,4 +1,5 @@
 /* AGRO 360 AI - nature theme: sage canvas with a dot grid, forest side menu, frosted panels, pastel quick actions, white figure cards.
+   Under body.shop-soft (the "Blue look", shop-soft.css) the background, header and menu here are left out; the dashboard colouring stays.
    Loaded last. Both themes share these rules; only the --nt-* colours (and the quick action hues) differ.
    flat.css switches every shadow and blur off with !important, so the few surfaces here that use them say !important too; every other screen stays flat.
    No font or padding on menu links: the --nav-* tokens in styles.css own those. */
@@ -51,12 +52,12 @@
 }
 
 /* ---- canvas: base colour and dot grid, with the two glows on their own layer so only they move ------------------------------------- */
-:root:root body:has(.topshell)::before {
+:root:root body:not(.shop-soft):has(.topshell)::before {
   background:
     radial-gradient(var(--nt-dot) 0.8px, transparent 0.8px) 0 0 / 20px 20px,
     linear-gradient(160deg, var(--nt-canvas-1), var(--nt-canvas-2));
 }
-:root:root body:has(.topshell)::after {
+:root:root body:not(.shop-soft):has(.topshell)::after {
   content: '';
   position: fixed;
   inset: 0;
@@ -73,28 +74,28 @@
   }
 }
 /* the drifting shapes would sit on top of the dot grid */
-:root:root body:has(.topshell) .flat-scene {
+:root:root body:not(.shop-soft):has(.topshell) .flat-scene {
   display: none;
 }
 
 /* ---- header -------------------------------------------------------------------------------------------------------------------------- */
-:root:root .topshell .brandbar {
+:root:root body:not(.shop-soft) .topshell .brandbar {
   background: var(--nt-header);
   border-top-color: #15804b;
   -webkit-backdrop-filter: blur(10px) !important;
   backdrop-filter: blur(10px) !important;
 }
-:root:root .topshell .who-top {
+:root:root body:not(.shop-soft) .topshell .who-top {
   padding: 5px 6px 5px 16px;
   border-radius: 999px;
   background: var(--nt-badge);
   color: #fff;
 }
-:root:root .topshell .who-top b {
+:root:root body:not(.shop-soft) .topshell .who-top b {
   color: #fff;
 }
 /* a dark symbol on the gold: a white one was too faint to see */
-:root:root .topshell .who-top .power {
+:root:root body:not(.shop-soft) .topshell .who-top .power {
   display: grid;
   place-items: center;
   width: 34px;
@@ -104,16 +105,16 @@
   color: #2c3a35;
   transition: background-color 0.2s ease;
 }
-:root:root .topshell .who-top .power:hover {
+:root:root body:not(.shop-soft) .topshell .who-top .power:hover {
   background: #facc15;
 }
 
 /* ---- menu: forest slate, along the top or down the side ------------------------------------------------------------------------------ */
-:root:root .topshell .navbar {
+:root:root body:not(.shop-soft) .topshell .navbar {
   background: linear-gradient(180deg, var(--nt-menu-1), var(--nt-menu-2));
   color: #f0f7f4;
 }
-:root:root .topshell .navbar .nav-home[aria-current='page'] {
+:root:root body:not(.shop-soft) .topshell .navbar .nav-home[aria-current='page'] {
   background: rgba(255, 255, 255, 0.16);
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 12px;

@@ -3,7 +3,7 @@
 //  - on the platform console (franchise-access.js): pick a franchise, then switch on or off what the whole franchise may use (this replaces choosing a plan).
 // The editor shows the menus of the header with a switch each, then pages and single features, with search and a save bar.
 import { api, qs } from '../api.js';
-import { badge, h, toast } from '../ui.js';
+import { badge, confirmDialog, h, onPlatform, setLeaveCheck, toast } from '../ui.js';
 
 // ---- the menus, their pages and the permission areas that belong to them ------------------------------------------------------------------------------
 const MODULES = [
@@ -43,14 +43,47 @@ const AREAS = {
   hr: ['Staff & payroll', 'Staff and payroll'],
 };
 const placeOf = (code) => {
+  if (code.startsWith('org.screen_look')) return ['Setup', 'Screen look']; // its own card, so it is easy to find
   const area = code.split('.')[0];
   if (area === 'org') return code.startsWith('org.document') ? ['Administration', 'Documents'] : ['Setup', 'Settings and configuration'];
   return AREAS[area] ?? ['Other features', 'Other'];
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // codes whose automatic name would read badly
-const FEATURE_NAMES = { 'tax.gst_calculator.use': 'Use the GST calculator (button in the top bar)' };
-const featureName = (code) => FEATURE_NAMES[code] ?? cap(code.split('.').slice(1).join(' ').replace(/[_-]+/g, ' '));
+const FEATURE_NAMES = {
+  'tax.gst_calculator.use': 'Use the GST calculator (button in the top bar)',
+  'org.screen_look.choose': 'Let people choose their screen look (Green or Blue)',
+};
+const SHORT_WORDS = { pos: 'billing counter', uom: 'units' };
+const shortName = (code) =>
+  code
+    .split('.')
+    .slice(1)
+    .join(' ')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b(pos|uom)\b/g, (w) => SHORT_WORDS[w]);
+// the platform console reads the names with no screen around them to explain them: the verb comes first, a bare verb gets its object, short forms are written out
+const VERBS =
+  /^(manage|view|create|update|approve|reverse|cancel|print|export|import|verify|assign|override|deactivate|allocate|review|lock|pay|prepare|decide|report|use)$/;
+// words that describe the thing and so come before it: "discount unlimited" -> "Unlimited discount", "leave self" -> "Own leave"
+const QUALIFIERS = { unlimited: 'unlimited', restricted: 'restricted', self: 'own' };
+const OBJECTS = { pricing: 'price lists', product: 'products', receipt: 'receipts', purchase: 'purchases', inventory: 'stock', sales: 'invoices' };
+const LONG_WORDS = { rcm: 'reverse charge', grn: 'goods receipt', dayend: 'day end', followup: 'follow-up', config: 'configuration' };
+const fullName = (code) => {
+  const words = shortName(code)
+    .replace(/\b(rcm|grn|dayend|followup|config)\b/g, (w) => LONG_WORDS[w])
+    .split(' ');
+  if (words.length > 1 && QUALIFIERS[words.at(-1)]) words.unshift(QUALIFIERS[words.pop()]);
+  if (!VERBS.test(words.at(-1))) return words.join(' ');
+  const verb = words.pop();
+  if (words.join(' ') === 'restricted') words.push('ingredients'); // the only restricted list there is
+  return [verb, ...(words.length ? words : [OBJECTS[code.split('.')[0]] ?? code.split('.')[0]])].join(' ');
+};
+/** The shop's own wording, as it was. */
+const shopName = (code) => code.split('.').slice(1).join(' ').replace(/[_-]+/g, ' ');
+const featureName = (code) => FEATURE_NAMES[code] ?? cap(onPlatform() ? fullName(code) : shopName(code));
+/** Some descriptions carry the number of the requirement or design they came from, e.g. "(UC-114)", "(D2704 section 10)": not for people to read. */
+const plainDescription = (text) => text.replace(/\s*\((?:UC-|D\d{3,})[^)]*\)/g, '');
 
 /**
  * The editor. Options:
@@ -86,6 +119,57 @@ export function accessEditor({ catalogue, effective, origin = () => '', lockedWh
   const bar = h('div', { class: 'rp-savebar', hidden: true });
   const menuSwitches = [];
   const pageSwitches = [];
+
+  // Changes that are not saved are lost when the editor is left: ask first (a link, another franchise or tab), and let the browser ask on reload or close.
+  const unsaved = () => bar.isConnected && !bar.hidden;
+  let asking = false;
+  const ask = async () => {
+    asking = true;
+    try {
+      return await confirmDialog('Leave without saving?', 'The access changes you made are not saved yet.', 'Leave without saving');
+    } finally {
+      asking = false;
+    }
+  };
+  const stopWatching = () => {
+    setLeaveCheck(null);
+    document.removeEventListener('click', onLeaveClick, true);
+    window.removeEventListener('beforeunload', onUnload);
+  };
+  async function onLeaveClick(e) {
+    if (!unsaved()) return;
+    // links, Back and the screen search change the address (onAddress); these two redraw the page without doing so
+    const way = e.target.closest?.('.ac-side button, .tabs button');
+    if (!way) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!(await ask())) return;
+    bar.hidden = true;
+    way.click();
+  }
+  // Asked by the router: the address is put back at once, and only a "yes" goes on to the new one.
+  function onAddress(e) {
+    if (!unsaved()) return true;
+    const target = location.hash;
+    history.pushState(null, '', new URL(e.oldURL).hash || '#/franchise-access');
+    if (!asking)
+      ask().then((yes) => {
+        if (!yes) return;
+        bar.hidden = true;
+        location.hash = target;
+      });
+    return false;
+  }
+  function onUnload(e) {
+    if (unsaved()) e.preventDefault();
+  }
+  window.__agroAccessGuard?.(); // one editor at a time: drop the watch of the one drawn before
+  if (onPlatform()) {
+    window.__agroAccessGuard = stopWatching;
+    setLeaveCheck(onAddress);
+    document.addEventListener('click', onLeaveClick, true);
+    window.addEventListener('beforeunload', onUnload);
+  }
 
   const setMany = (codes, value) => {
     for (const c of codes) {
@@ -172,7 +256,7 @@ export function accessEditor({ catalogue, effective, origin = () => '', lockedWh
             'span',
             { class: 'rp-item-text' },
             h('strong', {}, featureName(p.code)),
-            h('small', { class: 'muted' }, p.description ?? p.code),
+            h('small', { class: 'muted' }, onPlatform() ? plainDescription(p.description ?? p.code) : (p.description ?? p.code)),
             from ? h('em', { class: `ac-origin ${from.startsWith('Extra') ? 'plus' : from.startsWith('Taken') ? 'minus' : ''}` }, from) : null,
           ),
           box,
@@ -211,7 +295,9 @@ export function accessEditor({ catalogue, effective, origin = () => '', lockedWh
         h('button', { type: 'button', class: 'btn primary', onClick: save }, 'Save access'),
       ),
     );
-    subtitle.textContent = `${head.subtitle} · ${[...draft].filter((c) => byCode.get(c)?.enabled).length} of ${total} features on`;
+    const on = `${[...draft].filter((c) => byCode.get(c)?.enabled).length} of ${total} features on`;
+    if (onPlatform()) subtitle.replaceChildren(h('span', {}, head.subtitle), ' · ', h('span', {}, on));
+    else subtitle.textContent = `${head.subtitle} · ${on}`;
     paintModules();
     paintBody();
   }
@@ -219,6 +305,7 @@ export function accessEditor({ catalogue, effective, origin = () => '', lockedWh
     e.currentTarget.disabled = true;
     try {
       await onSave([...draft]);
+      bar.hidden = true; // saved: nothing to warn about
       toast('Access saved. It applies on the next request.');
       onSaved();
     } catch (err) {

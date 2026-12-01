@@ -1,0 +1,183 @@
+/* The "Blue look" a franchise user can pick on My account > Preferences: the platform console's soft design on the franchise screens.
+   EVERY rule needs body.shop-soft. Dashboard colouring (welcome banner, quick actions, figure cards, charts) and the brand and status colours are
+   left exactly as they are: this sheet changes the background, header, menu and the shape and shadow of things.
+   (theme-nature.css leaves its background, header and menu out under body.shop-soft; flat.css switches shadows off with !important.) */
+
+:root:has(body.shop-soft) {
+  --bg: #e6ede9;
+}
+:root[data-theme='dark']:has(body.shop-soft) {
+  --bg: #131d18;
+}
+:root body.shop-soft {
+  --bg: #e6ede9;
+  --surface: #ecf3ef;
+  --glass: var(--surface);
+  --glass-strong: var(--surface);
+  --glass-solid: var(--surface);
+  --field: #e3eae6;
+  --lo: rgba(120, 144, 130, 0.38);
+  --hi: rgba(255, 255, 255, 0.95);
+  --raise: 8px 8px 18px var(--lo), -8px -8px 18px var(--hi);
+  --raise-sm: 3px 3px 8px var(--lo), -3px -3px 8px var(--hi);
+  --press: inset 3px 3px 7px var(--lo), inset -3px -3px 7px var(--hi);
+  --soft-r: 12px;
+  --soft-r-lg: 18px;
+}
+:root[data-theme='dark'] body.shop-soft {
+  --bg: #131d18;
+  --surface: #17231d;
+  --field: #111a15;
+  --lo: rgba(0, 0, 0, 0.55);
+  --hi: rgba(255, 255, 255, 0.05);
+}
+:root:root body.shop-soft:has(.topshell)::before {
+  background: var(--bg);
+}
+:root:root body.shop-soft:has(.topshell) .flat-scene {
+  display: none;
+}
+
+/* ---- header and blue menu ------------------------------------------------------------------------------------------------------------ */
+:root:root body.shop-soft .topshell .brandbar {
+  background: var(--surface);
+  border-top-color: #1565c0;
+}
+:root:root[data-theme='dark'] body.shop-soft .topshell .brandbar {
+  border-top-color: #2d7be5;
+}
+:root:root body.shop-soft .topshell .navbar {
+  background: #1e73d8;
+  color: #fff;
+  box-shadow: 0 6px 14px rgba(13, 71, 161, 0.28) !important;
+}
+:root:root body.shop-soft .topshell .navbar .nav-home[aria-current='page'],
+:root:root body.shop-soft .topshell:not(.sidemenu) .topnav > a[aria-current='page'],
+:root:root body.shop-soft .topshell:not(.sidemenu) .topnav > .nav-top[aria-current],
+:root:root body.shop-soft .topshell:not(.sidemenu) .topnav > .dd > .nav-top[aria-current] {
+  color: #fff;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: var(--soft-r);
+}
+:root:root body.shop-soft .topshell .navbar a:focus-visible,
+:root:root body.shop-soft .topshell .navbar button:focus-visible {
+  outline: 2px solid #fff !important;
+}
+@media (min-width: 901px) {
+  :root:root body.shop-soft .sidemenu .navbar {
+    border-right: 0;
+    scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+    box-shadow: 6px 0 16px rgba(13, 71, 161, 0.28) !important;
+  }
+  :root:root body.shop-soft .sidemenu .topnav > a,
+  :root:root body.shop-soft .sidemenu .topnav > .nav-top,
+  :root:root body.shop-soft .sidemenu .topnav > .dd > .nav-top,
+  :root:root body.shop-soft .sidemenu .topnav .dd-menu a {
+    color: #fff;
+    border-radius: var(--soft-r);
+  }
+  :root:root body.shop-soft .sidemenu .topnav .nav-ico,
+  :root:root body.shop-soft .sidemenu .topnav .dd-menu a .nav-ico,
+  :root:root body.shop-soft .sidemenu .topnav .caret {
+    color: #fff;
+  }
+  :root:root body.shop-soft .sidemenu .topnav > a:hover,
+  :root:root body.shop-soft .sidemenu .topnav > .nav-top:hover,
+  :root:root body.shop-soft .sidemenu .topnav .dd > .nav-top:hover,
+  :root:root body.shop-soft .sidemenu .topnav .dd.open > .nav-top,
+  :root:root body.shop-soft .sidemenu .topnav .dd-menu a:hover {
+    background: rgba(0, 0, 0, 0.12);
+    color: #fff;
+  }
+  :root:root body.shop-soft .sidemenu .topnav > a[aria-current='page'],
+  :root:root body.shop-soft .sidemenu .topnav > .nav-top[aria-current],
+  :root:root body.shop-soft .sidemenu .topnav > .dd > .nav-top[aria-current],
+  :root:root body.shop-soft .sidemenu .topnav .dd-menu a[aria-current='page'] {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.2);
+    box-shadow:
+      inset 3px 3px 7px rgba(0, 0, 0, 0.28),
+      inset -2px -2px 6px rgba(255, 255, 255, 0.18) !important;
+  }
+  :root:root body.shop-soft .sidemenu .navbar .nav-place,
+  :root:root body.shop-soft .sidemenu .navbar .nav-hide {
+    color: #fff;
+    background: rgba(0, 0, 0, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: var(--soft-r);
+  }
+}
+:root body.shop-soft .brandbar .navtools button,
+:root body.shop-soft .brandbar .navtools select {
+  background-color: var(--surface);
+  border-radius: var(--soft-r);
+  box-shadow: var(--raise-sm) !important;
+}
+
+/* ---- surfaces: plain boxes get the soft surface; dashboard boxes keep their colours and only gain the soft shape and shadow ---------- */
+:root body.shop-soft :is(.card, .table-wrap, .toolbar, .rp-card) {
+  background: var(--surface);
+  border-radius: var(--soft-r-lg);
+  box-shadow: var(--raise) !important;
+}
+:root body.shop-soft :is(.card, .modal) :is(.toolbar, .table-wrap) {
+  box-shadow: var(--raise-sm) !important;
+}
+:root:root:root body.shop-soft :is(.tile, .obs-signal, .pd-card, .pd-kpi, .pd-side, .pd-search, .pd-hero) {
+  border-radius: var(--soft-r-lg);
+  box-shadow: var(--raise-sm) !important;
+}
+
+/* report graph cards and notices keep their colours too; "nothing here yet" boxes are pressed in */
+:root:root:root body.shop-soft main :is(.drill-card, .leak-card, .notice-bar) {
+  border-radius: var(--soft-r-lg);
+  box-shadow: var(--raise-sm) !important;
+}
+:root:root:root body.shop-soft :is(.empty, .empty-state, .empty-card) {
+  border-radius: var(--soft-r);
+  box-shadow: var(--press) !important;
+}
+
+/* ---- tabs, fields, buttons ------------------------------------------------------------------------------------------------------------ */
+:root body.shop-soft .tabs {
+  background: var(--bg);
+  border-radius: 999px;
+  padding: 5px;
+  gap: 6px;
+  box-shadow: var(--press) !important;
+}
+:root body.shop-soft .tabs .tab {
+  border-radius: 999px;
+}
+:root body.shop-soft .tabs .tab.on {
+  box-shadow: var(--raise-sm) !important;
+}
+:root body.shop-soft :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  border-radius: var(--soft-r);
+  box-shadow: var(--press) !important;
+}
+:root body.shop-soft .btn {
+  border-radius: var(--soft-r);
+  box-shadow: var(--raise-sm) !important;
+}
+:root body.shop-soft .btn:active {
+  box-shadow: var(--press) !important;
+}
+:root body.shop-soft dialog {
+  background: var(--surface);
+  border-radius: 22px;
+}
+
+@media (forced-colors: active) {
+  :root body.shop-soft :is(.card, .tile, .btn, .table-wrap) {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* the list that drops from the top menu */
+@media (min-width: 901px) {
+  :root:root body.shop-soft .topshell:not(.sidemenu) .topnav .dd-menu {
+    border-radius: var(--soft-r);
+    box-shadow: var(--raise) !important;
+  }
+}
