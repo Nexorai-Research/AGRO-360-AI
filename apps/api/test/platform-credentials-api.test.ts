@@ -27,6 +27,13 @@ class FakeIdp implements IdentityProvider {
     this.users.push({ username: u.username, sub });
     return { sub };
   }
+  takenEmails = new Set<string>();
+  unreachable = false;
+  async emailExists(email: string) {
+    if (this.unreachable) throw new Error('connect ECONNREFUSED');
+    await new Promise((done) => setTimeout(done, 100)); // a real provider takes a moment: two creations overlap here
+    return this.takenEmails.has(email.toLowerCase());
+  }
   async sendInvite() {}
   async setTemporaryPassword(sub: string, password: string) {
     this.passwords.set(sub, password);
@@ -143,6 +150,68 @@ test('creating a franchise returns the first admin login once: an id and a one-t
   assert.equal(re.body.loginId, c.loginId);
   assert.equal(idp.passwords.get(sub!), re.body.temporaryPassword);
   assert.equal(idp.users.filter((u) => u.username === c.loginId).length, 1, 'no second account');
+});
+
+test('an admin e-mail that another account already uses is refused on that field and no franchise is created', async () => {
+  idp.takenEmails.add('taken@example.test');
+  const count = async () => (await db.admin.query(`SELECT count(*)::int AS n FROM platform.tenant`)).rows[0]!.n as number;
+  const before = await count();
+  const body = {
+    legalName: 'Second Traders Pvt Ltd',
+    displayName: 'Second Traders',
+    businessType: 'Agro input retailer',
+    stateCode: '27',
+    planVersionId,
+    contact: { fullName: 'Meena Owner', mobile: '9876543212', email: 'Taken@example.test' },
+  };
+  const key = `key-${uuidv7()}`;
+  const r = await call('POST', '/platform/franchises', body, { 'Idempotency-Key': key });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.deepEqual(r.body.errors, [{ field: 'contact.email', message: 'Email already exists' }]);
+  assert.equal(await count(), before, 'nothing was created');
+  // the refusal used up nothing: the same key works once the e-mail is free
+  idp.takenEmails.delete('taken@example.test');
+  const ok = await call('POST', '/platform/franchises', body, { 'Idempotency-Key': key });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+});
+
+const franchiseCount = async () => (await db.admin.query(`SELECT count(*)::int AS n FROM platform.tenant`)).rows[0]!.n as number;
+const newFranchise = (name: string, email: string) => ({
+  legalName: `${name} Pvt Ltd`,
+  displayName: name,
+  businessType: 'Agro input retailer',
+  stateCode: '27',
+  planVersionId,
+  contact: { fullName: 'Kiran Owner', mobile: '9876543213', email },
+});
+
+test('two franchises created at the same moment with one admin e-mail: only one is made', async () => {
+  const before = await franchiseCount();
+  const results = await Promise.all(
+    ['Race One', 'Race Two'].map((name) =>
+      call('POST', '/platform/franchises', newFranchise(name, 'race@example.test'), { 'Idempotency-Key': `key-${uuidv7()}` }),
+    ),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 409], JSON.stringify(results.map((r) => r.body)));
+  assert.deepEqual(results.find((r) => r.status === 409)!.body.errors, [{ field: 'contact.email', message: 'Email already exists' }]);
+  assert.equal(await franchiseCount(), before + 1);
+});
+
+test('when the identity provider cannot be asked about the e-mail, no franchise is created', async () => {
+  const before = await franchiseCount();
+  const key = `key-${uuidv7()}`;
+  const body = newFranchise('Offline Check', 'offline@example.test');
+  idp.unreachable = true;
+  try {
+    const r = await call('POST', '/platform/franchises', body, { 'Idempotency-Key': key });
+    assert.equal(r.status, 503, JSON.stringify(r.body));
+    assert.equal(r.body.errors[0].field, 'contact.email');
+    assert.equal(await franchiseCount(), before, 'nothing was created');
+  } finally {
+    idp.unreachable = false;
+  }
+  const ok = await call('POST', '/platform/franchises', body, { 'Idempotency-Key': key });
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
 });
 
 test('a franchise with no identity provider connected is still created and says why no password was set', async () => {

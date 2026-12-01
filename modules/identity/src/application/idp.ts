@@ -15,6 +15,8 @@ export interface IdpSession {
 export interface IdentityProvider {
   /** Creates (or returns the existing) IdP account and returns its subject id. */
   createUser(u: { username: string; email: string | null; fullName: string; mobile: string; tenantId: string }): Promise<{ sub: string }>;
+  /** True when any account (of any franchise) already uses this e-mail; the provider allows an e-mail on one account only. */
+  emailExists?(email: string): Promise<boolean>;
   /** Sends the "set your password" invitation (IdP-side required action). */
   sendInvite(sub: string): Promise<void>;
   /** Sets a one-time password the person must change at the first sign-in (used when the platform console hands the first admin their login). */

@@ -7,6 +7,7 @@ import { createFirstAdmin, findOwnerAccount, findPrimaryAdmin, idpUsername, link
 import type { IdentityProvider } from '#identity';
 import { decide } from '#authz';
 import { toPlatformContext } from '#auth';
+import { log } from '#observability';
 import type { Pool } from '#db';
 import {
   adminLoginsFor,
@@ -122,7 +123,9 @@ export class PlatformController {
     const ctx = this.ctx(req);
     const idem = this.idem(req);
     const input = parseCreateFranchise(body);
-    const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry);
+    const r = await createFranchise({ platform: this.platform, app: this.app }, ctx, idem, input, this.registry, (i) =>
+      this.assertEmailFree(i.contact.email, ctx.correlationId),
+    );
     this.replay(res, r.replayed);
     // A new franchise starts with the Administration menu (users, roles, security, documents) and the Settings screen, where its admin finds Access control for their own staff: the platform administrator then gives it the rest on the Access control screen.
     if (!r.replayed && r.provisioning.status === 'READY') {
@@ -138,6 +141,27 @@ export class PlatformController {
     res.setHeader('Location', `/api/v1/platform/franchises/${r.created.tenantId}`);
     res.status(r.provisioning.status === 'READY' ? (r.replayed ? 200 : 201) : 202);
     return adminCredentials ? { ...detail, adminCredentials } : detail;
+  }
+
+  /**
+   * The first admin's e-mail must not belong to another account, or the login cannot be made: refuse before anything is created. A connected identity provider
+   * that cannot be asked (error, or no answer in 5 s) also refuses: an unchecked e-mail is not a free one. With no provider connected there is nothing to ask.
+   */
+  private async assertEmailFree(email: string, correlationId: string): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    let taken: boolean;
+    try {
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('no answer in time')), 5_000);
+      });
+      taken = (await Promise.race([this.idp?.emailExists?.(email), late])) ?? false;
+    } catch (e) {
+      log('warn', 'could not check whether the admin e-mail is already used', { correlationId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      throw new DomainError('IDP_UNAVAILABLE', 'Could not check the e-mail right now. Nothing was created; try again in a moment', { field: 'contact.email' });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (taken) throw new DomainError('DUPLICATE', 'Email already exists', { field: 'contact.email' });
   }
 
   /**

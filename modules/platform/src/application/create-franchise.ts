@@ -115,6 +115,16 @@ async function createDraft(tx: PlatformTx, input: CreateFranchiseInput): Promise
   return { tenantId, franchiseId, code };
 }
 
+/**
+ * One admin e-mail, one franchise. The lock (held to the end of the transaction) makes a second creation with the same e-mail wait for the first to commit,
+ * so its look-up below sees that franchise. The identity provider alone cannot catch this: the first account is only made after the franchise is committed.
+ */
+async function claimAdminEmail(tx: PlatformTx, email: string): Promise<void> {
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`franchise-admin-email:${email.toLowerCase()}`]);
+  const used = await tx.query(`SELECT 1 FROM platform.franchise_contact WHERE kind = 'PRIMARY_ADMIN' AND lower(email) = lower($1) LIMIT 1`, [email]);
+  if (used.rows.length > 0) throw new DomainError('DUPLICATE', 'Email already exists', { field: 'contact.email' });
+}
+
 export interface CreateResult {
   replayed: boolean;
   created: CreatedFranchise;
@@ -127,9 +137,15 @@ export async function createFranchise(
   idem: Idem,
   input: CreateFranchiseInput,
   registry: ProvisionerRegistry,
+  /** Checks that need something outside this module (e.g. the identity provider). Throwing creates nothing. Not run on a replay: the franchise already exists. */
+  precheck?: (input: CreateFranchiseInput) => Promise<void>,
 ): Promise<CreateResult> {
   const phase1 = await withPlatform(pools.platform, ctx, (tx) =>
-    platformIdempotent<CreatedFranchise>(tx, 'platform.franchise.create', idem.key, idem.requestHash, () => createDraft(tx, input)),
+    platformIdempotent<CreatedFranchise>(tx, 'platform.franchise.create', idem.key, idem.requestHash, async () => {
+      await claimAdminEmail(tx, input.contact.email);
+      await precheck?.(input);
+      return createDraft(tx, input);
+    }),
   );
   // Phase 2 is outside the idempotent transaction on purpose: it needs the tenant role/context and is itself resumable and idempotent.
   const provisioning = await runProvisioning(pools, ctx, phase1.result.tenantId, registry);
