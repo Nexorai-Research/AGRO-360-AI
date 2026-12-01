@@ -140,9 +140,9 @@ export function renderNav(nav, routes, current) {
     const active = !!current && g.items.some((x) => x.path === current.path);
     const btn = h(
       'button',
-      { type: 'button', class: 'nav-top', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-current': active ? 'true' : null },
+      { type: 'button', class: 'nav-top', title: t(g.name), 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-current': active ? 'true' : null },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, ico(GROUP_ICONS[g.name] ?? 'circle')),
-      t(g.name),
+      h('span', { class: 'nav-label' }, t(g.name)),
       h('span', { class: 'caret', 'aria-hidden': 'true' }, ico('chevron-down', 'ico caret-ico')),
     );
     const menu = h(

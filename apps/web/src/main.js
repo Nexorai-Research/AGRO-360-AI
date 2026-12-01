@@ -11,6 +11,7 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
+import { menuResizer } from './menu-width.js';
 import { watchToolbars } from './toolbar-merge.js';
 import { watchTabRows } from './tabs-scroll.js';
 import { watchEmptyLists } from './empty-hint.js';
@@ -357,6 +358,7 @@ async function start() {
       signedAs,
     ),
     navbar,
+    menuResizer(shell, nav),
     h('div', { class: 'nav-show-wrap' }, show),
     h('div', { class: 'content' }, crumbs, main),
   );

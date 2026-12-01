@@ -7554,6 +7554,10 @@ button.pd-kpi {
   margin: 0;
 }
 
+/* shown only while the menu is down the side */
+.nav-resize {
+  display: none;
+}
 /* Home is an icon in the top bar; down the side it is named like the others */
 .nav-home-text {
   display: none;
@@ -7606,7 +7610,7 @@ button.pd-kpi {
 @media (min-width: 901px) {
   .shell.topshell.sidemenu {
     display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
+    grid-template-columns: var(--side-w, 248px) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr;
     gap: 0;
   }
@@ -7629,6 +7633,90 @@ button.pd-kpi {
     color: var(--ink);
     border-bottom: 0;
     border-right: 1px solid var(--line-strong);
+  }
+  /* the strip on the menu's inner edge that changes its width (menu-width.js) */
+  .sidemenu > .nav-resize {
+    display: block;
+    grid-column: 1;
+    grid-row: 2 / 4;
+    justify-self: end;
+    align-self: start;
+    position: sticky;
+    top: 0;
+    z-index: 31;
+    width: 8px;
+    height: 100vh;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .sidemenu > .nav-resize::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 2px;
+    width: 4px;
+    height: 48px;
+    margin-top: -24px;
+    border-radius: 4px;
+    background: rgba(128, 160, 145, 0.7);
+    transition: height 0.2s ease;
+  }
+  .sidemenu > .nav-resize:hover::after,
+  .sidemenu > .nav-resize:focus-visible::after,
+  .sidemenu.menu-resizing > .nav-resize::after {
+    height: 96px;
+    background: #facc15;
+  }
+  .sidemenu.menu-resizing {
+    cursor: col-resize;
+    user-select: none;
+  }
+  .sidemenu.header-hidden > .nav-resize {
+    display: none;
+  }
+  /* between the rail and the widest, a name that does not fit ends in dots */
+  .sidemenu .topnav .nav-label {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .sidemenu .topnav .nav-ico,
+  .sidemenu .topnav .caret {
+    flex: none;
+  }
+  /* the narrowest menu: icons only. Each keeps its name as a tooltip and for screen readers (title) */
+  .sidemenu.menu-icons .topnav .nav-label,
+  .sidemenu.menu-icons .topnav .nav-home-text,
+  .sidemenu.menu-icons .topnav .caret,
+  .sidemenu.menu-icons .navbar .nav-btn-text {
+    display: none;
+  }
+  .sidemenu.menu-icons .topnav > a,
+  .sidemenu.menu-icons .topnav > .nav-top,
+  .sidemenu.menu-icons .topnav > .dd > .nav-top,
+  .sidemenu.menu-icons .topnav .dd-menu a {
+    justify-content: center;
+    gap: 0;
+  }
+  .sidemenu.menu-icons .topnav .nav-ico,
+  .sidemenu.menu-icons .topnav .nav-ico .ico,
+  .sidemenu.menu-icons .topnav > .nav-home > .ico {
+    width: 22px;
+    height: 22px;
+  }
+  /* an open group's screens sit under its icon, set apart by a faint band */
+  .sidemenu.menu-icons .topnav .dd-menu {
+    padding: 2px 0 6px;
+    background: rgba(0, 0, 0, 0.14);
+  }
+  /* laid out once, unseen, to learn the room the longest name needs (menu-width.js) */
+  .sidemenu.menu-measure > .navbar {
+    width: max-content;
+    justify-self: start;
+  }
+  .sidemenu.menu-measure .topnav .dd-menu {
+    display: flex;
   }
   .sidemenu .content {
     grid-column: 2;
