@@ -4,6 +4,8 @@
 import { dateLocales } from '../i18n.js';
 import { branchWarehouses, chooseWarehouse, moveLines } from '../counter-stock.js';
 import { billSummary, lineFigures } from '../counter-bill.js';
+import { availableBySku, productChoiceText } from '../counter-choices.js';
+import { counterCustomer } from './counter-customer.js';
 import { api, qs } from '../api.js';
 import { accessToken } from '../auth.js';
 import { config } from '../config.js';
@@ -25,11 +27,12 @@ import {
   toast,
   viewDialog,
 } from '../ui.js';
-import { money } from '../ui.js';
+import { money, pctText } from '../ui.js';
 import { showEntries } from './finance.js';
 import { openCashDashboard } from './record-dashboards.js';
 import { salesDashboard } from './sales-dashboard.js';
 import { invoiceBoard } from './invoice-board.js';
+import { paidWords } from '../invoice-board-model.js';
 
 // the person's own calendar day (not the UTC day, which is yesterday in India before 5:30 am)
 const today = () => {
@@ -47,6 +50,7 @@ const st = (s) => badge(titleCase(s), KIND[s]);
 const opt = (rows, value, label) => rows.map((r) => ({ value: r[value], label: label(r) }));
 
 let tab = null;
+const CART_KEY = 'agro360.counterCart';
 
 /** "Rs 1,050.00 is overdue, the oldest for 30 days." from the error details; the server's own sentence only when the details are missing. */
 const overdueText = (e) => {
@@ -55,6 +59,32 @@ const overdueText = (e) => {
   return a !== undefined && d !== undefined
     ? `This customer has Rs ${money(a)} overdue, the oldest for ${d} day${Number(d) === 1 ? '' : 's'}.`
     : `${e.message}.`;
+};
+
+/** The API's field names in a counter error said in words (N7): "billDiscountPct: must be from 0 to 100" -> "Bill discount %: must be from 0 to 100". */
+const counterError = (msg) =>
+  String(msg ?? '')
+    .replace(/\bbillDiscountPct\b/g, 'Bill discount %')
+    .replace(
+      /\blines\[(\d+)\]\.(\w+)/g,
+      (_, i, k) => `Line ${Number(i) + 1} ${{ qty: 'quantity', unitPrice: 'price', discountPct: 'discount %', warehouseId: 'warehouse' }[k] ?? k}`,
+    )
+    .replace(/allows at most 0 decimal places/g, 'must be a whole number')
+    // amounts the server writes with four decimals ("needs 1835.0000 more") read as money
+    .replace(/\b(\d+)\.(\d{2})00\b/g, (_, a, b) => Number(`${a}.${b}`).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+/** A refused bill in words: the credit-limit refusal with its figures as money (it used to read "this sale needs 1835.0000 more"), anything else with field names in words. */
+const payError = (e) => {
+  const code = e.body?.code ?? e.body?.title;
+  const b = e.body ?? {};
+  if ((code === 'CREDIT_LIMIT_EXCEEDED' || code === 'SEASON_LIMIT_EXCEEDED') && b.requested !== undefined) {
+    const kind = code === 'SEASON_LIMIT_EXCEEDED' ? 'season credit limit' : 'credit limit';
+    return new Error(
+      `This bill puts ₹${money(b.requested)} on credit, but the ${kind} is ₹${money(b.limit)} and ₹${money(b.outstanding)} is already owed. Take more payment now, or raise the customer's credit limit.`,
+      { cause: e },
+    );
+  }
+  return new Error(counterError(e.message), { cause: e });
 };
 
 /** The print page needs the bearer token, which a plain link cannot send: fetch it and open the HTML as a blob. */
@@ -203,6 +233,58 @@ export async function salesPage(ctx) {
 
   // ---- counter (UC-111 / 112 / 114 / 116 / 117 / 121) ----------------------------------------------------------------------------------------
   const cart = { branchId: '', warehouseId: '', customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null }; // reservation: stock held for this customer that this bill takes (UC-082)
+  // C5 / G2: the bill on the counter is kept while the person goes to another screen or closes the side window, and comes back when the counter opens again.
+  // It is kept in this browser tab only, for the same signed-in person, and cleared when the bill is finalized or held.
+  let counterRoot = null; // the counter on screen; marked while it holds a bill, so the side window asks before closing it (G2)
+  function saveCart() {
+    counterRoot?.setAttribute('data-unsaved', cart.lines.length ? 'true' : 'false');
+    try {
+      if (!cart.lines.length && !cart.customer && !cart.billDiscountPct) return sessionStorage.removeItem(CART_KEY);
+      sessionStorage.setItem(
+        CART_KEY,
+        JSON.stringify({
+          who: ctx.userSub ?? null,
+          branchId: cart.branchId,
+          warehouseId: cart.warehouseId,
+          billDiscountPct: cart.billDiscountPct,
+          customer: cart.customer
+            ? {
+                id: cart.customer.id,
+                name: cart.customer.name,
+                mobile: cart.customer.mobile ?? '',
+                village: cart.customer.village,
+                code: cart.customer.code,
+                creditHold: cart.customer.creditHold,
+              }
+            : null,
+          lines: cart.lines.map((l) => ({
+            skuId: l.skuId,
+            name: l.name,
+            warehouseId: l.warehouseId,
+            qty: l.qty,
+            ...(l.unitPrice ? { unitPrice: l.unitPrice } : {}),
+            ...(l.discountPct ? { discountPct: l.discountPct } : {}),
+            ...(l.crop ? { crop: l.crop, targetPest: l.targetPest, dose: l.dose } : {}),
+          })),
+        }),
+      );
+    } catch {
+      /* blocked storage: the bill is kept only while the screen is open */
+    }
+  }
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(CART_KEY) ?? 'null');
+    if (kept && kept.who === (ctx.userSub ?? null) && Array.isArray(kept.lines))
+      Object.assign(cart, {
+        branchId: kept.branchId ?? '',
+        warehouseId: kept.warehouseId ?? '',
+        billDiscountPct: kept.billDiscountPct ?? '',
+        customer: kept.customer ?? null,
+        lines: kept.lines,
+      });
+  } catch {
+    /* nothing kept */
+  }
   const counter = async () => {
     if (!lookups.products) await lookup();
     cart.branchId ||= lookups.branches[0]?.id ?? '';
@@ -216,23 +298,186 @@ export async function salesPage(ctx) {
     drawWarehouses();
     const sellFrom = () => {
       cart.lines = moveLines(cart.lines, cart.warehouseId, cart.reservation);
-      for (const l of cart.lines) l.stockText = undefined; // the other warehouse holds other stock
+      // the other warehouse holds other stock
+      for (const l of cart.lines) {
+        l.stockText = undefined;
+        l.available = undefined;
+      }
       cart.key = null;
+      loadChoices();
       drawLines();
       preview();
     };
     whPick.addEventListener('change', () => ((cart.warehouseId = whPick.value), sellFrom()));
-    const totals = h('div', { class: 'card counter-bill' });
+    const totals = h('div', { class: 'counter-bill' });
     let pay = async () => {}; // set below; the button is drawn first so the cart can switch it off while it is empty
-    const payBtn = action('Pay & finalize (F10)', () => pay(), { cls: 'btn primary' });
+    // ---- the payment panel on the right: the total, what is paid in cash and online, one press for all cash / all online / all on credit,
+    // what goes on credit or comes back as change, and the button that saves the bill. It replaces the payment pop-up: nothing hides the bill while paying.
+    const cashMode = lookups.modes.find((m) => m.code === 'CASH');
+    const onlineModes = lookups.modes.filter((m) => m.code !== 'CASH');
+    const amountBox = (label) => h('input', { type: 'number', min: '0', step: 'any', inputmode: 'decimal', placeholder: '0', 'aria-label': label });
+    const cashBox = amountBox('Cash');
+    const onlineBox = amountBox('Online');
+    const creditBox = amountBox('Credit'); // what is not paid now; it follows cash and online, and may be typed too
+    const onlineMode = h(
+      'select',
+      { 'aria-label': 'Online by', hidden: onlineModes.length > 1 ? null : true },
+      onlineModes.map((m) =>
+        h('option', { value: m.code }, { UPI: 'UPI', BANK_TRANSFER: 'Bank transfer', NEFT: 'NEFT', RTGS: 'RTGS', IMPS: 'IMPS' }[m.code] ?? titleCase(m.code)),
+      ),
+    );
+    const refBox = h('input', { type: 'text', placeholder: 'UPI / card reference', 'aria-label': 'UPI / card reference', maxlength: '60' });
+    const refRow = h('label', { class: 'pay-field pay-ref', hidden: true }, h('span', {}, 'Reference (optional)'), refBox);
+    const pointsBox = h('input', { type: 'number', min: '0', step: '1', placeholder: '0', 'aria-label': 'Redeem loyalty points' });
+    const pointsRow = h('label', { class: 'pay-field', hidden: true }, h('span', {}, 'Redeem loyalty points'), pointsBox, h('small', { class: 'muted' }));
+    const owedRow = h('div', { class: 'pay-row' });
+    const payHint = h('p', { class: 'pay-hint', 'aria-live': 'polite' });
+    // not action(): that switches the button back on when it finishes, and the button must stay off while the bill has a problem (G1)
+    const payBtn = h('button', { type: 'button', class: 'btn primary pay-save' }, 'Save bill');
+    const num2 = (v) => (Number(v) > 0 ? Math.round(Number(v) * 100) / 100 : 0);
+    const billTotal = () => (cart.total === null || cart.total === undefined ? 0 : Number(cart.total));
+    const drawPay = () => {
+      const ready = Boolean(cart.lines.length) && !cart.problem && cart.total !== null && cart.total !== undefined;
+      const total = billTotal();
+      const cash = num2(cashBox.value);
+      const online = num2(onlineBox.value);
+      // with no usable total yet nothing is owed or given back: the amounts typed wait for the bill
+      const left = ready ? Math.round((total - cash - online) * 100) / 100 : 0;
+      const change = left < 0 ? Math.min(-left, cash) : 0;
+      refRow.hidden = !(online > 0);
+      const walkInShort = !cart.customer && left > 0;
+      // credit has its own box: it shows what is left, except while the cashier is typing in it. A walk-in sale has none.
+      creditBox.disabled = !cart.customer;
+      creditBox.title = cart.customer ? '' : 'Choose the customer (F4) first: credit is given only to a registered customer';
+      if (!cart.customer) creditBox.value = '';
+      else if (document.activeElement !== creditBox) creditBox.value = left > 0 ? String(left) : '';
+      // below the boxes only what needs the cashier's eye: change to give back, or what a walk-in customer still has to pay
+      owedRow.hidden = !change && !walkInShort;
+      owedRow.className = `pay-row${walkInShort ? ' bad' : ' pay-change'}`;
+      owedRow.replaceChildren(
+        ...(change
+          ? [h('span', {}, 'Change to give back'), h('strong', {}, `₹${money(change)}`)]
+          : walkInShort
+            ? [h('span', {}, 'Still to pay'), h('strong', {}, `₹${money(left)}`)]
+            : []),
+      );
+      payBtn.disabled = !ready || walkInShort;
+      payBtn.replaceChildren(h('span', {}, '✓ '), `Save bill · ₹${money(total)}`, h('small', { class: 'pay-key' }, 'F10'));
+      payHint.className = `pay-hint${cart.problem || walkInShort ? ' bad' : ''}`;
+      // a problem with the bill is already written in the bill box above; it is not written a second time here
+      payHint.textContent = !cart.lines.length
+        ? 'Add an item first (type its name above and press Enter).'
+        : cart.problem
+          ? 'Correct the problem shown above to save the bill.'
+          : walkInShort
+            ? 'A walk-in sale must be paid in full. Choose the customer (F4) to give the rest on credit.'
+            : '';
+    };
+    const fill = (cash, online) => {
+      cashBox.value = cash ? String(cash) : '';
+      onlineBox.value = online ? String(online) : '';
+      drawPay();
+    };
+    // typing the credit amount works the other way round: the rest of the bill is what is paid now (the online part is kept as far as it fits, cash takes the rest)
+    const typedCredit = () => {
+      const now = Math.max(Math.round((billTotal() - num2(creditBox.value)) * 100) / 100, 0);
+      const online = cashMode ? Math.min(num2(onlineBox.value), now) : now;
+      fill(cashMode ? Math.round((now - online) * 100) / 100 : 0, online);
+    };
+    creditBox.addEventListener('input', typedCredit);
+    creditBox.addEventListener('blur', drawPay);
+    // the picture and the words are separate, so the words are translated
+    const ico = (c) => h('span', { class: 'pay-ico', 'aria-hidden': 'true' }, c);
+    const quick = (icon, text, onClick) => h('button', { type: 'button', class: 'pay-quick', onClick }, ico(icon), h('span', {}, text));
+    const allCash = quick('\u{1F4B5}', 'All cash', () => fill(billTotal(), 0));
+    const allOnline = quick('\u{1F4F1}', 'All online', () => fill(0, billTotal()));
+    const allCredit = quick('\u{1F45B}', 'All credit', () => fill(0, 0));
+    for (const b of [cashBox, onlineBox]) {
+      b.addEventListener('input', drawPay);
+      b.addEventListener('change', drawPay);
+    }
+    // the points of the chosen customer, when they have any (UC-135: the server checks the balance and the cap)
+    const loadPoints = async () => {
+      pointsRow.hidden = true;
+      pointsBox.value = '';
+      if (!cart.customer) return;
+      const l = await api('GET', `/customers/${cart.customer.id}/loyalty`).catch(() => null);
+      if (!l || !(l.points > 0)) return;
+      pointsBox.max = String(l.points);
+      pointsRow.lastChild.textContent = `Balance ${l.points} points`;
+      pointsRow.hidden = false;
+    };
+    const payPanel = h(
+      'aside',
+      { class: 'card pay-panel', 'aria-label': 'Payment' },
+      totals,
+      h(
+        'div',
+        { class: 'pay-boxes' },
+        cashMode ? h('label', { class: 'pay-field' }, h('span', {}, 'Cash'), cashBox) : null,
+        onlineModes.length ? h('label', { class: 'pay-field' }, h('span', {}, 'Online'), onlineBox) : null,
+        h('label', { class: 'pay-field pay-credit' }, h('span', {}, 'Credit'), creditBox),
+      ),
+      // how the online part was paid, on its own row so the Cash and Online boxes stay the same size
+      onlineModes.length > 1 ? h('label', { class: 'pay-field pay-by' }, h('span', {}, 'Online by'), onlineMode) : null,
+      refRow,
+      h('div', { class: 'pay-quicks' }, cashMode ? allCash : null, onlineModes.length ? allOnline : null, allCredit),
+      pointsRow,
+      owedRow,
+      payBtn,
+      payHint,
+    );
+    // all on credit needs a customer; a walk-in sale cannot be given on credit
+    const drawCreditChoice = () => {
+      allCredit.disabled = !cart.customer;
+      allCredit.title = cart.customer ? '' : 'Choose the customer (F4) first: credit is given only to a registered customer';
+    };
+    payBtn.addEventListener('click', async () => {
+      payBtn.disabled = true;
+      try {
+        await pay();
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        drawPay();
+      }
+    });
     const linesHost = h('div');
     let previewSeq = 0; // only the newest answer may draw the total: a slow older reply must not overwrite it
+    // G1: a bill whose newest preview failed has NO total. The old total (and the old line amounts) must not stay on screen or reach the payment box,
+    // and Pay stays off until the bill is right again.
+    const billProblem = (text) => {
+      cart.total = null;
+      cart.problem = text;
+      for (const l of cart.lines) l.figures?.({ rate: '—', amount: '—' });
+      totals.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, text));
+      drawPay();
+      saveCart();
+    };
+    // J1: more than the warehouse has is said on the line at once, not only when the bill is finalized
+    const overStock = () =>
+      cart.lines.findIndex((l) => l.available !== undefined && Number(l.qty) > l.available && !(cart.reservation && cart.reservation.skuId === l.skuId));
     const preview = async () => {
       const mine = ++previewSeq;
-      if (!cart.lines.length) return totals.replaceChildren(h('p', { class: 'muted' }, 'Add products to see the bill.'));
-      // say so at once if a quantity is not usable, instead of leaving the previous totals on screen until the server answers
+      saveCart();
+      if (!cart.lines.length) {
+        cart.total = null;
+        cart.problem = null;
+        drawPay();
+        return totals.replaceChildren(h('p', { class: 'muted' }, 'Add products to see the bill.'));
+      }
+      // say so at once if a quantity or the bill discount is not usable, instead of leaving the previous totals on screen until the server answers
       const badLine = cart.lines.findIndex((l) => !(Number(l.qty) > 0));
-      if (badLine >= 0) return totals.replaceChildren(h('p', { class: 'form-error' }, `Line ${badLine + 1}: quantity must be greater than 0`));
+      if (badLine >= 0) return billProblem(`Line ${badLine + 1}: quantity must be greater than 0`);
+      if (cart.billDiscountPct !== '' && !(Number(cart.billDiscountPct) >= 0 && Number(cart.billDiscountPct) <= 100))
+        return billProblem('Bill discount % must be from 0 to 100');
+      const over = overStock();
+      if (over >= 0) {
+        const l = cart.lines[over];
+        return billProblem(
+          `Line ${over + 1}: only ${l.available.toLocaleString('en-IN')} in stock in this warehouse, ${Number(l.qty).toLocaleString('en-IN')} asked`,
+        );
+      }
       totals.classList.add('stale'); // the numbers shown are the last answer until the new one arrives
       totals.setAttribute('aria-busy', 'true');
       try {
@@ -240,19 +485,22 @@ export async function salesPage(ctx) {
         if (mine !== previewSeq) return;
         // the bill in words with the rupee sign (AUX-146), and each line's rate and amount next to it (AUX-147)
         const b = billSummary(p);
+        // the total first and large, so it is in view without scrolling; how it is made up (with the GST) under it
         totals.replaceChildren(
+          h('div', { class: 'bill-total' }, h('span', {}, 'Total'), h('strong', {}, b.total)),
           h('div', { class: 'bill-type muted' }, b.heading),
           h(
             'dl',
             { class: 'bill-rows' },
             b.rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
           ),
-          h('div', { class: 'bill-total' }, h('span', {}, 'Total'), h('strong', {}, b.total)),
         );
         p.lines.forEach((pl, i) => cart.lines[i]?.figures?.(lineFigures(pl)));
         cart.total = p.totals.total;
+        cart.problem = null;
+        drawPay();
       } catch (e) {
-        if (mine === previewSeq) totals.replaceChildren(h('p', { class: 'form-error' }, e.message));
+        if (mine === previewSeq) billProblem(counterError(e.message));
       } finally {
         if (mine === previewSeq) {
           totals.classList.remove('stale');
@@ -286,7 +534,7 @@ export async function salesPage(ctx) {
       l.figures = (f) => {
         prev?.(f);
         l.shown = f;
-        cell.textContent = f[key];
+        cell.textContent = f[key] ?? '';
       };
       return cell;
     };
@@ -298,16 +546,18 @@ export async function salesPage(ctx) {
         const rows = (r.items ?? []).filter((x) => x.warehouseId === l.warehouseId);
         const total = rows.reduce((t, x) => t + Number(x.available ?? 0), 0);
         const first = rows.find((x) => Number(x.available) > 0 && x.batchNo);
+        l.available = total;
         l.stockText = `In stock ${total.toLocaleString('en-IN')}${first ? ` · batch ${first.batchNo}${first.expiryDate ? `, expires ${fmtDate(first.expiryDate)}` : ''}` : ''}`;
       } catch {
         l.stockText = '';
+        l.available = undefined; // not known: the server still checks at Finalize
       }
       if (l.stockCell) l.stockCell.textContent = l.stockText;
+      if (l.available !== undefined && Number(l.qty) > l.available) preview(); // J1: the line now known to be short is said at once
     };
     const drawLines = () => {
       for (const l of cart.lines) l.figures = null;
-      payBtn.disabled = !cart.lines.length; // nothing to pay for yet (AUX-148)
-      payBtn.title = cart.lines.length ? '' : 'Add a product first';
+      drawPay(); // nothing to pay for yet while the cart is empty (AUX-148)
       linesHost.replaceChildren(
         table(
           [
@@ -363,7 +613,7 @@ export async function salesPage(ctx) {
                   onChange: (e) => ((l.discountPct = e.target.value), preview()),
                 }),
             },
-            { title: 'Amount', render: (l) => lineCell(l, 'amount') },
+            { title: 'Amount', render: (l) => h('span', {}, lineCell(l, 'amount'), h('div', { class: 'muted small line-gst' }, lineCell(l, 'gst'))) },
             {
               title: '',
               render: (l) =>
@@ -384,19 +634,59 @@ export async function salesPage(ctx) {
       h('option', { value: '' }, 'Search or scan a product (name or code)…'),
       ...lookups.products.map((p) => h('option', { value: p.id }, `${p.code} - ${p.name}`)),
     ]);
-    const productSearch = searchableSelect(productPick, { placeholder: 'Search or scan a product (name or code)…' });
+    // the cursor waits in the box for a scan or typing; the list opens on a click or a key, so it does not cover the bill
+    const productSearch = searchableSelect(productPick, { placeholder: 'Search or scan a product (name or code)…', openOnFocus: false });
     productSearch.box.classList.add('counter-search');
+    // each choice shows its price and what the chosen warehouse holds, so a product with nothing to sell is seen before it is picked
+    let stockBySku = null; // null while not known (still loading, or no right to see stock): then nothing is refused here
+    const labelChoices = () => {
+      for (const o of productPick.options) {
+        const p = o.value && lookups.products.find((x) => x.id === o.value);
+        if (p) o.textContent = productChoiceText(p, stockBySku ? (stockBySku.get(p.id) ?? 0) : null, (v) => `₹${money(v)}`);
+      }
+    };
+    let stockRead = 0;
+    async function loadChoices() {
+      const mine = ++stockRead;
+      const warehouse = cart.warehouseId;
+      stockBySku = null;
+      labelChoices();
+      if (!can('inventory.view') || !warehouse) return;
+      try {
+        const rows = [];
+        let total = 0;
+        do {
+          const r = await api('GET', `/inventory/stock${qs({ warehouse, limit: 200, offset: rows.length })}`);
+          total = Number(r.total ?? 0);
+          rows.push(...(r.items ?? []));
+          if (!r.items?.length) break;
+        } while (rows.length < Math.min(total, 2000));
+        if (mine !== stockRead || rows.length < total) return; // another warehouse was chosen meanwhile, or too many rows to know every product
+        stockBySku = availableBySku(rows);
+        labelChoices();
+      } catch {
+        /* not known: the line itself and the server still check */
+      }
+    }
+    loadChoices();
     productPick.addEventListener('change', () => {
       const p = lookups.products.find((x) => x.id === productPick.value);
       if (!p) return;
-      cart.lines.push({ skuId: p.id, name: `${p.code} ${p.name}`, warehouseId: cart.warehouseId, qty: '1' });
+      const held = cart.reservation?.skuId === p.id; // reserved stock is not "available", but this bill may sell it
+      if (stockBySku && !held && !((stockBySku.get(p.id) ?? 0) > 0)) {
+        productPick.value = '';
+        productPick.dispatchEvent(new Event('change'));
+        toast(`${p.name} is out of stock in this warehouse, so it was not added.`, 'err');
+        productSearch.text.focus();
+        return;
+      }
+      cart.lines.push({ skuId: p.id, name: p.name, warehouseId: cart.warehouseId, qty: '1' }); // the name only, as on a line read back from the bill
       productPick.value = '';
       productPick.dispatchEvent(new Event('change'));
       drawLines();
       preview();
       productSearch.text.focus();
     });
-    const custLabel = h('span');
     // UC-082: sell from stock reserved for this customer. The held product goes on the bill with the reserved quantity; the reservation is given back and consumed in the same transaction as the invoice.
     const resLabel = h('span');
     const showReservation = () =>
@@ -439,133 +729,125 @@ export async function salesPage(ctx) {
       const p = lookups.products.find((q) => q.id === x.skuId);
       cart.reservation = { id: x.id, number: x.number, skuId: x.skuId, warehouseId: x.warehouseId };
       if (!cart.lines.some((l) => l.skuId === x.skuId && l.warehouseId === x.warehouseId))
-        cart.lines.push({ skuId: x.skuId, name: p ? `${p.code} ${p.name}` : (x.skuCode ?? x.skuId), warehouseId: x.warehouseId, qty: String(Number(x.qty)) });
+        cart.lines.push({ skuId: x.skuId, name: p ? p.name : (x.skuCode ?? x.skuId), warehouseId: x.warehouseId, qty: String(Number(x.qty)) });
       cart.key = null;
       showReservation();
       drawLines();
       preview();
     };
     // UC-172: the hold badge in the counter - credit sales are refused for this customer, cash sales are not
-    const showCustomer = () =>
-      custLabel.replaceChildren(
-        cart.customer ? `${cart.customer.name} (${cart.customer.mobile ?? '-'}) ` : 'Walk-in customer',
-        cart.customer?.creditHold ? badge('CREDIT HOLD - cash only', 'bad') : '',
-      );
+    const showCustomer = () => {
+      // credit and points belong to a registered customer
+      drawCreditChoice();
+      drawPay();
+      loadPoints();
+    };
+    const customer = counterCustomer({
+      can,
+      get: () => cart.customer,
+      choose: (c) => {
+        cart.customer = c;
+        showCustomer();
+        preview(); // the place of supply and the saved cart follow the customer
+      },
+      friendly: counterError,
+    });
     showCustomer();
     showReservation();
-    const pickCustomer = async () => {
-      const v = await formDialog({
-        title: 'Customer',
-        intro: 'Search by mobile, name or village. Leave empty for a walk-in sale.',
-        fields: [{ name: 'q', label: 'Search' }],
-        submitLabel: 'Search',
-        submit: async () => {},
-      });
-      if (v === null) return;
-      if (!v.q) {
-        cart.customer = null;
-        showCustomer();
-        return preview();
-      }
-      const r = await api('GET', `/customers${qs({ q: v.q, status: 'ACTIVE', limit: 8 })}`);
-      const pick = await formDialog({
-        title: r.items.length ? 'Choose a customer' : 'Not found - add a quick customer',
-        fields: r.items.length
-          ? [{ name: 'id', label: 'Customer', type: 'select', options: opt(r.items, 'id', (c) => `${c.name} - ${c.mobile ?? ''} - ${c.village ?? ''}`) }]
-          : [
-              { name: 'name', label: 'Name', required: true },
-              { name: 'mobile', label: 'Mobile (10 digits, starts 6-9)', required: true },
-              { name: 'village', label: 'Village', required: true },
-            ],
-        submit: async (x) => {
-          if (r.items.length) cart.customer = r.items.find((c) => c.id === x.id);
-          else cart.customer = await api('POST', '/customers/quick', { body: x });
-        },
-      });
-      if (pick !== null) {
-        showCustomer();
-        preview();
-      }
-    };
     pay = async () => {
       if (!cart.lines.length) throw new Error('The cart is empty.');
       await preview();
-      const modeFields = lookups.modes.map((m) => ({ name: m.code, label: `${m.code} amount`, type: 'number' }));
-      // UC-135: a registered customer may pay part of the bill with loyalty points. The server checks that redemption is switched on, the balance and the cap, and never trusts this screen.
-      const loyalty = cart.customer ? await api('GET', `/customers/${cart.customer.id}/loyalty`).catch(() => null) : null;
-      const pointFields =
-        loyalty && loyalty.points > 0
-          ? [
-              {
-                name: 'redeemPoints',
-                label: 'Redeem loyalty points',
-                type: 'number',
-                step: '1',
-                attrs: { min: '0', max: String(loyalty.points) },
-                hint: `Balance ${loyalty.points} points. Points are worth what the franchise has set, and pay at most the franchise's share of the bill.`,
-              },
-            ]
-          : [];
-      const v = await formDialog({
-        title: `Payment - total ${money(cart.total)}`,
-        intro: cart.customer
-          ? 'Anything not paid goes to the customer on credit (within the limit).'
-          : 'A walk-in sale must be paid in full. Cash above the total is returned as change.',
-        fields: [...pointFields, ...modeFields, { name: 'ref', label: 'UPI / card reference' }],
-        submitLabel: 'Finalize bill',
-        submit: async (x) => {
-          cart.tenders = lookups.modes
-            .filter((m) => x[m.code])
-            .map((m) => ({ mode: m.code, amount: x[m.code], ...(m.code !== 'CASH' && x.ref ? { reference: x.ref } : {}) }));
-          cart.key ||= crypto.randomUUID(); // a retry of this bill reuses the key: never two invoices
-          const body = command(true);
-          const points = Math.trunc(Number(x.redeemPoints));
-          if (x.redeemPoints) {
-            if (!Number.isInteger(Number(x.redeemPoints)) || points < 1) throw new Error('Points must be a whole number, at least 1.');
-            body.redeemPoints = points;
-          }
-          const send = () => api('POST', '/sales/invoices', { body, headers: { 'Idempotency-Key': cart.key } });
-          let r;
-          try {
-            r = await send();
-          } catch (e) {
-            // UC-117: new credit for a customer with an overdue item needs the override right, a reason, and one explicit confirmation. The same key is reused, so nothing posts twice.
-            const code = e.body?.code ?? e.body?.title;
-            if (code === 'CREDIT_OVERDUE' && can('sales.credit.override')) {
-              const why = await formDialog({
-                title: 'Customer has overdue dues',
-                intro: `${overdueText(e)} Selling more on credit needs the credit override right and a reason.`,
-                fields: [{ name: 'reason', label: 'Reason', required: true, attrs: { minlength: '3', maxlength: '500' } }],
-                submitLabel: 'Continue',
-                submit: async () => {},
-              });
-              if (why === null) throw e;
-              body.creditOverrideReason = why.reason;
+      // G1: never ask for a total that belongs to an older version of the bill
+      if (cart.problem || cart.total === null || cart.total === undefined)
+        throw new Error(cart.problem || 'The bill total could not be worked out. Check the lines and try again.');
+      const total = billTotal();
+      const cash = num2(cashBox.value);
+      const online = num2(onlineBox.value);
+      // a walk-in sale is paid in full; what a registered customer does not pay now goes on credit (within the limit, the server checks)
+      if (!cart.customer && cash + online < total - 0.005)
+        throw new Error('A walk-in sale must be paid in full. Choose the customer (F4) to give the rest on credit.');
+      let done;
+      // the payment comes from the panel; the steps that may need a person's answer (overdue credit) still ask in a dialog.
+      // Its own block, so the names used while sending do not clash with the result shown below.
+      {
+        cart.tenders = [
+          ...(cash > 0 && cashMode ? [{ mode: 'CASH', amount: String(cash) }] : []),
+          ...(online > 0 && onlineModes.length
+            ? [{ mode: onlineMode.value || onlineModes[0].code, amount: String(online), ...(refBox.value.trim() ? { reference: refBox.value.trim() } : {}) }]
+            : []),
+        ];
+        cart.key ||= crypto.randomUUID(); // a retry of this bill reuses the key: never two invoices
+        const body = command(true);
+        const points = Math.trunc(Number(pointsBox.value));
+        if (!pointsRow.hidden && pointsBox.value) {
+          if (!Number.isInteger(Number(pointsBox.value)) || points < 1) throw new Error('Points must be a whole number, at least 1.');
+          body.redeemPoints = points;
+        }
+        const send = () => api('POST', '/sales/invoices', { body, headers: { 'Idempotency-Key': cart.key } });
+        let r;
+        try {
+          r = await send();
+        } catch (e) {
+          // UC-117: new credit for a customer with an overdue item needs the override right, a reason, and one explicit confirmation. The same key is reused, so nothing posts twice.
+          const code = e.body?.code ?? e.body?.title;
+          if (code === 'CREDIT_OVERDUE' && can('sales.credit.override')) {
+            const why = await formDialog({
+              title: 'Customer has overdue dues',
+              intro: `${overdueText(e)} Selling more on credit needs the credit override right and a reason.`,
+              fields: [{ name: 'reason', label: 'Reason', required: true, attrs: { minlength: '3', maxlength: '500' } }],
+              submitLabel: 'Continue',
+              submit: async () => {},
+            });
+            if (why === null) throw payError(e);
+            body.creditOverrideReason = why.reason;
+            try {
+              r = await send();
+            } catch (e2) {
+              if ((e2.body?.code ?? e2.body?.title) !== 'CREDIT_OVERDUE_CONFIRM_REQUIRED') throw payError(e2);
+              if (
+                !(await confirmDialog(
+                  'Sell on credit to an overdue customer?',
+                  `${overdueText(e2)} Confirm to sell on credit anyway. This is recorded with your reason.`,
+                  'Yes, sell on credit',
+                ))
+              )
+                throw payError(e2);
+              body.confirmOverdue = true;
               try {
                 r = await send();
-              } catch (e2) {
-                if ((e2.body?.code ?? e2.body?.title) !== 'CREDIT_OVERDUE_CONFIRM_REQUIRED') throw e2;
-                if (
-                  !(await confirmDialog(
-                    'Sell on credit to an overdue customer?',
-                    `${overdueText(e2)} Confirm to sell on credit anyway. This is recorded with your reason.`,
-                    'Yes, sell on credit',
-                  ))
-                )
-                  throw e2;
-                body.confirmOverdue = true;
-                r = await send();
+              } catch (e3) {
+                throw payError(e3);
               }
-            } else throw e;
-          }
-          toast(
-            `Invoice ${r.number} - total ${money(r.total)}${body.redeemPoints ? `, ${body.redeemPoints} points redeemed` : ''}${Number(r.changeDue) ? `, change ${money(r.changeDue)}` : ''}${Number(r.creditAmount) ? `, on credit ${money(r.creditAmount)}` : ''}`,
-          );
-          if (can('sales.invoice.print')) await openPrint(r.invoiceId).catch((e) => toast(e.message, 'err'));
-          Object.assign(cart, { customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null });
-        },
+            }
+          } else throw payError(e);
+        }
+        done = { r, points: body.redeemPoints };
+        Object.assign(cart, { customer: null, lines: [], tenders: [], key: null, billDiscountPct: '', reservation: null });
+        saveCart();
+      }
+      // J3: the result stays on screen until the cashier closes it - the bill number, and the change to give back in large type - instead of a toast
+      // that a print tab opening at the same moment used to hide. Printing is one press from here.
+      const { r, points } = done;
+      const change = Number(r.changeDue) || 0;
+      const credit = Number(r.creditAmount) || 0;
+      await formDialog({
+        title: `Bill ${r.number} saved`,
+        intro: h(
+          'div',
+          { class: 'bill-done' },
+          h('dl', { class: 'kv' }, [
+            h('dt', {}, 'Total'),
+            h('dd', {}, `₹${money(r.total)}`),
+            ...(points ? [h('dt', {}, 'Points redeemed'), h('dd', {}, String(points))] : []),
+            ...(credit ? [h('dt', {}, 'On credit'), h('dd', {}, `₹${money(credit)}`)] : []),
+          ]),
+          h('p', { class: 'pay-change big' }, change ? `Give back change: ₹${money(change)}` : 'No change to give back.'),
+        ),
+        submitLabel: 'Next bill',
+        cancel: false, // the bill is saved: there is nothing to cancel (Esc still closes)
+        secondary: can('sales.invoice.print') ? { label: 'Print bill', submit: () => openPrint(r.invoiceId) } : undefined,
       });
-      if (v !== null) await show();
+      await show();
     };
     const hold = async () => {
       const v = await formDialog({
@@ -581,24 +863,9 @@ export async function salesPage(ctx) {
     const held = await api('GET', `/sales/held${qs({ branchId: cart.branchId })}`);
     drawLines();
     setTimeout(() => productSearch.text.isConnected && productSearch.text.focus(), 0);
-    preview();
-    return h(
+    counterRoot = h(
       'div',
-      {},
-      h(
-        'div',
-        { class: 'actions' },
-        h(
-          'select',
-          { onChange: (e) => ((cart.branchId = e.target.value), (cart.reservation = null), showReservation(), drawWarehouses(), sellFrom()) },
-          opt(lookups.branches, 'id', (b) => b.name).map((o) => h('option', { value: o.value, selected: o.value === cart.branchId || null }, o.label)),
-        ),
-        h('label', { class: 'counter-from' }, h('span', {}, 'Sell from'), ' ', whPick),
-        custLabel,
-        h('button', { class: 'btn small', onClick: pickCustomer }, 'Customer (F4)'),
-        can('inventory.view') ? action('Reserved stock', useReservation) : null,
-        resLabel,
-      ),
+      { class: 'counter-screen' },
       lookups.noPaymentMode
         ? h(
             'div',
@@ -620,60 +887,107 @@ export async function salesPage(ctx) {
               : h('span', {}, 'Ask your administrator to enable one.'),
           )
         : null,
-      productSearch.box,
-      linesHost,
       h(
-        'label',
-        { class: 'field counter-discount' },
-        h('span', {}, 'Bill discount %'),
-        h('input', {
-          type: 'number',
-          step: 'any',
-          min: '0',
-          max: '100',
-          value: cart.billDiscountPct,
-          onChange: (e) => ((cart.billDiscountPct = e.target.value), preview()),
-        }),
-      ),
-      totals,
-      h('div', { class: 'actions' }, payBtn, action('Hold', hold)),
-      held.items.length
-        ? h(
+        'div',
+        { class: 'counter-layout' },
+        h(
+          'div',
+          { class: 'counter-main' },
+          h(
             'div',
-            {},
-            h('h3', {}, 'Held bills'),
-            table(
-              [
-                { title: 'Label', render: (x) => x.label },
-                { title: 'Held', render: (x) => new Date(x.created_at).toLocaleTimeString() },
+            { class: 'counter-top' },
+            productSearch.box,
+            h(
+              'label',
+              { class: 'counter-pick' },
+              h('span', {}, 'Branch'),
+              h(
+                'select',
                 {
-                  title: '',
-                  render: (x) =>
-                    action(
-                      'Resume',
-                      async () => {
-                        const r = await api('GET', `/sales/held/${x.id}`);
-                        cart.lines = (r.cart.lines ?? []).map((l) => ({ ...l, name: lookups.products.find((p) => p.id === l.skuId)?.name ?? l.skuId }));
-                        cart.warehouseId = cart.lines[0]?.warehouseId ?? cart.warehouseId; // a resumed bill shows the warehouse it was held with
-                        // the customer and the bill discount belong to the held bill: a credit sale must not turn into a walk-in sale
-                        cart.billDiscountPct = r.cart.billDiscountPct ?? '';
-                        cart.customer = null;
-                        if (r.cart.customerId) {
-                          const c = await api('GET', `/customers/${r.cart.customerId}`).catch(() => null);
-                          cart.customer = { id: r.cart.customerId, name: c?.name ?? 'Customer', mobile: c?.mobile ?? '' };
-                        }
-                        await api('DELETE', `/sales/held/${x.id}`);
-                        if (r.problem) toast(r.problem, 'err');
-                      },
-                      { after: show },
-                    ),
+                  'aria-label': 'Branch',
+                  onChange: (e) => ((cart.branchId = e.target.value), (cart.reservation = null), showReservation(), drawWarehouses(), sellFrom()),
                 },
-              ],
-              held.items,
+                opt(lookups.branches, 'id', (b) => b.name).map((o) => h('option', { value: o.value, selected: o.value === cart.branchId || null }, o.label)),
+              ),
             ),
-          )
-        : null,
+            h('label', { class: 'counter-pick' }, h('span', {}, 'Sell from'), whPick),
+            can('inventory.view') ? action('Reserved stock', useReservation) : null,
+          ),
+          resLabel,
+          linesHost,
+          h(
+            'label',
+            { class: 'field counter-discount' },
+            h('span', {}, 'Bill discount %'),
+            h('input', {
+              type: 'number',
+              step: 'any',
+              min: '0',
+              max: '100',
+              value: cart.billDiscountPct,
+              onChange: (e) => ((cart.billDiscountPct = e.target.value), preview()),
+            }),
+          ),
+          held.items.length
+            ? h(
+                'div',
+                {},
+                h('h3', {}, 'Held bills'),
+                table(
+                  [
+                    { title: 'Label', render: (x) => x.label },
+                    { title: 'Held', render: (x) => new Date(x.created_at).toLocaleTimeString() },
+                    {
+                      title: '',
+                      render: (x) =>
+                        action(
+                          'Resume',
+                          async () => {
+                            const r = await api('GET', `/sales/held/${x.id}`);
+                            cart.lines = (r.cart.lines ?? []).map((l) => ({ ...l, name: lookups.products.find((p) => p.id === l.skuId)?.name ?? l.skuId }));
+                            cart.warehouseId = cart.lines[0]?.warehouseId ?? cart.warehouseId; // a resumed bill shows the warehouse it was held with
+                            // the customer and the bill discount belong to the held bill: a credit sale must not turn into a walk-in sale
+                            cart.billDiscountPct = r.cart.billDiscountPct ?? '';
+                            cart.customer = null;
+                            if (r.cart.customerId) {
+                              const c = await api('GET', `/customers/${r.cart.customerId}`).catch(() => null);
+                              cart.customer = {
+                                id: r.cart.customerId,
+                                name: c?.name ?? 'Customer',
+                                mobile: c?.mobile ?? '',
+                                village: c?.village,
+                                code: c?.code,
+                              };
+                            }
+                            await api('DELETE', `/sales/held/${x.id}`);
+                            if (r.problem) toast(r.problem, 'err');
+                          },
+                          { after: show },
+                        ),
+                    },
+                  ],
+                  held.items,
+                ),
+              )
+            : null,
+        ),
+        // who the bill is for, the bill and how it is paid stay on the right, next to the lines
+        h('div', { class: 'counter-side' }, customer.box, payPanel, h('div', { class: 'actions' }, action('Hold', hold))),
+      ),
     );
+    preview(); // after counterRoot is set, so the screen is marked while it holds a bill
+    // the keys the buttons name: F10 pays, F4 picks the customer. Only while this counter is on screen and no dialog is open; the listener goes with the screen.
+    const mine = counterRoot;
+    const onKey = (e) => {
+      if (!mine.isConnected) return document.removeEventListener('keydown', onKey);
+      if ((e.key !== 'F10' && e.key !== 'F4') || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      if (e.key === 'F10') {
+        if (!payBtn.disabled) payBtn.click();
+      } else customer.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return counterRoot;
   };
 
   // ---- invoices (UC-120 / 127 / 128) ---------------------------------------------------------------------------------------------------------
@@ -692,9 +1006,11 @@ export async function salesPage(ctx) {
   };
   const viewInvoice = async (i) => {
     const inv = await api('GET', `/sales/invoices/${i.id}`);
+    // J7: figures never wrap or get cut (the table scrolls inside the dialog), the line total is the line's own total with tax, and the GST rate is shown
+    const num = (text) => h('td', { class: 'num' }, text);
     const lines = h(
       'div',
-      { class: 'table-wrap' },
+      { class: 'table-wrap bill-lines' },
       h(
         'table',
         {},
@@ -704,7 +1020,7 @@ export async function salesPage(ctx) {
           h(
             'tr',
             {},
-            ['Product', 'Qty', 'Price', 'Discount', 'Total'].map((t) => h('th', {}, t)),
+            ['Product', 'Qty', 'Rate', 'Discount', 'GST %', 'Total'].map((t, k) => h('th', { class: k ? 'num' : null }, t)),
           ),
         ),
         h(
@@ -714,34 +1030,82 @@ export async function salesPage(ctx) {
             h(
               'tr',
               {},
-              h('td', {}, `${l.skuCode} ${l.skuName}`),
-              h('td', {}, String(Number(l.qty))),
-              h('td', {}, money(l.unitPrice)),
-              h('td', {}, money(l.discountAmount)),
-              h('td', {}, money(l.lineTotal ?? l.grossAmount)),
+              h(
+                'td',
+                {},
+                l.skuName,
+                h(
+                  'div',
+                  { class: 'muted small' },
+                  [l.skuCode, l.batchNo ? `batch ${l.batchNo}` : null, l.expiryDate ? `expires ${fmtDate(l.expiryDate)}` : null].filter(Boolean).join(' · '),
+                ),
+              ),
+              num(String(Number(l.qty))),
+              num(`₹${money(l.unitPrice)}`),
+              num(`₹${money(l.discountAmount)}`),
+              num(pctText(l.ratePct)),
+              num(`₹${money(l.total ?? l.grossAmount)}`),
             ),
           ),
         ),
       ),
     );
+    // N7: how the bill was paid in words ("Cash ₹1,000.00, UPI ₹500.00"), not the stored summary "MIXED"
+    const paidText =
+      [
+        ...(inv.payments ?? []).filter((p) => Number(p.amount) > 0).map((p) => `${titleCase(p.mode)} ₹${money(p.amount)}`),
+        ...(Number(inv.creditAmount) ? [`Credit ₹${money(inv.creditAmount)}`] : []),
+      ].join(', ') ||
+      ({ MIXED: 'Split payment', CREDIT: 'Credit' }[inv.tenderMode] ?? titleCase(inv.tenderMode));
+    const buttons = h(
+      'div',
+      { class: 'actions' },
+      can('sales.invoice.print') ? action('Print', () => openPrint(inv.id)) : null,
+      can('sales.return') && inv.status === 'FINALIZED' ? action('Return', () => returnFlow(i), { after: show }) : null,
+    );
     await viewDialog(`${inv.number}`, [
       ['Status', titleCase(inv.status)],
-      ['Date', inv.invoiceDate],
+      ['Date', fmtDate(inv.invoiceDate)],
       ['Customer', inv.customerName ?? 'Walk-in'],
-      ['Payment', inv.tenderMode],
-      ['Subtotal', money(inv.subtotal)],
-      ['Discount', money(inv.discountTotal)],
-      ['Tax', money(inv.taxTotal)],
-      ['Total', money(inv.total)],
-      ['On credit', Number(inv.creditAmount) ? money(inv.creditAmount) : null],
+      ['Payment', paidText],
+      ['Subtotal', `₹${money(inv.subtotal)}`],
+      ['Discount', `₹${money(inv.discountTotal)}`],
+      ['Tax', `₹${money(inv.taxTotal)}`],
+      ['Total', `₹${money(inv.total)}`],
+      ['On credit', Number(inv.creditAmount) ? `₹${money(inv.creditAmount)}` : null],
       ['Cancel reason', inv.cancelReason],
       ['Items', lines],
+      ...(buttons.children.length ? [['Actions', buttons]] : []),
     ]);
   };
   const returnFlow = async (i) => {
     const inv = await api('GET', `/sales/invoices/${i.id}`);
+    // J8: what goes back to the customer is shown while the quantity is typed: the line's own total (with tax) for each unit returned
+    const refundNote = h('p', { class: 'pay-state', 'aria-live': 'polite' });
+    let made = null;
     const v = await formDialog({
       title: `Return against ${inv.number}`,
+      onOpen: ({ inputs }) => {
+        const draw = () => {
+          const l = inv.lines.find((x) => x.id === inputs.line.value);
+          const q = Number(inputs.qty.value);
+          const left = l ? Number(l.qty) - Number(l.returned ?? 0) : 0;
+          if (!l || !(q > 0)) return refundNote.replaceChildren(l ? `Up to ${left} can be returned on this line.` : '');
+          if (q > left) return refundNote.replaceChildren(h('span', { class: 'form-error' }, `Only ${left} can still be returned on this line.`));
+          const each = Number(l.total) / Number(l.qty);
+          refundNote.replaceChildren(
+            h('span', {}, 'Refund about '),
+            h('strong', {}, `₹${money(Math.round(each * q * 100) / 100)}`),
+            h('span', { class: 'muted' }, ' (with tax; the credit note shows the exact figure)'),
+          );
+        };
+        for (const k of ['line', 'qty']) {
+          inputs[k].addEventListener('input', draw);
+          inputs[k].addEventListener('change', draw);
+        }
+        inputs.qty.closest('.field')?.append(refundNote);
+        draw();
+      },
       fields: [
         {
           name: 'line',
@@ -770,8 +1134,8 @@ export async function salesPage(ctx) {
           ],
         },
       ],
-      submit: async (x) =>
-        api('POST', '/sales/returns', {
+      submit: async (x) => {
+        made = await api('POST', '/sales/returns', {
           body: {
             invoiceId: inv.id,
             returnDate: today(),
@@ -779,19 +1143,24 @@ export async function salesPage(ctx) {
             refundMode: x.mode,
             lines: [{ invoiceLineId: x.line, qty: x.qty, toDamaged: x.damaged === 'yes' }],
           },
-        }),
+        });
+      },
     });
-    if (v !== null) toast('Credit note issued.');
+    if (v !== null)
+      toast(made?.number && made?.total !== undefined ? `Credit note ${made.number} issued - refund ₹${money(made.total)}.` : 'Credit note issued.');
   };
   // how a bill was paid, the same split the Home dashboard's "How customers paid" uses: any credit part, any UPI / card / bank part, and what is left is cash
   const paidKinds = (i) => {
     const total = Number(i.total) || 0;
     const credit = Math.min(Number(i.creditAmount) || 0, total);
-    const digital = /(upi|card|bank|neft|rtgs|imps|wallet|online|qr|cheque)/i.test(String(i.tenderMode ?? ''));
+    // the list says each way the bill was paid (payModes); an older answer only has the summary mode
+    const modes = Array.isArray(i.payModes) ? i.payModes : null;
+    const digital = modes ? modes.some((m) => m !== 'CASH') : /(upi|card|bank|neft|rtgs|imps|wallet|online|qr|cheque)/i.test(String(i.tenderMode ?? ''));
+    const cash = modes ? modes.includes('CASH') : !digital;
     const kinds = [];
     if (credit > 0) kinds.push('CREDIT');
     if (digital && total - credit > 0) kinds.push('DIGITAL');
-    if (!digital && total - credit > 0) kinds.push('CASH');
+    if (cash && total - credit > 0) kinds.push('CASH');
     return kinds;
   };
   let autoOpen = handed?.openNumber ?? null; // a click on a bill number on the Home dashboard opens that bill once
@@ -881,10 +1250,11 @@ export async function salesPage(ctx) {
         { title: 'Total', render: (i) => money(i.total) },
         {
           title: 'Paid by',
-          render: (i) =>
-            paidKinds(i)
-              .map((k) => ({ CASH: 'Cash', DIGITAL: 'UPI / card / bank', CREDIT: 'Credit' })[k] ?? k)
-              .join(', ') || '-',
+          // the same words as Home: "Cash + Credit", "Cash + UPI"
+          render: (i) => {
+            const words = paidWords(i);
+            return words.length ? h('span', {}, ...words.flatMap((w, k) => (k ? [' + ', w] : [w]))) : '-';
+          },
         },
         { title: 'Credit', render: (i) => (Number(i.creditAmount) ? money(i.creditAmount) : '') },
         { title: 'Status', render: (i) => st(i.status) },
@@ -1019,13 +1389,62 @@ export async function salesPage(ctx) {
   const receipts = async () => {
     if (!lookups.modes) await lookup();
     const [r, aging] = await Promise.all([api('GET', '/receipts?limit=200'), can('reports.receivables') ? api('GET', '/reports/receivables/aging') : null]);
-    const record = async () => {
+    // G4: nobody is chosen for the cashier (the first name on the list used to be), customers who owe come first with what they owe, and the chosen one's dues are shown
+    const record = async (preset = '') => {
       const cs = await api('GET', '/customers?status=ACTIVE&limit=500');
+      const owes = new Map((aging?.rows ?? []).map((x) => [x.customerId, Number(x.total) || 0]));
+      const people = [...cs.items].sort((a, b) => (owes.get(b.id) ?? 0) - (owes.get(a.id) ?? 0) || String(a.name).localeCompare(String(b.name)));
+      const dueNote = h('small', { class: 'live-hint', 'aria-live': 'polite' });
       const v = await formDialog({
         title: 'Receive payment',
         intro: 'Allocated to the oldest dues first; the rest stays on account.',
+        onOpen: ({ inputs, rows }) => {
+          rows.customerId.append(dueNote);
+          const showDues = async () => {
+            const id = inputs.customerId.value;
+            dueNote.replaceChildren();
+            if (!id) return;
+            dueNote.textContent = 'Checking dues...';
+            try {
+              const d = await api('GET', `/customers/${id}/credit`);
+              if (inputs.customerId.value !== id) return;
+              const out = Number(d.account?.outstanding ?? 0);
+              dueNote.replaceChildren(
+                out > 0 ? `Outstanding ${money(out)}. ` : 'This customer owes nothing now; the payment stays on account as an advance. ',
+                out > 0
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        class: 'btn small',
+                        onClick: () => {
+                          inputs.amount.value = String(out);
+                          inputs.amount.dispatchEvent(new Event('input', { bubbles: true }));
+                        },
+                      },
+                      'Use the full dues',
+                    )
+                  : '',
+              );
+            } catch {
+              dueNote.textContent = '';
+            }
+          };
+          inputs.customerId.addEventListener('change', showDues);
+          showDues();
+        },
         fields: [
-          { name: 'customerId', label: 'Customer', type: 'select', required: true, options: opt(cs.items, 'id', (c) => `${c.name} - ${c.mobile ?? ''}`) },
+          {
+            name: 'customerId',
+            label: 'Customer',
+            type: 'select',
+            required: true,
+            value: preset,
+            options: [
+              { value: '', label: '- choose a customer -' },
+              ...people.map((c) => ({ value: c.id, label: `${c.name} - ${c.mobile ?? ''}${owes.get(c.id) ? ` - owes ${money(owes.get(c.id))}` : ''}` })),
+            ],
+          },
           { name: 'branchId', label: 'Branch', type: 'select', required: true, options: opt(lookups.branches, 'id', (b) => b.name) },
           { name: 'modeCode', label: 'Mode', type: 'select', required: true, options: lookups.modes.map((m) => ({ value: m.code, label: m.code })) },
           { name: 'amount', label: 'Amount', type: 'number', required: true },
@@ -1036,6 +1455,7 @@ export async function salesPage(ctx) {
         ],
         // blank optional boxes are left out, so a cash receipt never carries an empty cheque date
         submit: async (x) => {
+          if (!x.customerId) throw new Error('Choose the customer who is paying.');
           if (x.modeCode === 'CHEQUE' && (!x.chequeNo || !x.chequeBank || !x.chequeDate))
             throw new Error('For a cheque payment, enter the cheque number, the bank and the cheque date. It then appears under Collections > Cheques.');
           return api('POST', '/receipts', { body: { ...Object.fromEntries(Object.entries(x).filter(([, y]) => y !== '')), receiptDate: today() } });
@@ -1093,9 +1513,17 @@ export async function salesPage(ctx) {
               empty: 'No dues.',
               searchPlaceholder: 'Search by customer...',
               columns: [
-                { title: 'Customer', render: (x) => x.customerName },
+                // N8: the name opens the customer's page (dues, bills, promises)
+                {
+                  title: 'Customer',
+                  render: (x) =>
+                    x.customerId ? h('a', { href: `#/customers/${x.customerId}`, title: `Open ${x.customerName}` }, x.customerName) : x.customerName,
+                },
                 ...['NOT_DUE', '0-30', '31-60', '61-90', '91-180', '180+'].map((b) => ({ title: b.replace('_', ' '), render: (x) => money(x.buckets[b]) })),
                 { title: 'Total', render: (x) => money(x.total) },
+                ...(can('receipt.create')
+                  ? [{ heading: 'Actions', render: (x) => (x.customerId ? action('Receive', () => record(x.customerId), { after: show }) : '') }]
+                  : []),
               ],
             }),
           )

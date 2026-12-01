@@ -11,6 +11,7 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
+import { menuResizer } from './menu-width.js';
 import { watchToolbars } from './toolbar-merge.js';
 import { watchTabRows } from './tabs-scroll.js';
 import { watchEmptyLists } from './empty-hint.js';
@@ -253,13 +254,14 @@ async function start() {
   };
   const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, applyLanguage, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
   // a quick action opens its screen in a slide-over side window; the page behind it stays as it was
-  ctx.openRoute = (path) => {
+  ctx.openRoute = (path, { onClose, intent } = {}) => {
     const r = routes.find((x) => x.path === path);
     if (!r) return false;
     openDrawer({
       title: r.label,
+      onClose,
       run: async (body) => {
-        const inner = Object.assign(Object.create(ctx), { mount: (node) => body.replaceChildren(node), sub: [] });
+        const inner = Object.assign(Object.create(ctx), { mount: (node) => body.replaceChildren(node), sub: [], intent });
         await r.page(inner);
       },
     });
@@ -356,6 +358,7 @@ async function start() {
       signedAs,
     ),
     navbar,
+    menuResizer(shell, nav),
     h('div', { class: 'nav-show-wrap' }, show),
     h('div', { class: 'content' }, crumbs, main),
   );

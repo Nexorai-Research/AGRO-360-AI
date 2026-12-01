@@ -30,6 +30,10 @@ export async function productsDashboard(ctx, go) {
   const m = productModel(all.items);
   const partial = all.items.length < all.total;
   const toList = () => go('products');
+  // opens the list with only what the figure counted: `gap` is a key of PRODUCT_GAPS, `status` a value of the list's status filter
+  const toListOf = (filter) => () => go('products', filter);
+  const unpricedList = toListOf({ gap: 'noPrice' });
+  const toDrafts = () => go('prices', { priceStatus: 'DRAFT' });
 
   const tiles = [
     tile({
@@ -38,7 +42,7 @@ export async function productsDashboard(ctx, go) {
       label: 'Active products',
       value: String(m.active),
       note: partial ? `Counted from the first ${all.items.length} of ${all.total}` : `${m.inactive} inactive`,
-      open: toList,
+      open: toListOf({ status: 'ACTIVE' }),
     }),
     tile({
       tone: (noTax?.data?.total ?? m.missingHsn) ? 'red' : 'green',
@@ -54,9 +58,16 @@ export async function productsDashboard(ctx, go) {
       label: 'Without selling price',
       value: String(m.noPrice),
       note: 'Sellable products with no price',
-      open: toList,
+      open: unpricedList,
     }),
-    tile({ tone: 'purple', icon: 'ban', label: 'Banned or blocked', value: String(m.blocked), note: 'Cannot be sold', open: toList }),
+    tile({
+      tone: 'purple',
+      icon: 'ban',
+      label: 'Banned or blocked',
+      value: String(m.blocked),
+      note: 'Cannot be sold',
+      open: toListOf({ gap: 'blocked' }),
+    }),
   ];
 
   const category = card(
@@ -81,9 +92,9 @@ export async function productsDashboard(ctx, go) {
     null,
     todo([
       { icon: 'file', tone: 'red', label: 'Products with no tax set up', count: noTax?.data?.total ?? m.missingHsn, open: () => go('tax') },
-      { icon: 'rupee', tone: 'orange', label: 'Products without a selling price', count: m.noPrice, open: toList },
-      { icon: 'alert', tone: 'blue', label: 'Products without a reorder level', count: m.noReorderLevel, open: toList },
-      { icon: 'clipboard', tone: 'purple', label: 'Price lists still in draft', count: drafts.data?.items.length, open: () => go('prices') },
+      { icon: 'rupee', tone: 'orange', label: 'Products without a selling price', count: m.noPrice, open: unpricedList },
+      { icon: 'alert', tone: 'blue', label: 'Products without a reorder level', count: m.noReorderLevel, open: toListOf({ gap: 'noReorderLevel' }) },
+      { icon: 'clipboard', tone: 'purple', label: 'Price lists still in draft', count: drafts.data?.items.length, open: toDrafts },
     ]),
   );
   const unpriced = m.unpriced.length
@@ -93,7 +104,7 @@ export async function productsDashboard(ctx, go) {
         h(
           'ul',
           { class: 'pd-todo' },
-          m.unpriced.map((p) => h('li', {}, h('button', { type: 'button', onClick: toList }, h('span', { class: 'lbl' }, `${p.code} · ${p.name}`)))),
+          m.unpriced.map((p) => h('li', {}, h('button', { type: 'button', onClick: unpricedList }, h('span', { class: 'lbl' }, `${p.code} · ${p.name}`)))),
         ),
       )
     : null;

@@ -3,7 +3,10 @@
 // Every widget loads on its own from the same API the screens use, shows only what the user's role may see, and disappears quietly (or shows a dash) when its
 // call fails - one slow report never blocks the page. The page refreshes itself every two minutes while it is open.
 import { api } from '../api.js';
-import { h, sendHandoff, toast } from '../ui.js';
+import { createReadCache, dataVersion } from '../read-cache.js';
+import { duesModel } from '../collections-model.js';
+import { fmtDate, h, sendHandoff, toast } from '../ui.js';
+import { paidWords } from '../invoice-board-model.js';
 import { ico } from '../icons.js';
 import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 import { getLang } from '../i18n.js';
@@ -34,7 +37,11 @@ const greetingFor = (who) => {
   const hr = new Date().getHours();
   return fill(hr < 12 ? 'Good morning, {0}' : hr < 17 ? 'Good afternoon, {0}' : 'Good evening, {0}', who);
 };
-const list = async (path) => (await api('GET', path)).items ?? [];
+// every figure on this page is read through the cache; Refresh and the two-minute timer empty it first
+const reads = createReadCache((path) => api('GET', path));
+let readsFor = null; // the signed-in person the answers belong to
+const get = (path) => reads.get(path);
+const list = async (path) => (await get(path)).items ?? [];
 /** Fills {0}, {1} ... into a sentence. Every sentence is written out whole (never glued from pieces) so it can be translated whole. */
 const fill = (text, ...v) => text.replace(/\{(\d+)\}/g, (_, i) => String(v[Number(i)] ?? ''));
 const sel = (n, one, many) => (n === 1 ? one : many);
@@ -62,9 +69,10 @@ const saveGoal = (v) => {
 
 const ACTIONS = [
   { path: 'sales', need: 'sales.view', title: 'New bill', text: 'Open the billing counter', icon: 'receipt' },
-  { path: 'purchase', need: 'purchase.view', title: 'Purchase order', text: 'Buy stock from a supplier', icon: 'truck' },
-  { path: 'products', need: 'product.view', title: 'Add product', text: 'Catalogue, price and tax', icon: 'package' },
-  { path: 'customers', need: 'customer.view', title: 'Add customer', text: 'Farmer, village and crops', icon: 'sprout' },
+  // intent 'new': the screen opens with its new-record form, which is what the button's name promises (a person without the right to add only sees the screen)
+  { path: 'purchase', need: 'purchase.view', title: 'Purchase order', text: 'Buy stock from a supplier', icon: 'truck', intent: 'new' },
+  { path: 'products', need: 'product.view', title: 'Add product', text: 'Catalogue, price and tax', icon: 'package', intent: 'new' },
+  { path: 'customers', need: 'customer.view', title: 'Add customer', text: 'Farmer, village and crops', icon: 'sprout', intent: 'new' },
   { path: 'inventory', need: 'inventory.view', title: 'Stock', text: 'Batches, expiry and alerts', icon: 'building' },
   { path: 'collections', need: null, title: 'Collections', text: 'Dues, cheques and promises', icon: 'wallet' },
 ];
@@ -568,7 +576,7 @@ function dueChart(totals) {
     const bh = Math.max(v > 0 ? 4 : 0, (v / max) * (H - padT - padB));
     const x = 8 + slot * i + (slot - bw) / 2;
     chart.append(svg('rect', { x, y: H - padB - bh, width: bw, height: bh, rx: 5, class: `due-bar ${tone}` }));
-    if (v > 0) chart.append(svgText({ x: x + bw / 2, y: H - padB - bh - 5, 'text-anchor': 'middle', class: 'bar-val' }, inrShort(v).replace('₹', '')));
+    if (v > 0) chart.append(svgText({ x: x + bw / 2, y: H - padB - bh - 5, 'text-anchor': 'middle', class: 'bar-val' }, inrShort(v)));
     chart.append(svgText({ x: x + bw / 2, y: H - 8, 'text-anchor': 'middle', class: 'bar-lbl' }, label.replace(' days', 'd').replace('Over ', '>')));
     const hit = svg('rect', {
       x: 8 + slot * i,
@@ -690,6 +698,8 @@ export async function homePage(ctx, who = 'there') {
   const can = (p) => p === null || ctx.perms.includes(p);
   const root = h('div', { class: 'pd' });
   let timer = null;
+  if (readsFor !== ctx.userSub) reads.clear();
+  readsFor = ctx.userSub;
 
   const paint = (now) => {
     // seven days of sales (and how they were paid), shared by the headline cards, the chart, the goal ring and the insights
@@ -701,7 +711,7 @@ export async function homePage(ctx, who = 'there') {
       }
       const mix = { cash: 0, digital: 0, credit: 0 };
       if (!can('reports.sales')) throw new Error('not allowed'); // no request: the API would refuse it
-      const r = await api('GET', `/reports/sales-register?from=${days[0].key}&to=${days[6].key}`);
+      const r = await get(`/reports/sales-register?from=${days[0].key}&to=${days[6].key}`);
       for (const row of r.rows ?? []) {
         if (row.status && row.status !== 'FINALIZED') continue;
         const d = days.find((x) => x.key === String(row.date).slice(0, 10));
@@ -720,7 +730,7 @@ export async function homePage(ctx, who = 'there') {
     const hourly = (async () => {
       if (!can('reports.sales')) throw new Error('not allowed');
       const branches = (await list('/branches')).slice(0, 8);
-      const days = await Promise.all(branches.map((b) => api('GET', `/reports/dashboard/branch?branchId=${b.id}`).catch(() => null)));
+      const days = await Promise.all(branches.map((b) => get(`/reports/dashboard/branch?branchId=${b.id}`).catch(() => null)));
       const hours = Array.from({ length: 24 }, (_, i) => ({ hour: i, total: 0, bills: 0 }));
       for (const d of days)
         for (const x of d?.salesByHour ?? [])
@@ -733,14 +743,23 @@ export async function homePage(ctx, who = 'there') {
     hourly.catch(() => {});
     // each of these is asked for only when the role may read it; otherwise it is a rejected promise the cards already handle (no request, no 403 in the console)
     const denied = () => Promise.reject(new Error('not allowed'));
-    const valuation = can('inventory.value.view') ? api('GET', '/inventory/valuation') : denied();
+    const valuation = can('inventory.value.view') ? get('/inventory/valuation') : denied();
     valuation.catch(() => {});
-    const aging = can('reports.receivables') ? api('GET', `/reports/receivables/aging?asOn=${localDay(now)}`) : denied();
+    const aging = can('reports.receivables') ? get(`/reports/receivables/aging?asOn=${localDay(now)}`) : denied();
     aging.catch(() => {});
-    const approvals = can('purchase.order.approve') ? list('/procurement/purchase-orders/approvals') : denied();
+    const approvalList = can('purchase.order.approve') ? list('/procurement/purchase-orders/approvals') : denied();
+    approvalList.catch(() => {});
+    // maker-checker: an order the signed-in person raised waits for someone else, so it is not "waiting for your approval" (the order screen says the same)
+    const ownOrder = (p) => Boolean(p.createdBy) && p.createdBy === ctx.userSub;
+    const approvals = approvalList.then((items) => items.filter((p) => !ownOrder(p)));
     approvals.catch(() => {});
+    const othersToApprove = approvalList.then((items) => items.filter(ownOrder));
+    othersToApprove.catch(() => {});
     const expiring = can('inventory.view') ? list('/inventory/batches?expiringWithinDays=60&limit=200') : denied();
     expiring.catch(() => {});
+    // one list of open alerts and one of recent bills, each shared by every card that needs it
+    const openAlerts = () => get('/alerts?status=OPEN&limit=500');
+    const recentBills = () => list('/sales/invoices?limit=100');
 
     const kpis = [];
     if (can('sales.view')) {
@@ -753,7 +772,11 @@ export async function homePage(ctx, who = 'there') {
           load: async () => {
             const d = await weekly;
             const t = d[6];
-            return { value: inrShort(t.total), note: sel(t.count, '1 bill today', fill('{0} bills today', t.count)), series: d.map((x) => x.total) };
+            return {
+              value: inrShort(t.total),
+              note: sel(t.count, '1 bill today · before returns', fill('{0} bills today · before returns', t.count)),
+              series: d.map((x) => x.total),
+            };
           },
         }),
         kpi({
@@ -788,9 +811,12 @@ export async function homePage(ctx, who = 'there') {
           label: 'Stock alerts',
           path: 'inventory',
           load: async () => {
-            const r = await api('GET', '/alerts?status=OPEN&limit=100');
+            const r = await openAlerts();
             const n = r.total ?? (r.items ?? []).length;
-            return { value: String(n), note: n ? 'Low stock or near expiry' : 'All clear' };
+            if (n) return { value: String(n), note: 'Low stock or near expiry' };
+            // N4: no open alert yet is not "all clear" while a batch in stock expires within 60 days (Insights and Expiring soon say so on the same page)
+            const soon = (await expiring.catch(() => [])).filter((b) => num(b.onHand) > 0).length;
+            return { value: '0', note: soon ? sel(soon, '1 batch expires within 60 days', fill('{0} batches expire within 60 days', soon)) : 'All clear' };
           },
         }),
       );
@@ -805,7 +831,9 @@ export async function homePage(ctx, who = 'there') {
           load: async () => {
             const r = await aging;
             const total = Object.values(r.totals ?? {}).reduce((a, v) => a + num(v), 0);
-            return { value: inrShort(total), note: sel((r.rows ?? []).length, 'From 1 customer', fill('From {0} customers', (r.rows ?? []).length)) };
+            // a row with only an advance on account owes nothing: counted by the same rule as "customers owe" on Collections
+            const owing = duesModel(r).debtorCount;
+            return { value: inrShort(total), note: sel(owing, 'From 1 customer', fill('From {0} customers', owing)) };
           },
         }),
       );
@@ -817,7 +845,7 @@ export async function homePage(ctx, who = 'there') {
           icon: 'truck',
           label: 'To pay',
           path: 'purchase',
-          load: async () => ({ value: inrShort((await api('GET', '/procurement/reports/payables-aging')).total), note: 'Owed to suppliers' }),
+          load: async () => ({ value: inrShort((await get('/procurement/reports/payables-aging')).total), note: 'Owed to suppliers' }),
         }),
       );
     }
@@ -825,14 +853,7 @@ export async function homePage(ctx, who = 'there') {
     // ---- widgets, in the order they appear on the page ----
     const W = {};
     if (can('sales.view')) {
-      W.week = widget({
-        cls: 'span-2',
-        title: 'Sales this week',
-        sub: 'Finalised bills, last 7 days',
-        link: 'sales',
-        load: () => weekly,
-        draw: (days) => (days.some((d) => d.total > 0) ? barChart(days) : h('p', { class: 'empty' }, 'No bills in the last 7 days yet.')),
-      });
+      // the week's sales are the "Last 7 days" chart at the top; no second chart of the same days here
       W.mix = widget({
         title: 'How customers paid',
         sub: 'Last 7 days',
@@ -889,7 +910,7 @@ export async function homePage(ctx, who = 'there') {
         title: 'Latest bills',
         link: 'sales',
         load: async () => {
-          const bills = (await list('/sales/invoices?limit=30')).slice(0, 30);
+          const bills = (await recentBills()).slice(0, 30);
           const book = await aging.catch(() => null);
           return { bills, due: new Map((book?.rows ?? []).map((r) => [r.customerId, num(r.total)])), known: !!book };
         },
@@ -931,14 +952,14 @@ export async function homePage(ctx, who = 'there') {
                             r.number,
                           ),
                         ),
-                        h('td', {}, r.invoiceDate),
+                        h('td', {}, fmtDate(r.invoiceDate)),
                         h('td', {}, r.customerName ?? 'Walk-in'),
                         h(
                           'td',
                           { class: 'r' },
                           !r.customerId || !known ? '—' : due.get(r.customerId) ? h('span', { class: 'pd-due' }, inr(due.get(r.customerId))) : inr(0),
                         ),
-                        h('td', {}, h('span', { class: 'pd-tag' }, num(r.creditAmount) > 0 ? 'CREDIT' : (r.tenderMode ?? '—'))),
+                        h('td', {}, h('span', { class: 'pd-tag' }, ...(paidWords(r).length ? paidWords(r).flatMap((w, k) => (k ? [' + ', w] : [w])) : ['—']))),
                         h('td', { class: 'r' }, inr(r.total)),
                       ),
                     ),
@@ -958,39 +979,7 @@ export async function homePage(ctx, who = 'there') {
           return h('div', { class: 'pd-aging' }, dueChart(totals));
         },
       });
-      W.debtors = widget({
-        cls: 'span-1',
-        title: 'Collect from',
-        sub: 'Customers who owe the most',
-        link: 'collections',
-        load: async () =>
-          [...((await aging).rows ?? [])]
-            .map((r) => ({ id: r.customerId, name: r.customerName, total: num(r.total), late: num(r.total) - num(r.buckets?.NOT_DUE) }))
-            .filter((r) => r.total > 0)
-            .sort((a, b) => b.total - a.total),
-        draw: (all) => {
-          if (!all.length) return h('p', { class: 'empty' }, 'No one owes you anything right now.');
-          return pager(all, (rows) =>
-            rankList(
-              rows.map((r) => ({ ...r, shown: inr(r.total), note: r.late > 0 ? `${inr(r.late)} overdue` : null })),
-              {
-                warm: true,
-                label: (r) => `${r.name}: ${inr(r.total)} due${r.late > 0 ? `, ${inr(r.late)} overdue` : ''}. Open this customer`,
-                tip: (r) => [
-                  r.name,
-                  [
-                    ['Total due', inr(r.total)],
-                    r.late > 0 ? ['Overdue', inr(r.late)] : ['Status', 'Not yet due'],
-                    ...(r.late > 0 && r.total > r.late ? [['Not yet due', inr(r.total - r.late)]] : []),
-                  ],
-                  'Click to open the customer',
-                ],
-                pick: (r) => r.id && (location.hash = `#/customers/${r.id}`),
-              },
-            ),
-          );
-        },
-      });
+      // who owes the most is the "To collect" card at the top; no second list of the same customers here
     }
     if (can('inventory.view')) {
       W.expiring = widget({
@@ -1161,15 +1150,24 @@ export async function homePage(ctx, who = 'there') {
     if (can('purchase.order.approve'))
       insights.push(async () => {
         const n = (await approvals).length;
-        return n
-          ? [
-              {
-                icon: 'file',
-                tone: 'purple',
-                text: fill(sel(n, '1 purchase order is waiting for your approval.', '{0} purchase orders are waiting for your approval.'), n),
-              },
-            ]
-          : null;
+        const mine = (await othersToApprove).length;
+        const out = [];
+        if (n)
+          out.push({
+            icon: 'file',
+            tone: 'purple',
+            text: fill(sel(n, '1 purchase order is waiting for your approval.', '{0} purchase orders are waiting for your approval.'), n),
+          });
+        if (mine)
+          out.push({
+            icon: 'file',
+            tone: 'orange',
+            text: fill(
+              sel(mine, '1 purchase order you raised is waiting for another approver.', '{0} purchase orders you raised are waiting for another approver.'),
+              mine,
+            ),
+          });
+        return out.length ? out : null;
       });
     if (insights.length)
       W.insights = widget({
@@ -1203,7 +1201,7 @@ export async function homePage(ctx, who = 'there') {
         tone: 'red',
         label: 'Stock alerts to review',
         path: 'inventory',
-        load: async () => (await api('GET', '/alerts?status=OPEN&limit=100')).total ?? 0,
+        load: async () => (await openAlerts()).total ?? 0,
       });
     if (can('sales.view'))
       attention.push({
@@ -1211,7 +1209,7 @@ export async function homePage(ctx, who = 'there') {
         tone: 'blue',
         label: 'Recent bills sold on credit',
         path: 'sales',
-        load: async () => (await list('/sales/invoices?limit=100')).filter((i) => num(i.creditAmount) > 0).length,
+        load: async () => (await recentBills()).filter((i) => num(i.creditAmount) > 0).length,
       });
     if (attention.length)
       W.attention = widget({
@@ -1245,7 +1243,7 @@ export async function homePage(ctx, who = 'there') {
         sub: 'Forecast for the next 24 hours',
         link: 'ai',
         load: async () => {
-          const r = await api('GET', '/ai/weather/overview');
+          const r = await get('/ai/weather/overview');
           if (!r.items.length) throw new Error('no weather location');
           return r.items;
         },
@@ -1307,12 +1305,26 @@ export async function homePage(ctx, who = 'there') {
           title: 'Stock alerts',
           sub: 'Open alerts by kind',
           link: 'inventory',
-          load: async () => (await api('GET', '/alerts?status=OPEN&limit=500')).items ?? [],
-          draw: (items) => {
+          load: async () => ({
+            items: (await openAlerts()).items ?? [],
+            soon: (await expiring.catch(() => [])).filter((b) => num(b.onHand) > 0).length,
+          }),
+          draw: ({ items, soon }) => {
             const out = items.filter((a) => a.type === 'LOW_STOCK' && num(a.qty) <= 0).length;
             const low = items.filter((a) => a.type === 'LOW_STOCK' && num(a.qty) > 0).length;
             const near = items.filter((a) => a.type === 'NEAR_EXPIRY').length;
-            if (!out && !low && !near) return h('p', { class: 'empty' }, 'No stock alerts. All clear.');
+            if (!out && !low && !near)
+              return h(
+                'p',
+                { class: 'empty' },
+                soon
+                  ? sel(
+                      soon,
+                      'No open stock alerts, but 1 batch expires within 60 days. See Expiring soon.',
+                      fill('No open stock alerts, but {0} batches expire within 60 days. See Expiring soon.', soon),
+                    )
+                  : 'No stock alerts. All clear.',
+              );
             const rows = [
               { name: 'Out of stock', total: out, shown: String(out), tone: 'tone-red', hint: 'Nothing left to sell' },
               { name: 'Low stock', total: low, shown: String(low), tone: 'tone-orange', hint: 'At or below the reorder level' },
@@ -1367,7 +1379,8 @@ export async function homePage(ctx, who = 'there') {
       );
     }
 
-    const wide = [W.week, W.mix, W.bills, W.attention, W.insights, W.dues, W.expiring, W.weather, W.stock, W.debtors].filter(Boolean);
+    // two columns that stack their own cards: no gap under a short card next to a tall one
+    const wide = [[W.bills, W.dues, W.stock].filter(Boolean), [W.mix, W.attention, W.insights, W.expiring, W.weather].filter(Boolean)];
     const actions = ACTIONS.filter((a) => can(a.need)).map((a) =>
       h(
         'a',
@@ -1377,7 +1390,7 @@ export async function homePage(ctx, who = 'there') {
           // opens in the side window; a modified click (new tab) or a screen the window cannot open falls back to the normal link
           onClick: (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-            if (ctx.openRoute?.(a.path)) e.preventDefault();
+            if (ctx.openRoute?.(a.path, { onClose: redrawIfSaved, intent: a.intent })) e.preventDefault();
           },
         },
         h('span', { class: 'pd-chip green' }, ico(a.icon)),
@@ -1430,8 +1443,8 @@ export async function homePage(ctx, who = 'there') {
   const checkSetup = async () => {
     // only a person who may change the company profile is told to set it up (and only they may read it)
     if (!can('org.config.view') || !can('org.company.manage')) return;
-    const company = await api('GET', '/settings/company').catch(() => null);
-    const branches = await api('GET', '/branches').catch(() => null);
+    const company = await get('/settings/company').catch(() => null);
+    const branches = await get('/branches').catch(() => null);
     const todo = [];
     if (!company?.stateCode && !(branches?.items ?? []).some((b) => b.stateCode))
       todo.push('Set the GST state of your company (Settings > Company), or of each branch (Settings > Branches).');
@@ -1447,10 +1460,23 @@ export async function homePage(ctx, who = 'there') {
     );
   };
 
+  let drawnAt = dataVersion();
+  const reload = () => {
+    reads.clear();
+    draw();
+  };
+  // something was saved in the side window (a bill, a customer ...): the figures behind it are old now
+  const redrawIfSaved = () => {
+    if (root.isConnected && dataVersion() !== drawnAt) draw();
+  };
+
   const draw = () => {
     const now = new Date();
+    drawnAt = dataVersion();
+    // answers kept from a moment ago keep their own time: the line says when the figures were read, not when they were painted
+    const readAt = new Date(reads.oldest() ?? now);
     const { kpis, charts, wide, actions, weekly } = paint(now);
-    const stamp = h('span', { class: 'pd-updated' }, fill('Updated {0}', now.toLocaleTimeString(locales(), { hour: '2-digit', minute: '2-digit' })));
+    const stamp = h('span', { class: 'pd-updated' }, fill('Updated {0}', readAt.toLocaleTimeString(locales(), { hour: '2-digit', minute: '2-digit' })));
     const banner = h(
       'div',
       { class: 'pd-hero' },
@@ -1463,7 +1489,7 @@ export async function homePage(ctx, who = 'there') {
         h(
           'div',
           { class: 'pd-hero-tools' },
-          h('button', { type: 'button', class: 'pd-refresh', 'aria-label': 'Refresh the dashboard', onClick: draw }, ico('refresh'), 'Refresh'),
+          h('button', { type: 'button', class: 'pd-refresh', 'aria-label': 'Refresh the dashboard', onClick: reload }, ico('refresh'), 'Refresh'),
           stamp,
         ),
       ),
@@ -1506,7 +1532,13 @@ export async function homePage(ctx, who = 'there') {
           setupHost,
           kpis.length ? h('div', { class: 'pd-kpis' }, kpis) : null,
           charts.length ? h('div', { class: 'pd-charts' }, charts) : null,
-          wide.length ? h('div', { class: 'pd-grid' }, wide) : null,
+          wide.some((c) => c.length)
+            ? h(
+                'div',
+                { class: 'pd-grid pd-home-cols' },
+                wide.filter((c) => c.length).map((c) => h('div', { class: 'pd-stackcol' }, c)),
+              )
+            : null,
         ),
       ),
     );
@@ -1516,5 +1548,5 @@ export async function homePage(ctx, who = 'there') {
   checkSetup().catch(() => {});
   ctx.mount(root);
   // keep the numbers fresh while the dashboard is open; the timer stops by itself once another screen replaces this one
-  timer = setInterval(() => (root.isConnected ? draw() : clearInterval(timer)), 120_000);
+  timer = setInterval(() => (root.isConnected ? reload() : clearInterval(timer)), 120_000);
 }

@@ -12,6 +12,22 @@ export const wholeField = (label, min = 1) => ({
   refuseKeys: { keys: ['.', ',', 'e', 'E', '-', '+'], message: `${label} must be a whole number. Decimal values are not allowed.` },
 });
 
+/**
+ * A new customer refused as a duplicate, in plain words, with the field that gets the person out of it: the shared-phone box sits under the mobile,
+ * and a second person with the same name in the same village is confirmed with its own box. `match` is who already has it, when it could be found.
+ */
+export function duplicateProblem(code, match) {
+  const who = match ? `${match.name} (${match.code})` : '';
+  const e = new Error(
+    code === 'DUPLICATE_MOBILE'
+      ? `${who ? `This mobile already belongs to ${who}.` : 'This mobile number is already registered.'} Use another number, open that customer, or tick "This phone is shared by family members".`
+      : `${who ? `${who} has the same name in this village.` : 'A customer with the same name is already in this village.'} Open that customer, or tick "This is a different person with the same name" and continue.`,
+  );
+  e.code = code;
+  e.field = code === 'DUPLICATE_MOBILE' ? 'mobile' : 'confirmDuplicate';
+  return e;
+}
+
 export const CONTACT_RELATIONS = ['Father', 'Mother', 'Brother', 'Sister', 'Son', 'Daughter', 'Spouse', 'Relative', 'Friend', 'Business Partner', 'Other'];
 export const personNameProblem = (v) => (v === '' || /^[\p{L}\p{M}][\p{L}\p{M} .'’-]*$/u.test(v.trim()) ? '' : 'Name can contain letters only.');
 /** A customer's name: letters only and at least 3 of them, so a stray "as" is not saved as a farmer (AUX-163). */

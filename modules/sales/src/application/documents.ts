@@ -185,7 +185,8 @@ export async function listInvoices(tx: Tx, f: InvoiceFilter = {}) {
   const where = invoiceWhere(f, p);
   p.push(Math.min(Math.max(f.limit ?? 50, 1), 500), Math.max(f.offset ?? 0, 0));
   const r = await tx.query(
-    `SELECT ${ICOLS} FROM sales.invoice i ${where} ORDER BY i.invoice_date DESC, i.finalized_at DESC LIMIT $${p.length - 1} OFFSET $${p.length}`,
+    `SELECT ${ICOLS}, (SELECT coalesce(array_agg(DISTINCT pm.mode_code::text ORDER BY pm.mode_code::text), '{}') FROM sales.invoice_payment pm WHERE pm.invoice_id = i.id AND pm.amount > 0) AS pay_modes
+       FROM sales.invoice i ${where} ORDER BY i.invoice_date DESC, i.finalized_at DESC LIMIT $${p.length - 1} OFFSET $${p.length}`,
     p,
   );
   return r.rows.map((h) => ({
@@ -195,8 +196,11 @@ export async function listInvoices(tx: Tx, f: InvoiceFilter = {}) {
     status: h.status as string,
     branchId: h.branch_id as string,
     invoiceDate: h.d as string,
+    customerId: h.customer_id as string | null,
     customerName: h.customer_name as string | null,
     tenderMode: h.tender_mode as string,
+    // every way money came in on the bill (CASH, UPI_MANUAL, ...); the part on credit is creditAmount
+    payModes: (h.pay_modes ?? []) as string[],
     total: h.total as string,
     creditAmount: h.credit_amount as string,
   }));

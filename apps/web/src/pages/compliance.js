@@ -2,7 +2,7 @@
 // Every figure comes from the API (built from the sales and purchase registers); nothing here is a return filed with the portal. The agri-compliance screens are in compliance-agri.js.
 import { complianceDashboard } from './compliance-dashboard.js';
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, section, table, toast, filteredTable, rowBtns, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, pctText, section, table, toast, filteredTable, rowBtns, viewDialog } from '../ui.js';
 import { tabbed } from './crm-admin.js';
 import { agriTabs } from './compliance-agri.js';
 import {
@@ -739,8 +739,8 @@ export async function compliancePage(ctx) {
             { title: 'Code', render: (s) => s.code },
             { title: 'Kind', render: (s) => s.kind },
             { title: 'Name', render: (s) => s.name },
-            { title: 'Rate %', render: (s) => s.ratePct },
-            { title: 'No PAN %', render: (s) => s.ratePctNoPan },
+            { title: 'Rate %', render: (s) => pctText(s.ratePct) },
+            { title: 'No PAN %', render: (s) => pctText(s.ratePctNoPan) },
             { title: 'Threshold', render: (s) => amt(s.annualThreshold) },
             { title: 'From', render: (s) => s.effectiveFrom },
             { title: '', render: (s) => (s.current ? st('ACTIVE') : '') },

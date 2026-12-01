@@ -7,6 +7,8 @@ import { isViewOnly } from './dialog-rules.js';
 import { allowedNames, fileAllowed } from './file-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
+import { firstInvalid, invalidMessage } from './form-check.js';
+import { JOINED_FIGURES, isAtom } from './cell-text.js';
 
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
 // so a hostile franchise name or incident note cannot inject markup (enforced by tests/integration/web-app.test.ts).
@@ -71,6 +73,13 @@ export const money = (v) => {
   if (v === null || v === undefined || v === '') return '-';
   const n = Number(v);
   return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
+};
+
+/** A rate or percent the way a person writes it: "5.000000" from the database reads 5, "12.500000" reads 12.5; a dash when there is no figure (N7). */
+export const pctText = (v) => {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return Number.isFinite(n) ? String(n) : String(v);
 };
 
 export const badge = (text, kind) => h('span', { class: `badge ${kind ?? String(text).toLowerCase()}` }, text);
@@ -299,6 +308,17 @@ export function table(columns, rows, empty = 'Nothing to show yet.', opts = {}) 
     if (label >= 0) foot.rows[0].cells[label].textContent = 'Total';
     for (const i of totalCols) foot.rows[0].cells[i].textContent = showAmount(shown.reduce((t, tr) => t + (Number(tr.cells[i].dataset.sort) || 0), 0));
   };
+  // a value that must not be cut in two (an amount, a code, a date) stays on one line, whether it is the whole cell or one part of it
+  for (const tr of grid.rows)
+    for (const td of tr.cells) {
+      if (td.tagName !== 'TD' || td.querySelector('input, select, textarea, button')) continue;
+      for (const el of [td, ...td.querySelectorAll('*')]) if (!el.children.length && isAtom(el.textContent)) el.classList.add('atom');
+      // a grade inside a product name ("NPK 10-26-26 50kg") is not broken at its hyphens either
+      const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      const joined = [];
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) if (JOINED_FIGURES.test(n.nodeValue) && !isAtom(n.nodeValue)) joined.push(n);
+      for (const n of joined) n.replaceWith(...n.nodeValue.split(JOINED_FIGURES).map((part, i) => (i % 2 ? h('span', { class: 'atom' }, part) : part)));
+    }
   // Click (or Enter on) a heading to sort the rows on screen by that column; again to reverse. Numbers and dates in the text sort naturally.
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   let view = () => {}; // set below: re-applies the search text and the page after any change
@@ -561,7 +581,8 @@ function ruleAttrs(f) {
   }
   if (f.type && f.type !== 'text' && f.type !== 'tel' && f.type !== 'email' && f.type !== 'search') return a;
   if (/(^|[a-z])mobile$/i.test(n))
-    return { ...a, maxlength: 10, minlength: 10, inputmode: 'numeric', pattern: '[6-9][0-9]{9}', title: 'A 10-digit mobile number starting with 6, 7, 8 or 9' };
+    // no maxlength: it would cut a pasted +91 number before the mask (which keeps 10 digits) sees it
+    return { ...a, minlength: 10, inputmode: 'numeric', pattern: '[6-9][0-9]{9}', title: 'A 10-digit mobile number starting with 6, 7, 8 or 9' };
   if (/e-?mail/i.test(n))
     return { ...a, maxlength: 120, inputmode: 'email', pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'An email address like name@example.com' };
   if (/^pin(code)?$/i.test(n) || /(^|[a-z])pin(code)?$/.test(n))
@@ -813,10 +834,9 @@ export function pageSlice(items, page, size) {
 /** Pure: keeps digits only, at most 10, and drops leading digits that cannot start an Indian mobile number (must begin 6-9). */
 export function maskMobile(raw) {
   const d = String(raw ?? '').replace(/\D/g, '');
-  return d.replace(/^[0-5]+/, '').slice(0, 10);
+  // a pasted +91 or trunk 0 in front of a whole number is not part of it; any other digit typed stays, right or wrong
+  return d.replace(/^(?:91|0)(?=[6-9]\d{9}$)/, '').slice(0, 10);
 }
-/** Pure: true when the mask took away leading digits (0-5), so the box shows less than was typed. */
-export const mobileStartDropped = (raw) => /^[0-5]/.test(String(raw ?? '').replace(/\D/g, ''));
 /** Pure: null when `v` is a complete Indian mobile number, otherwise a sentence that says what is wrong. Empty is valid unless `required`. */
 export function mobileProblem(v, required = false) {
   const d = String(v ?? '');
@@ -849,6 +869,65 @@ if (typeof document !== 'undefined')
     },
     { passive: true },
   );
+
+// J6: a row's More menu sits inside a table box that scrolls (and blurs its background), so in a short table (one row) the box edge cut it off and only
+// its first button showed. While it is open the menu is lifted out of the table onto the page (or the open dialog), next to its button, opening upwards when
+// there is no room below. It goes back into its row when it closes: on its own button, after one of its buttons is pressed, on a scroll or a resize.
+if (typeof document !== 'undefined') {
+  const lifted = new Map(); // details -> its menu while the menu is on the page
+  const putBack = (d) => {
+    const menu = lifted.get(d);
+    if (!menu) return;
+    lifted.delete(d);
+    menu.classList.remove('ra-menu-float');
+    for (const k of ['left', 'top']) menu.style.removeProperty(k);
+    if (d.isConnected) d.append(menu);
+    else menu.remove();
+  };
+  document.addEventListener(
+    'toggle',
+    (e) => {
+      const d = e.target;
+      if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('more-actions')) return;
+      if (!d.open) return putBack(d);
+      const menu = d.querySelector(':scope > .ra-menu');
+      const button = d.querySelector(':scope > summary');
+      if (!menu || !button) return;
+      (d.closest('dialog[open]') ?? document.body).append(menu);
+      menu.classList.add('ra-menu-float');
+      lifted.set(d, menu);
+      const r = button.getBoundingClientRect();
+      const w = menu.offsetWidth;
+      const ht = menu.offsetHeight;
+      menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+      menu.style.top = `${r.bottom + 4 + ht <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - ht)}px`;
+    },
+    true,
+  );
+  const closeMenus = (e) => {
+    for (const [d, menu] of lifted) {
+      if (e.target instanceof Node && menu.contains(e.target)) continue;
+      if (d.isConnected) d.open = false;
+      else putBack(d);
+    }
+  };
+  addEventListener('scroll', closeMenus, true);
+  addEventListener('resize', closeMenus);
+  // a click outside an open menu closes it, a button pressed in it does its work and then closes it, and a menu whose row was redrawn away goes with it
+  document.addEventListener(
+    'click',
+    (e) => {
+      const t = e.target instanceof Node ? e.target : null;
+      for (const [d, menu] of lifted) {
+        if (!d.isConnected) putBack(d);
+        else if (t && menu.contains(t)) {
+          if (t instanceof Element && t.closest('button')) setTimeout(() => (d.open = false), 0);
+        } else if (!t || !d.contains(t)) d.open = false;
+      }
+    },
+    true,
+  );
+}
 
 /** Number input with - / + buttons beside it. Arrow keys work too. Returns { box, input }. */
 export function stepperInput(input, step = 1) {
@@ -1061,7 +1140,7 @@ export function tagSelect(select, { placeholder = 'Select one or more' } = {}) {
   return { box, text };
 }
 
-export function searchableSelect(select, { placeholder = 'Type to search' } = {}) {
+export function searchableSelect(select, { placeholder = 'Type to search', openOnFocus = true } = {}) {
   const opts = () => [...select.options];
   const labelOf = () => (select.selectedOptions[0]?.textContent ?? '').trim(); // indent (no-break spaces) is for the list only
   const first = select.options[0];
@@ -1127,7 +1206,7 @@ export function searchableSelect(select, { placeholder = 'Type to search' } = {}
     // bring the box to the top of the scrolling form so the list has room below it
     requestAnimationFrame(() => box.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
-  text.addEventListener('focus', () => (text.select(), open()));
+  text.addEventListener('focus', () => (text.select(), openOnFocus && open()));
   text.addEventListener('click', open);
   text.addEventListener('input', () => {
     if (list.hidden) open();
@@ -1163,9 +1242,24 @@ export function searchableSelect(select, { placeholder = 'Type to search' } = {}
 /**
  * `warn(values)` may return a sentence (or a promise of one) when the entry is allowed but unusual; the person must confirm it before `submit` runs.
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
- * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
+ * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost. It is always scrolled into view; an
+ * error with a `field` property is shown right under that field (a hidden one is revealed). `openError` shows such an error as soon as the dialog opens.
+ * `back: { label, onBack(values) }` adds a button that hands over what is typed and closes the dialog (the previous step of a wizard).
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary }) {
+export async function formDialog({
+  title,
+  fields: given = [],
+  submitLabel = 'Save',
+  intro,
+  submit,
+  screen,
+  warn,
+  onOpen,
+  secondary,
+  back,
+  openError,
+  cancel = true,
+}) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
@@ -1232,13 +1326,11 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       if (input.tagName === 'INPUT' && /(^|[a-z])mobile$/i.test(String(f.name)) && f.mask !== false) {
         live = h('small', { class: 'live-hint', 'aria-live': 'polite' });
         input.addEventListener('input', () => {
-          const dropped = mobileStartDropped(input.value);
           const m = maskMobile(input.value);
           if (m !== input.value) input.value = m;
-          // digits that vanish need a reason, and an emptied box must not be reported only as "fill in this field"
-          const wrongStart = 'A mobile number starts with 6, 7, 8 or 9';
-          const bad = dropped ? wrongStart : mobileProblem(m, false);
-          input.setCustomValidity(dropped && !m ? wrongStart : '');
+          // what was typed stays in the box; what is wrong with it is said under it
+          const bad = mobileProblem(m, false);
+          input.setCustomValidity(bad ?? '');
           live.textContent = bad ?? '';
           live.className = bad ? 'live-hint bad' : 'live-hint';
           input.setAttribute('aria-invalid', bad && m ? 'true' : 'false');
@@ -1311,6 +1403,19 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       resolve(val);
     };
     const save = h('button', { type: 'submit', class: 'btn primary' }, submitLabel);
+    // A long form scrolls: an error left at its end is out of view and the button then looks dead. It goes under the field it is about and is brought into view.
+    const showError = (x) => {
+      const i = fields.findIndex((f) => f.name === x.field);
+      err.textContent = friendlyFieldErrors(x.message, fields, inputs);
+      if (i >= 0) {
+        rows[i].hidden = false;
+        rows[i].after(err);
+        inputs[x.field].setAttribute('aria-invalid', 'true');
+        // a searchable list is not given the cursor: that would open its list over the message
+        if (!inputs[x.field].classList.contains('combo-value')) inputs[x.field].focus?.({ preventScroll: true });
+      } else form.querySelector('.form-body').append(err);
+      requestAnimationFrame(() => err.scrollIntoView({ block: 'center' }));
+    };
     // `secondary: { label, submit(values) }` adds a button that skips validation of the form's own required fields and runs `submit` instead ("Skip for now")
     let skipFlag = false;
     const skip = secondary
@@ -1321,9 +1426,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             class: 'btn',
             onClick: () => {
               skipFlag = true;
-              form.noValidate = true;
               form.requestSubmit();
-              form.noValidate = false;
             },
           },
           secondary.label,
@@ -1333,6 +1436,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       'form',
       {
         method: 'dialog',
+        novalidate: true,
         onSubmit: async (e) => {
           e.preventDefault();
           const skipping = skipFlag;
@@ -1340,12 +1444,20 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
           save.disabled = true;
           if (skip) skip.disabled = true;
           err.textContent = '';
+          for (const el of Object.values(inputs)) el.removeAttribute('aria-invalid');
           try {
             const v = read();
             if (skipping) {
               await secondary.submit(v);
               close(v);
               return;
+            }
+            // the form's rules are checked here and said like every other refusal: no browser bubble (the form is `novalidate`)
+            const wrong = firstInvalid(form);
+            if (wrong) {
+              const field = fields.find((f) => f.name === wrong.name);
+              const label = field?.label ?? wrong.getAttribute('aria-label') ?? 'This box';
+              throw Object.assign(new Error(invalidMessage(label, wrong)), { field: wrong.name });
             }
             // `required` passes for spaces; the values are trimmed, so catch the empty ones here with the field's own label
             const blank = fields.find((f) => f.required && !f.multiple && !['checkbox', 'file', 'select'].includes(f.type) && v[f.name] === '');
@@ -1363,7 +1475,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             if (submit) await submit(v);
             close(v);
           } catch (x) {
-            err.textContent = friendlyFieldErrors(x.message, fields, inputs);
+            showError(x);
             save.disabled = false;
             if (skip) skip.disabled = false;
           }
@@ -1375,7 +1487,10 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         'div',
         { class: 'actions sticky' },
         // a view-only dialog has one way out: its Close button (Esc still works)
-        isViewOnly({ submitLabel, fields, submit, secondary }) ? null : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
+        !cancel || isViewOnly({ submitLabel, fields, submit, secondary })
+          ? null
+          : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
+        back ? h('button', { type: 'button', class: 'btn', onClick: () => (back.onBack(read()), close(null)) }, back.label) : null,
         skip,
         save,
       ),
@@ -1388,6 +1503,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
     if (onOpen) onOpen({ form, inputs, rows: Object.fromEntries(fields.map((f, i) => [f.name, rows[i]])) });
     // the first plain box gets the cursor; a searchable list is skipped, because focusing it opens its list and the dialog would shift under the Cancel button
     form.querySelector('input:not([type=hidden]):not(.combo-input):not(.tag-input),select:not(.combo-value),textarea')?.focus();
+    if (openError) showError(openError);
   });
 }
 

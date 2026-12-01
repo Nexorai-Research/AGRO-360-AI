@@ -1,5 +1,7 @@
 // M06 Procurement & Suppliers screens (UC-091..110): suppliers with bank accounts and ledger, purchase orders, goods receipts, bills with the three-way match, returns and payments,
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
+import { orderLinesProblem } from '../purchase-order-rules.js';
+import { firstInvalid, invalidMessage } from '../form-check.js';
 import { api, qs } from '../api.js';
 import {
   actionGroup,
@@ -21,6 +23,7 @@ import { money } from '../ui.js';
 import { showEntries } from './finance.js';
 import { openSupplierDashboard } from './record-dashboards.js';
 import { purchaseDashboard } from './purchase-dashboard.js';
+import { checkBatchDates, lineTracking } from '../batch-dates.js';
 
 const KIND = {
   ACTIVE: 'ok',
@@ -66,6 +69,8 @@ let tab = 'dashboard';
 export async function purchasePage(ctx) {
   const root = h('div');
   const can = (p) => ctx.perms.includes(p);
+  const startNew = ctx.intent === 'new' && can('purchase.order.create'); // opened by the "Purchase order" quick action
+  if (startNew) tab = 'orders';
   const lookups = {};
   const lookup = async () => {
     const [suppliers, branches, warehouses, products, modes] = await Promise.all([
@@ -89,7 +94,11 @@ export async function purchasePage(ctx) {
   };
 
   // ---- a dialog with a header form and an editable list of lines ----------------------------------------------------------------------------
-  function linesDialog({ title, header, line, rows = [{}], submitLabel, submit, intro }) {
+  // Each line is a card whose boxes wrap onto as many rows as the screen needs, so nothing has to be scrolled sideways. Line fields marked group: 'batch'
+  // (batch number, manufacturing and expiry date) sit together under "Batch and dates": `productOf(line)` names the product of a line, so that part asks only
+  // for what the product needs, is left out for a product with no batch, and says at once what is wrong with the dates. `dateField` is the header date the
+  // goods arrive on (an expiry before it is refused).
+  function linesDialog({ title, header, line, rows = [{}], submitLabel, submit, intro, productOf, dateField }) {
     return new Promise((resolve) => {
       const dlg = h('dialog', { class: 'modal wide' });
       const err = h('p', { class: 'form-error', role: 'alert' });
@@ -98,7 +107,7 @@ export async function purchasePage(ctx) {
         let input;
         if (f.type === 'select')
           input = h('select', { name: f.name, required: f.required }, [
-            h('option', { value: '' }, '-'),
+            h('option', { value: '' }, f.placeholder ?? '-'),
             ...f.options.map((o) => h('option', { value: o.value, selected: o.value === f.value || null }, o.label)),
           ]);
         else
@@ -115,19 +124,106 @@ export async function purchasePage(ctx) {
         return input;
       };
       const headFields = header.map((f) => h('label', { class: 'field' }, h('span', {}, f.label, f.required ? ' *' : ''), mk(f, hv)));
-      const body = h('tbody');
+      const mainFields = line.filter((f) => f.group !== 'batch');
+      const batchFields = line.filter((f) => f.group === 'batch');
+      const list = h('div', { class: 'line-cards' });
+      const lineStores = [];
+      const checks = []; // one per line with batch fields: () => '' or what is wrong
+      const renumber = () => [...list.children].forEach((c, i) => (c.querySelector('.line-no').textContent = `Line ${i + 1}`));
+      const field = (f, init, store) =>
+        h(
+          'label',
+          { class: `line-field${f.wide ? ' wide' : ''}`, 'data-field': f.name },
+          h('span', { class: 'line-label' }, f.label),
+          mk({ ...f, value: init[f.name] ?? f.value }, store),
+        );
+      const receivedOn = () => (dateField && hv[dateField]?.value) || today();
+      const wireBatch = (store, box, note, mark) => {
+        const known = () => {
+          const p = productOf ? productOf(store) : null;
+          return p && 'batchTracked' in p ? p : null; // a product whose tracking is not known keeps the boxes, and the server decides
+        };
+        const check = () => {
+          const p = known();
+          const tr = lineTracking(p);
+          const none = Boolean(p) && !tr.any;
+          box.hidden = none;
+          if (none) for (const f of batchFields) store[f.name].value = '';
+          if (store.mfgDate) store.mfgDate.max = today();
+          if (store.expiryDate) store.expiryDate.min = store.mfgDate?.value || '';
+          mark.batchNo?.replaceChildren(tr.batch ? ' *' : '');
+          mark.expiryDate?.replaceChildren(tr.expiry && !tr.shelfLifeMonths ? ' *' : '');
+          const r = checkBatchDates(
+            { batchNo: store.batchNo?.value ?? '', mfgDate: store.mfgDate?.value ?? '', expiryDate: store.expiryDate?.value ?? '' },
+            { today: today(), receivedOn: receivedOn(), tracking: tr },
+          );
+          note.textContent =
+            r.problem ||
+            r.note ||
+            (p && tr.shelfLifeMonths ? `Shelf life ${tr.shelfLifeMonths} months: the expiry can be worked out from the manufacturing date.` : '');
+          note.className = r.problem ? 'live-hint bad' : 'live-hint';
+          return r.problem;
+        };
+        for (const el of Object.values(store)) {
+          el.addEventListener('input', check);
+          el.addEventListener('change', check);
+        }
+        check();
+        return check;
+      };
       const addRow = (init = {}) => {
         const store = {};
-        const tr = h(
-          'tr',
-          {},
-          line.map((f) => h('td', { 'data-label': f.label }, mk({ ...f, value: init[f.name] ?? f.value }, store))),
-          h('td', {}, h('button', { type: 'button', class: 'btn small', onClick: () => (tr.remove(), lineStores.splice(lineStores.indexOf(store), 1)) }, 'x')),
+        const card = h('div', { class: 'line-card' });
+        const remove = h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn small',
+            onClick: () => {
+              card.remove();
+              const i = lineStores.indexOf(store);
+              lineStores.splice(i, 1);
+              checks.splice(i, 1);
+              renumber();
+            },
+          },
+          'Remove',
         );
+        card.append(
+          h('div', { class: 'line-card-head' }, h('strong', { class: 'line-no' }), remove),
+          h(
+            'div',
+            { class: 'line-grid' },
+            mainFields.map((f) => field(f, init, store)),
+          ),
+        );
+        let check = () => '';
+        if (batchFields.length) {
+          const mark = {};
+          const cells = batchFields.map((f) => {
+            const cell = field(f, init, store);
+            mark[f.name] = h('span', { class: 'req-mark', 'aria-hidden': 'true' });
+            cell.firstChild.append(mark[f.name]);
+            return cell;
+          });
+          const note = h('p', { class: 'live-hint', 'aria-live': 'polite' });
+          const box = h('fieldset', { class: 'line-batch' }, h('legend', {}, 'Batch and dates'), h('div', { class: 'line-grid' }, cells), note);
+          card.append(box);
+          check = wireBatch(store, box, note, mark);
+        }
         lineStores.push(store);
-        body.append(tr);
+        checks.push(check);
+        list.append(card);
+        renumber();
       };
-      const lineStores = [];
+      if (dateField) {
+        // the receiving date moves: every line's expiry is checked against the new date
+        const recheck = () => checks.forEach((c) => c());
+        queueMicrotask(() => {
+          hv[dateField]?.addEventListener('input', recheck);
+          hv[dateField]?.addEventListener('change', recheck);
+        });
+      }
       const read = () => {
         const v = Object.fromEntries(Object.entries(hv).map(([k, el]) => [k, el.value.trim()]));
         v.lines = lineStores.map((s) => Object.fromEntries(Object.entries(s).map(([k, el]) => [k, el.value.trim()])));
@@ -135,55 +231,53 @@ export async function purchasePage(ctx) {
       };
       const close = (val) => (dlg.close(), dlg.remove(), resolve(val));
       const save = h('button', { type: 'submit', class: 'btn primary' }, submitLabel ?? 'Save');
+      const addLine = h('button', { type: 'button', class: 'btn small', onClick: () => addRow() }, 'Add line');
       const form = h(
         'form',
         {
           method: 'dialog',
+          class: 'modal-form',
+          novalidate: true,
           onSubmit: async (e) => {
             e.preventDefault();
             save.disabled = true;
             err.textContent = '';
+            addLine.after(err); // its usual place, until a header box claims it
             try {
+              const wrong = firstInvalid(form);
+              if (wrong) {
+                const label = wrong
+                  .closest('label')
+                  ?.querySelector('span')
+                  ?.textContent.replace(/\s*\*\s*$/, '');
+                const message = invalidMessage(label || wrong.getAttribute('aria-label') || 'This box', wrong);
+                // as in every other form, the message goes under its box (a line's box keeps the grid, so that message stays below the lines)
+                if (headFields.includes(wrong.closest('label'))) wrong.closest('label').after(err);
+                throw new Error(message);
+              }
+              // the batch and dates of every line are right before anything is sent
+              const bad = checks.map((c, i) => [i, c()]).find(([, p]) => p);
+              if (bad) throw new Error(`Line ${bad[0] + 1}: ${bad[1]}`);
               const v = read();
               await submit(v);
               close(v);
             } catch (x) {
               err.textContent = x.message;
               save.disabled = false;
+              requestAnimationFrame(() => err.scrollIntoView({ block: 'nearest' }));
             }
           },
         },
         h('h2', {}, title),
-        intro ? h('p', { class: 'muted' }, intro) : null,
-        headFields,
-        h(
-          'div',
-          { class: 'table-wrap' },
-          h(
-            'table',
-            {},
-            h(
-              'thead',
-              {},
-              h(
-                'tr',
-                {},
-                line.map((f) => h('th', {}, f.label)),
-                h('th'),
-              ),
-            ),
-            body,
-          ),
-        ),
-        h('button', { type: 'button', class: 'btn small', onClick: () => addRow() }, 'Add line'),
-        err,
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),
+        h('div', { class: 'form-body' }, intro ? h('p', { class: 'muted' }, intro) : null, headFields, list, addLine, err),
+        h('div', { class: 'actions sticky' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),
       );
       dlg.append(form);
       dlg.addEventListener('cancel', () => close(null));
       document.body.append(dlg);
       rows.forEach(addRow);
       dlg.showModal();
+      headFields[0]?.querySelector('input, select')?.focus(); // otherwise the browser rings the whole scrolling part
     });
   }
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v !== undefined));
@@ -363,6 +457,7 @@ export async function purchasePage(ctx) {
           label: 'Supplier',
           type: 'select',
           required: true,
+          placeholder: 'Choose the supplier',
           value: po?.supplierId,
           options: opt(
             lookups.suppliers.filter((s) => s.status === 'ACTIVE'),
@@ -402,13 +497,15 @@ export async function purchasePage(ctx) {
         { name: 'expectedDate', label: 'Expected by', type: 'date', value: po?.expectedDate ?? '' },
       ],
       line: [
-        { name: 'skuId', label: 'Product', type: 'select', options: productOptions() },
+        { name: 'skuId', label: 'Product', type: 'select', wide: true, placeholder: 'Choose the product', options: productOptions() },
         { name: 'qty', label: 'Quantity', type: 'number' },
         { name: 'rate', label: 'Rate', type: 'number' },
         { name: 'discountPct', label: 'Disc %', type: 'number' },
       ],
       rows: po ? po.lines.map((l) => ({ skuId: l.skuId, qty: qty(l.qty), rate: qty(l.rate), discountPct: qty(l.discountPct) })) : [{}],
       submit: async (val) => {
+        const problem = orderLinesProblem(val.lines);
+        if (problem) throw new Error(problem);
         const lines = val.lines.filter((l) => l.skuId).map((l) => clean({ skuId: l.skuId, qty: l.qty, rate: l.rate, discountPct: l.discountPct }));
         const b = clean({
           supplierId: val.supplierId,
@@ -422,7 +519,10 @@ export async function purchasePage(ctx) {
         else await api('POST', '/procurement/purchase-orders', { body: b });
       },
     });
-    if (v) await refresh();
+    if (v) {
+      toast(po ? 'Purchase order saved.' : 'Purchase order saved as a draft. Press Submit to send it for approval.');
+      await refresh();
+    }
   }
   async function receiveDialog(po) {
     const full = await api('GET', `/procurement/purchase-orders/${po.id}`);
@@ -447,22 +547,28 @@ export async function purchasePage(ctx) {
       line: [
         {
           name: 'poLineId',
-          label: 'Line',
+          label: 'Product',
           type: 'select',
-          options: pending.map((l) => ({ value: l.id, label: `${l.skuCode} (pending ${qty(l.pendingQty)})` })),
+          wide: true,
+          options: pending.map((l) => ({ value: l.id, label: `${l.skuCode} ${l.skuName ?? ''} (pending ${qty(l.pendingQty)})` })),
         },
-        { name: 'receivedQty', label: 'Received', type: 'number' },
-        { name: 'rejectedQty', label: 'Rejected', type: 'number' },
+        { name: 'receivedQty', label: 'Received qty', type: 'number' },
+        { name: 'rejectedQty', label: 'Rejected qty', type: 'number' },
         {
           name: 'rejectReason',
-          label: 'Reason',
+          label: 'Reject reason',
           type: 'select',
-          options: ['DAMAGED', 'SHORT_EXPIRY', 'WRONG_ITEM', 'QUALITY', 'OTHER'].map((x) => ({ value: x, label: x })),
+          options: ['DAMAGED', 'SHORT_EXPIRY', 'WRONG_ITEM', 'QUALITY', 'OTHER'].map((x) => ({ value: x, label: titleCase(x) })),
         },
-        { name: 'batchNo', label: 'Batch' },
-        { name: 'mfgDate', label: 'Mfg', type: 'date' },
-        { name: 'expiryDate', label: 'Expiry', type: 'date' },
+        { name: 'batchNo', label: 'Batch no.', group: 'batch' },
+        { name: 'mfgDate', label: 'Manufacturing date', type: 'date', group: 'batch' },
+        { name: 'expiryDate', label: 'Expiry date', type: 'date', group: 'batch' },
       ],
+      productOf: (s) => {
+        const l = pending.find((x) => x.id === s.poLineId?.value);
+        return l ? (lookups.products.find((p) => p.id === l.skuId) ?? null) : null;
+      },
+      dateField: 'receiptDate',
       rows: pending.map((l) => ({ poLineId: l.id, receivedQty: qty(l.pendingQty) })),
       submitLabel: 'Receive',
       submit: async (val) => {
@@ -515,13 +621,16 @@ export async function purchasePage(ctx) {
     { label: 'From date', type: 'date', test: (r, v) => String(r[field] ?? '') >= v },
     { label: 'To date', type: 'date', test: (r, v) => String(r[field] ?? '') <= v },
   ];
+  /** An order gets its number when it is approved (orders.ts). Before that the list says where the order stands, so a submitted order never reads "Draft" (N6). */
+  const UNNUMBERED = { DRAFT: 'Draft', SUBMITTED: 'Awaiting approval', REJECTED: 'Rejected', CANCELLED: 'Cancelled' };
+  const orderName = (p) => p.number ?? UNNUMBERED[p.status] ?? 'Not numbered yet';
   async function ordersTab() {
     const r = await api('GET', `/procurement/purchase-orders${qs({ limit: 200 })}`);
     const reason = async (title) => formDialog({ title, fields: [{ name: 'reason', label: 'Reason', required: true }], submit: async () => {} });
     const act = (label, fn) => action(label, async () => (await fn(), await refresh()));
     const viewOrder = async (p) => {
       const o = await api('GET', `/procurement/purchase-orders/${p.id}`);
-      await viewDialog(`Order ${o.number ?? '(draft)'}`, [
+      await viewDialog(o.number ? `Order ${o.number}` : `Order (${orderName(o)})`, [
         ['Status', titleCase(o.status)],
         ['Supplier', o.supplierName],
         ['Order date', o.orderDate],
@@ -589,7 +698,7 @@ export async function purchasePage(ctx) {
             why: 'This order can no longer be deleted (it has stock received, or is closed or already cancelled).',
             run: async () => {
               const x = await formDialog({
-                title: `Delete order ${p.number ?? '(draft)'}`,
+                title: p.number ? `Delete order ${p.number}` : `Delete order (${orderName(p)})`,
                 intro: 'The order is cancelled: it stays on record with status Cancelled and can no longer be received against.',
                 fields: [{ name: 'reason', label: 'Reason', required: true }],
                 submitLabel: 'Delete order',
@@ -625,7 +734,17 @@ export async function purchasePage(ctx) {
         columns: [
           {
             title: 'Order',
-            render: (p) => h('div', {}, h('strong', {}, p.number ?? 'Draft'), h('div', { class: 'muted small' }, `rev ${p.revision} - ${p.orderDate}`)),
+            render: (p) =>
+              h(
+                'div',
+                {},
+                h('strong', {}, p.number ?? 'No number yet'),
+                h(
+                  'div',
+                  { class: 'muted small' },
+                  `${p.status === 'SUBMITTED' && !p.number ? 'Number given on approval - ' : ''}rev ${p.revision} - ${p.orderDate}`,
+                ),
+              ),
           },
           { title: 'Supplier', render: (p) => p.supplierName },
           { title: 'Total', render: (p) => money(p.total) },
@@ -639,7 +758,28 @@ export async function purchasePage(ctx) {
 
   // ---- goods receipts ----------------------------------------------------------------------------------------------------------------------
   async function receiptsTab() {
-    const r = await api('GET', '/procurement/goods-receipts?limit=200');
+    const [r, orders] = await Promise.all([
+      api('GET', '/procurement/goods-receipts?limit=200'),
+      api('GET', `/procurement/purchase-orders${qs({ limit: 200 })}`).catch(() => null),
+    ]);
+    // N3: goods are received from an order, not from this tab, so say which orders can be received and where the button is
+    const receiptHint = () => {
+      if (!orders) return null;
+      const items = orders.items ?? [];
+      const ready = items.filter((p) => ['APPROVED', 'SENT', 'PART_RECEIVED'].includes(p.status)).length;
+      const waiting = items.filter((p) => p.status === 'SUBMITTED').length;
+      const text = ready
+        ? `${ready} order${ready === 1 ? ' is' : 's are'} ready to receive. Open Orders and press Receive on the order when the goods arrive.`
+        : waiting
+          ? `No order is ready to receive yet: ${waiting} order${waiting === 1 ? ' is' : 's are'} waiting for approval. Goods are received against an approved order.`
+          : 'Goods are received against an approved purchase order. Create the order under Orders first.';
+      return h(
+        'div',
+        { class: 'notice-bar', role: 'note' },
+        h('span', {}, text),
+        h('button', { type: 'button', class: 'btn small', onClick: () => ((tab = 'orders'), show()) }, 'Open orders'),
+      );
+    };
     const act = (label, fn) => action(label, async () => (await fn(), await refresh()));
     const ask = async (title, label) => formDialog({ title, fields: [{ name: 'reason', label, required: true }], submit: async () => {} });
     const viewGrn = async (g) => {
@@ -655,8 +795,16 @@ export async function purchasePage(ctx) {
         [
           'Items',
           vTable(
-            ['Product', 'Received', 'Accepted', 'Rejected', 'Batch', 'Expiry'],
-            x.lines.map((l) => [`${l.skuCode} ${l.skuName ?? ''}`, qty(l.receivedQty), qty(l.acceptedQty), qty(l.rejectedQty), l.batchNo, l.expiryDate]),
+            ['Product', 'Received', 'Accepted', 'Rejected', 'Batch no.', 'Manufactured', 'Expiry'],
+            x.lines.map((l) => [
+              `${l.skuCode} ${l.skuName ?? ''}`,
+              qty(l.receivedQty),
+              qty(l.acceptedQty),
+              qty(l.rejectedQty),
+              l.batchNo,
+              l.mfgDate,
+              l.expiryDate,
+            ]),
           ),
         ],
       ]);
@@ -699,7 +847,7 @@ export async function purchasePage(ctx) {
             : null,
         ),
       );
-    return filteredTable({
+    const list = filteredTable({
       name: 'purchase-receipts',
       rows: r.items,
       empty: 'No goods receipts yet.',
@@ -726,6 +874,7 @@ export async function purchasePage(ctx) {
         { heading: 'Actions', render: rowActions },
       ],
     });
+    return h('div', {}, receiptHint(), list);
   }
 
   // ---- bills, returns ----------------------------------------------------------------------------------------------------------------------
@@ -766,7 +915,7 @@ export async function purchasePage(ctx) {
         { name: 'invoiceDate', label: 'Invoice date', type: 'date', required: true, value: today() },
       ],
       line: [
-        { name: 'grnLineId', label: 'Receipt line', type: 'select', options },
+        { name: 'grnLineId', label: 'Receipt line', type: 'select', wide: true, options },
         { name: 'qty', label: 'Quantity', type: 'number' },
         { name: 'rate', label: 'Rate on bill', type: 'number' },
         { name: 'discountPct', label: 'Disc %', type: 'number' },
@@ -820,13 +969,15 @@ export async function purchasePage(ctx) {
         { name: 'invoiceDate', label: 'Invoice date', type: 'date', required: true, value: today() },
       ],
       line: [
-        { name: 'skuId', label: 'Product', type: 'select', options: productOptions() },
+        { name: 'skuId', label: 'Product', type: 'select', wide: true, options: productOptions() },
         { name: 'qty', label: 'Quantity', type: 'number' },
         { name: 'rate', label: 'Rate', type: 'number' },
-        { name: 'batchNo', label: 'Batch' },
-        { name: 'mfgDate', label: 'Mfg', type: 'date' },
-        { name: 'expiryDate', label: 'Expiry', type: 'date' },
+        { name: 'batchNo', label: 'Batch no.', group: 'batch' },
+        { name: 'mfgDate', label: 'Manufacturing date', type: 'date', group: 'batch' },
+        { name: 'expiryDate', label: 'Expiry date', type: 'date', group: 'batch' },
       ],
+      productOf: (s) => lookups.products.find((p) => p.id === s.skuId?.value) ?? null,
+      dateField: 'invoiceDate',
       submit: async (val) => {
         const lines = val.lines.filter((l) => l.skuId).map((l) => clean(l));
         await api('POST', '/procurement/purchase-bills/direct', {
@@ -862,6 +1013,7 @@ export async function purchasePage(ctx) {
         {
           name: 'billLineId',
           label: 'Bill line',
+          wide: true,
           type: 'select',
           options: full.lines.map((l) => ({ value: l.id, label: `${l.skuCode} (billed ${qty(l.qty)}, returned ${qty(l.returnedQty)})` })),
         },
@@ -1421,4 +1573,5 @@ export async function purchasePage(ctx) {
   await lookup();
   ctx.mount(root);
   await show();
+  if (startNew && root.isConnected) await orderDialog(null); // not when the person closed the window while it was loading
 }

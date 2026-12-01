@@ -55,11 +55,11 @@ export function agriTabs(ctx) {
         viewDialog(label(x), [
           ['Register', title],
           ['Month', period],
-          ['Opening', amt(x.opening)],
-          ['Receipts', amt(x.receipts)],
-          ['Sales', amt(x.sales)],
-          ['Other', amt(x.other ?? 0)],
-          ['Closing', amt(x.closing)],
+          ['Opening qty', qtyText(x.opening)],
+          ['Received qty', qtyText(x.receipts)],
+          ['Sold qty', qtyText(x.sales)],
+          ['Other qty', qtyText(x.other ?? 0)],
+          ['Closing qty', qtyText(x.closing)],
           ['Missing capture data', x.missing?.length ? x.missing.join(', ') : 'None'],
         ]);
       return h(
@@ -92,11 +92,16 @@ export function agriTabs(ctx) {
           columns: [
             { title: 'Product', render: (x) => productText(x, x.skuCode ?? x.sku ?? x.product ?? '') },
             { title: 'Batch', render: (x) => x.batchNo ?? '' },
-            { title: 'Opening', render: (x) => amt(x.opening) },
-            { title: 'Receipts', render: (x) => amt(x.receipts) },
-            { title: 'Sales', render: (x) => amt(x.sales) },
-            { title: 'Other', hint: 'Adjustments, transfers and returns in the month; a minus means stock went out.', render: (x) => amt(x.other ?? 0) },
-            { title: 'Closing', render: (x) => amt(x.closing) },
+            // register figures are quantities of stock, never rupees: "qty" in the titles keeps the money-column rule from putting a rupee sign on them
+            { title: 'Opening qty', render: (x) => qtyText(x.opening) },
+            { title: 'Received qty', render: (x) => qtyText(x.receipts) },
+            { title: 'Sold qty', render: (x) => qtyText(x.sales) },
+            {
+              title: 'Other qty',
+              hint: 'Adjustments, transfers and returns in the month; a minus means stock went out.',
+              render: (x) => qtyText(x.other ?? 0),
+            },
+            { title: 'Closing qty', render: (x) => qtyText(x.closing) },
             { title: 'Missing', render: (x) => (x.missing?.length ? x.missing.join(', ') : '') },
             {
               heading: 'Actions',

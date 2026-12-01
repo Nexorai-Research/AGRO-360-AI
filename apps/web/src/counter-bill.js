@@ -33,11 +33,31 @@ export function billSummary(p) {
     label,
     rupees(k === 'discount' ? -Math.abs(Number(p.totals[k])) : p.totals[k]),
   ]);
+  rows.push([gstLabel(p.lines), rupees(p.totals?.tax ?? ['cgst', 'sgst', 'igst'].reduce((t, k) => t + (Number(p.totals?.[k]) || 0), 0))]);
   return { heading: heading.charAt(0).toUpperCase() + heading.slice(1), rows, total: rupees(p.totals?.total) };
 }
 
+const pct = (v) => `${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}%`;
+/** "GST 5%" when every line has the same rate, "GST 5% + 18%" for a mix, "GST" when the rates are not known. */
+export function gstLabel(lines) {
+  const rates = [
+    ...new Set(
+      (lines ?? [])
+        .map((l) => l?.ratePct)
+        .filter((r) => r !== undefined && r !== null && r !== '')
+        .map(Number),
+    ),
+  ].sort((a, b) => a - b);
+  return rates.length ? `GST ${rates.map(pct).join(' + ')}` : 'GST';
+}
+
 /** Rate and amount of one previewed line (the amount includes the line's tax). */
-export const lineFigures = (l) => ({ rate: l ? rupees(l.unitPrice) : '—', amount: l ? rupees(l.total ?? Number(l.qtyBase) * Number(l.unitPrice)) : '—' });
+export const lineFigures = (l) => ({
+  rate: l ? rupees(l.unitPrice) : '—',
+  amount: l ? rupees(l.total ?? Number(l.qtyBase) * Number(l.unitPrice)) : '—',
+  // the GST of the line under its amount: "GST 5% · ₹4.76"
+  gst: l && l.ratePct !== undefined && l.ratePct !== null ? `GST ${pct(l.ratePct)} · ${rupees(l.tax ?? 0)}` : '',
+});
 
 /** A figure written as plain money ("3,74,718.00", "-80.00") gets the rupee sign; counts and other text are left as they are (AUX-004). */
 export const withRupee = (v) => {
