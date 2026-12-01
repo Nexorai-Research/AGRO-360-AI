@@ -268,20 +268,28 @@ export async function collectionsPage(ctx) {
     const asOn = h('input', { type: 'date', value: today(), 'aria-label': 'As on' });
     const host = h('div');
     const BUCKETS = ['NOT_DUE', '0-30', '31-60', '61-90', '91-180', '180+'];
+    const bucketName = (b) => (b === 'NOT_DUE' ? 'Not due' : `${b} days`);
     const paint = async () => {
       const r = await api('GET', `/reports/receivables/aging${qs({ asOn: asOn.value })}`);
       host.replaceChildren(
         table(
           [
             { title: 'Customer', render: (x) => h('a', { href: `#/customers/${x.customerId}` }, x.customerName) },
-            ...BUCKETS.map((b) => ({ title: b.replace('_', ' '), render: (x) => money(x.buckets[b]) })),
+            // an empty bucket is a dash, not 0.00, so the amounts that matter stand out (AUX-165)
+            ...BUCKETS.map((b) => ({ title: bucketName(b), render: (x) => (Number(x.buckets[b]) ? money(x.buckets[b]) : '—') })),
             { title: 'Total', render: (x) => money(x.total) },
             { title: 'Advance', render: (x) => (Number(x.onAccount) ? money(x.onAccount) : '') },
           ],
           r.rows,
           'Nothing is owed.',
         ),
-        h('p', { class: 'muted' }, `Total ${money(Object.values(r.totals).reduce((a, v) => a + Number(v), 0))}`),
+        // the totals per bucket, under the table (AUX-165)
+        h(
+          'p',
+          { class: 'ageing-totals' },
+          ...BUCKETS.filter((b) => Number(r.totals?.[b])).map((b) => h('span', {}, `${bucketName(b)}: ₹${money(r.totals[b])}`)),
+          h('strong', {}, `Total ₹${money(Object.values(r.totals).reduce((a, v) => a + Number(v), 0))}`),
+        ),
       );
     };
     asOn.addEventListener('change', paint);
@@ -699,7 +707,7 @@ export async function collectionsPage(ctx) {
         { class: 'toolbar' },
         action('Change settings', async () => void (await edit()), { cls: 'btn primary', after: show }),
         action(
-          'Run the daily pass now',
+          'Update dues and reminders now', // plain words for the daily collections run (AUX-166)
           async () => {
             const r = await api('POST', '/credit/collections/run', { body: {} });
             toast(

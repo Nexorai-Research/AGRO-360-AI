@@ -1,8 +1,10 @@
-// The "screen | Dashboard" tabs of a screen that had no tabs of its own, and the box the dashboard is drawn into. The screen opens as before.
+// The "Dashboard | screen" tabs of a screen that had no tabs of its own, and the box the dashboard is drawn into. Dashboard is the first tab and the one
+// the screen opens on; the screen's own tab (Roles, Users, ...) is beside it.
 import { h } from '../ui.js';
 
-export function viewSwitch(label, redraw, summary = 'Dashboard') {
-  let shown = 'screen';
+// a screen that names its summary tab (the platform console) lists its records first and opens on them
+export function viewSwitch(label, redraw, summary) {
+  let shown = summary ? 'screen' : 'dashboard';
   const go = (key) => {
     shown = key;
     return redraw();
@@ -18,8 +20,15 @@ export function viewSwitch(label, redraw, summary = 'Dashboard') {
         'div',
         { class: 'tabs', role: 'tablist' },
         [
-          ['screen', label],
-          ['dashboard', summary],
+          ...(summary
+            ? [
+                ['screen', label],
+                ['dashboard', summary],
+              ]
+            : [
+                ['dashboard', 'Dashboard'],
+                ['screen', label],
+              ]),
         ].map(([key, text]) =>
           h(
             'button',

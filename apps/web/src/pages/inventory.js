@@ -118,6 +118,8 @@ export async function inventoryPage(ctx) {
     }
   }
   const whName = (id) => lookups.warehouses.find((w) => w.id === id)?.name ?? '?';
+  // a stock row names its warehouse as the counter and the pickers do ("Shop"), not by its code; the code stands in for one that is not in the list
+  const whOf = (row) => lookups.warehouses.find((w) => w.id === row.warehouseId)?.name ?? row.warehouseCode;
   const skuOptions = () => lookups.products.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
   const whOptions = (filter = () => true) => lookups.warehouses.filter(filter).map((w) => ({ value: w.id, label: `${w.name} (${w.kind})` }));
   const branchOptions = () => lookups.branches.map((b) => ({ value: b.id, label: b.name }));
@@ -184,7 +186,7 @@ export async function inventoryPage(ctx) {
     }
     const viewStock = async (x) =>
       viewDialog(`${x.skuCode} - ${x.skuName}`, [
-        ['Branch / warehouse', `${x.branchName} / ${x.warehouseCode}${x.sellable ? '' : ' (not sellable)'}`],
+        ['Branch / warehouse', `${x.branchName} / ${whOf(x)}${x.sellable ? '' : ' (not sellable)'}`],
         ['Batch', x.batchNo ? `${x.batchNo}${x.expiryDate ? ` - expires ${x.expiryDate}` : ''}` : null],
         ['On hand', num(x.onHand)],
         ['Reserved', num(x.reserved)],
@@ -215,7 +217,7 @@ export async function inventoryPage(ctx) {
         searchPlaceholder: 'Search product code, name, batch, warehouse...',
         columns: [
           { title: 'Product', render: (x) => h('div', {}, h('strong', {}, x.skuName), h('div', { class: 'muted small' }, x.skuCode)) },
-          { title: 'Branch / warehouse', render: (x) => `${x.branchName} / ${x.warehouseCode}${x.sellable ? '' : ' (not sellable)'}` },
+          { title: 'Branch / warehouse', render: (x) => `${x.branchName} / ${whOf(x)}${x.sellable ? '' : ' (not sellable)'}` },
           { title: 'Batch', render: (x) => (x.batchNo ? `${x.batchNo}${x.expiryDate ? ` - exp ${x.expiryDate}` : ''}` : '-') },
           { title: 'On hand', render: (x) => num(x.onHand) },
           { title: 'Reserved', render: (x) => num(x.reserved) },
@@ -303,11 +305,26 @@ export async function inventoryPage(ctx) {
         columns: [
           { title: 'Date', render: (m) => m.businessDate },
           { title: 'Type', render: (m) => movementLabel(m.movementType) },
-          { title: 'Product', render: (m) => `${m.skuCode}${m.batchNo ? ` / ${m.batchNo}` : ''}` },
-          { title: 'Warehouse', render: (m) => m.warehouseCode },
+          // the product by name, with its code and batch under it (AUX-134)
+          {
+            title: 'Product',
+            render: (m) => h('span', {}, m.skuName ?? m.skuCode, h('div', { class: 'muted small' }, `${m.skuCode}${m.batchNo ? ` · batch ${m.batchNo}` : ''}`)),
+          },
+          { title: 'Warehouse', render: (m) => whOf(m) },
           { title: 'Qty', render: (m) => num(m.qty) },
           { title: 'Value', render: (m) => (m.value === null ? 'hidden' : money(m.value)) },
-          { title: 'Document', render: (m) => (m.sourceType ? `${actionLabel(m.sourceType)}${m.reasonCode ? ` (${titleCase(m.reasonCode)})` : ''}` : '-') },
+          {
+            title: 'Document',
+            render: (m) =>
+              m.sourceType
+                ? h(
+                    'span',
+                    {},
+                    `${actionLabel(m.sourceType)}${m.reasonCode ? ` (${titleCase(m.reasonCode)})` : ''}`,
+                    m.sourceNo ? h('div', { class: 'muted small' }, m.sourceNo) : '',
+                  )
+                : '-',
+          },
           { title: 'Running balance', render: (m) => num(m.runningBalance) },
         ],
       }),
@@ -472,11 +489,43 @@ export async function inventoryPage(ctx) {
         ],
       ]);
     };
+    const waiting = r.items.filter((a) => a.status === 'SUBMITTED');
+    const approveAll = async () => {
+      if (
+        !(await confirmDialog(
+          `Approve ${waiting.length} adjustment${waiting.length === 1 ? '' : 's'}?`,
+          `Every submitted adjustment below changes stock once approved. Ones you raised yourself are skipped: a second person must approve them.`,
+          'Approve all',
+        ))
+      )
+        return;
+      let done = 0;
+      const failed = [];
+      for (const a of waiting) {
+        try {
+          await api('POST', `/inventory/adjustments/${a.id}/approve`);
+          done += 1;
+        } catch (e) {
+          failed.push(`${a.number}: ${e.message}`);
+        }
+      }
+      toast(
+        `${done} approved${failed.length ? `, ${failed.length} not approved (${failed.slice(0, 3).join('; ')}${failed.length > 3 ? '; …' : ''})` : ''}.`,
+        failed.length && !done ? 'err' : 'ok',
+      );
+      await refresh();
+    };
     return h(
       'div',
       {},
-      has('inventory.adjust.create')
-        ? h('div', { class: 'toolbar' }, h('button', { class: 'btn primary', onClick: () => adjustDialog() }, 'New adjustment'))
+      has('inventory.adjust.create') || (has('inventory.adjust.approve') && waiting.length)
+        ? h(
+            'div',
+            { class: 'toolbar' },
+            // the approver can approve every waiting adjustment at once instead of row by row (AUX-136)
+            has('inventory.adjust.approve') && waiting.length ? action(`Approve all waiting (${waiting.length})`, approveAll, { cls: 'btn' }) : null,
+            has('inventory.adjust.create') ? h('button', { class: 'btn primary', onClick: () => adjustDialog() }, 'New adjustment') : null,
+          )
         : null,
       h('p', { class: 'muted' }, 'An adjustment needs a reason and a second person to approve it. A rejected adjustment stays on record with no stock effect.'),
       filteredTable({
@@ -728,9 +777,10 @@ export async function inventoryPage(ctx) {
   }
 
   // ---- UC-077 / UC-078 expiry --------------------------------------------------------------------------------------------------------------------
+  let expiryDays = 90;
   async function expiry() {
     const [near, expired, ext] = await Promise.all([
-      api('GET', '/inventory/batches?expiringWithinDays=60&limit=200'),
+      api('GET', `/inventory/batches?expiringWithinDays=${expiryDays}&limit=200`),
       api('GET', '/inventory/batches?expired=true&limit=200'),
       api('GET', '/inventory/batch-extensions?status=PENDING'),
     ]);
@@ -778,7 +828,18 @@ export async function inventoryPage(ctx) {
           )
         : null,
       section(
-        'Expiring within 60 days',
+        `Expiring within ${expiryDays} days`,
+        // the Dashboard counts 90 days, so the tab opens at 90 too; another window can be chosen (AUX-137)
+        h(
+          'label',
+          { class: 'filter-date' },
+          h('span', {}, 'Window'),
+          h(
+            'select',
+            { onChange: (e) => ((expiryDays = Number(e.target.value)), refresh()) },
+            [30, 60, 90, 180].map((d) => h('option', { value: d, selected: d === expiryDays || null }, `${d} days`)),
+          ),
+        ),
         filteredTable({
           name: 'inventory-expiring',
           rows: near.items,

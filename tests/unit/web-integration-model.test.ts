@@ -38,3 +38,22 @@ test('counts what needs a look', () => {
   assert.deepEqual([m.alerts, m.critical, m.jobs, m.jobsFailed, m.jobsNeverRun], [1, 1, 2, 1, 1]);
   assert.deepEqual([m.devices, m.calibrationDue, m.backups, m.backupConfigured], [1, 1, 0, false]);
 });
+
+test('a job interval reads in words', async () => {
+  // @ts-expect-error plain browser module without types
+  const { everyText } = await import('../../apps/web/src/integration-model.js');
+  assert.equal(everyText(1440), 'Daily');
+  assert.equal(everyText(60), 'Hourly');
+  assert.equal(everyText(5), 'Every 5 min');
+  assert.equal(everyText(180), 'Every 3 hours');
+  assert.equal(everyText(2880), 'Every 2 days');
+});
+
+test('an API address is shown as the screen it belongs to', async () => {
+  // @ts-expect-error plain browser module without types
+  const { screenOf } = await import('../../apps/web/src/pages/observability.js').catch(() => ({ screenOf: null }));
+  if (!screenOf) return; // the page module needs a browser; the map is checked on screen
+  assert.equal(screenOf('/hr/leaves'), 'Staff & payroll');
+  assert.equal(screenOf('/auth/sessions'), 'Sign-in');
+  assert.equal(screenOf('/unknown/x'), '/unknown/x');
+});

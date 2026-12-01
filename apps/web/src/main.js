@@ -11,8 +11,12 @@ import { useLanguage } from './i18n-dom.js';
 import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
-import { mountSideResize } from './side-resize.js';
+import { menuResizer } from './menu-width.js';
+import { applyPlatformUi, uiStyleButton } from './platform-ui.js';
 import { watchToolbars } from './toolbar-merge.js';
+import { watchTabRows } from './tabs-scroll.js';
+import { watchEmptyLists } from './empty-hint.js';
+import { watchMonthInputs } from './month-select.js';
 import { accountPage } from './pages/account.js';
 import { auditPage, franchisesPage } from './pages/platform.js';
 import { franchiseAccessPage } from './pages/franchise-access.js';
@@ -166,6 +170,7 @@ mountScene().catch(() => {}); // the flat three.js background; without WebGL the
 
 function signInScreen(message) {
   document.body.classList.remove('platform-console');
+  applyPlatformUi(false);
   clear(app);
   app.append(landing({ message, onSignIn: () => login(), onTheme: applyTheme }));
 }
@@ -198,6 +203,7 @@ async function start() {
   const c = claims();
   const isPlatform = Array.isArray(c?.roles) && c.roles.some((r) => r === 'platform_admin' || r === 'platform_support');
   document.body.classList.toggle('platform-console', Boolean(isPlatform)); // platform.css: every rule there needs this class
+  applyPlatformUi(Boolean(isPlatform)); // which of its two designs
   const allRoutes = isPlatform ? PLATFORM_ROUTES : TENANT_ROUTES;
   let routes = allRoutes;
   let who = c?.preferred_username ?? c?.sub ?? 'user';
@@ -253,13 +259,14 @@ async function start() {
   };
   const ctx = { mount: (node) => main.replaceChildren(node), applyTheme, applyLanguage, perms, who, userSub: c?.sub ?? null }; // `ctx.sub` is the screen's sub-path, so the signed-in subject lives under its own name
   // a quick action opens its screen in a slide-over side window; the page behind it stays as it was
-  ctx.openRoute = (path) => {
+  ctx.openRoute = (path, { onClose, intent } = {}) => {
     const r = routes.find((x) => x.path === path);
     if (!r) return false;
     openDrawer({
       title: r.label,
+      onClose,
       run: async (body) => {
-        const inner = Object.assign(Object.create(ctx), { mount: (node) => body.replaceChildren(node), sub: [] });
+        const inner = Object.assign(Object.create(ctx), { mount: (node) => body.replaceChildren(node), sub: [], intent });
         await r.page(inner);
       },
     });
@@ -279,6 +286,7 @@ async function start() {
       languages: LANGS,
       lang: getLang(),
       onTheme: applyTheme,
+      design: isPlatform ? uiStyleButton() : null,
       onCalculator: perms.includes('tax.gst_calculator.use') ? openGstCalculator : null,
       onLang: (l) => {
         setLang(l);
@@ -356,6 +364,7 @@ async function start() {
       signedAs,
     ),
     navbar,
+    menuResizer(shell, nav),
     h('div', { class: 'nav-show-wrap' }, show),
     h('div', { class: 'content' }, crumbs, main),
   );
@@ -372,7 +381,6 @@ async function start() {
     });
     sizes.observe(navbar);
     sizes.observe(head);
-    mountSideResize(shell, navbar);
   }
   if (isPlatform)
     replaceable('platform-column-menu', () => {
@@ -416,6 +424,12 @@ async function start() {
   });
   // a list's search, filters, Columns and Download CSV share one line with the page's toolbar above it
   replaceable('shell-toolbar-merge', () => watchToolbars(document.body));
+  // a tab row wider than the screen stays on one line with ‹ › buttons and keeps the chosen tab in view
+  replaceable('shell-tab-rows', () => watchTabRows(document.body));
+  // an empty list says how to add its first entry
+  replaceable('shell-empty-hints', () => watchEmptyLists(document.body));
+  // month boxes offer MM/YYYY like the dates
+  replaceable('shell-month-select', () => watchMonthInputs(document.body));
   watchIdle(IDLE_MS, () => logout()); // 30 minutes without activity ends the web session
 
   async function route() {

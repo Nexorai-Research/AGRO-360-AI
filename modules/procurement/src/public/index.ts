@@ -45,3 +45,4 @@ export { supplierOptions } from '../application/ai-suppliers.ts';
 export type { AiSupplierOption } from '../application/ai-suppliers.ts';
 export { ocrBillContext } from '../application/ai-ocr.ts';
 export type { OcrBillContext, OcrReceiptLine } from '../application/ai-ocr.ts';
+export { purchaseDocumentNumbers } from '../application/document-numbers.ts';

@@ -16,11 +16,47 @@ export function countBy(list, keyOf, top = 8) {
     .slice(0, top);
 }
 
-/** "ESCALATED_SUPPLIER" -> "Escalated supplier": the API keeps capitals, the screen reads as words. */
+// short names people know in capitals (UPI, GST, A4, GRN), so "upi" or "Gst" never reaches the screen
+const ACRONYMS = new Set([
+  'upi',
+  'gst',
+  'gstin',
+  'hsn',
+  'sac',
+  'igst',
+  'cgst',
+  'sgst',
+  'tds',
+  'tcs',
+  'rcm',
+  'grn',
+  'po',
+  'pos',
+  'csv',
+  'pdf',
+  'a4',
+  'a5',
+  'sms',
+  'otp',
+  'neft',
+  'rtgs',
+  'imps',
+  'fifo',
+  'fefo',
+  'lifo',
+  'mrp',
+  'pan',
+  'ifsc',
+  'api',
+  'ai',
+  'id',
+]);
+/** "ESCALATED_SUPPLIER" -> "Escalated supplier", "BANK_TRANSFER" -> "Bank transfer", "upi" -> "UPI": the API keeps codes, the screen reads as words. */
 export const words = (s) =>
   String(s ?? '')
     .toLowerCase()
     .replaceAll('_', ' ')
+    .replace(/[a-z0-9]+/g, (w) => (ACRONYMS.has(w) ? w.toUpperCase() : w))
     .replace(/^[a-z]/, (c) => c.toUpperCase());
 
 /** The licence register: which need renewing, and which run out first. A revoked licence is not one to renew. */
@@ -63,18 +99,25 @@ export function complaintModel(tickets, { top = 8 } = {}) {
   };
 }
 
+/** What can be missing on a product. The dashboard counts with these and the product list filters with the same ones, so a link opens what it counted. */
+export const PRODUCT_GAPS = {
+  noPrice: { label: 'Without selling price', has: (p) => p.status === 'ACTIVE' && Boolean(p.sellable) && !(Number(p.sellingPrice) > 0) },
+  noReorderLevel: { label: 'Without reorder level', has: (p) => p.status === 'ACTIVE' && !(Number(p.reorderLevel) > 0) },
+  blocked: { label: 'Banned or blocked', has: (p) => p.status !== 'ARCHIVED' && Boolean(p.banned || p.saleBlocked) },
+};
+
 /** The product list: what is on sale and what is missing before it can be sold properly. Archived products are left out. */
 export function productModel(products, { top = 8 } = {}) {
   const list = (products ?? []).filter((p) => p.status !== 'ARCHIVED');
   const active = list.filter((p) => p.status === 'ACTIVE');
-  const noPrice = active.filter((p) => p.sellable && !(Number(p.sellingPrice) > 0));
+  const noPrice = list.filter(PRODUCT_GAPS.noPrice.has);
   return {
     active: active.length,
     inactive: list.length - active.length,
     missingHsn: active.filter((p) => !p.hsnCode).length,
     noPrice: noPrice.length,
-    noReorderLevel: active.filter((p) => !(Number(p.reorderLevel) > 0)).length,
-    blocked: list.filter((p) => p.banned || p.saleBlocked).length,
+    noReorderLevel: list.filter(PRODUCT_GAPS.noReorderLevel.has).length,
+    blocked: list.filter(PRODUCT_GAPS.blocked.has).length,
     byCategory: countBy(active, (p) => p.categoryName ?? 'No category', top),
     byType: countBy(active, (p) => (p.regulatedType === 'NONE' ? 'Not regulated' : words(p.regulatedType))),
     unpriced: noPrice.slice(0, top),

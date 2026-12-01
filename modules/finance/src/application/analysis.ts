@@ -14,7 +14,7 @@ import { balanceRows } from './reports.ts';
 // need, UC-363 branch consolidation with eliminations and UC-370 inter-branch transactions. Everything is read from the journals; nothing here keeps a balance of its own.
 
 const SECTION_LABEL: Readonly<Record<string, string>> = {
-  SALES: 'Sales receipts',
+  SALES: 'Sales (receipts and refunds)', // the money out of this group is refunds, so one name covers both sides (AUX-179)
   RECEIVABLES: 'Customer receipts and credit given',
   PAYABLES: 'Supplier payments',
   INVENTORY: 'Stock bought or adjusted',

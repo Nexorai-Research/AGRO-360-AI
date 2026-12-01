@@ -340,7 +340,7 @@ export async function auditReport(
   const items = (
     await tx.query(
       `SELECT e.id::text AS id, e.at, e.actor_id::text AS actor_id, u.full_name AS actor_name, e.action, e.target_type, e.target_id::text AS target_id, e.outcome, e.correlation_id, e.detail
-         FROM shared.audit_event e LEFT JOIN identity.user_account u ON u.tenant_id = e.tenant_id AND u.id = e.actor_id WHERE ${w} ORDER BY e.at DESC, e.id DESC LIMIT ${lim}`,
+         FROM shared.audit_event e LEFT JOIN identity.user_account u ON u.tenant_id = e.tenant_id AND (u.id = e.actor_id OR u.keycloak_sub = e.actor_id) WHERE ${w} ORDER BY e.at DESC, e.id DESC LIMIT ${lim}`,
       p.list,
     )
   ).rows;

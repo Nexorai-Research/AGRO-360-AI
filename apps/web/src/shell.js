@@ -141,9 +141,9 @@ export function renderNav(nav, routes, current) {
     const active = !!current && g.items.some((x) => x.path === current.path);
     const btn = h(
       'button',
-      { type: 'button', class: 'nav-top', 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-current': active ? 'true' : null },
+      { type: 'button', class: 'nav-top', title: t(g.name), 'aria-haspopup': 'true', 'aria-expanded': 'false', 'aria-current': active ? 'true' : null },
       h('span', { class: 'nav-ico', 'aria-hidden': 'true' }, ico(GROUP_ICONS[g.name] ?? 'circle')),
-      t(g.name),
+      h('span', { class: 'nav-label' }, t(g.name)),
       h('span', { class: 'caret', 'aria-hidden': 'true' }, ico('chevron-down', 'ico caret-ico')),
     );
     const menu = h(
@@ -199,7 +199,8 @@ export function renderNav(nav, routes, current) {
 export function breadcrumbs(route, home) {
   const parts = [];
   if (home && route.path !== home.path) parts.push(h('a', { href: `#/${home.path}` }, t(home.label)));
-  if (route.group && route.group !== 'General') parts.push(h('span', {}, t(route.group)));
+  // a screen named like its menu group is written once: "Home / Customers", not "Customers / Customers"
+  if (route.group && route.group !== 'General' && route.group !== route.label) parts.push(h('span', {}, t(route.group)));
   parts.push(h('span', { 'aria-current': 'page' }, t(route.label)));
   return h(
     'nav',
@@ -299,7 +300,7 @@ export function commandPalette(routes, go) {
 }
 
 /** Header tools: clock (in the user's own timezone), language, fullscreen, theme, GST calculator. */
-export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalculator }) {
+export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalculator, design = null }) {
   const clock = h('span', { class: 'clock', 'aria-hidden': 'true' });
   const tick = () => {
     const fmt = { hour: '2-digit', minute: '2-digit' };
@@ -347,7 +348,7 @@ export function headerTools({ timezone, languages, lang, onLang, onTheme, onCalc
         ico('calculator'),
       )
     : null;
-  return h('div', { class: 'tools' }, clock, sel, full, theme, calc);
+  return h('div', { class: 'tools' }, clock, sel, full, theme, design, calc);
 }
 
 /** Signs the user out after `ms` without any keyboard, mouse or touch activity (the reference rule is 30 minutes). Checked against the clock, so a sleeping laptop cannot outlive it. */

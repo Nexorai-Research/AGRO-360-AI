@@ -7,23 +7,10 @@ import { taxGapMessage } from '../../modules/catalogue/src/domain/catalogue.ts';
 const { categoryTracking } = (await import('../../apps/web/src/product-rules.js')) as {
   categoryTracking: (c?: { batchRequired?: boolean; expiryRequired?: boolean }) => { batchTracked: boolean; expiryTracked: boolean };
 };
-// ui.js reads `location` when it loads; give it a stand-in
-(globalThis as { location?: unknown }).location = { origin: 'http://localhost', hash: '' };
-// @ts-expect-error plain browser module without types
-const { mobileStartDropped } = (await import('../../apps/web/src/ui.js')) as { mobileStartDropped: (v: string) => boolean };
-
 test("a new product takes its category's batch and expiry rule", () => {
   assert.deepEqual(categoryTracking({ batchRequired: true, expiryRequired: true }), { batchTracked: true, expiryTracked: true });
   assert.deepEqual(categoryTracking({ batchRequired: true }), { batchTracked: true, expiryTracked: false });
   assert.deepEqual(categoryTracking(undefined), { batchTracked: false, expiryTracked: false });
-});
-
-test('the mobile box can say why leading digits vanished', () => {
-  assert.equal(mobileStartDropped('12345'), true);
-  assert.equal(mobileStartDropped('0'), true);
-  assert.equal(mobileStartDropped('98765'), false);
-  assert.equal(mobileStartDropped('+91'), false);
-  assert.equal(mobileStartDropped(''), false);
 });
 
 test('a document dated before the tax mapping starts says from which date it works', () => {

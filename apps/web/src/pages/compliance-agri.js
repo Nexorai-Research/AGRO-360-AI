@@ -20,6 +20,9 @@ import {
   titleCase,
 } from './compliance-ui.js';
 
+/** A register row names the product, with its code after it (AUX-187); `code` is what the row has when no name came with it. */
+const productText = (x, code) => (x.skuName ? `${x.skuName}${code ? ` (${code})` : ''}` : code);
+
 const skuOptions = async () => [
   { value: '', label: '-' },
   ...((await api('GET', '/products?limit=300').catch(() => ({ items: [] }))).items ?? []).map((s) => ({ value: s.id, label: `${s.code} ${s.name}` })),
@@ -52,11 +55,11 @@ export function agriTabs(ctx) {
         viewDialog(label(x), [
           ['Register', title],
           ['Month', period],
-          ['Opening', amt(x.opening)],
-          ['Receipts', amt(x.receipts)],
-          ['Sales', amt(x.sales)],
-          ['Other', amt(x.other ?? 0)],
-          ['Closing', amt(x.closing)],
+          ['Opening qty', qtyText(x.opening)],
+          ['Received qty', qtyText(x.receipts)],
+          ['Sold qty', qtyText(x.sales)],
+          ['Other qty', qtyText(x.other ?? 0)],
+          ['Closing qty', qtyText(x.closing)],
           ['Missing capture data', x.missing?.length ? x.missing.join(', ') : 'None'],
         ]);
       return h(
@@ -87,13 +90,18 @@ export function agriTabs(ctx) {
             },
           ],
           columns: [
-            { title: 'Product', render: (x) => x.skuCode ?? x.sku ?? x.product ?? '' },
+            { title: 'Product', render: (x) => productText(x, x.skuCode ?? x.sku ?? x.product ?? '') },
             { title: 'Batch', render: (x) => x.batchNo ?? '' },
-            { title: 'Opening', render: (x) => amt(x.opening) },
-            { title: 'Receipts', render: (x) => amt(x.receipts) },
-            { title: 'Sales', render: (x) => amt(x.sales) },
-            { title: 'Other', render: (x) => amt(x.other ?? 0) },
-            { title: 'Closing', render: (x) => amt(x.closing) },
+            // register figures are quantities of stock, never rupees: "qty" in the titles keeps the money-column rule from putting a rupee sign on them
+            { title: 'Opening qty', render: (x) => qtyText(x.opening) },
+            { title: 'Received qty', render: (x) => qtyText(x.receipts) },
+            { title: 'Sold qty', render: (x) => qtyText(x.sales) },
+            {
+              title: 'Other qty',
+              hint: 'Adjustments, transfers and returns in the month; a minus means stock went out.',
+              render: (x) => qtyText(x.other ?? 0),
+            },
+            { title: 'Closing qty', render: (x) => qtyText(x.closing) },
             { title: 'Missing', render: (x) => (x.missing?.length ? x.missing.join(', ') : '') },
             {
               heading: 'Actions',
@@ -122,7 +130,7 @@ export function agriTabs(ctx) {
         path: C('seed-lots'),
         intro: 'Seed lots with germination, test date and validity. A lot past its validity cannot be sold.',
         cols: [
-          { title: 'Product', render: (x) => x.skuCode ?? '' },
+          { title: 'Product', render: (x) => productText(x, x.skuCode ?? '') },
           { title: 'Batch', render: (x) => x.batchNo ?? '' },
           { title: 'Variety', render: (x) => x.variety },
           { title: 'Producer', render: (x) => x.producer ?? '' },
@@ -250,7 +258,7 @@ export function agriTabs(ctx) {
         'Affected stock',
         table(
           [
-            { title: 'Product', render: (x) => x.skuCode ?? x.code ?? '' },
+            { title: 'Product', render: (x) => productText(x, x.skuCode ?? x.code ?? '') },
             { title: 'Name', render: (x) => x.name ?? x.skuName ?? '' },
             { title: 'Ingredient', render: (x) => x.ingredient ?? '' },
             { title: 'On hand', render: (x) => amt(x.onHand ?? x.qty) },
@@ -271,7 +279,7 @@ export function agriTabs(ctx) {
         intro:
           'Registration numbers are checked for format only. A product with a lapsed or suspended registration cannot be sold unless a recorded override exists.',
         cols: [
-          { title: 'Product', render: (x) => x.skuCode ?? x.sku ?? '' },
+          { title: 'Product', render: (x) => productText(x, x.skuCode ?? x.sku ?? '') },
           { title: 'Number', render: (x) => x.regNumber },
           { title: 'Valid to', render: (x) => x.validTo },
           { title: 'Status', render: (x) => st(x.status) },
@@ -930,7 +938,7 @@ export function agriTabs(ctx) {
         ],
         cols: [
           { title: 'Sample', render: (x) => x.sampleNo },
-          { title: 'Product', render: (x) => x.skuCode ?? '' },
+          { title: 'Product', render: (x) => productText(x, x.skuCode ?? '') },
           { title: 'Batch', render: (x) => x.batchNo ?? '' },
           { title: 'Qty', render: (x) => qtyText(x.qty) },
           { title: 'Purpose', render: (x) => titleCase(x.purpose) },
@@ -1051,7 +1059,7 @@ export function agriTabs(ctx) {
         intro: 'A quarantined batch cannot be sold. Release needs a different person to approve; destruction records the method and a witness.',
         cols: [
           { title: 'Case', render: (x) => x.caseNo },
-          { title: 'Product', render: (x) => x.skuCode ?? '' },
+          { title: 'Product', render: (x) => productText(x, x.skuCode ?? '') },
           { title: 'Batch', render: (x) => x.batchNo ?? '' },
           { title: 'Reason', render: (x) => plain(x.reasonCode) },
           { title: 'Detail', render: (x) => x.reason },
@@ -1172,7 +1180,7 @@ export function agriTabs(ctx) {
         ],
         cols: [
           { title: 'Date', render: (x) => (x.checkedAt ?? '').slice(0, 10) },
-          { title: 'Product', render: (x) => x.skuCode ?? '' },
+          { title: 'Product', render: (x) => productText(x, x.skuCode ?? '') },
           { title: 'Code', render: (x) => x.codeText },
           { title: 'Where', render: (x) => titleCase(x.context) },
           { title: 'Result', render: (x) => st(x.outcome) },

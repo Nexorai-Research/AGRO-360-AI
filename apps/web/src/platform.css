@@ -528,7 +528,12 @@ body.platform-console [data-jump] {
   }
   /* the side menu's panel runs the whole height of the page, also after scrolling */
   body.platform-console .shell.sidemenu:not(.header-hidden) {
-    background: linear-gradient(to right, var(--glass-solid) 247px, var(--line-strong) 247px 248px, transparent 248px);
+    background: linear-gradient(
+      to right,
+      var(--glass-solid) calc(var(--side-w, 248px) - 1px),
+      var(--line-strong) calc(var(--side-w, 248px) - 1px) var(--side-w, 248px),
+      transparent var(--side-w, 248px)
+    );
   }
 }
 
@@ -634,88 +639,12 @@ body.platform-console .click-rows td {
   }
 }
 
-/* ---- side menu width: set by dragging its edge (side-resize.js); narrowed all the way it is a strip of icons ------------------------ */
-body.platform-console .side-resizer {
-  display: none;
-}
+/* ---- side menu width (menu-width.js): its strip starts below the header, which stays fixed here --------------------------------------- */
 @media (min-width: 901px) {
-  body.platform-console .shell.topshell.sidemenu:not(.header-hidden) {
-    grid-template-columns: var(--p-side, 248px) minmax(0, 1fr);
-  }
-  body.platform-console .shell.sidemenu:not(.header-hidden) > .side-resizer {
-    display: block;
-    position: fixed;
+  body.platform-console .shell.topshell.sidemenu > .nav-resize {
     top: var(--p-head-h, 84px);
-    bottom: 0;
-    left: calc(var(--p-side, 248px) - 5px);
-    width: 10px;
-    z-index: 32;
-    cursor: col-resize;
-    touch-action: none;
+    height: calc(100vh - var(--p-head-h, 84px));
   }
-  /* a small grip so the edge can be found */
-  body.platform-console .shell.sidemenu > .side-resizer::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 3px;
-    width: 4px;
-    height: 48px;
-    margin-top: -24px;
-    border-radius: 4px;
-    background: #fff;
-    border: 1px solid #1559ad;
-    box-sizing: border-box;
-  }
-  body.platform-console .side-resizer:hover::after,
-  body.platform-console .side-resizer:focus-visible::after,
-  body.platform-console .side-dragging > .side-resizer::after {
-    background: #1559ad !important;
-  }
-  body.platform-console .side-dragging {
-    user-select: none;
-    cursor: col-resize;
-  }
-
-  /* icons only: the words stay for screen readers */
-  body.platform-console .shell.sidemenu.side-mini .topnav .nav-label,
-  body.platform-console .shell.sidemenu.side-mini .nav-place .nav-btn-text,
-  body.platform-console .shell.sidemenu.side-mini .nav-hide .nav-btn-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  :root body.platform-console .shell.sidemenu.side-mini .topnav > a {
-    justify-content: center;
-    margin: 0 8px;
-    padding-left: 0;
-    padding-right: 0;
-  }
-  :root body.platform-console .shell.sidemenu.side-mini .topnav .nav-ico {
-    display: inline-flex;
-    justify-content: center;
-    margin: 0;
-  }
-  :root body.platform-console .shell.sidemenu.side-mini .navbar .nav-place,
-  :root body.platform-console .shell.sidemenu.side-mini .navbar .nav-hide {
-    justify-content: center;
-    margin-left: 8px;
-    margin-right: 8px;
-    padding-left: 0;
-    padding-right: 0;
-    min-width: 0;
-  }
-  body.platform-console .shell.sidemenu.side-mini > .navbar {
-    overflow-x: hidden;
-  }
-}
-/* only while side-resize.js measures the longest name */
-body.platform-console .shell.side-measuring .topnav .nav-label {
-  white-space: nowrap !important;
-  font-weight: 700 !important;
 }
 /* eight columns beside a wide side menu: tighter cells and headings */
 body.platform-console .click-rows th {
@@ -762,4 +691,9 @@ body.platform-console .form-section {
 }
 body.platform-console .sidemenu .topnav .nav-label {
   white-space: normal;
+}
+/* while menu-width.js measures, names are on one line (in the weight of the chosen one), so the widest menu fits the longest */
+body.platform-console .sidemenu.menu-measure .topnav .nav-label {
+  white-space: nowrap;
+  font-weight: 700;
 }

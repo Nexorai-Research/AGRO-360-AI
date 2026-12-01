@@ -1,5 +1,8 @@
 // Hindi for the platform console only (i18n-dom.js lays these over hi.js there). Franchise screens never read this file.
 export const D = {
+ "Design: Soft": "डिज़ाइन: सॉफ्ट",
+ "Design: Nature": "डिज़ाइन: नेचर",
+ "Change the design": "डिज़ाइन बदलें",
  "Accounting settings": "लेखा सेटिंग",
  "Chart of accounts": "खातों की सूची",
  "Count": "संख्या",

@@ -51,3 +51,18 @@ export function barChartModel(rows, opts = {}) {
     domain: { min: lo, max: hi },
   };
 }
+
+/**
+ * Whether bar `i` of `n` gets its date under the axis when every `every`-th bar is labelled. The last bar is always labelled, so a regular label that would
+ * stand closer than half a step to it is left out instead of being printed on top of it ("28 N29ov").
+ */
+export function axisLabelAt(i, n, every) {
+  if (i === n - 1) return true;
+  return i % every === 0 && n - 1 - i >= Math.max(1, every / 2);
+}
+
+/** A bar chart says nothing when it has one bar, or when every bar is the same length; such rows read better as a plain list (AUX-008). */
+export function barsTellNothing(rows) {
+  const vals = (rows ?? []).map((r) => Number(r.total)).filter((v) => Number.isFinite(v) && v > 0);
+  return vals.length <= 1 || vals.every((v) => v === vals[0]);
+}

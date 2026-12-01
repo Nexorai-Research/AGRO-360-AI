@@ -1,6 +1,7 @@
 // The Dashboard view of the administration screens: Users, Roles & permissions, Audit trail and Import history.
 import { api, qs } from '../api.js';
 import { fmtDate } from '../ui.js';
+import { barChart } from './report-kit.js';
 import { attempt, bars, card, dashboard, failed, tile, todo } from './dashboard-kit.js';
 import { auditModel, importModel, roleModel, userAdminModel, windowStart } from '../admin-models.js';
 
@@ -68,7 +69,14 @@ export async function rolesDashboard(ctx, toScreen) {
       note: 'Nobody holds them',
       open: toScreen,
     }),
-    tile({ tone: 'green', icon: 'check-circle', label: 'Permissions', value: String(m.permissions), note: 'Open to your franchise', open: toScreen }),
+    tile({
+      tone: 'green',
+      icon: 'check-circle',
+      label: 'Permissions',
+      value: String(m.permissions),
+      note: m.permissionsOff ? `Open to your franchise; ${m.permissionsOff} switched off by your plan` : 'Open to your franchise',
+      open: toScreen,
+    }), // says why it can differ from the Roles tab (AUX-113)
     tile({ tone: 'blue', icon: 'alert-circle', label: 'Roles with limits', value: String(m.withLimits), note: 'Approval limits set', open: toScreen }),
   ];
   return dashboard(
@@ -104,7 +112,15 @@ export function auditView(model, capped, toScreen) {
   return dashboard(
     tiles,
     [
-      card('Events per day', 'Last 7 days', bars(ranked(days), { empty: 'No event in the last 7 days.', open: toScreen })),
+      // days run left to right, so it is a column chart (AUX-120)
+      card(
+        'Events per day',
+        'Last 7 days',
+        barChart(
+          days.map((d) => ({ label: d.name, value: d.total })),
+          { format: (v) => String(Math.round(Number(v))), title: 'Events per day' },
+        ),
+      ),
       card('Failed or refused actions', null, bars(ranked(model.failedActions), { warm: true, empty: 'Nothing failed.', open: toScreen })),
     ],
     [
@@ -133,7 +149,7 @@ export async function importDashboard(ctx, toScreen, statusOf) {
     tile({ tone: 'green', icon: 'check-circle', label: 'Products created', value: String(m.created), note: `${m.updated} updated`, open: toScreen }),
     tile({
       tone: m.rowsFailed ? 'orange' : 'green',
-      icon: 'alert',
+      icon: m.rowsFailed ? 'alert' : 'check-circle', // a green warning sign read as a problem when nothing failed (AUX-152)
       label: 'Rows that failed',
       value: String(m.rowsFailed),
       note: 'In applied imports',

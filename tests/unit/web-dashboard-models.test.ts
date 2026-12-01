@@ -84,7 +84,7 @@ test('tenders: cancelled bills are left out', () => {
   ]);
   assert.equal(r.bills, 2);
   assert.deepEqual(r.modes, [
-    { name: 'Credit (udhari)', total: 100 },
+    { name: 'Credit', total: 100 },
     { name: 'Cash', total: 70 },
   ]);
 });

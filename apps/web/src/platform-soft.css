@@ -1,5 +1,5 @@
 /* Neumorphism + Soft UI Evolution for the platform console. Loaded after platform.css; EVERY rule needs body.platform-console, so franchise screens are not touched.
-   To go back, remove this file's <link> in index.html.
+   platform-ui.js turns this sheet off for the nature design.
    From neumorphism: one soft background, surfaces raised by a light and a dark shadow, fields and chosen items pressed in.
    From Soft UI Evolution: surfaces a shade lighter than the page, a hairline edge, strong text, solid coloured main buttons, a clear focus ring, short transitions.
    (flat.css switches every shadow off with !important, so the shadows here need !important too.) */
@@ -154,7 +154,7 @@ body.platform-console::before {
     border: 1px solid rgba(255, 255, 255, 0.35);
   }
   :root body.platform-console .shell.sidemenu:not(.header-hidden) {
-    background: linear-gradient(to right, #1e73d8 var(--p-side, 248px), transparent var(--p-side, 248px));
+    background: linear-gradient(to right, #1e73d8 var(--side-w, 248px), transparent var(--side-w, 248px));
   }
   :root body.platform-console .shell .content {
     padding-left: 28px;

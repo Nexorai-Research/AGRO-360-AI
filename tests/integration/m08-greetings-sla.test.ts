@@ -1,7 +1,16 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DomainError, withTenant } from '#kernel';
-import { createCustomer, createComplaint, createGreetingRule, escalateBreachedComplaints, getSlaPolicy, setConsents, setSlaPolicy } from '#customer';
+import {
+  complaintTrends,
+  createCustomer,
+  createComplaint,
+  createGreetingRule,
+  escalateBreachedComplaints,
+  getSlaPolicy,
+  setConsents,
+  setSlaPolicy,
+} from '#customer';
 import { createMockSender, dispatchQueued, listMessages, runGreetingJob } from '#comms';
 import { createTestDb, seedWorld } from '../helpers/db.ts';
 import type { TestDb, World } from '../helpers/db.ts';
@@ -96,4 +105,15 @@ test("UC-344: the SLA hours are the franchise's own policy; a complaint gets its
   await db.admin.query(`UPDATE customer.complaint SET sla_due_at = now() - interval '1 hour' WHERE id = $1`, [cp.id]);
   assert.equal((await run(w, (tx) => escalateBreachedComplaints(tx))).escalated, 1);
   assert.equal((await run(w, (tx) => escalateBreachedComplaints(tx))).escalated, 0, 'once only');
+});
+
+test('complaint trends count an open complaint past its due date as late, the same as the dashboard, before the escalation job has run', async () => {
+  const w = await seedWorld(db, { code: 's3' });
+  const c = await run(w, (tx) => createCustomer(tx, { name: 'Gopal Rao', mobile: '9100000084', village: 'Wadgaon' }));
+  const cp = await run(w, (tx) =>
+    createComplaint(tx, { customerId: c.id, category: 'SERVICE', severity: 'LOW', description: 'Waited long at the counter' }, null),
+  );
+  assert.equal((await run(w, (tx) => complaintTrends(tx, {}))).breached, 0, 'not due yet');
+  await db.admin.query(`UPDATE customer.complaint SET sla_due_at = now() - interval '1 hour' WHERE id = $1`, [cp.id]);
+  assert.equal((await run(w, (tx) => complaintTrends(tx, {}))).breached, 1, 'past due although no escalation has stamped it yet');
 });

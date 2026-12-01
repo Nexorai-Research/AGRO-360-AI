@@ -61,8 +61,8 @@ export async function inventoryDashboard(ctx, go) {
   ];
 
   const windows = card(
-    'What expires soon',
-    expiry?.partial ? 'First 200 batches only' : 'Stock by days left',
+    'Stock by days left',
+    expiry?.partial ? 'First 200 batches only' : 'Next 90 days, in windows',
     !expiry
       ? failed(soon)
       : bars(
@@ -89,7 +89,7 @@ export async function inventoryDashboard(ctx, go) {
   );
 
   const first = card(
-    'Expiring first',
+    'Batches to sell first',
     'Sell or return these before they lapse · the bar is the time left',
     !expiry
       ? failed(soon)

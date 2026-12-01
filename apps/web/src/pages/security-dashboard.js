@@ -48,7 +48,15 @@ export async function securityDashboard(ctx, toScreen) {
         })
       : null,
     tile({ tone: 'green', icon: 'check-circle', label: 'Sign-ins', value: `${sign.signIns}${more}`, note: weekNote, open: toScreen }),
-    tile({ tone: sign.failed ? 'orange' : 'green', icon: 'alert', label: 'Failed sign-ins', value: `${sign.failed}${more}`, note: weekNote, open: toScreen }),
+    // never "0+": the + only says the count reached the cap (AUX-117)
+    tile({
+      tone: sign.failed ? 'orange' : 'green',
+      icon: 'alert',
+      label: 'Failed sign-ins',
+      value: `${sign.failed}${sign.failed ? more : ''}`,
+      note: weekNote,
+      open: toScreen,
+    }),
     tile({
       tone: cases.open ? 'red' : 'green',
       icon: 'shield',

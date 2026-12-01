@@ -405,8 +405,22 @@ export async function accessSection(ctx) {
                     onClick: () => choose(u.id).catch((e) => toast(e.message, 'err')),
                   },
                   h('span', { class: 'ac-avatar', 'aria-hidden': 'true' }, u.fullName.slice(0, 1).toUpperCase()),
-                  h('span', { class: 'ac-person-text' }, h('strong', {}, u.fullName), h('small', { class: 'muted' }, u.username)),
-                  u.status === 'ACTIVE' ? null : badge(u.status.replace('_', ' '), u.status === 'DEACTIVATED' ? 'off' : 'warn'),
+                  // the status sits under the name, so the name keeps the full width of the list (AUX-155)
+                  h(
+                    'span',
+                    { class: 'ac-person-text', title: `${u.fullName} (${u.username})` },
+                    h('strong', {}, u.fullName),
+                    h('small', { class: 'muted' }, u.username),
+                    u.status === 'ACTIVE'
+                      ? null
+                      : badge(
+                          u.status
+                            .replace('_', ' ')
+                            .toLowerCase()
+                            .replace(/^./, (c) => c.toUpperCase()),
+                          u.status === 'DEACTIVATED' ? 'off' : 'warn',
+                        ),
+                  ),
                 ),
               ),
             )

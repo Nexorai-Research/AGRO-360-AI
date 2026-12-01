@@ -274,7 +274,8 @@ function reportTab(cfg) {
     );
     const narrow = h('div', { class: 'toolbar report-bar report-filters' }, search, ...filters.map((f) => f.el));
     load();
-    return h('div', {}, bar, narrow, summary, body);
+    // dates, downloads, search and filters share one strip above the figures (AUX-200)
+    return h('div', {}, h('div', { class: 'report-controls' }, bar, narrow), summary, body);
   };
 }
 
@@ -1912,7 +1913,8 @@ const customerTab = reportTab({
           grid(
             table(
               [text$('Crop', 'label'), money$('Net sales', 'netSales')],
-              v.rows(d.crops, 'crop'),
+              // a breakdown with only "Unspecified" tells nothing: it says no crop was recorded instead (AUX-201)
+              ((c) => (c.some((x) => x.label && x.label !== 'Unspecified') ? c : []))(v.rows(d.crops, 'crop')),
               v.active() ? 'Nothing matches your search.' : 'No crop was recorded on the bills.',
               { tools: false },
             ),
@@ -2118,6 +2120,10 @@ const branchTab = reportTab({
             rows: d.rows,
           }),
       });
+    const busy = (r) => ['netSales', 'bills', 'purchases', 'stockValue', 'receivables', 'collections', 'expenses'].some((k) => num(r[k]) !== 0);
+    // with a search or filter chosen, the table shows exactly what was asked for
+    const activeRows = v.active() ? rows : rows.filter(busy);
+    const quietRows = v.active() ? [] : rows.filter((r) => !busy(r));
     return h(
       'div',
       {},
@@ -2158,11 +2164,20 @@ const branchTab = reportTab({
             money$('Collections', 'collections'),
             money$('Expenses', 'expenses'),
           ],
-          rows,
-          v.active() ? 'Nothing matches your search or filters.' : 'No branches.',
+          activeRows,
+          v.active() ? 'Nothing matches your search or filters.' : 'No branch had any activity in this period.',
           { tools: false },
         ),
       ),
+      // branches with nothing in the period are named once below instead of as rows of zeros (AUX-198)
+      quietRows.length
+        ? h(
+            'details',
+            { class: 'quiet-branches' },
+            h('summary', {}, `${quietRows.length} branch${quietRows.length === 1 ? '' : 'es'} with no activity in this period`),
+            h('p', { class: 'muted' }, quietRows.map((r) => r.branch).join(', ')),
+          )
+        : null,
       notes(d.notes),
     );
   },

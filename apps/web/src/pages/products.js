@@ -1,6 +1,7 @@
 // M04 Product Catalogue & Pricing screens (UC-046..063). One page with tabs. The server enforces every rule; this file collects input and shows answers.
 // Cost fields need inventory.value.view, regulated controls need product.regulated (the API enforces both; the screen only hides what would be refused).
 import { categoryTracking } from '../product-rules.js';
+import { PRODUCT_GAPS } from '../area-models.js';
 import { productsDashboard } from './products-dashboard.js';
 import { openProductDashboard } from './record-dashboards.js';
 import { api, qs } from '../api.js';
@@ -15,6 +16,7 @@ import {
   formDialog,
   h,
   page,
+  pctText,
   rowBtns,
   searchableSelect,
   section,
@@ -23,6 +25,9 @@ import {
   money,
   viewDialog,
 } from '../ui.js';
+
+/** 50.0000 -> "50", 0.5000 -> "0.5": the server keeps four decimals, a pack is read as a plain number. */
+const packNum = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 4 });
 
 const TABS = [
   ['dashboard', 'Dashboard'],
@@ -135,6 +140,9 @@ export async function productsPage(ctx) {
   // another screen (Import history) can ask to open a tab once
   let tab = sessionStorageGet('agro360.productTab') || 'products';
   sessionStorageSet('agro360.productTab', '');
+  const startNew = ctx.intent === 'new' && can('product.create'); // opened by the "Add product" quick action
+  if (startNew) tab = 'products';
+  let listFilter = null; // set by a dashboard link, used once by the list it opens: { gap, status, priceStatus }
   const body = h('div');
   let refs = null;
   const loadRefs = async () => {
@@ -147,7 +155,8 @@ export async function productsPage(ctx) {
 
   // ---- product form --------------------------------------------------------------------------------------------------------------------
   async function productForm(p) {
-    const r = refs ?? (await loadRefs());
+    // B5: read the lists afresh each time the form opens, so a brand, category or unit added a moment ago on its own tab is already in the list
+    const r = await loadRefs();
     const f = (name, label, o = {}) => ({ name, label, value: p?.[name] ?? '', ...o });
     const fields = [
       f('name', 'Name', { required: true }),
@@ -181,7 +190,11 @@ export async function productsPage(ctx) {
             f('taxCode', 'Tax category (e.g. EXEMPT)'),
             { name: 'hsnConfirmed', label: 'HSN not in library - confirm', type: 'checkbox' },
           ]),
-      f('mrp', 'MRP', p ? { type: 'number', value: p.mrp ?? '', hint: 'change on the Prices tab' } : { type: 'number', hint: 'Needed for an MRP item' }),
+      f(
+        'mrp',
+        'MRP',
+        p ? { type: 'number', value: p.mrp ?? '', hint: 'change on the Prices tab' } : { type: 'number', hint: 'Needed while "MRP item" below is ticked' },
+      ),
       f(
         'sellingPrice',
         'Selling price',
@@ -235,6 +248,18 @@ export async function productsPage(ctx) {
         });
         for (const n of ['packUomId', 'baseUomId']) inputs[n].addEventListener('change', update);
         update();
+        // MRP is required only while "MRP item" is ticked, so its star comes and goes with that box
+        if (!p && inputs.mrp && inputs.mrpControlled) {
+          const star = h('span', { class: 'req-mark', 'aria-hidden': 'true' }, ' *');
+          const mark = () => {
+            const need = inputs.mrpControlled.checked;
+            if (need) rows.mrp.querySelector('span').append(star);
+            else star.remove();
+            inputs.mrp.setAttribute('aria-required', String(need));
+          };
+          inputs.mrpControlled.addEventListener('change', mark);
+          mark();
+        }
         // a new product follows its category's batch and expiry rule; the user can still change the two boxes afterwards
         if (!p)
           inputs.categoryId.addEventListener('change', () => {
@@ -246,7 +271,7 @@ export async function productsPage(ctx) {
         if ((v.packSize === '') !== (v.packUomId === '')) throw new Error('Pack size and Pack unit go together: fill in both, or leave both blank');
         if (v.packSize !== '' && !(Number(v.packSize) > 0)) throw new Error('Pack size must be more than 0');
         // an MRP item needs its MRP, otherwise the rule "selling price cannot exceed MRP" has nothing to compare with
-        if (!p && v.mrpControlled && v.mrp === '') throw new Error('MRP is required for an MRP item (or untick "MRP item")');
+        if (!p && v.mrpControlled && v.mrp === '') throw Object.assign(new Error('MRP is required for an MRP item (or untick "MRP item")'), { field: 'mrp' });
         if (p) {
           const patch = build(v, {});
           await withConfirm((x) => api('PATCH', `/products/${p.id}`, { version: p.version, body: { ...patch, ...x } }), 'confirmDuplicate');
@@ -282,6 +307,13 @@ export async function productsPage(ctx) {
           },
         }),
     });
+  }
+
+  async function addProduct() {
+    if (await productForm(null)) {
+      ok('Product created');
+      render();
+    }
   }
 
   // ---- product detail ------------------------------------------------------------------------------------------------------------------
@@ -459,7 +491,7 @@ export async function productsPage(ctx) {
           h(
             'p',
             {},
-            `Today: HSN ${t.current?.hsnCode ?? '-'}, category ${t.current?.taxCode ?? '-'}; resolved: ${t.resolved?.ratePct != null ? `${t.resolved.code} ${t.resolved.ratePct}%` : (t.resolved?.problem ?? '-')}`,
+            `Today: HSN ${t.current?.hsnCode ?? '-'}, category ${t.current?.taxCode ?? '-'}; resolved: ${t.resolved?.ratePct != null ? `${t.resolved.code} ${pctText(t.resolved.ratePct)}%` : (t.resolved?.problem ?? '-')}`,
           ),
           table(
             [
@@ -733,6 +765,14 @@ export async function productsPage(ctx) {
         { 'aria-label': 'Regulation' },
         [['', 'Any regulation'], ...REGULATED.slice(1).map((s) => [s, titleCase(s)])].map(([v, l]) => h('option', { value: v }, l)),
       );
+      const gapSel = h(
+        'select',
+        { 'aria-label': 'Needs attention' },
+        [['', 'All products'], ...Object.entries(PRODUCT_GAPS).map(([k, g]) => [k, g.label])].map(([v, l]) => h('option', { value: v }, l)),
+      );
+      gapSel.value = listFilter?.gap ?? '';
+      stSel.value = listFilter?.status ?? '';
+      listFilter = null;
       const res = h('div');
       // newest first; every page of the answer is loaded so the list's own search box covers all products
       const loadAll = async () => {
@@ -751,8 +791,10 @@ export async function productsPage(ctx) {
       };
       const run = async () => {
         const d = await loadAll();
+        const gap = PRODUCT_GAPS[gapSel.value];
+        const shown = gap ? d.items.filter(gap.has) : d.items;
         res.replaceChildren(
-          h('p', { class: 'muted' }, `${d.total} product(s), newest first`),
+          h('p', { class: 'muted' }, `${gap ? shown.length : d.total} product(s), newest first`),
           table(
             [
               {
@@ -773,20 +815,20 @@ export async function productsPage(ctx) {
               { title: 'Name', render: (x) => h('div', {}, h('strong', {}, x.name), h('div', { class: 'muted small' }, x.localName ?? '')) },
               { title: 'Category', render: (x) => x.categoryName ?? '-' },
               { title: 'Brand', render: (x) => x.brandName ?? '-' },
-              { title: 'Pack', render: (x) => (x.packSize ? `${x.packSize} ${x.packUomCode}` : '-') },
+              { title: 'Pack', render: (x) => (x.packSize ? `${packNum(x.packSize)} ${x.packUomCode}` : '-') },
               { title: 'MRP', render: (x) => money(x.mrp) },
               { title: 'Price', render: (x) => money(x.sellingPrice) },
               { title: 'HSN', render: (x) => x.hsnCode ?? x.taxCode ?? badge('missing', 'warn') },
               { title: 'Status', render: (x) => badge(titleCase(x.status), KIND[x.status]) },
               { heading: 'Actions', render: (x) => productRowActions(x, run) },
             ],
-            d.items,
+            shown,
             'No products match.',
             { name: 'products', search: true, searchPlaceholder: 'Search by name, code, category, brand...' },
           ),
         );
       };
-      for (const el of [catSel, stSel, reg]) el.addEventListener('change', () => run().catch((x) => toast(x.message, 'err')));
+      for (const el of [catSel, stSel, reg, gapSel]) el.addEventListener('change', () => run().catch((x) => toast(x.message, 'err')));
       const node = section(
         'Products',
         h(
@@ -795,17 +837,13 @@ export async function productsPage(ctx) {
           catBox,
           stSel,
           reg,
+          gapSel,
           can('product.create')
             ? h(
                 'button',
                 {
                   class: 'btn primary',
-                  onClick: async () => {
-                    if (await productForm(null)) {
-                      ok('Product created');
-                      render();
-                    }
-                  },
+                  onClick: () => addProduct(),
                 },
                 'New product',
               )
@@ -1199,6 +1237,8 @@ export async function productsPage(ctx) {
     },
 
     prices: async () => {
+      const startStatus = listFilter?.priceStatus ?? '';
+      listFilter = null;
       const d = await api('GET', '/price-lists');
       const lists = d.items ?? d;
       const manage = can('pricing.manage');
@@ -1379,7 +1419,12 @@ export async function productsPage(ctx) {
           empty: 'No price lists yet.',
           filters: [
             { label: 'All kinds', options: ['RETAIL', 'WHOLESALE', 'DEALER', 'SPECIAL'].map((k) => [k, titleCase(k)]), test: (l, v) => l.kind === v },
-            { label: 'All statuses', options: ['DRAFT', 'PUBLISHED', 'ENDED'].map((k) => [k, titleCase(k)]), test: (l, v) => l.status === v },
+            {
+              label: 'All statuses',
+              value: startStatus,
+              options: ['DRAFT', 'PUBLISHED', 'ENDED'].map((k) => [k, titleCase(k)]),
+              test: (l, v) => l.status === v,
+            },
           ],
           columns: [
             {
@@ -1406,7 +1451,7 @@ export async function productsPage(ctx) {
               heading: 'Actions',
               render: (l) =>
                 rowBtns([
-                  { label: 'View', run: () => open(l) },
+                  // the code in the first column opens the list, so there is no second "View" (AUX-133)
                   manage
                     ? {
                         label: 'Edit',
@@ -1483,7 +1528,8 @@ export async function productsPage(ctx) {
                     { label: 'View', run: () => openProduct(x.id) },
                     manage
                       ? {
-                          label: 'Edit',
+                          // the one thing this list is for: set the product's tax (AUX-130)
+                          label: 'Set tax',
                           run: async () => {
                             if (await taxMappingDialog(x.id)) {
                               ok();
@@ -1572,7 +1618,13 @@ export async function productsPage(ctx) {
 
     io: async () => {
       const result = h('div');
-      const ta = h('textarea', { rows: 8, placeholder: 'Paste CSV here or choose a .csv or .xlsx file' });
+      // a full-width box with its own label (AUX-132)
+      const ta = h('textarea', {
+        rows: 8,
+        class: 'paste-box',
+        'aria-label': 'Product rows (CSV)',
+        placeholder: 'Paste CSV here or choose a .csv or .xlsx file',
+      });
       const file = h('input', { type: 'file', accept: '.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       let xlsx = null; // an Excel file is sent as it is (base64); a CSV file is shown in the box and can be edited
       const defaultPlaceholder = ta.placeholder;
@@ -1705,14 +1757,10 @@ export async function productsPage(ctx) {
 
     labels: async () => {
       const sheet = h('div', { class: 'label-sheet' });
-      const ta = h('textarea', { rows: 4, placeholder: 'One per line: product code, copies' });
+      const ta = h('textarea', { rows: 4, class: 'paste-box', 'aria-label': 'Labels to print', placeholder: 'One per line: product code, copies' });
       return section(
         'Print labels',
-        h(
-          'p',
-          { class: 'muted' },
-          'Product, price and barcode. Generate barcodes first on the product Barcodes tab. PDF output is pending; use Print (A4 sheet).',
-        ),
+        h('p', { class: 'muted' }, 'Product, price and barcode. Generate barcodes first on the product Barcodes tab, then print an A4 sheet.'),
         ta,
         h(
           'div',
@@ -1739,7 +1787,7 @@ export async function productsPage(ctx) {
                       'div',
                       { class: 'label' },
                       h('strong', {}, l.name),
-                      h('div', {}, `${l.packSize ? `${l.packSize} ${l.packUnit} ` : ''}MRP ${l.mrp ?? '-'} | ${l.sellingPrice ?? '-'}`),
+                      h('div', {}, `${l.packSize ? `${packNum(l.packSize)} ${l.packUnit} ` : ''}MRP ${l.mrp ?? '-'} | ${l.sellingPrice ?? '-'}`),
                       barcodeNode(l.barcode),
                     ),
                   ),
@@ -1764,8 +1812,9 @@ export async function productsPage(ctx) {
   }
 
   sections.dashboard = () =>
-    productsDashboard(ctx, (k) => {
+    productsDashboard(ctx, (k, filter) => {
       tab = k;
+      listFilter = filter ?? null;
       currentDetail = null;
       render();
     });
@@ -1806,6 +1855,7 @@ export async function productsPage(ctx) {
   }
   ctx.mount(page('Products', 'Catalogue, pricing, tax mapping, import and labels', root));
   await render();
+  if (startNew && root.isConnected) await addProduct(); // not when the person closed the window while it was loading
 }
 
 function sessionStorageGet(k) {

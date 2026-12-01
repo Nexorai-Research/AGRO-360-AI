@@ -1,0 +1,393 @@
+/* AGRO 360 AI - nature theme: sage canvas with a dot grid, forest side menu, frosted panels, pastel quick actions, white figure cards.
+   Loaded last. Both themes share these rules; only the --nt-* colours (and the quick action hues) differ.
+   flat.css switches every shadow and blur off with !important, so the few surfaces here that use them say !important too; every other screen stays flat.
+   No font or padding on menu links: the --nav-* tokens in styles.css own those. */
+
+:root {
+  --nt-dot: rgba(22, 121, 76, 0.08);
+  --nt-canvas-1: #e6f0ec;
+  --nt-canvas-2: #d8eae3;
+  --nt-glow: rgba(22, 121, 76, 0.12);
+  --nt-header: rgba(255, 255, 255, 0.45);
+  --nt-badge: #2c3a35;
+  --nt-menu-1: #486358;
+  --nt-menu-2: #3a5248;
+  --nt-card: #fff;
+  --nt-card-line: #e2e8f0;
+  --nt-search-shadow: rgba(22, 121, 76, 0.06);
+  --nt-hero-1: #0e6b3e;
+  --nt-hero-2: #15804b;
+  --nt-panel: rgba(255, 255, 255, 0.65);
+  --nt-panel-line: rgba(255, 255, 255, 0.8);
+  --nt-pill-line: rgba(15, 23, 42, 0.06);
+  --nt-ink: #1e293b;
+  --nt-pill-sub: #475569;
+  --nt-card-shadow: rgba(15, 23, 42, 0.04);
+  --nt-sub: #64748b;
+  --nt-panel-solid: #f6faf7;
+}
+:root[data-theme='dark'] {
+  --nt-dot: rgba(110, 231, 168, 0.09);
+  --nt-canvas-1: #0f1c17;
+  --nt-canvas-2: #0a1511;
+  --nt-glow: rgba(34, 160, 100, 0.16);
+  --nt-header: rgba(15, 28, 23, 0.72);
+  --nt-badge: #2c3a35;
+  --nt-menu-1: #263a32;
+  --nt-menu-2: #1a2b24;
+  --nt-card: #14231b;
+  --nt-card-line: rgba(255, 255, 255, 0.12);
+  --nt-search-shadow: rgba(0, 0, 0, 0.3);
+  --nt-hero-1: #0b4f2f;
+  --nt-hero-2: #11663d;
+  --nt-panel: rgba(20, 35, 27, 0.65);
+  --nt-panel-line: rgba(255, 255, 255, 0.1);
+  --nt-pill-line: rgba(255, 255, 255, 0.1);
+  --nt-ink: #ecf6ef;
+  --nt-pill-sub: #c3d3ca;
+  --nt-card-shadow: rgba(0, 0, 0, 0.28);
+  --nt-sub: #9fb5a8;
+  --nt-panel-solid: #14231b;
+}
+
+/* ---- canvas: base colour and dot grid, with the two glows on their own layer so only they move ------------------------------------- */
+:root:root body:has(.topshell)::before {
+  background:
+    radial-gradient(var(--nt-dot) 0.8px, transparent 0.8px) 0 0 / 20px 20px,
+    linear-gradient(160deg, var(--nt-canvas-1), var(--nt-canvas-2));
+}
+:root:root body:has(.topshell)::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(48vmax 42vmax at 0% 0%, var(--nt-glow), transparent 70%), radial-gradient(48vmax 42vmax at 100% 100%, var(--nt-glow), transparent 70%);
+  animation: nature-breathe 20s ease-in-out infinite;
+}
+@keyframes nature-breathe {
+  50% {
+    opacity: 0.65;
+    transform: scale(1.08);
+  }
+}
+/* the drifting shapes would sit on top of the dot grid */
+:root:root body:has(.topshell) .flat-scene {
+  display: none;
+}
+
+/* ---- header -------------------------------------------------------------------------------------------------------------------------- */
+:root:root .topshell .brandbar {
+  background: var(--nt-header);
+  border-top-color: #15804b;
+  -webkit-backdrop-filter: blur(10px) !important;
+  backdrop-filter: blur(10px) !important;
+}
+:root:root .topshell .who-top {
+  padding: 5px 6px 5px 16px;
+  border-radius: 999px;
+  background: var(--nt-badge);
+  color: #fff;
+}
+:root:root .topshell .who-top b {
+  color: #fff;
+}
+/* a dark symbol on the gold: a white one was too faint to see */
+:root:root .topshell .who-top .power {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #eab308;
+  color: #2c3a35;
+  transition: background-color 0.2s ease;
+}
+:root:root .topshell .who-top .power:hover {
+  background: #facc15;
+}
+
+/* ---- menu: forest slate, along the top or down the side ------------------------------------------------------------------------------ */
+:root:root .topshell .navbar {
+  background: linear-gradient(180deg, var(--nt-menu-1), var(--nt-menu-2));
+  color: #f0f7f4;
+}
+:root:root .topshell .navbar .nav-home[aria-current='page'] {
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  color: #fff;
+  -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: blur(8px) !important;
+}
+@media (min-width: 901px) {
+  :root:root .sidemenu .navbar {
+    border-right: 0;
+    scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  }
+  :root:root .sidemenu .topnav > a,
+  :root:root .sidemenu .topnav > .nav-top,
+  :root:root .sidemenu .topnav > .dd > .nav-top,
+  :root:root .sidemenu .topnav .dd-menu a {
+    color: #f0f7f4;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    transition:
+      background-color 0.2s ease,
+      border-color 0.2s ease;
+  }
+  :root:root .sidemenu .topnav .nav-ico,
+  :root:root .sidemenu .topnav .dd-menu a .nav-ico,
+  :root:root .sidemenu .topnav .caret {
+    color: #b8cec4;
+  }
+  :root:root .sidemenu .topnav > a:hover,
+  :root:root .sidemenu .topnav > .nav-top:hover,
+  :root:root .sidemenu .topnav .dd > .nav-top:hover,
+  :root:root .sidemenu .topnav .dd.open > .nav-top,
+  :root:root .sidemenu .topnav .dd-menu a:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+  }
+  :root:root .sidemenu .topnav > a[aria-current='page'],
+  :root:root .sidemenu .topnav > .nav-top[aria-current],
+  :root:root .sidemenu .topnav > .dd > .nav-top[aria-current],
+  :root:root .sidemenu .topnav .dd-menu a[aria-current='page'] {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.25);
+    box-shadow: none;
+    color: #fff;
+    -webkit-backdrop-filter: blur(8px) !important;
+    backdrop-filter: blur(8px) !important;
+  }
+  :root:root .sidemenu .topnav > a[aria-current='page'] .nav-ico,
+  :root:root .sidemenu .topnav > .dd > .nav-top[aria-current] .nav-ico,
+  :root:root .sidemenu .topnav .dd-menu a[aria-current='page'] .nav-ico {
+    color: #fff;
+  }
+  :root:root .sidemenu .navbar .nav-place,
+  :root:root .sidemenu .navbar .nav-hide {
+    color: #f0f7f4;
+    background: rgba(0, 0, 0, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    transition: background-color 0.2s ease;
+  }
+  :root:root .sidemenu .navbar .nav-place:hover,
+  :root:root .sidemenu .navbar .nav-hide:hover {
+    background: rgba(0, 0, 0, 0.28);
+  }
+}
+
+/* ---- search ----------------------------------------------------------------------------------------------------------------------------- */
+:root:root .pd .pd-search {
+  background: var(--nt-card);
+  border: 1px solid var(--nt-card-line);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px var(--nt-search-shadow) !important;
+}
+
+/* ---- welcome banner ----------------------------------------------------------------------------------------------------------------- */
+:root:root .pd .pd-hero {
+  background: linear-gradient(135deg, var(--nt-hero-1), var(--nt-hero-2));
+  border-radius: 18px;
+}
+:root:root .pd .pd-hero::before,
+:root:root .pd .pd-hero::after {
+  background: rgba(255, 255, 255, 0.06);
+}
+:root:root .pd .pd-goal {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: blur(8px) !important;
+}
+:root:root .pd .pd-goal .ring-track {
+  stroke: rgba(167, 243, 208, 0.24);
+}
+:root:root .pd .pd-goal .ring-seg.goal {
+  stroke: #facc15;
+}
+:root:root .pd .pd-hero .pd-refresh {
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  transition: background-color 0.2s ease;
+}
+:root:root .pd .pd-hero .pd-refresh:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* ---- quick actions ---------------------------------------------------------------------------------------------------------------------- */
+:root:root .pd .pd-side {
+  background: var(--nt-panel);
+  border: 1px solid var(--nt-panel-line);
+  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: blur(12px) !important;
+}
+:root:root .pd .pd-action {
+  --a: #d1fae5;
+  --b: #a7f3d0;
+  --i: #047857;
+  background: linear-gradient(90deg, var(--a), var(--b));
+  border: 1px solid var(--nt-pill-line);
+  border-radius: 14px;
+  color: var(--nt-ink);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+:root:root .pd .pd-action:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.1) !important;
+}
+:root:root .pd .pd-action[href='#/sales'] {
+  --a: #fef3c7;
+  --b: #fde68a;
+  --i: #b45309;
+}
+:root:root .pd .pd-action[href='#/products'] {
+  --a: #e0f2fe;
+  --b: #bae6fd;
+  --i: #0369a1;
+}
+:root:root .pd .pd-action[href='#/customers'] {
+  --a: #ccfbf1;
+  --b: #99f6e4;
+  --i: #0f766e;
+}
+:root:root .pd .pd-action[href='#/inventory'] {
+  --a: #ede9fe;
+  --b: #ddd6fe;
+  --i: #6d28d9;
+}
+:root:root .pd .pd-action[href='#/collections'] {
+  --a: #ffedd5;
+  --b: #fed7aa;
+  --i: #c2410c;
+}
+:root:root .pd .pd-action .pd-chip {
+  background: var(--i);
+  color: #fff;
+  border-radius: 12px;
+}
+/* darker than the other subtitles: the usual grey is hard to read on the stronger pastels */
+:root:root .pd .pd-action small {
+  color: var(--nt-pill-sub);
+}
+
+/* the same six hues in the dark theme */
+:root[data-theme='dark'] .pd .pd-action {
+  --a: #123c30;
+  --b: #0f4a3a;
+}
+:root[data-theme='dark'] .pd .pd-action[href='#/sales'] {
+  --a: #3f3212;
+  --b: #4d3b10;
+}
+:root[data-theme='dark'] .pd .pd-action[href='#/products'] {
+  --a: #102f45;
+  --b: #0e3a57;
+}
+:root[data-theme='dark'] .pd .pd-action[href='#/customers'] {
+  --a: #0f3b39;
+  --b: #0d4744;
+}
+:root[data-theme='dark'] .pd .pd-action[href='#/inventory'] {
+  --a: #2b2350;
+  --b: #352a63;
+}
+:root[data-theme='dark'] .pd .pd-action[href='#/collections'] {
+  --a: #43260f;
+  --b: #52290f;
+}
+
+/* ---- figure cards ------------------------------------------------------------------------------------------------------------------- */
+:root:root .pd .pd-kpi {
+  background: var(--nt-card);
+  border: 1px solid var(--nt-card-line);
+  border-top: 2px solid var(--t);
+  border-left: 2px solid var(--t);
+  border-radius: 16px;
+  box-shadow: 0 4px 16px var(--nt-card-shadow) !important;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+/* the accent is the border now; the older side strip would double it */
+:root:root .pd .pd-kpi::before {
+  display: none;
+}
+:root:root .pd a.pd-kpi:hover,
+:root:root .pd button.pd-kpi:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--t) 20%, transparent) !important;
+}
+:root:root .pd .pd-kpi.green {
+  --t: #16a34a;
+}
+:root:root .pd .pd-kpi.blue {
+  --t: #2563eb;
+}
+:root:root .pd .pd-kpi.purple {
+  --t: #7c3aed;
+}
+:root:root .pd .pd-kpi.red {
+  --t: #dc2626;
+}
+:root:root .pd .pd-kpi.orange {
+  --t: #f59e0b;
+}
+:root:root .pd .pd-kpi.brown {
+  --t: #854d0e;
+}
+:root:root .pd .pd-kpi-ico {
+  background: var(--t);
+  border-radius: 12px;
+}
+:root:root .pd .pd-kpi strong,
+:root:root .pd .pd-h {
+  color: var(--nt-ink);
+}
+:root:root .pd .pd-kpi-label,
+:root:root .pd .pd-kpi small {
+  color: var(--nt-sub);
+}
+
+/* the bronze accent is too faint on a dark card */
+:root[data-theme='dark'] .pd .pd-kpi.brown {
+  --t: #b45309;
+}
+
+/* ---- Ask AI ----------------------------------------------------------------------------------------------------------------------------- */
+:root:root .ai-fab {
+  background-image: linear-gradient(135deg, #0d9488, #10b981);
+  background-color: #0d9488;
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(13, 148, 136, 0.35) !important;
+}
+
+/* ---- comfort ---------------------------------------------------------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root:root body:has(.topshell)::after {
+    animation: none;
+  }
+  :root:root .pd .pd-action:hover,
+  :root:root .pd a.pd-kpi:hover,
+  :root:root .pd button.pd-kpi:hover {
+    transform: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:root .pd .pd-side {
+    background: var(--nt-panel-solid);
+  }
+}
+@media print {
+  :root:root body:has(.topshell)::before,
+  :root:root body:has(.topshell)::after {
+    display: none;
+  }
+}

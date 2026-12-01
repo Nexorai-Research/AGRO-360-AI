@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 // @ts-expect-error plain browser module without types
 import * as model from '../../apps/web/src/invoice-board-model.js';
 
-const M = model as Record<'payState' | 'figures' | 'monthWindows' | 'change' | 'matching' | 'ordered' | 'pageNumbers' | 'initials', (...a: any[]) => any>;
+const M = model as Record<
+  'payState' | 'figures' | 'monthWindows' | 'change' | 'matching' | 'ordered' | 'pageNumbers' | 'initials' | 'paidWords',
+  (...a: any[]) => any
+>;
 
 const bill = (number: string, total: string, creditAmount = '0', status = 'FINALIZED', customerName: string | null = null) => ({
   number,
@@ -72,4 +75,12 @@ test('page numbers leave gaps in a long list', () => {
 test('initials of a name', () => {
   assert.equal(M.initials('ramesh kumar patil'), 'RK');
   assert.equal(M.initials(''), '');
+});
+
+test('paidWords: each way the bill was paid, then credit; the summary only when the ways are not known', () => {
+  assert.deepEqual(M.paidWords({ payModes: ['CASH'], creditAmount: '123', tenderMode: 'MIXED' }), ['Cash', 'Credit']);
+  assert.deepEqual(M.paidWords({ payModes: ['CASH', 'UPI_MANUAL'], creditAmount: '0', tenderMode: 'MIXED' }), ['Cash', 'UPI']);
+  assert.deepEqual(M.paidWords({ payModes: [], creditAmount: '600', tenderMode: 'CREDIT' }), ['Credit']);
+  assert.deepEqual(M.paidWords({ tenderMode: 'MIXED', creditAmount: '0' }), ['Split']);
+  assert.deepEqual(M.paidWords({ tenderMode: 'UPI_MANUAL', creditAmount: '0' }), ['UPI']);
 });

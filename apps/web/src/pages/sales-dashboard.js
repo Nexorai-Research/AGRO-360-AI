@@ -22,7 +22,7 @@ export async function salesDashboard(ctx, go) {
   const toInvoices = can('sales.view') ? () => go('invoices') : undefined;
 
   const tiles = [
-    tile({ tone: 'green', icon: 'rupee', label: 'Sales today', value: rs(sales.today), note: `${sales.todayBills} bills`, open: toInvoices }),
+    tile({ tone: 'green', icon: 'rupee', label: 'Sales today', value: rs(sales.today), note: `${sales.todayBills} bills · net of returns`, open: toInvoices }),
     tile({ tone: 'blue', icon: 'cart', label: 'Sales (30 days)', value: rs(sales.total), note: 'Net of returns', open: toReports }),
     tile({ tone: 'purple', icon: 'receipt', label: 'Bills (30 days)', value: String(sales.bills), note: 'Sales bills made', open: toInvoices }),
     tile({

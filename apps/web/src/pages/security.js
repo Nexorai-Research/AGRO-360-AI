@@ -79,10 +79,12 @@ export async function securityPage(ctx) {
         viewTabs(),
         section(
           'Password & 2FA policy',
+          h('p', { class: 'muted' }, 'You can make the rules stricter than the platform minimum (8 characters, last 3 passwords) but never weaker.'),
+          // said plainly where the Save button is, so nobody thinks a saved rule is already enforced (AUX-115)
           h(
-            'p',
-            { class: 'muted' },
-            'You can make the rules stricter than the platform minimum (8 characters, last 3 passwords) but never weaker. The sign-in service does not apply these password rules yet: the policy is saved and shown here.',
+            'div',
+            { class: 'notice-bar', role: 'note' },
+            h('span', {}, 'Not enforced yet: the sign-in service does not apply these password rules. Saving keeps the policy ready for when it does.'),
           ),
           h(
             'div',

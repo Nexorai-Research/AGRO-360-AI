@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import { accessToken, endBlockedSession, login } from './auth.js';
 import { readSse } from './stream.js';
+import { changesData, noteDataChange } from './read-cache.js';
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -12,6 +13,7 @@ export class ApiError extends Error {
 }
 
 function describe(status, b) {
+  if (status === 429) return 'Too many requests in a short time. Please wait a minute and try again.';
   const msg = b?.detail ?? b?.message ?? b?.title ?? b?.code ?? `request failed (${status})`;
   const fields = Array.isArray(b?.errors) ? b.errors.map((e) => `${e.field}: ${e.message}`).join('; ') : '';
   return fields || String(msg); // the field list already carries the message, so do not say it twice
@@ -32,7 +34,14 @@ export async function api(method, path, { body, version, headers } = {}) {
   if (method !== 'GET') h['Idempotency-Key'] = headers?.['Idempotency-Key'] ?? uuid(); // a retry of the same bill reuses its key (UC-111: a double-click never makes two invoices)
   if (body !== undefined) h['Content-Type'] = 'application/json';
   if (version !== undefined) h['If-Match'] = `"${version}"`;
-  const r = await fetch(config.apiBase + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  let r;
+  try {
+    r = await fetch(config.apiBase + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (e) {
+    if (changesData(method, path)) noteDataChange(); // the answer was lost, so it may have been saved
+    throw e;
+  }
+  if (r.ok && changesData(method, path)) noteDataChange();
   if (r.status === 204) return null;
   let data;
   try {

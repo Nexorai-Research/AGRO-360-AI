@@ -1,7 +1,32 @@
 // What the board view of Invoices shows, worked out from the invoice list answer. Pure: no DOM, no network.
 
-const MODE = { CASH: 'Cash', UPI_MANUAL: 'UPI', CARD_SLIP: 'Card', CREDIT: 'Credit (udhari)', MIXED: 'Mixed' };
+const MODE = { CASH: 'Cash', UPI_MANUAL: 'UPI', CARD_SLIP: 'Card', CREDIT: 'Credit', MIXED: 'Split' };
 export const modeLabel = (mode) => MODE[mode] ?? mode ?? '';
+
+const PAY_WORD = {
+  CASH: 'Cash',
+  UPI: 'UPI',
+  UPI_MANUAL: 'UPI',
+  CARD: 'Card',
+  CARD_SLIP: 'Card',
+  BANK_TRANSFER: 'Bank transfer',
+  CHEQUE: 'Cheque',
+  CREDIT: 'Credit',
+};
+/** How a bill was paid, in words: each way money came in (the list's payModes), then "Credit" for a part left on credit, e.g. ["Cash", "Credit"].
+ *  An answer without payModes falls back to the stored summary ("Split" for MIXED). */
+export function paidWords(i) {
+  const modes = Array.isArray(i?.payModes) ? i.payModes : null;
+  const words = modes
+    ? modes.map((m) => PAY_WORD[m] ?? String(m).charAt(0) + String(m).slice(1).toLowerCase().replace(/_/g, ' '))
+    : i?.tenderMode && !['MIXED', 'CREDIT'].includes(i.tenderMode)
+      ? [modeLabel(i.tenderMode)]
+      : [];
+  if (Number(i?.creditAmount) > 0) words.push('Credit');
+  const out = [...new Set(words)];
+  if (out.length) return out;
+  return i?.tenderMode ? [modeLabel(i.tenderMode)] : [];
+}
 
 const paise = (v) => Math.round((Number(v) || 0) * 100);
 

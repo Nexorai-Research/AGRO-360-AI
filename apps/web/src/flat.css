@@ -799,8 +799,8 @@ main:focus-visible {
   display: flex;
   align-items: center;
   min-width: 0;
-  /* figures in one typewriter face, so the room kept for them (counted in characters) is exact */
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  /* every digit the same width, so the room kept for the figures (counted in characters) holds them */
+  font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
 }
 .hb-track b,
@@ -1174,4 +1174,1010 @@ main:focus-visible {
 /* the main action (Enter bill, Add user, New product) is always the last, at the far right */
 .tool-line.has-table-tools > .btn.primary {
   order: 9;
+}
+
+/* ---- UI/UX review fixes (AUX tickets). Placed last so they win over the rules above. ---------------------------------------------------- */
+
+/* AUX-001: the page leaves room under its last line for the floating Ask AI button, and on a laptop-size screen the button is a round icon */
+.topshell .content {
+  padding-bottom: 96px;
+}
+@media (max-width: 1499px) {
+  .ai-fab {
+    padding: 12px;
+  }
+  .ai-fab > span {
+    display: none;
+  }
+}
+
+/* AUX-002: a tab row stays on one line and scrolls sideways, with ‹ › buttons beside it (tabs-scroll.js) */
+.tabs-holder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-bottom: 16px;
+}
+.tabs-holder > .tabs {
+  margin-bottom: 0;
+}
+.tabs.tabs-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+.tabs.tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+.tabs.tabs-scroll > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.tabs-arrow {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.tabs-arrow:hover {
+  background: var(--hover);
+}
+.tabs-arrow:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* AUX-006: More opens as a small menu over the page, so the row keeps its height and every button in it lines up */
+.row-actions,
+.row-actions:has(> .more-actions) {
+  align-items: center;
+}
+.more-actions {
+  position: relative;
+  margin: 0;
+}
+.more-actions > summary.btn {
+  margin: 0;
+}
+.more-actions > .ra-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 140px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  background: var(--card, var(--glass));
+  box-shadow: var(--shadow-lg);
+}
+.more-actions > .ra-menu .btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+/* J6: an open More menu lifted out of its table (ui.js) so the table's edge cannot cut it off */
+.ra-menu.ra-menu-float {
+  position: fixed;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 140px;
+  max-width: 260px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  background: var(--card, var(--glass-solid, #fff));
+  box-shadow: var(--shadow-lg);
+}
+.ra-menu.ra-menu-float .btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* AUX-009: no text below 12px */
+th,
+.table-wrap thead th,
+.pd-table th,
+.dash-label,
+.pd-kpi-label,
+.pd-kpi small,
+.pd-card header small,
+.pd-eyebrow,
+.pd-updated,
+.rcard-hint,
+.chip,
+.chart-axis,
+.chart-val,
+.obs-axis,
+.obs-lbl,
+.ib-sub,
+.pd-tag,
+.dash-chip,
+.dash-pill,
+.badge {
+  font-size: max(12px, 0.75rem);
+}
+
+/* AUX-011: the decorative background stays far behind the content */
+.flat-scene {
+  opacity: 0.25;
+}
+
+/* AUX-012: a date filter carries its label */
+.filter-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* AUX-155: in Access control the person's status sits under the name */
+.ac-person-text {
+  align-items: flex-start;
+}
+.ac-person-text .badge {
+  margin-top: 3px;
+  align-self: flex-start;
+}
+
+/* AUX-145..148: the billing counter - a wide product search, a compact bill discount, and a bill box with labelled amounts and a large total */
+.counter-search {
+  display: block;
+  max-width: 640px;
+  margin: 10px 0;
+}
+.counter-search .combo-input {
+  width: 100%;
+  min-height: 42px;
+  font-size: 1rem;
+}
+.field.counter-discount {
+  max-width: 180px;
+}
+.counter-bill .bill-type {
+  margin-bottom: 8px;
+}
+.counter-bill .bill-rows {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 24px;
+  max-width: 360px;
+  margin: 0 0 8px;
+}
+.counter-bill .bill-rows dt {
+  color: var(--muted);
+}
+.counter-bill .bill-rows dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.counter-bill .bill-total {
+  display: flex;
+  justify-content: space-between;
+  max-width: 360px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 1.4rem;
+}
+.counter-bill .bill-total strong {
+  font-variant-numeric: tabular-nums;
+}
+/* J5: in the side window the line table is tighter, so the amount stays in view; a rate or an amount never breaks over two lines */
+.drawer .counter-screen th,
+.drawer .counter-screen td {
+  padding: 8px 8px;
+}
+.counter-screen td .num {
+  white-space: nowrap;
+}
+/* the counter: the lines on the left, the bill and the payment panel on the right (one column under each other in the side window and on a narrow screen) */
+.counter-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 18px;
+  align-items: start;
+}
+.counter-main {
+  min-width: 0;
+}
+/* the boxes of a line are as wide as their figures, so the whole line (amount and Remove too) fits next to the payment panel without scrolling sideways */
+.counter-screen .counter-main .stepper {
+  width: 140px;
+}
+.counter-screen .counter-main td input[type='number'] {
+  width: 6.5rem;
+  min-width: 0;
+}
+.counter-screen .counter-main .stepper input[type='number'] {
+  width: 100%;
+}
+.counter-screen .counter-main th,
+.counter-screen .counter-main td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.counter-side {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  align-content: start;
+  align-items: start;
+  gap: 12px;
+}
+@media (max-height: 1000px) {
+  .counter-side {
+    position: static;
+  }
+}
+.counter-side > .pay-panel {
+  /* the panel is an <aside>: the old side-bar rules for every aside (sticky; fixed over the whole page on a narrow screen) are not for it.
+     Sticky inside this column pushed it down over the Hold button. */
+  position: static;
+  inset: auto;
+  z-index: auto;
+  height: auto;
+  min-height: 0;
+}
+.counter-side .counter-bill .bill-rows,
+.counter-side .counter-bill .bill-total {
+  max-width: none;
+}
+.counter-side > .actions {
+  justify-content: flex-end;
+  margin: 0;
+}
+@media (max-width: 1100px) {
+  .counter-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .counter-side {
+    position: static;
+  }
+}
+.drawer .counter-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.drawer .counter-side {
+  position: static;
+}
+/* in the side window Hold sits on the left, away from the floating Ask AI button in the bottom right corner */
+.drawer .counter-side > .actions {
+  justify-content: flex-start;
+}
+/* the counter's customer box: who the bill is for, the search with its matches right under it, and the short new-customer form */
+.counter-side > .cust-box {
+  display: grid;
+  gap: 8px;
+  height: auto;
+  min-height: 0;
+  padding: 12px 16px;
+}
+.cust-box > *,
+.cust-box label,
+.cust-form > * {
+  margin: 0;
+}
+.cust-head,
+.cust-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cust-actions {
+  justify-content: flex-end;
+}
+.cust-chosen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cust-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--brand, #1f7a45);
+  color: #fff;
+  font-weight: 700;
+}
+.cust-text {
+  min-width: 0;
+}
+.cust-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.cust-chosen .cust-name {
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+.cust-sub,
+.cust-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.cust-note:empty {
+  display: none;
+}
+.cust-dues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cust-dues[hidden] {
+  display: none;
+}
+.cust-dues > div {
+  display: grid;
+  flex: 1 1 120px;
+  padding: 6px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  font-size: 0.8rem;
+}
+.cust-dues strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.cust-dues .owes strong {
+  color: var(--danger, #c0392b);
+}
+.cust-box .cust-input {
+  width: 100%;
+  min-height: 42px;
+}
+.cust-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  background: var(--card);
+}
+.cust-list[hidden] {
+  display: none;
+}
+.cust-list li {
+  display: grid;
+  gap: 1px;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+.cust-list li[role='option'] {
+  cursor: pointer;
+}
+.cust-list li[role='option']:hover,
+.cust-list li[role='option'].active {
+  background: rgba(31, 122, 69, 0.12);
+}
+.cust-list li.cust-none {
+  color: var(--muted);
+}
+.cust-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.cust-form {
+  display: grid;
+  gap: 8px;
+}
+.cust-form input {
+  height: 38px;
+}
+.cust-problem {
+  font-size: 0.85rem;
+  color: var(--danger, #c0392b);
+}
+.cust-problem:empty {
+  display: none;
+}
+.cust-problem p {
+  margin: 0 0 4px;
+}
+/* the counter's first row: the product search, then the branch, the warehouse it sells from and reserved stock, all on one line */
+.counter-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 10px;
+  margin: 0 0 10px;
+}
+.counter-top > .counter-search {
+  flex: 1 1 260px;
+  max-width: none;
+  margin: 0;
+}
+.counter-pick {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.counter-pick select {
+  height: 42px;
+  min-width: 0;
+  max-width: 170px;
+}
+.counter-top > .btn {
+  height: 42px;
+}
+/* the bill at the top of the payment panel: its rows, the GST line, and the total large, so it is in view without scrolling */
+.pay-panel > .counter-bill .bill-type {
+  margin-bottom: 4px;
+  font-size: 0.8rem;
+}
+.pay-panel > .counter-bill .bill-rows {
+  max-width: none;
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+}
+.pay-panel > .counter-bill .bill-total {
+  max-width: none;
+  align-items: baseline;
+  margin-bottom: 8px;
+  padding: 0 0 8px;
+  border-top: 0;
+  border-bottom: 1px solid var(--glass-border);
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+.pay-panel > .counter-bill .bill-total strong {
+  font-size: 1.9rem;
+}
+.pay-panel > .counter-bill.stale {
+  opacity: 0.6;
+}
+.line-gst:empty {
+  display: none;
+}
+.line-gst {
+  white-space: nowrap;
+}
+.counter-side .cust-box {
+  padding: 10px 14px;
+  gap: 6px;
+}
+.counter-side .cust-avatar {
+  flex-basis: 34px;
+  height: 34px;
+}
+.counter-side .cust-dues > div {
+  padding: 4px 10px;
+}
+.pay-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+}
+.pay-quick {
+  min-height: 0;
+}
+.pay-panel > *,
+.pay-panel label {
+  margin: 0;
+}
+.pay-row strong,
+.pay-row span {
+  line-height: 1.3;
+}
+.pay-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--glass-border);
+  font-weight: 650;
+}
+.pay-total {
+  font-size: 1.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.pay-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+.pay-credit > span {
+  color: var(--danger, #c0392b);
+}
+.pay-credit input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pay-row[hidden] {
+  display: none;
+}
+.pay-boxes input,
+.pay-boxes select {
+  height: 44px;
+}
+.pay-by {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+.pay-by select {
+  height: 38px;
+}
+.pay-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.pay-field[hidden] {
+  display: none;
+}
+.pay-field input,
+.pay-field select {
+  width: 100%;
+  min-width: 0;
+}
+.pay-boxes input {
+  text-align: right;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+.pay-quicks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.pay-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--accent, var(--primary, #1f7a45));
+  font-weight: 600;
+  cursor: pointer;
+}
+.pay-quick:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.pay-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+  font-variant-numeric: tabular-nums;
+}
+.pay-row.bad strong,
+.pay-hint.bad {
+  color: var(--danger, #c0392b);
+}
+.pay-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  font-size: 1.05rem;
+}
+.pay-key {
+  margin-left: 6px;
+  opacity: 0.7;
+  font-size: 0.75rem;
+}
+.pay-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.pay-hint:empty {
+  display: none;
+}
+/* J2 / J3: what is paid, what is left and the change to give back, in the payment box and after the bill is saved */
+.pay-state {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+}
+.pay-state > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pay-change strong,
+.pay-change.big {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.field > .btn.small {
+  justify-self: start;
+  margin-top: 6px;
+}
+/* Purchase lines (order, receipt, bill, return): one card per line whose boxes wrap onto more rows instead of scrolling sideways; the batch number and the
+   manufacturing and expiry dates sit together under "Batch and dates" */
+.line-cards {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+.line-card {
+  padding: 12px 14px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius, 10px);
+}
+.line-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.line-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px 12px;
+}
+.line-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.line-field.wide {
+  grid-column: span 2;
+}
+@media (max-width: 520px) {
+  .line-field.wide {
+    grid-column: 1 / -1;
+  }
+}
+.line-field .line-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.line-field input,
+.line-field select {
+  width: 100%;
+  min-width: 0;
+}
+.line-batch {
+  margin: 12px 0 0;
+  padding: 10px 12px 8px;
+  border: 1px dashed var(--line-strong, var(--glass-border));
+  border-radius: var(--radius, 10px);
+}
+.line-batch[hidden] {
+  display: none;
+}
+.line-batch legend {
+  padding: 0 6px;
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.line-batch .live-hint {
+  margin: 8px 0 0;
+}
+
+/* J7: the figures of a bill line never wrap or get cut; the table scrolls inside the dialog instead */
+.bill-lines th,
+.bill-lines td {
+  white-space: nowrap;
+}
+.bill-lines .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* a bill shown in a dialog: the items table has the full width of a wider dialog, under its "Items" label, so every column is in view without scrolling sideways */
+dialog:has(dl.kv .bill-lines) {
+  width: min(820px, 96vw);
+  max-width: 96vw;
+}
+dl.kv dt:has(+ dd > .bill-lines) {
+  grid-column: 1 / -1;
+}
+dl.kv dd:has(> .bill-lines) {
+  grid-column: 1 / -1;
+}
+
+/* AUX-198: branch names stay on one line in the branch comparison; AUX-199: the profit-leak tables get the full width, one under the other */
+.quiet-branches {
+  margin-top: 10px;
+}
+.quiet-branches summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.leak-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.table-wrap td[data-label='Branch'],
+.table-wrap td[data-label='Product'],
+.table-wrap td[data-label='Customer'],
+.table-wrap td[data-label='Supplier'] {
+  min-width: 9rem;
+}
+
+/* AUX-112: the role list shows every role on a laptop screen; AUX-116, AUX-158: filters and settings selects fit their content */
+.rp-roles {
+  max-height: none;
+  overflow: visible;
+}
+.toolbar select,
+.section > select,
+.card > select {
+  width: auto;
+  max-width: 100%;
+}
+
+/* AUX-008: figures that a chart could not compare, as a plain list */
+.pd-plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.pd-plain li > button,
+.pd-plain .pd-plain-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--glass-border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pd-plain .pd-plain-row {
+  cursor: default;
+}
+.pd-plain b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-121: a filter card looks chosen only when it is the active filter */
+.home-stat[aria-pressed='false'] {
+  border-color: var(--glass-border);
+  box-shadow: none;
+  transform: none;
+}
+.home-stat[aria-pressed='true'] {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand) inset;
+}
+
+/* AUX-132: paste boxes take the full width of their card */
+textarea.paste-box {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+/* AUX-165: ageing totals under the table */
+.ageing-totals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-007: the plain KPI cards of Accounting, Payroll, Documents and Reports take the look of the dashboard tiles */
+.kpi-card,
+.home-stat,
+.rcard {
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.kpi-card .kpi-title,
+.home-stat > span:first-child,
+.rcard-label {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: max(12px, 0.72rem);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* AUX-101: the Quick actions column stays in view while the dashboard scrolls, instead of leaving an empty strip */
+.pd-side {
+  position: sticky;
+  top: 12px;
+  align-self: start;
+}
+
+/* AUX-160: the menu entries of Configuration fold away */
+.menu-box > summary {
+  cursor: pointer;
+  margin: 8px 0;
+  font-weight: 600;
+}
+
+/* AUX-103, AUX-138: dashboard cards are as tall as their content, not stretched to their neighbour */
+.pd-grid > * {
+  align-self: start;
+}
+/* a card in a column of cards takes the full width of the column; "start" here made it only as wide as its text and left the rest of the page empty */
+.pd-stackcol > *,
+.pd-stackcol > .pd-card.fit {
+  align-self: stretch;
+}
+
+/* AUX-004: totals under money columns */
+.table-wrap tfoot td {
+  font-weight: 700;
+  border-top: 2px solid var(--glass-border);
+  font-variant-numeric: tabular-nums;
+}
+
+/* AUX-138, AUX-142, AUX-200: filter bars use compact controls so they stay on one line on a laptop */
+@media (min-width: 1100px) {
+  .table-tools select,
+  .toolbar select,
+  .tool-line select {
+    max-width: 170px;
+  }
+  .filter-date input,
+  .tool-line input[type='date'] {
+    max-width: 135px;
+  }
+  .tool-line,
+  .table-tools,
+  .toolbar {
+    row-gap: 8px;
+    column-gap: 8px;
+  }
+}
+
+.fold > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 12px 0 8px;
+}
+
+.view-toggle {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+/* AUX-159: General settings read as one column of sections */
+.policy-cards {
+  grid-template-columns: minmax(0, 680px);
+}
+
+/* AUX-015: one way of paging at a time - fetching more from the server is offered on the last page of what is loaded */
+.table-block:has(.pager button[aria-label='Next page']:not(:disabled)) ~ .load-more,
+.table-block:has(.pager button[aria-label='Next page']:not(:disabled)) ~ * .load-more,
+section:has(.pager button[aria-label='Next page']:not(:disabled)) ~ .load-more {
+  display: none;
+}
+
+/* AUX-200: the report's dates, downloads, search and filters in one strip */
+.report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+.report-controls > .toolbar {
+  margin: 0 !important;
+}
+.report-controls .report-filters {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.report-controls .report-search {
+  min-width: 160px;
+}
+.month-select {
+  max-width: 130px;
+}
+
+/* on the billing counter the Ask AI button sits bottom left, so it never covers the total, the payment boxes or Save bill on the right */
+body:has(.counter-screen) .ai-fab {
+  right: auto;
+  left: 20px;
+}
+
+/* Home: two columns that stack their own cards, the wide ones on the left; one column on a narrow screen */
+.pd-grid.pd-home-cols {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+}
+.pd-grid.pd-home-cols > .pd-stackcol > .span-2 {
+  grid-column: auto;
+}
+@media (max-width: 1100px) {
+  .pd-grid.pd-home-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* a chart grows with its card only up to a readable height; on a wide screen it no longer fills the page */
+.pd .pd-chart,
+.pd-main .pd-chart {
+  max-height: 260px;
+}
+
+/* the Ask AI button can be dragged anywhere (drag-fab.js): a finger drags it instead of scrolling the page, and it does not lift or pulse while it moves */
+.ai-fab {
+  touch-action: none;
+  user-select: none;
+}
+.ai-fab.dragging,
+.ai-fab.dragging:hover {
+  cursor: grabbing;
+  transition: none;
+  animation: none;
+  transform: scale(1.06);
+}
+
+/* side menu: its scrollbar sits on the screen's outer edge (left; right in a right-to-left language), thin and faint, not between the menu and the page.
+   The menu flips its direction only to move the scrollbar; everything in it reads in the page's own direction. */
+@media (min-width: 901px) {
+  .sidemenu .navbar {
+    direction: rtl;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+  }
+  .sidemenu .navbar:hover,
+  .sidemenu .navbar:focus-within {
+    scrollbar-color: color-mix(in srgb, var(--ink) 40%, transparent) transparent;
+  }
+  .sidemenu .navbar > * {
+    direction: ltr;
+  }
+  :root[dir='rtl'] .sidemenu .navbar {
+    direction: ltr;
+  }
+  :root[dir='rtl'] .sidemenu .navbar > * {
+    direction: rtl;
+  }
 }

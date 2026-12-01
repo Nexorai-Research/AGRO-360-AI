@@ -2,9 +2,17 @@
 // (permissions, branch scope, locks, validation); this file only collects input and shows what the API answers.
 import { accessSection } from './access.js';
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, pctText, rowActions, searchableSelect, section, table, toast } from '../ui.js';
 import { openWarehouseDashboard } from './record-dashboards.js';
 import { settingsDashboard } from './setup-dashboards.js';
+import { words } from '../area-models.js';
+import { STATES } from '../gst-states.js';
+
+/** A note naming the details a bill would print blank, or nothing when they are all filled. */
+const billBlanks = (c) => {
+  const missing = [!c.stateCode && 'state', !c.address && 'registered address', !c.contactPhone && 'phone'].filter(Boolean);
+  return missing.length ? h('div', { class: 'notice-bar', role: 'note' }, h('span', {}, `Bills will print without: ${missing.join(', ')}.`)) : null;
+};
 
 const TABS = [
   ['company', 'Company'],
@@ -131,7 +139,16 @@ export async function settingsPage(ctx) {
       const UPPER_FIELDS = new Set(['gstin', 'pan', 'stateCode', 'bankIfsc']);
       const MAXLEN = { gstin: 15, pan: 10, stateCode: 2, bankIfsc: 11, contactPhone: 11 };
       const f = (name, label, value, hint) => {
-        inputs[name] = h('input', { type: 'text', value: value ?? '', maxlength: MAXLEN[name], autocomplete: 'off' });
+        // the state is picked from the GST list by name instead of typing its 2-digit code (AUX-157)
+        inputs[name] =
+          name === 'stateCode'
+            ? h(
+                'select',
+                {},
+                h('option', { value: '' }, 'Choose the state'),
+                ...Object.entries(STATES).map(([code, st]) => h('option', { value: code, selected: code === value || null }, `${st} (${code})`)),
+              )
+            : h('input', { type: 'text', value: value ?? '', maxlength: MAXLEN[name], autocomplete: 'off' });
         if (UPPER_FIELDS.has(name)) inputs[name].addEventListener('input', () => (inputs[name].value = inputs[name].value.toUpperCase()));
         if (name === 'contactPhone') inputs[name].addEventListener('input', () => (inputs[name].value = inputs[name].value.replace(/\D/g, '').slice(0, 11)));
         notes[name] = h('small', { class: 'live-hint', 'aria-live': 'polite' });
@@ -194,11 +211,9 @@ export async function settingsPage(ctx) {
       const group = (title, ...fields) => h('div', { class: 'form-group' }, h('h3', {}, title), h('div', { class: 'grid2' }, ...fields));
       return section(
         'Company profile',
-        h(
-          'p',
-          { class: 'muted' },
-          'This identity is printed on every document. A GSTIN change applies to new documents only. Logo upload is pending the storage decision.',
-        ),
+        h('p', { class: 'muted' }, 'This identity is printed on every document. A GSTIN change applies to new documents only.'),
+        // what a bill would print blank (AUX-157)
+        billBlanks(c),
         group(
           'Business identity',
           f('legalName', 'Legal name', c.legalName),
@@ -339,7 +354,7 @@ export async function settingsPage(ctx) {
           [
             { title: 'Warehouse', render: (w) => h('div', {}, h('strong', {}, w.name), h('div', { class: 'muted small' }, w.code)) },
             { title: 'Branch', render: (w) => name.get(w.branchId) ?? '-' },
-            { title: 'Type', render: (w) => w.kind.replace(/_/g, ' ').toLowerCase() },
+            { title: 'Type', render: (w) => words(w.kind) },
             { title: 'Sellable', render: (w) => (w.sellable ? 'Yes' : 'No') },
             { title: 'Status', render: (w) => badge(w.status, STATE_KIND[w.status]) },
             {
@@ -393,8 +408,7 @@ export async function settingsPage(ctx) {
             [
               {
                 title: 'Licence',
-                render: (l) =>
-                  h('div', {}, h('strong', {}, l.number), h('div', { class: 'muted small' }, `${l.licenceType.toLowerCase()} - ${l.issuingAuthority}`)),
+                render: (l) => h('div', {}, h('strong', {}, l.number), h('div', { class: 'muted small' }, `${words(l.licenceType)} - ${l.issuingAuthority}`)),
               },
               { title: 'Branch', render: (l) => name.get(l.branchId) ?? '-' },
               { title: 'Categories', render: (l) => l.categories.join(', ') },
@@ -520,7 +534,7 @@ export async function settingsPage(ctx) {
             [
               { title: 'Code', render: (r) => r.code },
               { title: 'Name', render: (r) => r.name },
-              { title: 'Rate %', render: (r) => r.ratePct },
+              { title: 'Rate %', render: (r) => pctText(r.ratePct) },
               { title: 'Effective from', render: (r) => r.effectiveFrom },
               {
                 heading: 'Actions',
@@ -531,7 +545,7 @@ export async function settingsPage(ctx) {
                         ['Code', r.code],
                         ['Name', r.name],
                         ['Kind', r.kind],
-                        ['Rate %', r.ratePct],
+                        ['Rate %', pctText(r.ratePct)],
                         ['Effective from', r.effectiveFrom],
                         ['Note', r.reason],
                       ]),
@@ -550,7 +564,7 @@ export async function settingsPage(ctx) {
             table(
               [
                 { title: 'Code', render: (r) => r.code },
-                { title: 'Rate %', render: (r) => r.ratePct },
+                { title: 'Rate %', render: (r) => pctText(r.ratePct) },
                 { title: 'From', render: (r) => r.effectiveFrom },
                 { title: 'Note', render: (r) => r.reason ?? '-' },
               ],
@@ -615,7 +629,7 @@ export async function settingsPage(ctx) {
         holder.replaceChildren(
           list(
             [
-              { title: 'Document', render: (x) => x.docType.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Document', render: (x) => words(x.docType) },
               { title: 'Prefix', render: (x) => x.prefix },
               { title: 'Padding', render: (x) => x.padding },
               { title: 'Next number', render: (x) => x.nextExample },
@@ -625,7 +639,7 @@ export async function settingsPage(ctx) {
                 render: (x) =>
                   rowActions({
                     view: () =>
-                      viewDialog(`${x.docType.replace(/_/g, ' ').toLowerCase()} series (${x.fy ?? sel.fy})`, [
+                      viewDialog(`${words(x.docType)} series (${x.fy ?? sel.fy})`, [
                         ['Prefix', x.prefix],
                         ['Digits', x.padding],
                         ['Next number', x.nextExample],
@@ -683,8 +697,8 @@ export async function settingsPage(ctx) {
         holder.replaceChildren(
           list(
             [
-              { title: 'Document', render: (x) => x.docType.replace(/_/g, ' ').toLowerCase() },
-              { title: 'Paper', render: (x) => x.paper.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Document', render: (x) => words(x.docType) },
+              { title: 'Paper', render: (x) => words(x.paper) },
               { title: 'Saved', render: (x) => (x.isDefault ? 'Default' : 'Customised') },
               {
                 heading: 'Actions',
@@ -694,8 +708,8 @@ export async function settingsPage(ctx) {
                     { class: 'row-actions' },
                     rowActions({
                       view: () =>
-                        viewDialog(`${x.docType.replace(/_/g, ' ').toLowerCase()} template`, [
-                          ['Paper', x.paper.replace(/_/g, ' ').toLowerCase()],
+                        viewDialog(`${words(x.docType)} template`, [
+                          ['Paper', words(x.paper)],
                           ['Saved', x.isDefault ? 'Default' : 'Customised'],
                           ...FLAGS.map(([k, label]) => [label, x[k] ? 'Printed' : 'Hidden']),
                           ['Terms', x.terms],
@@ -708,7 +722,7 @@ export async function settingsPage(ctx) {
                               toast('Template deleted. You can add it back with Add template.'),
                             )
                         : null,
-                      what: `The ${x.docType.replace(/_/g, ' ').toLowerCase()} template will be deleted from this list. Documents of this type still print with the standard default layout, and issued documents are not changed. You can add the template back later with Add template.`,
+                      what: `The ${words(x.docType)} template will be deleted from this list. Documents of this type still print with the standard default layout, and issued documents are not changed. You can add the template back later with Add template.`,
                       after: render,
                     }),
                     manage ? action('Preview', () => preview(x.docType)) : null,
@@ -781,7 +795,7 @@ export async function settingsPage(ctx) {
                           label: 'Document',
                           type: 'select',
                           required: true,
-                          options: t.removed.map((d) => ({ value: d, label: d.replace(/_/g, ' ').toLowerCase() })),
+                          options: t.removed.map((d) => ({ value: d, label: words(d) })),
                         },
                       ],
                       submit: (v) =>
@@ -815,7 +829,7 @@ export async function settingsPage(ctx) {
         holder.replaceChildren(
           list(
             [
-              { title: 'Mode', render: (x) => x.code.replace(/_/g, ' ').toLowerCase() },
+              { title: 'Mode', render: (x) => words(x.code) },
               { title: 'Enabled', render: (x) => badge(x.enabled ? 'Enabled' : 'Off', x.enabled ? 'ok' : 'off') },
               { title: 'Ledger account', render: (x) => ledgerLabel(x.ledgerAccountId) },
               { title: 'UPI address', render: (x) => x.upiVpa ?? (x.code === 'UPI' ? 'Not set - click Edit to add' : '-') },
@@ -827,7 +841,7 @@ export async function settingsPage(ctx) {
                     { class: 'row-actions' },
                     rowActions({
                       view: () =>
-                        viewDialog(`${x.code.replace(/_/g, ' ').toLowerCase()} payment mode`, [
+                        viewDialog(`${words(x.code)} payment mode`, [
                           ['Status', x.enabled ? 'Enabled' : 'Off'],
                           ['Ledger account', ledgerLabel(x.ledgerAccountId)],
                           ['UPI address', x.upiVpa],
@@ -863,7 +877,7 @@ export async function settingsPage(ctx) {
                               toast('Payment mode deleted. You can add it back with Add payment mode.'),
                             )
                         : null,
-                      what: `${x.code.replace(/_/g, ' ').toLowerCase()} will be deleted from this list and switched off, so it can no longer be taken at billing. Its ledger link is cleared. Payments already recorded are not changed. You can add it back later with Add payment mode.`,
+                      what: `${words(x.code)} will be deleted from this list and switched off, so it can no longer be taken at billing. Its ledger link is cleared. Payments already recorded are not changed. You can add it back later with Add payment mode.`,
                       after: render,
                     }),
                   ),
@@ -909,7 +923,7 @@ export async function settingsPage(ctx) {
                           label: 'Payment mode',
                           type: 'select',
                           required: true,
-                          options: m.removed.map((c) => ({ value: c, label: c.replace(/_/g, ' ').toLowerCase() })),
+                          options: m.removed.map((c) => ({ value: c, label: words(c) })),
                         },
                       ],
                       submit: (v) => api('POST', '/settings/payment-modes:restore', { body: { code: v.code } }).then(() => toast('Payment mode added back')),
@@ -980,9 +994,7 @@ export async function settingsPage(ctx) {
       const method = h(
         'select',
         { 'aria-label': 'Costing method' },
-        ['WEIGHTED_AVERAGE', 'FIFO'].map((v) =>
-          h('option', { value: v, selected: v === p.costingMethod.effective || null }, v.replace('_', ' ').toLowerCase()),
-        ),
+        ['WEIGHTED_AVERAGE', 'FIFO'].map((v) => h('option', { value: v, selected: v === p.costingMethod.effective || null }, words(v))),
       );
       const eff = h('input', { type: 'date', 'aria-label': 'Costing change effective from' });
       saveBar.append(
@@ -1020,7 +1032,7 @@ export async function settingsPage(ctx) {
           h(
             'p',
             { class: 'muted' },
-            `In force now: ${p.costingMethod.effective.replace('_', ' ').toLowerCase()}. It can only change at the start of a financial year, so a change is scheduled for that date.${p.costingMethod.scheduled.length ? ` Scheduled: ${p.costingMethod.scheduled.map((c) => `${c.method.replace('_', ' ').toLowerCase()} from ${c.effectiveFrom}`).join(', ')}.` : ''}`,
+            `In force now: ${words(p.costingMethod.effective)}. It can only change at the start of a financial year, so a change is scheduled for that date.${p.costingMethod.scheduled.length ? ` Scheduled: ${p.costingMethod.scheduled.map((c) => `${words(c.method)} from ${c.effectiveFrom}`).join(', ')}.` : ''}`,
           ),
           manage
             ? h(
@@ -1034,7 +1046,7 @@ export async function settingsPage(ctx) {
                     if (!eff.value) throw new Error('Pick the date the new costing method starts (the first day of a financial year)');
                     const ok = await confirmDialog(
                       'Change the costing method?',
-                      `Stock will be valued by ${method.value.replace('_', ' ').toLowerCase()} from ${eff.value}. This changes cost of goods sold and profit from that date, and must follow your accounting and tax compliance rules. Check with your accountant before you continue.`,
+                      `Stock will be valued by ${words(method.value)} from ${eff.value}. This changes cost of goods sold and profit from that date, and must follow your accounting and tax compliance rules. Check with your accountant before you continue.`,
                       'Schedule change',
                     );
                     if (!ok) return;
@@ -1121,14 +1133,14 @@ export async function settingsPage(ctx) {
       ['Warehouse code', w.code],
       ['Name', w.name],
       ['Branch', branchNames.get(w.branchId)],
-      ['Type', w.kind.replace(/_/g, ' ').toLowerCase()],
+      ['Type', words(w.kind)],
       ['Sellable', w.sellable ? 'Yes' : 'No'],
       ['Status', w.status],
     ]);
   const viewLicence = (l, names) =>
     viewDialog(`Licence ${l.number}`, [
       ['Licence number', l.number],
-      ['Type', l.licenceType.toLowerCase()],
+      ['Type', words(l.licenceType)],
       ['Branch', names.get(l.branchId)],
       ['Issuing authority', l.issuingAuthority],
       ['Valid from', l.validFrom],
@@ -1140,7 +1152,7 @@ export async function settingsPage(ctx) {
   const KINDS = ['SELLABLE', 'STORE_SHELF', 'GODOWN', 'BUFFER_STOCK', 'QUARANTINE', 'DAMAGED', 'IN_TRANSIT', 'TRANSIT_LOSS', 'RETURNABLE', 'VENDOR_RETURN'].map(
     (v) => ({
       value: v,
-      label: v.replace(/_/g, ' ').toLowerCase(),
+      label: words(v),
     }),
   );
   const editWarehouse = (w, branches) =>
@@ -1484,7 +1496,7 @@ export async function settingsPage(ctx) {
         inputs.code.addEventListener('input', () => (inputs.code.value = inputs.code.value.toUpperCase()));
         const codeNote = liveNote(inputs.code, (v) => {
           const hit = current.find((r) => r.code === v.trim().toUpperCase());
-          return hit ? `Code in use (${hit.ratePct}% from ${hit.effectiveFrom}). Saving adds a new rate for this code.` : null;
+          return hit ? `Code in use (${pctText(hit.ratePct)}% from ${hit.effectiveFrom}). Saving adds a new rate for this code.` : null;
         });
         codeNote.note.className = 'live-hint';
         inputs.code.after(codeNote.note);
@@ -1512,7 +1524,7 @@ export async function settingsPage(ctx) {
           label: 'Tax code',
           type: 'select',
           required: true,
-          options: current.map((r) => ({ value: r.code, label: `${r.code} (${r.ratePct}%)` })),
+          options: current.map((r) => ({ value: r.code, label: `${r.code} (${pctText(r.ratePct)}%)` })),
         },
         { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true },
       ],
@@ -1521,7 +1533,7 @@ export async function settingsPage(ctx) {
 
   const editSeries = (s, redraw) =>
     formDialog({
-      title: `${s.docType.replace(/_/g, ' ').toLowerCase()} series (${s.fy})`,
+      title: `${words(s.docType)} series (${s.fy})`,
       intro: s.issued > 0 ? `${s.issued} number(s) already issued, so this series is frozen.` : 'No number has been issued yet, so you can still change it.',
       fields: [
         { name: 'prefix', label: 'Prefix', required: true, value: s.prefix, hint: 'Letters, digits, / and - only' },
@@ -1549,7 +1561,7 @@ export async function settingsPage(ctx) {
   ];
   const editTemplate = (t) =>
     formDialog({
-      title: `${t.docType.replace(/_/g, ' ').toLowerCase()} template`,
+      title: `${words(t.docType)} template`,
       fields: [
         {
           name: 'paper',
@@ -1578,7 +1590,7 @@ export async function settingsPage(ctx) {
     const dlg = h('dialog', { class: 'modal wide' });
     const host = h('div', { class: 'preview-host' });
     dlg.append(
-      h('h2', {}, `Preview - ${docType.replace(/_/g, ' ').toLowerCase()} (${p.paper.replace(/_/g, ' ').toLowerCase()}, ${p.widthMm} mm)`),
+      h('h2', {}, `Preview - ${words(docType)} (${words(p.paper)}, ${p.widthMm} mm)`),
       host,
       h('div', { class: 'actions' }, h('button', { class: 'btn', onClick: () => (dlg.close(), dlg.remove()) }, 'Close')),
     );
@@ -1597,7 +1609,7 @@ export async function settingsPage(ctx) {
       ledgers = null;
     }
     return formDialog({
-      title: `${m.code.replace(/_/g, ' ').toLowerCase()} payment mode`,
+      title: `${words(m.code)} payment mode`,
       fields: [
         { name: 'enabled', label: 'Enabled', type: 'checkbox', value: m.enabled },
         ledgers

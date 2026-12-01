@@ -61,7 +61,7 @@ export async function usersPage(ctx) {
         'No users match.',
         { tools: true, name: 'users', rowClass: (u) => (u.id === justAdded ? 'row-new' : '') },
       ),
-      more ? h('button', { class: 'btn', onClick: () => load(more) }, 'Load more') : null,
+      more ? h('button', { class: 'btn load-more', onClick: () => load(more) }, 'Load more users') : null, // fetches more from the server (AUX-015)
     );
     root.replaceChildren(
       page(

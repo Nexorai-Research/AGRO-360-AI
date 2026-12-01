@@ -2,6 +2,8 @@
 // Salary and bank details are restricted personal data: the API only sends them to people who hold the salary permission, and the bank number always arrives masked.
 import { api, qs } from '../api.js';
 import { actionGroup, action, confirmDialog, filteredTable, formDialog, h, rowActions, table, toast, viewDialog } from '../ui.js';
+/** The screen's main create button in the green primary style, as on the other pages (AUX-173, AUX-204). */
+const asPrimary = (b) => ((b.className = 'btn primary'), b);
 import { tabbed } from './crm-admin.js';
 import { openEmployeeDashboard } from './record-dashboards.js';
 import { hrDashboard } from './hr-dashboard.js';
@@ -16,7 +18,8 @@ import { emptyState } from './report-kit.js';
 import { branchOptions, employeeOptions, emptyToNull, hrst, rangeView } from './hr-ui.js';
 import { bankOptions, ifscProblem } from '../banks.js';
 
-const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
+// only the kinds the server accepts (modules/hr employees.ts): offering one it refuses lets a person fill the whole form and then lose it
+const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE'].map((v) => ({ value: v, label: plain(v) }));
 // the server sends an instant in UTC; show it as the wall-clock time of this device (09:30, not 04:00)
 const rs = (v) => h('span', { class: 'num' }, rupee(v));
 const TIME = (v) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '');
@@ -263,14 +266,16 @@ export async function hrPage(ctx) {
         { class: 'toolbar' },
         h('label', {}, 'Branch ', branch),
         can('hr.employee.manage')
-          ? action('New employee', async () => {
-              const ok = await formDialog({
-                title: 'New employee',
-                fields: await employeeFields(),
-                submit: (v) => (checkBank(v), post('/hr/employees', employeeBody(v), 'Employee added')),
-              });
-              if (ok) load();
-            })
+          ? asPrimary(
+              action('New employee', async () => {
+                const ok = await formDialog({
+                  title: 'New employee',
+                  fields: await employeeFields(),
+                  submit: (v) => (checkBank(v), post('/hr/employees', employeeBody(v), 'Employee added')),
+                });
+                if (ok) load();
+              }),
+            )
           : null,
       ),
       body,

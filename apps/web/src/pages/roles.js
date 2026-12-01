@@ -534,7 +534,7 @@ export async function rolesPage(ctx) {
         h(
           'p',
           { class: 'muted' },
-          'Above these values a second person with the approval permission must decide. An empty limit means the calling screen decides (open decision M02-OD-15).',
+          'Above these values a second person with the approval permission must decide. An empty limit means no extra approval is asked for.',
         ),
         grid,
         role.isSystem
