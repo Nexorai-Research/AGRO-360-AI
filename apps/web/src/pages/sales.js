@@ -844,6 +844,7 @@ export async function salesPage(ctx) {
           h('p', { class: 'pay-change big' }, change ? `Give back change: ₹${money(change)}` : 'No change to give back.'),
         ),
         submitLabel: 'Next bill',
+        cancel: false, // the bill is saved: there is nothing to cancel (Esc still closes)
         secondary: can('sales.invoice.print') ? { label: 'Print bill', submit: () => openPrint(r.invoiceId) } : undefined,
       });
       await show();

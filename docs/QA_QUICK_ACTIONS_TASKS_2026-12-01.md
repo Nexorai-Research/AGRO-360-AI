@@ -1,6 +1,6 @@
 # QA tasks: Home quick actions and UI/UX
 
-- **Status:** All High (T-01 to T-03) and Medium (T-04 to T-09, T-11, T-12) tasks are fixed in code and checked in the local browser; not committed or deployed. Low tasks and T-17, T-18 are open. Nothing has been filed in any tracker.
+- **Status:** All High (T-01 to T-03) and Medium (T-04 to T-09, T-11, T-12) tasks are fixed in code and checked in the local browser; not committed or deployed. High and Medium are committed in `b98f187`; the Low tasks (T-10, T-13 to T-16) and the checks in T-17 in the commit after it. T-18 is open only for the mobile-size window. Nothing has been filed in any tracker.
 - **Build:** local dev, branch `183-ui-ux-overview-and-fixes` @ `9b2a6d6`, Node 22.12 with `--experimental-strip-types` (the project asks for Node 24).
 - **Login:** `a.owner`, local dev data. Window about 1536 x 640.
 
@@ -23,14 +23,14 @@
 | [x] | T-07 | Quick actions do not open what their names say | Medium |
 | [x] | T-08 | New customer profile opens behind the drawer | Medium |
 | [x] | T-09 | Table values break across lines | Medium |
-| [ ] | T-10 | Dashboard card labels run outside the card | Low |
+| [x] | T-10 | Dashboard card labels run outside the card | Low |
 | [x] | T-11 | Billing counter: stock and Hold button problems | Medium |
 | [x] | T-12 | Purchase order: messages and labels | Medium |
-| [ ] | T-13 | Forms behave differently from each other | Low |
-| [ ] | T-14 | Mobile field clears a wrong number | Low |
-| [ ] | T-15 | Customer profile: money format, breadcrumb, Anonymise button | Low |
-| [ ] | T-16 | Small polish items | Low |
-| [ ] | T-17 | Check before fixing: items not yet confirmed | - |
+| [x] | T-13 | Forms behave differently from each other | Low |
+| [x] | T-14 | Mobile field clears a wrong number | Low |
+| [x] | T-15 | Customer profile: money format, breadcrumb, Anonymise button | Low |
+| [x] | T-16 | Small polish items | Low |
+| [x] | T-17 | Check before fixing: items not yet confirmed | - |
 | [ ] | T-18 | Finish testing | - |
 
 ---
@@ -55,6 +55,30 @@
 - **Not done:** new texts are not translated. Integration and e2e tests not run. Dark theme not checked. Other `aside` elements in the app were not reviewed.
 - **Tests:** unit + architecture 953 pass, 8 fail (the same 8 as on unchanged code under Node 22). Typecheck, ESLint and Prettier pass.
 - **More test data:** customer `CUS-00011` "QA Drawer Farmer", one more draft purchase order.
+
+## Fix notes for the Low tasks
+- **T-10:** Long card labels wrap inside the card, and keep clear of the trend line. No label ran out on Home, the Sales dashboard, the drawer dashboards or the Collections tabs; Home also in Hindi and Marathi.
+- **T-13:** The shared form dialog and the purchase lines dialog no longer use the browser's popup: red text, under the box where possible. The purchase dialog now has the fixed Cancel / Save row. The Save colour was the same in all three dialogs measured, so that was not a bug. Other forms that do not use these two dialogs were not changed.
+- **T-14:** This changes an earlier rule: leading 0-5 digits were removed as they were typed. Now what is typed stays and the reason shows under it; a pasted `+91` or `0` before a whole number is still dropped. The `maxlength` was removed from mobile boxes so a pasted `+91` number is not cut first. Two old tests were changed to match.
+- **T-15:** Profile and credit figures show ₹, "Dues by age" reads "Not due / 0-30 days" with ₹, the breadcrumb reads "Home / Customers" (any screen named like its menu group), and Anonymise sits in its own "Privacy request" box at the foot. With nothing typed, its dialog refuses; no customer was erased.
+- **T-16:** "Bill saved" has only Print bill and Next bill. Bar figures use the app's font. No sideways overflow was seen in the Purchases drawer (it could not be reproduced).
+
+## T-17 results
+- **Warehouse "20" and "Shop":** one warehouse, code `20`, name `Shop`. Stock showed the code. Stock list, stock details and ledger now show the name. Batch and transfer details still show codes.
+- **Inventory "Edit":** not a bug. It opens a stock adjustment, and its tooltip says so.
+- **Drawer title faded:** not reproduced.
+- **Collections:** a real click opens the side window.
+- **Bill numbers:** not a bug. The default prefix is `BOS1/26/`; `INV/2627/` is set by `scripts/env/seed-dev.ts`.
+- **Product without HSN:** still open, the product owner has to decide.
+
+## T-18 results
+- Sales dashboard tab and all 11 Collections tabs loaded without errors.
+- Home "Today's sales" and the Sales dashboard "Sales today" differ correctly: Rs 4,228 with GST before returns, less Rs 28 GST and Rs 500 returns, is Rs 3,700. The Sales card says "net of returns" but not "without GST": suggested wording change, not made.
+- Dark theme looked at on the counter and the customer profile only. Hindi and Marathi looked at on Home only. New texts from these fixes are not translated.
+- Forms: customer, product and bill were saved again by script after the changes.
+- **Not done:** a mobile-size window. The browser window would not resize, and the app does not load inside a frame.
+- More test data: bill `BOS1/26/000010` (Rs 100), product "QA Low Task Product".
+- Tests: unit + architecture 957 pass, 8 fail (the same 8 as on unchanged code under Node 22).
 
 ## T-01: Add customer, duplicate mobile
 **Steps:** Customer list → New customer → use a mobile that already exists → Next → Skip for now.

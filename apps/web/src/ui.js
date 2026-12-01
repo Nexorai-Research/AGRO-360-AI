@@ -7,6 +7,7 @@ import { isViewOnly } from './dialog-rules.js';
 import { allowedNames, fileAllowed } from './file-rules.js';
 import { MAX_ERROR_TOASTS, errorToastMs } from './toast-time.js';
 import { ico } from './icons.js';
+import { firstInvalid, invalidMessage } from './form-check.js';
 import { JOINED_FIGURES, isAtom } from './cell-text.js';
 
 // Tiny DOM helpers. Everything user- or server-supplied goes through text nodes and setAttribute - no raw-HTML APIs are used anywhere,
@@ -580,7 +581,8 @@ function ruleAttrs(f) {
   }
   if (f.type && f.type !== 'text' && f.type !== 'tel' && f.type !== 'email' && f.type !== 'search') return a;
   if (/(^|[a-z])mobile$/i.test(n))
-    return { ...a, maxlength: 10, minlength: 10, inputmode: 'numeric', pattern: '[6-9][0-9]{9}', title: 'A 10-digit mobile number starting with 6, 7, 8 or 9' };
+    // no maxlength: it would cut a pasted +91 number before the mask (which keeps 10 digits) sees it
+    return { ...a, minlength: 10, inputmode: 'numeric', pattern: '[6-9][0-9]{9}', title: 'A 10-digit mobile number starting with 6, 7, 8 or 9' };
   if (/e-?mail/i.test(n))
     return { ...a, maxlength: 120, inputmode: 'email', pattern: '[^@\\s]+@[^@\\s]+\\.[^@\\s]+', title: 'An email address like name@example.com' };
   if (/^pin(code)?$/i.test(n) || /(^|[a-z])pin(code)?$/.test(n))
@@ -832,10 +834,9 @@ export function pageSlice(items, page, size) {
 /** Pure: keeps digits only, at most 10, and drops leading digits that cannot start an Indian mobile number (must begin 6-9). */
 export function maskMobile(raw) {
   const d = String(raw ?? '').replace(/\D/g, '');
-  return d.replace(/^[0-5]+/, '').slice(0, 10);
+  // a pasted +91 or trunk 0 in front of a whole number is not part of it; any other digit typed stays, right or wrong
+  return d.replace(/^(?:91|0)(?=[6-9]\d{9}$)/, '').slice(0, 10);
 }
-/** Pure: true when the mask took away leading digits (0-5), so the box shows less than was typed. */
-export const mobileStartDropped = (raw) => /^[0-5]/.test(String(raw ?? '').replace(/\D/g, ''));
 /** Pure: null when `v` is a complete Indian mobile number, otherwise a sentence that says what is wrong. Empty is valid unless `required`. */
 export function mobileProblem(v, required = false) {
   const d = String(v ?? '');
@@ -1245,7 +1246,20 @@ export function searchableSelect(select, { placeholder = 'Type to search', openO
  * error with a `field` property is shown right under that field (a hidden one is revealed). `openError` shows such an error as soon as the dialog opens.
  * `back: { label, onBack(values) }` adds a button that hands over what is typed and closes the dialog (the previous step of a wizard).
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary, back, openError }) {
+export async function formDialog({
+  title,
+  fields: given = [],
+  submitLabel = 'Save',
+  intro,
+  submit,
+  screen,
+  warn,
+  onOpen,
+  secondary,
+  back,
+  openError,
+  cancel = true,
+}) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
@@ -1312,13 +1326,11 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       if (input.tagName === 'INPUT' && /(^|[a-z])mobile$/i.test(String(f.name)) && f.mask !== false) {
         live = h('small', { class: 'live-hint', 'aria-live': 'polite' });
         input.addEventListener('input', () => {
-          const dropped = mobileStartDropped(input.value);
           const m = maskMobile(input.value);
           if (m !== input.value) input.value = m;
-          // digits that vanish need a reason, and an emptied box must not be reported only as "fill in this field"
-          const wrongStart = 'A mobile number starts with 6, 7, 8 or 9';
-          const bad = dropped ? wrongStart : mobileProblem(m, false);
-          input.setCustomValidity(dropped && !m ? wrongStart : '');
+          // what was typed stays in the box; what is wrong with it is said under it
+          const bad = mobileProblem(m, false);
+          input.setCustomValidity(bad ?? '');
           live.textContent = bad ?? '';
           live.className = bad ? 'live-hint bad' : 'live-hint';
           input.setAttribute('aria-invalid', bad && m ? 'true' : 'false');
@@ -1399,7 +1411,8 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         rows[i].hidden = false;
         rows[i].after(err);
         inputs[x.field].setAttribute('aria-invalid', 'true');
-        inputs[x.field].focus?.({ preventScroll: true });
+        // a searchable list is not given the cursor: that would open its list over the message
+        if (!inputs[x.field].classList.contains('combo-value')) inputs[x.field].focus?.({ preventScroll: true });
       } else form.querySelector('.form-body').append(err);
       requestAnimationFrame(() => err.scrollIntoView({ block: 'center' }));
     };
@@ -1413,9 +1426,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             class: 'btn',
             onClick: () => {
               skipFlag = true;
-              form.noValidate = true;
               form.requestSubmit();
-              form.noValidate = false;
             },
           },
           secondary.label,
@@ -1425,6 +1436,7 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       'form',
       {
         method: 'dialog',
+        novalidate: true,
         onSubmit: async (e) => {
           e.preventDefault();
           const skipping = skipFlag;
@@ -1439,6 +1451,13 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
               await secondary.submit(v);
               close(v);
               return;
+            }
+            // the form's rules are checked here and said like every other refusal: no browser bubble (the form is `novalidate`)
+            const wrong = firstInvalid(form);
+            if (wrong) {
+              const field = fields.find((f) => f.name === wrong.name);
+              const label = field?.label ?? wrong.getAttribute('aria-label') ?? 'This box';
+              throw Object.assign(new Error(invalidMessage(label, wrong)), { field: wrong.name });
             }
             // `required` passes for spaces; the values are trimmed, so catch the empty ones here with the field's own label
             const blank = fields.find((f) => f.required && !f.multiple && !['checkbox', 'file', 'select'].includes(f.type) && v[f.name] === '');
@@ -1468,7 +1487,9 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
         'div',
         { class: 'actions sticky' },
         // a view-only dialog has one way out: its Close button (Esc still works)
-        isViewOnly({ submitLabel, fields, submit, secondary }) ? null : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
+        !cancel || isViewOnly({ submitLabel, fields, submit, secondary })
+          ? null
+          : h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'),
         back ? h('button', { type: 'button', class: 'btn', onClick: () => (back.onBack(read()), close(null)) }, back.label) : null,
         skip,
         save,

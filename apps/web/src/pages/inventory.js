@@ -118,6 +118,8 @@ export async function inventoryPage(ctx) {
     }
   }
   const whName = (id) => lookups.warehouses.find((w) => w.id === id)?.name ?? '?';
+  // a stock row names its warehouse as the counter and the pickers do ("Shop"), not by its code; the code stands in for one that is not in the list
+  const whOf = (row) => lookups.warehouses.find((w) => w.id === row.warehouseId)?.name ?? row.warehouseCode;
   const skuOptions = () => lookups.products.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` }));
   const whOptions = (filter = () => true) => lookups.warehouses.filter(filter).map((w) => ({ value: w.id, label: `${w.name} (${w.kind})` }));
   const branchOptions = () => lookups.branches.map((b) => ({ value: b.id, label: b.name }));
@@ -184,7 +186,7 @@ export async function inventoryPage(ctx) {
     }
     const viewStock = async (x) =>
       viewDialog(`${x.skuCode} - ${x.skuName}`, [
-        ['Branch / warehouse', `${x.branchName} / ${x.warehouseCode}${x.sellable ? '' : ' (not sellable)'}`],
+        ['Branch / warehouse', `${x.branchName} / ${whOf(x)}${x.sellable ? '' : ' (not sellable)'}`],
         ['Batch', x.batchNo ? `${x.batchNo}${x.expiryDate ? ` - expires ${x.expiryDate}` : ''}` : null],
         ['On hand', num(x.onHand)],
         ['Reserved', num(x.reserved)],
@@ -215,7 +217,7 @@ export async function inventoryPage(ctx) {
         searchPlaceholder: 'Search product code, name, batch, warehouse...',
         columns: [
           { title: 'Product', render: (x) => h('div', {}, h('strong', {}, x.skuName), h('div', { class: 'muted small' }, x.skuCode)) },
-          { title: 'Branch / warehouse', render: (x) => `${x.branchName} / ${x.warehouseCode}${x.sellable ? '' : ' (not sellable)'}` },
+          { title: 'Branch / warehouse', render: (x) => `${x.branchName} / ${whOf(x)}${x.sellable ? '' : ' (not sellable)'}` },
           { title: 'Batch', render: (x) => (x.batchNo ? `${x.batchNo}${x.expiryDate ? ` - exp ${x.expiryDate}` : ''}` : '-') },
           { title: 'On hand', render: (x) => num(x.onHand) },
           { title: 'Reserved', render: (x) => num(x.reserved) },
@@ -308,7 +310,7 @@ export async function inventoryPage(ctx) {
             title: 'Product',
             render: (m) => h('span', {}, m.skuName ?? m.skuCode, h('div', { class: 'muted small' }, `${m.skuCode}${m.batchNo ? ` · batch ${m.batchNo}` : ''}`)),
           },
-          { title: 'Warehouse', render: (m) => m.warehouseCode },
+          { title: 'Warehouse', render: (m) => whOf(m) },
           { title: 'Qty', render: (m) => num(m.qty) },
           { title: 'Value', render: (m) => (m.value === null ? 'hidden' : money(m.value)) },
           {

@@ -1,6 +1,7 @@
 // M06 Procurement & Suppliers screens (UC-091..110): suppliers with bank accounts and ledger, purchase orders, goods receipts, bills with the three-way match, returns and payments,
 // payables ageing, purchase register. Hides what the user may not do (the API still authorises every call). Nothing here has been exercised in a real browser yet - see the M06 tracker.
 import { orderLinesProblem } from '../purchase-order-rules.js';
+import { firstInvalid, invalidMessage } from '../form-check.js';
 import { api, qs } from '../api.js';
 import {
   actionGroup,
@@ -230,15 +231,30 @@ export async function purchasePage(ctx) {
       };
       const close = (val) => (dlg.close(), dlg.remove(), resolve(val));
       const save = h('button', { type: 'submit', class: 'btn primary' }, submitLabel ?? 'Save');
+      const addLine = h('button', { type: 'button', class: 'btn small', onClick: () => addRow() }, 'Add line');
       const form = h(
         'form',
         {
           method: 'dialog',
+          class: 'modal-form',
+          novalidate: true,
           onSubmit: async (e) => {
             e.preventDefault();
             save.disabled = true;
             err.textContent = '';
+            addLine.after(err); // its usual place, until a header box claims it
             try {
+              const wrong = firstInvalid(form);
+              if (wrong) {
+                const label = wrong
+                  .closest('label')
+                  ?.querySelector('span')
+                  ?.textContent.replace(/\s*\*\s*$/, '');
+                const message = invalidMessage(label || wrong.getAttribute('aria-label') || 'This box', wrong);
+                // as in every other form, the message goes under its box (a line's box keeps the grid, so that message stays below the lines)
+                if (headFields.includes(wrong.closest('label'))) wrong.closest('label').after(err);
+                throw new Error(message);
+              }
               // the batch and dates of every line are right before anything is sent
               const bad = checks.map((c, i) => [i, c()]).find(([, p]) => p);
               if (bad) throw new Error(`Line ${bad[0] + 1}: ${bad[1]}`);
@@ -253,18 +269,15 @@ export async function purchasePage(ctx) {
           },
         },
         h('h2', {}, title),
-        intro ? h('p', { class: 'muted' }, intro) : null,
-        headFields,
-        list,
-        h('button', { type: 'button', class: 'btn small', onClick: () => addRow() }, 'Add line'),
-        err,
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),
+        h('div', { class: 'form-body' }, intro ? h('p', { class: 'muted' }, intro) : null, headFields, list, addLine, err),
+        h('div', { class: 'actions sticky' }, h('button', { type: 'button', class: 'btn', onClick: () => close(null) }, 'Cancel'), save),
       );
       dlg.append(form);
       dlg.addEventListener('cancel', () => close(null));
       document.body.append(dlg);
       rows.forEach(addRow);
       dlg.showModal();
+      headFields[0]?.querySelector('input, select')?.focus(); // otherwise the browser rings the whole scrolling part
     });
   }
   const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v !== undefined));

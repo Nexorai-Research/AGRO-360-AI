@@ -1,5 +1,6 @@
 // M08 Customers: the customer list and the customer page (the 360 view with its tabs): farms and crops, purchases, credit, activity, complaints, documents, consent and preferences,
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
+import { rupees } from '../counter-bill.js';
 import { words } from '../area-models.js';
 import { customersDashboard } from './customers-dashboard.js';
 import { findTaken } from './counter-customer.js';
@@ -681,28 +682,39 @@ async function customerPage(ctx, id) {
           }).then((r) => r && reload());
         }),
       );
-    if (can('customer.privacy') && ['ACTIVE', 'INACTIVE'].includes(p.status))
-      actions.append(
-        action(
-          'Anonymise (erasure request)',
-          async () => {
-            await formDialog({
-              title: `Anonymise ${p.name}`,
-              intro: `Name, mobile, address, documents and visit notes are erased and this cannot be undone. Invoices and the money stay. Type ANONYMIZE ${p.code} to confirm.`,
-              submitLabel: 'Anonymise',
-              fields: [
-                { name: 'reason', label: 'Reason / request reference', required: true },
-                { name: 'confirm', label: `Type ANONYMIZE ${p.code}`, required: true },
-              ],
-              submit: async (x) => {
-                await api('POST', `/customers/${id}/anonymize`, { body: x });
-                toast('Customer anonymised');
+    // erasing cannot be undone, so it sits apart at the foot of the page and not among the everyday buttons
+    const privacy =
+      can('customer.privacy') && ['ACTIVE', 'INACTIVE'].includes(p.status)
+        ? h(
+            'div',
+            { class: 'danger-zone' },
+            h(
+              'div',
+              {},
+              h('strong', {}, 'Privacy request'),
+              h('p', { class: 'muted small' }, 'Erases the personal details of this customer for good. Bills and money stay on record.'),
+            ),
+            action(
+              'Anonymise (erasure request)',
+              async () => {
+                await formDialog({
+                  title: `Anonymise ${p.name}`,
+                  intro: `Name, mobile, address, documents and visit notes are erased and this cannot be undone. Invoices and the money stay. Type ANONYMIZE ${p.code} to confirm.`,
+                  submitLabel: 'Anonymise',
+                  fields: [
+                    { name: 'reason', label: 'Reason / request reference', required: true },
+                    { name: 'confirm', label: `Type ANONYMIZE ${p.code}`, required: true },
+                  ],
+                  submit: async (x) => {
+                    await api('POST', `/customers/${id}/anonymize`, { body: x });
+                    toast('Customer anonymised');
+                  },
+                }).then((r) => r && reload());
               },
-            }).then((r) => r && reload());
-          },
-          { cls: 'btn small danger' },
-        ),
-      );
+              { cls: 'btn small danger' },
+            ),
+          )
+        : null;
     const c = v.credit;
     return h(
       'div',
@@ -735,15 +747,15 @@ async function customerPage(ctx, id) {
           : tile('Land', `${n(v.land.totalAcres)} acres`, `${v.land.farms} farm(s), ${v.land.plots} plot(s)`),
         tile(
           'This season',
-          money(v.purchases.thisSeason.amount),
+          rupees(v.purchases.thisSeason.amount),
           `${v.purchases.thisSeason.invoices} bill(s), ${v.purchases.thisSeason.season.toLowerCase()} ${v.purchases.thisSeason.year}`,
         ),
         tile(
           'Last season',
-          money(v.purchases.lastSeason.amount),
+          rupees(v.purchases.lastSeason.amount),
           `${v.purchases.lastSeason.invoices} bill(s), ${v.purchases.lastSeason.season.toLowerCase()} ${v.purchases.lastSeason.year}`,
         ),
-        c ? tile('Outstanding', money(c.outstanding), `limit ${money(c.creditLimit)}, available ${money(c.available)}`) : null,
+        c ? tile('Outstanding', rupees(c.outstanding), `limit ${rupees(c.creditLimit)}, available ${rupees(c.available)}`) : null,
         tile('Open complaints', String(v.complaints.open), `${v.complaints.total} in all`),
         tile('Follow-ups due', String(v.followUps.length), v.followUps[0] ? `next ${v.followUps[0].dueOn}` : 'none open'),
         v.loyalty?.tier
@@ -784,7 +796,7 @@ async function customerPage(ctx, id) {
         ? section(
             'Dues by age',
             table(
-              Object.keys(v.aging.buckets).map((b) => ({ title: b, render: (x) => money(x.buckets[b]) })),
+              Object.keys(v.aging.buckets).map((b) => ({ title: b === 'NOT_DUE' ? 'Not due' : `${b} days`, render: (x) => rupees(x.buckets[b]) })),
               [v.aging],
             ),
           )
@@ -801,6 +813,7 @@ async function customerPage(ctx, id) {
             ),
           )
         : null,
+      privacy,
     );
   }
 
@@ -1452,9 +1465,9 @@ async function customerPage(ctx, id) {
       h(
         'div',
         { class: 'kpi-grid' },
-        tile('Credit limit', money(a.creditLimit), a.seasonLimit ? `season limit ${money(a.seasonLimit)}` : ''),
-        tile('Outstanding', money(a.outstanding), Number(a.outstanding) > 0 ? 'to collect' : 'nothing due'),
-        tile('Available', money(a.available), Number(a.available) > 0 ? 'can still buy on credit' : 'limit reached'),
+        tile('Credit limit', rupees(a.creditLimit), a.seasonLimit ? `season limit ${rupees(a.seasonLimit)}` : ''),
+        tile('Outstanding', rupees(a.outstanding), Number(a.outstanding) > 0 ? 'to collect' : 'nothing due'),
+        tile('Available', rupees(a.available), Number(a.available) > 0 ? 'can still buy on credit' : 'limit reached'),
         h(
           'div',
           { class: 'home-stat' },

@@ -2603,8 +2603,12 @@ dialog.modal::backdrop {
   padding: 18px 18px 18px 22px;
   gap: 14px;
 }
+/* a long label takes a second line inside its card instead of running past the edge; a tile with a trend line keeps clear of it */
 .pd-kpi-label {
-  white-space: nowrap;
+  overflow-wrap: break-word;
+}
+.pd-kpi:has(.pd-spark) .pd-kpi-label {
+  padding-right: 76px;
 }
 .pd-kpi small {
   white-space: nowrap;
@@ -7729,4 +7733,20 @@ button.pd-kpi {
 /* five cards in a row are narrow: a long amount needs a slightly smaller figure to stay inside its card */
 .ib .pd-kpi strong {
   font-size: 1.4rem;
+}
+
+/* a step that cannot be undone, kept apart at the foot of a record */
+.danger-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 28px;
+  padding: 14px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+}
+.danger-zone p {
+  margin: 2px 0 0;
 }

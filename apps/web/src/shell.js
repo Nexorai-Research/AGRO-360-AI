@@ -198,7 +198,8 @@ export function renderNav(nav, routes, current) {
 export function breadcrumbs(route, home) {
   const parts = [];
   if (home && route.path !== home.path) parts.push(h('a', { href: `#/${home.path}` }, t(home.label)));
-  if (route.group && route.group !== 'General') parts.push(h('span', {}, t(route.group)));
+  // a screen named like its menu group is written once: "Home / Customers", not "Customers / Customers"
+  if (route.group && route.group !== 'General' && route.group !== route.label) parts.push(h('span', {}, t(route.group)));
   parts.push(h('span', { 'aria-current': 'page' }, t(route.label)));
   return h(
     'nav',

@@ -20,10 +20,15 @@ const lib = (await import('../../apps/web/src/customers-lib.js')) as {
   shareOf: (outstanding: string | number, percent: number) => string;
 };
 
-test('mobile mask keeps digits only, drops a leading 0-5 and stops at 10 digits', () => {
+test('mobile mask keeps what was typed (digits only, 10 of them) and drops a +91 or 0 only in front of a whole number', () => {
   assert.equal(ui.maskMobile('98 76-54abc3210999'), '9876543210');
-  assert.equal(ui.maskMobile('0123456789'), '6789');
+  // a wrong number stays in the box, to be corrected; the message under it says what is wrong
+  assert.equal(ui.maskMobile('12345'), '12345');
+  assert.equal(ui.maskMobile('0123456789'), '0123456789');
   assert.equal(ui.maskMobile('+91'), '91');
+  assert.equal(ui.maskMobile('+91 98765 43210'), '9876543210');
+  assert.equal(ui.maskMobile('09876543210'), '9876543210');
+  assert.equal(ui.maskMobile('9198765432'), '9198765432'); // a number that itself starts 91
   assert.equal(ui.maskMobile(''), '');
 });
 

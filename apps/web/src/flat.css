@@ -799,8 +799,8 @@ main:focus-visible {
   display: flex;
   align-items: center;
   min-width: 0;
-  /* figures in one typewriter face, so the room kept for them (counted in characters) is exact */
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  /* every digit the same width, so the room kept for the figures (counted in characters) holds them */
+  font-variant-numeric: tabular-nums;
   font-size: 0.85rem;
 }
 .hb-track b,
