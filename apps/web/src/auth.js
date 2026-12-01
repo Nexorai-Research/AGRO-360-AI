@@ -131,6 +131,26 @@ export function signedIn() {
   return Boolean(tokens);
 }
 
+const NOTICE = 'agro360.signed-out-notice';
+
+/**
+ * The franchise was suspended (or terminated): end the session here AND at Keycloak. Without the Keycloak logout "Sign in" comes straight back without
+ * asking for a password, so nobody can use another account in this browser. `message` is shown on the sign-in screen after the redirect.
+ * Only the first of several refused calls does it (afterwards there is no session left, and a second logout would lose the id token hint).
+ */
+export function endBlockedSession(message) {
+  if (!tokens) return;
+  store.set(NOTICE, message);
+  logout();
+}
+
+/** The message left by endBlockedSession, once. */
+export function takeSignOutNotice() {
+  const notice = store.get(NOTICE);
+  store.del(NOTICE);
+  return notice;
+}
+
 export function logout() {
   const idToken = tokens?.id_token;
   tokens = null;

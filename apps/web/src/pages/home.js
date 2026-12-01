@@ -3,7 +3,7 @@
 // Every widget loads on its own from the same API the screens use, shows only what the user's role may see, and disappears quietly (or shows a dash) when its
 // call fails - one slow report never blocks the page. The page refreshes itself every two minutes while it is open.
 import { api } from '../api.js';
-import { h, sendHandoff, toast } from '../ui.js';
+import { h, sendHandoff, toast, onPlatform } from '../ui.js';
 import { ico } from '../icons.js';
 import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 import { getLang } from '../i18n.js';
@@ -146,8 +146,13 @@ function sparkline(series) {
 function hoverTip(wrap) {
   const tip = h('div', { class: 'pd-tip', role: 'status', hidden: true });
   wrap.append(tip);
+  const onScroll = () => {
+    tip.hidden = true;
+    document.removeEventListener('scroll', onScroll, true);
+  };
   return {
     show(title, rows, e, target, hint) {
+      if (onPlatform()) document.addEventListener('scroll', onScroll, { capture: true, passive: true });
       tip.replaceChildren(
         h('strong', {}, title),
         ...rows.map(([k, v]) => h('span', {}, k, ' ', h('b', {}, v))),

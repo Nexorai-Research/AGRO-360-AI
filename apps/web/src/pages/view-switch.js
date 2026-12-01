@@ -1,7 +1,7 @@
 // The "screen | Dashboard" tabs of a screen that had no tabs of its own, and the box the dashboard is drawn into. The screen opens as before.
 import { h } from '../ui.js';
 
-export function viewSwitch(label, redraw) {
+export function viewSwitch(label, redraw, summary = 'Dashboard') {
   let shown = 'screen';
   const go = (key) => {
     shown = key;
@@ -19,7 +19,7 @@ export function viewSwitch(label, redraw) {
         { class: 'tabs', role: 'tablist' },
         [
           ['screen', label],
-          ['dashboard', 'Dashboard'],
+          ['dashboard', summary],
         ].map(([key, text]) =>
           h(
             'button',

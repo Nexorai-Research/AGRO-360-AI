@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { accessToken, login } from './auth.js';
+import { accessToken, endBlockedSession, login } from './auth.js';
 import { readSse } from './stream.js';
 
 export class ApiError extends Error {
@@ -18,6 +18,8 @@ function describe(status, b) {
 }
 
 const uuid = () => crypto.randomUUID();
+/** Server codes meaning nobody of this franchise may work now (apps/api/src/tenant-gate.ts). */
+const BLOCKED_FRANCHISE = new Set(['FRANCHISE_SUSPENDED', 'FRANCHISE_TERMINATED', 'FRANCHISE_NOT_ACTIVE']);
 
 /**
  * One call to the API. Mutations always carry an Idempotency-Key (the server requires it); pass `version` for optimistic-lock endpoints.
@@ -40,7 +42,9 @@ export async function api(method, path, { body, version, headers } = {}) {
   }
   if (!r.ok) {
     if (r.status === 403 && data?.title === 'FRESH_AUTH_REQUIRED') askFreshLogin();
-    throw new ApiError(r.status, data);
+    const error = new ApiError(r.status, data);
+    if (r.status === 403 && BLOCKED_FRANCHISE.has(data?.title)) endBlockedSession(`Your account cannot use the application: ${error.message}`);
+    throw error;
   }
   return data;
 }

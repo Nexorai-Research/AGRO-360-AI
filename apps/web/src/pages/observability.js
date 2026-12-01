@@ -3,14 +3,14 @@
 // operator sees every franchise. The API decides who may read what; this file only draws it. Data is kept 90 days.
 import { dateLocales } from '../i18n.js';
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, iconAction, liveSearch, page, table, toast, viewDialog } from '../ui.js';
+import { action, badge, confirmDialog, fmtDate, formDialog, h, iconAction, liveSearch, onPlatform, page, table, toast, viewDialog } from '../ui.js';
 import { ico } from '../icons.js';
 import { asTheyCome, bar, barShare, byRank, isSequence, rankColour, scaleBars } from '../bar-shape.js';
 
 const nf = new Intl.NumberFormat();
 const num = (v) => (v === null || v === undefined ? '-' : nf.format(v));
 const ms = (v) => (v === null || v === undefined ? '-' : `${nf.format(v)} ms`);
-const when = (iso) => (iso ? new Date(iso).toLocaleString(dateLocales(), { dateStyle: 'medium', timeStyle: 'short' }) : '-');
+const when = (iso) => (onPlatform() ? fmtDate(iso) : iso ? new Date(iso).toLocaleString(dateLocales(), { dateStyle: 'medium', timeStyle: 'short' }) : '-');
 const dayOf = (iso) => new Date(iso).toLocaleDateString(dateLocales(), { weekday: 'short', day: 'numeric', month: 'short' });
 const hm = (iso) => new Date(iso).toLocaleTimeString(dateLocales(), { hour: '2-digit', minute: '2-digit' });
 function ago(iso) {
@@ -419,7 +419,7 @@ function dailyTable(daily, onDay) {
     onDay ? h('p', { class: 'muted small' }, 'Click a day for its breakdown.') : null,
     table(
       [
-        { title: 'Day', render: (d) => d.day },
+        { title: 'Day', render: (d) => (onPlatform() ? fmtDate(d.day) : d.day) },
         { title: 'Events', render: (d) => num(d.events) },
         { title: 'Active users', render: (d) => num(d.users) },
         { title: 'Errors', render: (d) => num(d.errors) },
@@ -462,7 +462,13 @@ const SCREEN_NAMES = {
 const screenName = (route) => {
   const slug = String(route ?? '').replace(/^\//, '');
   if (SCREEN_NAMES[slug]) return SCREEN_NAMES[slug];
-  return slug.includes('/') || slug.includes(':') ? String(route) : slug.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase()) || String(route);
+  if (!onPlatform())
+    return slug.includes('/') || slug.includes(':') ? String(route) : slug.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase()) || String(route);
+  if (slug.includes(':')) return String(route);
+  if (slug === 'me') return 'My profile';
+  const WORDS = { ai: 'AI', me: 'My profile' };
+  const plain = (part) => WORDS[part] ?? part.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  return slug.split('/').filter(Boolean).map(plain).join(' › ') || String(route);
 };
 const HTTP_MEANING = {
   400: ['Bad request', 'The request had missing or invalid details.', 'Check the values entered on that screen, or the file that was imported.'],
@@ -487,8 +493,9 @@ const HTTP_MEANING = {
     'Try again shortly; if it repeats, report it to support.',
   ],
 };
+const statusMeaning = (status) => (status === 403 && onPlatform() ? ['No permission', ...HTTP_MEANING[403].slice(1)] : HTTP_MEANING[status]);
 const meaningOf = (i) =>
-  (i.status ? HTTP_MEANING[i.status] : null) ??
+  (i.status ? statusMeaning(i.status) : null) ??
   (i.slow ? ['Slow to appear', 'The screen or call took longer than 2 seconds to answer.', 'Check the connection; report it if it is slow every time.'] : null);
 
 /** Each segment of a ring with its count and share, so a small count (1) next to a big one (58) is still easy to see. rows = [{ key, label, value }] */
@@ -647,7 +654,16 @@ async function restoreIssue(i, reload) {
 function issuesTable(issues, manage = null) {
   return table(
     [
-      { title: 'Where', render: (i) => h('div', {}, h('strong', {}, i.route), h('div', { class: 'muted small' }, SURFACE[i.surface]?.label ?? i.surface)) },
+      {
+        title: 'Where',
+        render: (i) =>
+          h(
+            'div',
+            { title: onPlatform() ? i.route : null },
+            h('strong', {}, onPlatform() ? screenName(i.route) : i.route),
+            h('div', { class: 'muted small' }, SURFACE[i.surface]?.label ?? i.surface),
+          ),
+      },
       { title: 'Errors', render: (i) => (i.errors ? badge(num(i.errors), 'bad') : '0') },
       { title: 'Warnings', render: (i) => (i.warnings ? badge(num(i.warnings), 'warn') : '0') },
       { title: 'Slow', render: (i) => (i.slow ? badge(num(i.slow), 'warn') : '0') },
@@ -658,7 +674,11 @@ function issuesTable(issues, manage = null) {
         render: (i) => {
           const m = meaningOf(i);
           const text = (i.status ? `HTTP ${i.status}` : '') + (i.sample && !/^HTTP \d+$/.test(i.sample) ? ` ${i.sample}` : '') || '-';
-          return h('div', { title: m ? `${m[0]}: ${m[1]}` : null }, h('strong', {}, text), m ? h('div', { class: 'muted small' }, m[0]) : null);
+          if (!onPlatform())
+            return h('div', { title: m ? `${m[0]}: ${m[1]}` : null }, h('strong', {}, text), m ? h('div', { class: 'muted small' }, m[0]) : null);
+          // the plain meaning is what is read; the technical text stays on hover and in the "View" box
+          const short = m ? m[0] : i.sample?.startsWith('script:') ? 'The screen had a program error' : text;
+          return h('div', { title: m ? `${text} - ${m[1]}` : text }, h('strong', {}, short));
         },
       },
       ...(manage
@@ -775,7 +795,9 @@ function activityChart(daily, { onPick, picked }) {
         svg('rect', { class: 'obs-bar', x: bx, y: Math.min(top, base - 2), width: bar, height: Math.max(2, base - top), rx: 2 }),
         warnH ? svg('rect', { class: 'obs-cap-warn', x: bx, y: Math.min(top, base - 2) - warnH - (errH ? errH : 0), width: bar, height: warnH, rx: 2 }) : null,
         errH ? svg('rect', { class: 'obs-cap-err', x: bx, y: Math.min(top, base - 2) - errH, width: bar, height: errH, rx: 2 }) : null,
-        i % every === 0 || i === daily.length - 1 ? svg('text', { class: 'obs-xlabel', x: cx, y: H - 12, 'text-anchor': 'middle' }, shortDay(d.day)) : null,
+        (i % every === 0 && (!onPlatform() || daily.length - 1 - i >= every)) || i === daily.length - 1
+          ? svg('text', { class: 'obs-xlabel', x: cx, y: H - 12, 'text-anchor': 'middle' }, shortDay(d.day))
+          : null,
       );
       g.addEventListener('pointerenter', () => show(d, cx));
       g.addEventListener('focus', () => show(d, cx));
@@ -1328,6 +1350,22 @@ async function userPage(ctx, userId) {
 
 // ---- the platform operator's view ---------------------------------------------------------------------------------------------------------------------------
 
+/** Links to the sections of a long screen, kept in sight while scrolling. */
+function addJumps(root) {
+  root.querySelector('.jump-bar')?.remove();
+  const heads = [...root.querySelectorAll('section.card > h2')];
+  if (heads.length < 3) return;
+  const jumps = heads.map((head) => {
+    head.parentElement.setAttribute('data-jump', '');
+    return h(
+      'button',
+      { type: 'button', class: 'btn small', onClick: () => head.parentElement.scrollIntoView({ behavior: 'smooth', block: 'start' }) },
+      head.textContent,
+    );
+  });
+  heads[0].parentElement.before(h('nav', { class: 'jump-bar', 'aria-label': 'Sections of this page' }, jumps));
+}
+
 export async function platformObservabilityPage(ctx) {
   if (ctx.sub?.[0]) return franchisePage(ctx, ctx.sub[0]);
   const root = h('div');
@@ -1402,7 +1440,7 @@ export async function platformObservabilityPage(ctx) {
             hint: 'Show only the franchises with slow answers',
             active: state.focus === 'slow',
           }),
-          tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster', '', {
+          tile('Response time', ms(t.p95Ms), '95 in 100 calls are faster', '', {
             onClick: focusOn('slow'),
             hint: 'Show the franchises with slow answers',
             active: state.focus === 'slow',
@@ -1468,7 +1506,7 @@ export async function platformObservabilityPage(ctx) {
             { class: 'card' },
             h('h2', {}, 'Busiest screens'),
             bars(
-              o.pages.map((p) => ({ label: p.route, value: p.views, note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}` })),
+              o.pages.map((p) => ({ label: screenName(p.route), value: p.views, note: `${num(p.views)} · ${num(p.users)} user${p.users === 1 ? '' : 's'}` })),
               { empty: 'No screen views yet.' },
             ),
           ),
@@ -1476,6 +1514,7 @@ export async function platformObservabilityPage(ctx) {
         ),
       ),
     );
+    addJumps(root);
   }
   await load().catch(fail);
   ctx.mount(root);
@@ -1498,7 +1537,7 @@ async function franchisePage(ctx, id) {
         tile('Errors', num(t.errors), 'something broke', t.errors ? 'bad' : ''),
         tile('Warnings', num(t.warnings), 'refused or rejected', t.warnings ? 'warn' : ''),
         tile('Slow answers', num(t.slow), 'took over 2 seconds', t.slow ? 'warn' : ''),
-        tile('Typical speed', ms(t.p95Ms), '9 in 10 calls are faster'),
+        tile('Response time', ms(t.p95Ms), '95 in 100 calls are faster'),
       ),
       drawSkyline(
         o.daily,
@@ -1513,6 +1552,11 @@ async function franchisePage(ctx, id) {
           'p',
           { class: 'muted small' },
           'The people who appear in this franchise’s activity. Accounts that never signed in are visible to the franchise’s own administrators.',
+        ),
+        h(
+          'p',
+          { class: 'muted small' },
+          'The score is out of 100: higher means the person comes often and meets few errors, refusals and slow answers. "Unknown user" is activity that matches no account in the franchise directory.',
         ),
         table(
           [
@@ -1541,7 +1585,7 @@ async function franchisePage(ctx, id) {
           { class: 'card' },
           h('h2', {}, 'Busiest screens'),
           bars(
-            o.pages.map((p) => ({ label: p.route, value: p.views })),
+            o.pages.map((p) => ({ label: screenName(p.route), value: p.views })),
             { empty: 'No screen views yet.' },
           ),
         ),
@@ -1549,5 +1593,6 @@ async function franchisePage(ctx, id) {
       ),
     ),
   );
+  addJumps(root);
   ctx.mount(root);
 }

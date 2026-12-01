@@ -48,6 +48,17 @@ const STATES = {
   38: 'Ladakh',
 };
 const METRIC_NAMES = { branchCount: 'number of branches', userCount: 'number of users', lastActivityAt: 'last activity', storageBytes: 'storage used' };
+/** Day-one setup steps (the provisioners of each module) by the names people know. */
+const STEP_NAMES = {
+  'identity.defaults': 'Users and roles',
+  'org.defaults': 'Shop and branch settings',
+  'catalogue.defaults': 'Product catalogue',
+  'finance.defaults': 'Accounting settings',
+  'finance.structure': 'Chart of accounts',
+  'customer.defaults': 'Customer settings',
+};
+/** An empty cell: a dash, with what is missing in the tooltip and for screen readers. */
+const noValue = (why) => h('span', { class: 'no-value', title: why, 'aria-label': why }, '—');
 const titleOutcome = (o) =>
   String(o ?? '').charAt(0) +
   String(o ?? '')
@@ -199,8 +210,8 @@ export async function franchisesPage(ctx) {
   const root = h('div');
   const filter = { q: '', status: '' };
 
-  const view = viewSwitch('Franchises', () => load());
-  const SUBTITLE = 'Every retailer on the platform. Contact details are masked unless you hold the PII permission.';
+  const view = viewSwitch('Franchises', () => load(), 'Franchise summary');
+  const SUBTITLE = 'Every retailer on the platform. Contact details are hidden unless you have permission to see personal details.';
 
   async function load() {
     if (view.on)
@@ -236,50 +247,62 @@ export async function franchisesPage(ctx) {
           ),
           h('button', { class: 'btn primary', onClick: () => create() }, 'New franchise'),
         ),
-        table(
-          [
-            {
-              title: 'Franchise',
-              render: (f) => h('div', {}, h('strong', {}, f.displayName), h('div', { class: 'muted small' }, `${f.franchiseId} / ${f.code}`)),
-            },
-            { title: 'Location', render: (f) => f.city ?? h('span', { class: 'muted' }, 'Not set') },
-            { title: 'State', render: (f) => stateName(f.stateCode) },
-            {
-              title: 'Contact',
-              // the name and the number on their own lines, so neither runs into the other
-              render: (f) =>
-                f.contact
-                  ? h('div', { class: 'contact-cell' }, h('strong', {}, f.contact.fullName ?? '-'), h('div', { class: 'muted small' }, f.contact.mobile ?? ''))
-                  : '-',
-            },
-            {
-              title: 'Admin login',
-              hint: 'The sign-in id of the franchise owner, and whether they are using the issued password, have set their own, or have switched their account off.',
-              render: (f) =>
-                f.adminLogin
-                  ? h('div', { class: 'login-cell' }, h('code', {}, f.adminLogin.loginId), loginState(f.adminLogin))
-                  : h('span', { class: 'muted' }, 'Not recorded'),
-            },
-            {
-              title: 'Password',
-              hint: 'The one-time password issued at creation, shown on request until the owner chooses their own. What an owner chooses is never visible.',
-              render: (f) => passwordCell(f),
-            },
-            { title: 'Status', render: (f) => badge(f.status, STATUS_KIND[f.status]) },
-            {
-              title: '',
-              render: (f) =>
-                h(
-                  'span',
-                  { class: 'row-actions' },
-                  action('Open', () => detail(f.id)),
-                  f.adminLogin?.state === 'DEACTIVATED_BY_OWNER' ? action('Activate admin', () => activateAdmin(f), { cls: 'btn small primary' }) : null,
-                ),
-            },
-          ],
-          list.items,
-          'No franchises yet.',
+        openOnRowClick(
+          table(
+            [
+              {
+                title: 'Franchise',
+                render: (f) => h('div', {}, h('strong', {}, f.displayName), h('div', { class: 'muted small' }, `${f.franchiseId} / ${f.code}`)),
+              },
+              { title: 'Location', render: (f) => f.city ?? noValue('Not set') },
+              { title: 'State', render: (f) => (f.stateCode ? stateName(f.stateCode) : noValue('Not set')) },
+              {
+                title: 'Contact',
+                // the name and the number on their own lines, so neither runs into the other
+                render: (f) =>
+                  f.contact
+                    ? h(
+                        'div',
+                        { class: 'contact-cell' },
+                        h('strong', {}, f.contact.fullName ?? '-'),
+                        h('div', { class: 'muted small' }, f.contact.mobile ?? ''),
+                      )
+                    : noValue('Not set'),
+              },
+              {
+                title: 'Admin login',
+                hint: 'The sign-in id of the franchise owner, and whether they are using the issued password, have set their own, or have switched their account off.',
+                render: (f) =>
+                  f.adminLogin ? h('div', { class: 'login-cell' }, h('code', {}, f.adminLogin.loginId), loginState(f.adminLogin)) : noValue('Not recorded'),
+              },
+              {
+                title: 'Password',
+                hint: 'The one-time password issued at creation, shown on request until the owner chooses their own. What an owner chooses is never visible.',
+                render: (f) => passwordCell(f),
+              },
+              { title: 'Status', render: (f) => badge(f.status, STATUS_KIND[f.status]) },
+              {
+                title: '',
+                render: (f) =>
+                  h(
+                    'span',
+                    { class: 'row-actions' },
+                    action('View details', () => detail(f.id)),
+                    f.adminLogin?.state === 'DEACTIVATED_BY_OWNER' ? action('Activate admin', () => activateAdmin(f), { cls: 'btn small primary' }) : null,
+                  ),
+              },
+            ],
+            list.items,
+            filter.q || filter.status ? 'No franchise matches this search.' : 'No franchises yet.',
+          ),
         ),
+        list.items.length
+          ? h(
+              'p',
+              { class: 'muted small' },
+              'A dash means nothing is recorded yet. Open the franchise: use Edit to add details, or "Issue a new login" to make a login.',
+            )
+          : null,
         list.unavailableMetrics?.length
           ? h('p', { class: 'muted small' }, `Not available yet in this list: ${list.unavailableMetrics.map((m) => METRIC_NAMES[m] ?? m).join(', ')}.`)
           : null,
@@ -290,7 +313,7 @@ export async function franchisesPage(ctx) {
   /** The password column: a Show button that opens a dialog (the password is never in the list itself). */
   function passwordCell(f) {
     const a = f.adminLogin;
-    if (!a) return h('span', { class: 'muted' }, '-');
+    if (!a) return noValue('Not recorded');
     if (a.passwordStatus === 'CHANGED')
       return h('span', { class: 'muted small', title: 'The owner chose their own password; nobody can see it.' }, `Changed ${fmtDate(a.passwordChangedAt)}`);
     if (a.passwordStatus === 'NOT_STORED')
@@ -335,20 +358,27 @@ export async function franchisesPage(ctx) {
     let result = null;
     await formDialog({
       title: 'New franchise',
-      intro:
-        'Creates the franchise and a login for the first admin (a login ID and a one-time password). The franchise starts with the Administration menu and Settings only: afterwards open Access control and tick the menus and features it should get.',
+      className: 'two-column',
+      intro: 'A login for the first admin is made too. The franchise starts with Administration and Settings only; add the rest in Access control.',
       submitLabel: 'Create franchise',
       fields: [
-        { name: 'legalName', label: 'Legal name', required: true },
+        { name: 'legalName', label: 'Legal name', required: true, section: 'Business details' },
         { name: 'displayName', label: 'Display name', required: true },
         { name: 'businessType', label: 'Business type', required: true, value: 'Agro input retailer' },
         { name: 'stateCode', label: 'State', type: 'select', required: true, value: '27', options: stateOptions },
         { name: 'city', label: 'Location (city or district)', hint: 'Where the store operates, e.g. Pune' },
         { name: 'gstin', label: 'GSTIN (optional)' },
         { name: 'code', label: 'Franchise code (optional, 3-12 letters/digits)', hint: 'Cannot be changed later' },
-        { name: 'contactName', label: 'Admin full name', required: true },
+        { name: 'contactName', label: 'Admin full name', required: true, section: 'Admin details' },
         { name: 'contactMobile', label: 'Admin mobile', required: true },
-        { name: 'contactEmail', label: 'Admin email', type: 'email', required: true },
+        {
+          name: 'contactEmail',
+          label: 'Admin email',
+          type: 'email',
+          required: true,
+          serverField: 'contact.email',
+          hint: 'Use an email address that no other account or franchise already uses',
+        },
       ],
       submit: async (v) => {
         const body = {
@@ -379,7 +409,11 @@ export async function franchisesPage(ctx) {
   async function detail(id) {
     const d = await api('GET', `/platform/franchises/${id}`);
     const dlg = h('dialog', { class: 'modal wide' });
-    const done = () => (dlg.close(), dlg.remove());
+    const done = () => {
+      window.removeEventListener('hashchange', done);
+      dlg.close();
+      dlg.remove();
+    };
     const reload = async () => (done(), await detail(id), await load());
     const dl = (pairs) =>
       h(
@@ -394,9 +428,20 @@ export async function franchisesPage(ctx) {
         ['Franchise id / code', `${d.franchiseId} / ${d.code}`],
         ['Legal name', d.legalName],
         ['Business type', d.businessType],
-        ['Location', d.city ?? 'Not set'],
-        ['State / GSTIN', `${stateName(d.stateCode)} / ${d.gstin ?? '-'}`],
-        ['Admin contact', d.contact ? `${d.contact.fullName ?? '-'} ${d.contact.mobile ?? ''} ${d.contact.email ?? ''}` : '-'],
+        ['Location', d.city ?? noValue('Not set')],
+        ['State / GSTIN', h('span', {}, d.stateCode ? stateName(d.stateCode) : noValue('Not set'), ' / ', d.gstin ?? noValue('Not set'))],
+        [
+          'Admin contact',
+          d.contact
+            ? h(
+                'span',
+                { class: 'contact-lines' },
+                h('span', {}, d.contact.fullName ?? '-'),
+                h('span', {}, d.contact.mobile ?? ''),
+                h('span', {}, d.contact.email ?? ''),
+              )
+            : noValue('Not set'),
+        ],
         ['Created', fmtDate(d.createdAt)],
       ]),
       h('h3', {}, 'Owner login'),
@@ -404,9 +449,9 @@ export async function franchisesPage(ctx) {
       h('h3', {}, 'Day-one setup'),
       table(
         [
-          { title: 'Step', render: (s) => s.key },
+          { title: 'Step', render: (s) => STEP_NAMES[s.key] ?? actionLabel(s.key) },
           { title: 'Status', render: (s) => badge(s.status, s.status === 'DONE' ? 'ok' : s.status === 'FAILED' ? 'bad' : 'warn') },
-          { title: 'Detail', render: (s) => s.lastError ?? '-' },
+          { title: 'Detail', render: (s) => s.lastError ?? noValue('Nothing to report') },
         ],
         d.provisioning.steps ?? [],
         'No setup steps recorded.',
@@ -414,20 +459,20 @@ export async function franchisesPage(ctx) {
       h('h3', {}, 'What this franchise can use'),
       h('p', { class: 'muted' }, 'Which menus, pages and features the franchise and its people can see and use is set on the Access control screen.'),
       h('p', {}, h('a', { class: 'btn', href: `#/franchise-access/${d.id}` }, 'Open access control')),
-      h('p', { class: 'muted small' }, d.usage.reason),
+      d.usage.reason ? h('p', { class: 'muted small' }, 'Branch, user, activity and storage figures are not available yet.') : null,
       h('h3', {}, 'Recent activity'),
       table(
         [
           { title: 'When', render: (a) => fmtDate(a.at) },
-          { title: 'Action', render: (a) => a.action },
-          { title: 'Outcome', render: (a) => a.outcome },
+          { title: 'Action', render: (a) => actionLabel(a.action) },
+          { title: 'Outcome', render: (a) => badge(titleOutcome(a.outcome), a.outcome === 'SUCCESS' ? 'ok' : 'bad') },
         ],
         d.recentAudit,
         'None.',
       ),
       h(
         'div',
-        { class: 'row-actions' },
+        { class: 'row-actions detail-actions' },
         d.status === 'ACTIVE'
           ? action(
               'Suspend',
@@ -438,7 +483,7 @@ export async function franchisesPage(ctx) {
                   "All of this franchise's users are refused within seconds and their sessions are ended.",
                   reload,
                 ),
-              { cls: 'btn danger' },
+              { cls: 'btn danger apart' },
             )
           : null,
         d.status === 'SUSPENDED'
@@ -466,6 +511,8 @@ export async function franchisesPage(ctx) {
     );
     document.body.append(dlg);
     dlg.showModal();
+    dlg.scrollTop = 0; // focusing the first button (in the sticky bar) would otherwise scroll the title out of sight
+    window.addEventListener('hashchange', done); // leaving the page (a link in the popup, Back) closes it
   }
 
   /** The owner's login in the detail dialog: id, account state, password status and the buttons that fit. */
@@ -505,6 +552,7 @@ export async function franchisesPage(ctx) {
   async function editFranchise(d, after) {
     const r = await formDialog({
       title: `Edit ${d.displayName}`,
+      className: 'two-column',
       fields: [
         { name: 'displayName', label: 'Display name', required: true, value: d.displayName },
         { name: 'legalName', label: 'Legal name', required: true, value: d.legalName ?? '' },
@@ -551,6 +599,20 @@ export async function franchisesPage(ctx) {
   await load();
 }
 
+/** A click anywhere on a row does what the row's first button does; buttons, links and boxes in the row keep their own click. */
+const openOnRowClick = (list) =>
+  h(
+    'div',
+    {
+      class: 'click-rows',
+      onClick: (e) => {
+        if (e.target.closest('button, a, input, label, select') || String(window.getSelection())) return;
+        e.target.closest('tbody tr')?.querySelector('.row-actions button')?.click();
+      },
+    },
+    list,
+  );
+
 export async function plansPage(ctx) {
   const root = h('div');
   async function load() {
@@ -595,11 +657,61 @@ export async function plansPage(ctx) {
   await load();
 }
 
+/** The platform actions offered by the audit filter (what the list already shows is added to them). */
+const AUDIT_ACTIONS = [
+  'create',
+  'update',
+  'activate',
+  'suspend',
+  'reactivate',
+  'terminate',
+  'reprovision',
+  'access.update',
+  'admin_credentials',
+  'admin_password_viewed',
+  'admin_password_changed',
+  'admin_activated',
+  'admin_deactivated',
+  'provision.step',
+]
+  .map((a) => `platform.franchise.${a}`)
+  .concat(
+    [
+      'plan.create',
+      'plan.retire',
+      'plan.version.create',
+      'plan.version.update',
+      'plan.version.publish',
+      'plan.version.retire',
+      'subscription.assign',
+      'support.request',
+      'support.approve',
+      'support.deny',
+      'support.use',
+      'support.end',
+      'support.revoke',
+      'data.export',
+      'branding.set',
+      'announcement.create',
+      'announcement.published',
+      'announcement.withdrawn',
+    ].map((a) => `platform.${a}`),
+  );
+
 export async function auditPage(ctx) {
   const root = h('div');
   const filter = { action: '', franchiseId: '' };
-  const view = viewSwitch('Events', () => load());
+  const view = viewSwitch('Events', () => load(), 'Audit summary');
   const SUBTITLE = 'Every platform action: who, what, when and the outcome. Read-only.';
+  /** One filter of the audit list as a drop-down of [value, label]; the chosen value stays selected. */
+  const auditSelect = (key, label, all, options) =>
+    h(
+      'select',
+      { 'aria-label': label, onChange: (e) => ((filter[key] = e.target.value), load()) },
+      [['', all], ...options.sort((x, y) => x[1].localeCompare(y[1]))].map(([value, text]) =>
+        h('option', { value, selected: value === filter[key] || null }, text),
+      ),
+    );
   async function load() {
     if (view.on)
       return root.replaceChildren(
@@ -624,33 +736,17 @@ export async function auditPage(ctx) {
         h(
           'div',
           { class: 'toolbar' },
-          liveSearch({
-            id: 'platform-audit-action',
-            placeholder: 'Action, e.g. platform.franchise.suspend',
-            value: filter.action,
-            onSearch: async (v) => ((filter.action = v), await load()),
-          }),
-          liveSearch({
-            id: 'platform-audit-franchise',
-            placeholder: 'Franchise uuid',
-            value: filter.franchiseId,
-            onSearch: async (v) => ((filter.franchiseId = v), await load()),
-          }),
-        ),
-        h(
-          'details',
-          { class: 'legend' },
-          h('summary', {}, 'What do these columns mean?'),
-          h(
-            'dl',
-            { class: 'facts' },
-            [
-              ['When', 'Time the platform action happened.'],
-              ['Action', 'The event or operation that was run, for example platform.franchise.suspend.'],
-              ['Target', 'The franchise, plan or other record the action was done to.'],
-              ['Actor', 'Who ran it: the user id of the person, or "system" for a background job.'],
-              ['Outcome', 'How it ended: Success, or Failed / Denied when it was refused.'],
-            ].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+          auditSelect(
+            'action',
+            'Action',
+            'All actions',
+            [...new Set([...AUDIT_ACTIONS, ...a.items.map((x) => x.action)])].map((c) => [c, actionLabel(c)]),
+          ),
+          auditSelect(
+            'franchiseId',
+            'Franchise',
+            'All franchises',
+            (known?.items ?? []).map((f) => [f.id, `${f.displayName} (${f.code})`]),
           ),
         ),
         table(
@@ -658,8 +754,8 @@ export async function auditPage(ctx) {
             { title: 'When', hint: 'Time the platform action happened.', render: (x) => fmtDate(x.at) },
             {
               title: 'Action',
-              hint: 'The event or operation that was run. The code under it is what the Action filter takes.',
-              render: (x) => h('div', {}, actionLabel(x.action), h('div', { class: 'muted small' }, x.action)),
+              hint: 'The event or operation that was run.',
+              render: (x) => actionLabel(x.action),
             },
             {
               title: 'Target',
@@ -680,6 +776,22 @@ export async function auditPage(ctx) {
           a.items,
           'No audit events match.',
           { tools: true, name: 'platform-audit' },
+        ),
+        h(
+          'details',
+          { class: 'legend' },
+          h('summary', {}, 'What do these columns mean?'),
+          h(
+            'dl',
+            { class: 'facts' },
+            [
+              ['When', 'Time the platform action happened.'],
+              ['Action', 'The event or operation that was run, for example Franchise suspend.'],
+              ['Target', 'The franchise, plan or other record the action was done to.'],
+              ['Actor', 'Who ran it: the user id of the person, or "system" for a background job.'],
+              ['Outcome', 'How it ended: Success, or Failed / Denied when it was refused.'],
+            ].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]),
+          ),
         ),
       ),
     );

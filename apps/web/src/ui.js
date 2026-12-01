@@ -70,6 +70,15 @@ export const money = (v) => {
   return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
 };
 
+/** True on the platform administrator's console (main.js sets the class). Changes made for that console only are behind this. */
+export const onPlatform = () => typeof document !== 'undefined' && Boolean(document.body?.classList?.contains('platform-console'));
+
+// A screen with unsaved work says so here; the router asks before it changes the screen (a listener of its own would run after the router had already replaced it).
+let leaveCheck = null;
+export const setLeaveCheck = (check) => (leaveCheck = check);
+/** False when the screen on show keeps the person where they are (it then asks them, and goes on itself on a "yes"). */
+export const mayLeave = (event) => !leaveCheck || leaveCheck(event);
+
 export const badge = (text, kind) => h('span', { class: `badge ${kind ?? String(text).toLowerCase()}` }, text);
 
 // Every date on screen goes through fmtDate so the signed-in user's "Date format" and timezone preferences apply everywhere.
@@ -1101,13 +1110,28 @@ export function searchableSelect(select, { placeholder = 'Type to search' } = {}
  * Modal form. fields: [{ name, label, type?, required?, options?, value?, hint?, multiple?, attrs? }] (`attrs`: extra input attributes such as minlength, maxlength, pattern, inputmode). Resolves with the values, or null if cancelled.
  * `submit(values)` may throw; the message is shown inside the dialog and the dialog stays open so nothing typed is lost.
  */
-export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary }) {
+export async function formDialog({ title, fields: given = [], submitLabel = 'Save', intro, submit, screen, warn, onOpen, secondary, className }) {
   // `screen` makes the form honour the franchise's field configuration (hidden / required / renamed / reordered fields).
   const fields = screen ? await applyFieldConfig(screen, given) : given;
   return new Promise((resolve) => {
-    const dlg = h('dialog', { class: 'modal' });
+    const dlg = h('dialog', { class: className ? `modal ${className}` : 'modal' });
     const err = h('p', { class: 'form-error', role: 'alert' });
     const inputs = {};
+    // `serverField: 'contact.email'`: a server error for that field is written above its box (and goes away as soon as the value is edited)
+    const serverErrors = {};
+    const showServerErrors = (x) => {
+      let first = null;
+      for (const f of fields) {
+        const hit = f.serverField && x.fields?.find((e) => e.field === f.serverField);
+        if (!hit) continue;
+        serverErrors[f.name].textContent = hit.message.replace(/^[A-Z_]+: /, '');
+        serverErrors[f.name].hidden = false;
+        inputs[f.name].setAttribute('aria-invalid', 'true');
+        first ??= inputs[f.name];
+      }
+      first?.focus();
+      return first !== null;
+    };
     const rows = fields.map((f) => {
       let input;
       if (f.type === 'select') {
@@ -1209,10 +1233,20 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
       if (input.tagName === 'SELECT' || input.type === 'date') {
         input.addEventListener('focus', () => requestAnimationFrame(() => input.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' })));
       }
+      let serverError = null;
+      if (f.serverField) {
+        serverError = h('small', { class: 'live-hint bad', role: 'alert', hidden: true });
+        serverErrors[f.name] = serverError;
+        input.addEventListener('input', () => {
+          serverError.hidden = true;
+          input.removeAttribute('aria-invalid');
+        });
+      }
       return h(
         'label',
         { class: f.type === 'checkbox' ? 'check' : 'field', 'data-field': f.name, hidden: f.hidden ? true : null },
         h('span', {}, f.label, f.required ? h('span', { class: 'req-mark', 'aria-hidden': 'true' }, ' *') : null),
+        serverError,
         control,
         live,
         f.hint ? h('small', {}, f.hint) : null,
@@ -1299,14 +1333,21 @@ export async function formDialog({ title, fields: given = [], submitLabel = 'Sav
             if (submit) await submit(v);
             close(v);
           } catch (x) {
-            err.textContent = friendlyFieldErrors(x.message, fields, inputs);
+            err.textContent = showServerErrors(x) ? '' : friendlyFieldErrors(x.message, fields, inputs);
             save.disabled = false;
             if (skip) skip.disabled = false;
           }
         },
       },
       h('h2', {}, title),
-      h('div', { class: 'form-body' }, intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null, rows, err),
+      h(
+        'div',
+        { class: 'form-body' },
+        intro ? (intro instanceof Node ? intro : h('p', { class: 'muted' }, intro)) : null,
+        // `section: 'Business details'` on a field puts that heading above it
+        rows.map((row, i) => (fields[i].section ? [h('h3', { class: 'form-section' }, fields[i].section), row] : row)),
+        err,
+      ),
       h(
         'div',
         { class: 'actions sticky' },

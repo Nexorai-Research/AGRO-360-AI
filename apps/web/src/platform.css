@@ -1,0 +1,765 @@
+/* The platform console's own look. EVERY rule is under body.platform-console, which main.js sets only for platform administrators: franchise screens are not touched.
+   One brand colour (red and amber only for problems), an 8px spacing grid, five text sizes, three weights, two corner radii, one control height. */
+
+body.platform-console {
+  /* type */
+  --p-fs-xs: 0.75rem; /* 12px: captions, table headings */
+  --p-fs-sm: 0.8125rem; /* 13px: help text */
+  --p-fs-md: 0.9375rem; /* 15px: body */
+  --p-fs-lg: 1.0625rem; /* 17px: section and card titles */
+  --p-fs-xl: 1.5rem; /* 24px: page title and headline figures */
+  /* shape and rhythm */
+  --radius: 8px;
+  --radius-lg: 12px;
+  --space: 16px;
+  --p-control: 36px;
+  --p-card: var(--glass-solid);
+  --p-line: var(--line);
+  --shadow: 0 1px 2px rgba(16, 40, 28, 0.08);
+  --blur: none;
+}
+
+/* ---- background: calm, no drifting shapes (D-08) ----------------------------------------------------------------------------------- */
+body.platform-console .flat-scene {
+  display: none;
+}
+
+/* ---- header and menu: the original blue; logo that sits right in both themes (D-10) -------------------------------------------------- */
+body.platform-console .brand-logo-wrap {
+  background: #fff;
+  border-radius: var(--radius);
+  padding: 2px 8px;
+  line-height: 0;
+}
+body.platform-console .brand-logo {
+  width: 84px;
+  height: 52px;
+  object-fit: contain;
+  box-shadow: none;
+  border-radius: 0;
+}
+@media (min-width: 901px) {
+  body.platform-console .sidemenu .topnav > a {
+    border-radius: 0;
+    min-height: 44px;
+  }
+  /* the layout switches are small helpers, not menu items (D-23) */
+  body.platform-console .sidemenu .nav-place,
+  body.platform-console .sidemenu .nav-hide {
+    min-height: 32px;
+    height: 32px;
+    margin: 0 12px;
+    font-size: var(--p-fs-sm);
+  }
+  body.platform-console .sidemenu .nav-place {
+    margin-top: auto;
+  }
+}
+body.platform-console main a:not(.btn):not(.tile) {
+  color: var(--brand);
+}
+
+/* ---- page head: say the name once (D-24), start the content sooner (D-14) ------------------------------------------------------------ */
+body.platform-console .crumbs-slot {
+  display: none;
+}
+body.platform-console main {
+  padding-top: 24px;
+}
+body.platform-console .page-head {
+  margin-bottom: 16px;
+}
+body.platform-console h1,
+body.platform-console .page-head h1 {
+  font-size: var(--p-fs-xl);
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0 0 4px;
+}
+body.platform-console .page-head p {
+  margin: 0;
+  font-size: var(--p-fs-md);
+  max-width: 90ch;
+}
+body.platform-console h2,
+body.platform-console h3,
+body.platform-console .pd-card h2 {
+  font-size: var(--p-fs-lg);
+  font-weight: 700;
+  line-height: 1.35;
+}
+body.platform-console main h3 {
+  margin: 24px 0 8px;
+}
+body.platform-console .muted.small,
+body.platform-console small,
+body.platform-console .small {
+  font-size: var(--p-fs-sm);
+}
+body.platform-console strong,
+body.platform-console b {
+  font-weight: 600;
+}
+
+/* ---- controls: one height (D-18), comfortable targets (D-28) ------------------------------------------------------------------------- */
+body.platform-console .btn,
+body.platform-console input:not([type='checkbox']):not([type='radio']),
+body.platform-console select,
+body.platform-console .brandbar .navtools .search-btn {
+  min-height: var(--p-control);
+  height: var(--p-control);
+  padding-top: 0;
+  padding-bottom: 0;
+  border-radius: var(--radius);
+  font-size: var(--p-fs-md);
+}
+body.platform-console a.btn {
+  display: inline-flex;
+  align-items: center;
+}
+body.platform-console .btn.small {
+  min-height: 28px;
+  height: 28px;
+  font-size: var(--p-fs-sm);
+}
+body.platform-console .btn {
+  font-weight: 600;
+}
+body.platform-console summary,
+body.platform-console .crumbs a,
+body.platform-console .pager button,
+body.platform-console th button {
+  min-height: 24px;
+}
+body.platform-console input.rp-switch {
+  min-width: 40px;
+  min-height: 24px;
+}
+
+/* ---- tabs and toolbars: one quiet line ---------------------------------------------------------------------------------------------- */
+body.platform-console .tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-lg);
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  box-shadow: none;
+}
+body.platform-console .tabs .tab {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--radius);
+  font-size: var(--p-fs-md);
+  font-weight: 600;
+}
+body.platform-console .toolbar {
+  gap: 8px;
+  padding: 8px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  box-shadow: none;
+  align-items: center;
+}
+body.platform-console .toolbar > select {
+  flex: 0 1 240px;
+  width: auto;
+}
+
+/* ---- cards and stat tiles: one style for all three kinds (D-19, D-11, D-12) --------------------------------------------------------- */
+body.platform-console .card,
+body.platform-console .pd-card {
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: 16px;
+}
+body.platform-console .tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (min-width: 1500px) {
+  body.platform-console .tiles {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  body.platform-console .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+body.platform-console .tile,
+body.platform-console .obs-signal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 0;
+  padding: 12px 16px;
+  text-align: left;
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+body.platform-console .tile > *,
+body.platform-console .obs-signal > * {
+  align-self: flex-start;
+  text-align: left;
+  margin: 0;
+}
+body.platform-console .tile-label {
+  font-size: var(--p-fs-sm);
+  font-weight: 600;
+}
+body.platform-console .tile-value,
+body.platform-console .tile b,
+body.platform-console .obs-signal b,
+body.platform-console .pd-kpi strong {
+  font-size: var(--p-fs-xl);
+  font-weight: 700;
+  line-height: 1.2;
+}
+body.platform-console .pd-kpis {
+  gap: 12px;
+}
+body.platform-console .pd-kpi {
+  min-height: 0;
+  padding: 12px 16px;
+  gap: 12px;
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+body.platform-console .pd-kpi::before,
+body.platform-console .pd-kpi::after {
+  display: none;
+}
+body.platform-console .pd-kpi-ico {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--brand-soft);
+  color: var(--brand);
+  box-shadow: none;
+}
+body.platform-console .pd-kpi.orange .pd-kpi-ico {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+body.platform-console .pd-kpi.red .pd-kpi-ico {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+body.platform-console .pd-kpi-label {
+  font-size: var(--p-fs-xs);
+  font-weight: 600;
+}
+
+/* two columns of cards end level (D-17) */
+body.platform-console .pd-halves {
+  align-items: stretch;
+  gap: 12px;
+}
+body.platform-console .pd-stackcol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+body.platform-console .pd-stackcol > :last-child {
+  flex: 1;
+}
+
+/* ---- charts: calm brand colour, colour only where it means something (D-09), tooltip that can be read (D-03) ------------------------- */
+body.platform-console .pd-bar i {
+  background: var(--brand);
+}
+body.platform-console .pd-bar.warm i {
+  background: var(--warn);
+}
+body.platform-console .pd-tip,
+body.platform-console .obs-tip {
+  background: var(--p-card);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+body.platform-console .pd-todo button.done b {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+}
+body.platform-console .pd-todo button.done .pd-chip {
+  background: var(--hover);
+  color: var(--muted);
+}
+
+/* ---- tables (D-20, D-27) ------------------------------------------------------------------------------------------------------------ */
+body.platform-console .table-wrap {
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+body.platform-console th {
+  font-size: var(--p-fs-xs);
+  font-weight: 700;
+  padding: 10px 12px;
+}
+body.platform-console td {
+  font-size: var(--p-fs-md);
+  padding: 10px 12px;
+  vertical-align: middle;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+body.platform-console .click-rows tbody tr {
+  cursor: pointer;
+}
+body.platform-console .click-rows .row-actions .btn:not(.primary) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--brand);
+}
+body.platform-console .click-rows .row-actions .btn:not(.primary):hover,
+body.platform-console .click-rows .row-actions .btn:not(.primary):focus-visible {
+  border-color: var(--brand);
+}
+body.platform-console .no-value {
+  color: var(--muted);
+}
+body.platform-console .badge {
+  font-size: var(--p-fs-xs);
+}
+
+/* ---- empty states: small and quiet (D-16) ------------------------------------------------------------------------------------------- */
+body.platform-console .empty {
+  padding: 16px;
+  margin: 0 0 8px;
+  font-size: var(--p-fs-sm);
+  border-radius: var(--radius-lg);
+}
+
+/* ---- dashboard "Start here": one compact strip (D-13) -------------------------------------------------------------------------------- */
+body.platform-console .card.start-here {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 24px;
+  padding: 12px 16px;
+}
+body.platform-console .start-here h3 {
+  margin: 0;
+  font-size: var(--p-fs-md);
+}
+body.platform-console .start-here ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 32px;
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--p-fs-sm);
+}
+
+/* ---- long screens: jump links that stay in sight (D-15) ------------------------------------------------------------------------------ */
+body.platform-console .jump-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--bg);
+}
+body.platform-console [data-jump] {
+  scroll-margin-top: 64px;
+}
+@media (min-width: 901px) {
+  body.platform-console .ac-side {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+  }
+}
+
+/* ---- observability: wide tables get the whole width (D-01) --------------------------------------------------------------------------- */
+body.platform-console .obs-cols {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* ---- dialogs (D-25, D-26) ------------------------------------------------------------------------------------------------------------ */
+body.platform-console dialog.modal {
+  background: var(--p-card);
+  border-radius: var(--radius-lg);
+}
+body.platform-console dialog.modal.two-column {
+  width: min(760px, calc(100vw - 24px));
+}
+@media (min-width: 640px) {
+  body.platform-console dialog.two-column .form-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+    align-content: start;
+  }
+  body.platform-console dialog.two-column .form-body > p,
+  body.platform-console dialog.two-column .form-body > .form-section {
+    grid-column: 1 / -1;
+  }
+}
+body.platform-console .contact-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+body.platform-console .detail-actions {
+  background: var(--p-card);
+}
+body.platform-console .detail-actions .btn {
+  min-height: var(--p-control);
+  height: var(--p-control);
+  font-size: var(--p-fs-md);
+}
+/* no card left alone on a row: seven figures go four and three, eight menus go four and four */
+body.platform-console .tiles:has(> :nth-child(7)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (min-width: 901px) {
+  body.platform-console .ac-modules {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+body.platform-console .table-wrap td {
+  min-width: 64px;
+}
+body.platform-console .jump-bar .btn {
+  flex: 0 0 auto;
+  width: auto;
+}
+body.platform-console nav.jump-bar {
+  flex-direction: row;
+}
+/* ranked bars set their colour step on the element, so the calm brand colour has to insist */
+body.platform-console .pd-rank .pd-bar:not(.warm):not(.red):not(.orange) i,
+body.platform-console .obs-bars i {
+  background: var(--brand) !important;
+}
+body.platform-console .pd-todo .pd-chip.blue {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+/* the last odd sizes onto the scale */
+body.platform-console main .toolbar > select,
+body.platform-console main .toolbar > .btn,
+body.platform-console main .toolbar > .btn.primary {
+  min-height: var(--p-control);
+  height: var(--p-control);
+  font-size: var(--p-fs-md);
+}
+body.platform-console .ac-avatar,
+body.platform-console .ac-person-text strong {
+  font-size: var(--p-fs-sm);
+}
+body.platform-console .obs-big {
+  font-size: var(--p-fs-xl);
+}
+body.platform-console .hb-track .bar-val {
+  font-size: var(--p-fs-sm);
+  font-weight: 600;
+}
+body.platform-console .hb-fill {
+  border-radius: var(--radius);
+}
+body.platform-console .start-here a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+/* one step of space between the menu and the title, not three */
+body.platform-console .shell .content {
+  padding-top: 8px;
+}
+body.platform-console .shell .content main {
+  padding-top: 8px;
+}
+body.platform-console .pd-rank .pd-bar.warm i {
+  background: var(--warn) !important;
+}
+/* both cards of a column share the spare height, so no single card is left mostly empty */
+body.platform-console .pd-stackcol > * {
+  flex: 1 0 auto;
+}
+
+/* ---- sticking below the top menu --------------------------------------------------------------------------------------------------- */
+body.platform-console .jump-bar {
+  top: var(--p-menu-h, 0px);
+}
+body.platform-console [data-jump] {
+  scroll-margin-top: calc(var(--p-menu-h, 0px) + 64px);
+}
+@media (min-width: 901px) {
+  body.platform-console .ac-side {
+    top: calc(var(--p-menu-h, 0px) + 16px);
+    max-height: calc(100vh - var(--p-menu-h, 0px) - 32px);
+  }
+  /* the feature search stays at hand on the long access list */
+  body.platform-console .ac-main .rp-tools {
+    position: sticky;
+    top: var(--p-menu-h, 0px);
+    z-index: 6;
+    padding: 8px 0;
+    margin-bottom: 8px;
+    background: var(--bg);
+  }
+  /* the side menu's panel runs the whole height of the page, also after scrolling */
+  body.platform-console .shell.sidemenu:not(.header-hidden) {
+    background: linear-gradient(to right, var(--glass-solid) 247px, var(--line-strong) 247px 248px, transparent 248px);
+  }
+}
+
+/* ---- observability: all twelve columns of the franchise table fit beside the side menu ---------------------------------------------- */
+body.platform-console #obs-franchise-table th {
+  padding: 8px 6px;
+  letter-spacing: 0;
+  white-space: normal;
+  vertical-align: bottom;
+}
+body.platform-console #obs-franchise-table td {
+  padding: 8px 6px;
+  min-width: 0;
+}
+body.platform-console #obs-franchise-table td:first-child {
+  min-width: 128px;
+}
+
+/* ---- access list: one card per page, features side by side, so no column is left empty; headings level with their switch ------------- */
+body.platform-console .rp-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  columns: auto;
+}
+body.platform-console .rp-grid > .rp-card {
+  margin: 0;
+}
+body.platform-console .rp-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+body.platform-console .rp-card-head h3 {
+  margin: 0;
+}
+body.platform-console .rp-items .rp-item {
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 901px) {
+  body.platform-console .sidemenu .navbar {
+    border-bottom: 0;
+  }
+}
+
+/* ---- readable in the dark theme, a focus ring that can be seen, badges written as given -------------------------------------------- */
+body.platform-console .ac-avatar,
+body.platform-console .rp-seg button.on {
+  color: var(--brand-ink);
+}
+/* not the page itself, which takes the focus on every screen change */
+body.platform-console :focus-visible:not(main):not([tabindex='-1']) {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+body.platform-console .badge {
+  text-transform: none;
+}
+
+/* ranked screen bars in the one brand colour, like every other ranked list */
+body.platform-console .bars .hb-fill {
+  background: var(--brand) !important;
+}
+/* a name in the first column is not broken into one word per line */
+body.platform-console main .table-wrap td:first-child {
+  min-width: 128px;
+}
+/* the title stays put while scrolling: the drifting, fading effect laid it over the tabs below */
+body.platform-console .page-head,
+body.platform-console .page-head * {
+  translate: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+/* names, states and codes stay on one line in the franchise list */
+body.platform-console .click-rows th,
+body.platform-console .click-rows td {
+  padding-left: 8px;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+
+/* side menu layout: the header stays full width at the top and the menu below it; neither moves while the page scrolls */
+@media (min-width: 901px) {
+  body.platform-console .shell.topshell.sidemenu:not(.header-hidden) {
+    padding-top: var(--p-head-h, 84px);
+  }
+  body.platform-console .shell.topshell.sidemenu:not(.header-hidden) > .brandbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 31;
+  }
+  body.platform-console .shell.topshell.sidemenu:not(.header-hidden) > .navbar {
+    position: sticky;
+    top: var(--p-head-h, 84px);
+    align-self: start;
+    height: calc(100vh - var(--p-head-h, 84px));
+    min-height: calc(100vh - var(--p-head-h, 84px));
+    max-height: calc(100vh - var(--p-head-h, 84px));
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+}
+
+/* ---- side menu width: set by dragging its edge (side-resize.js); narrowed all the way it is a strip of icons ------------------------ */
+body.platform-console .side-resizer {
+  display: none;
+}
+@media (min-width: 901px) {
+  body.platform-console .shell.topshell.sidemenu:not(.header-hidden) {
+    grid-template-columns: var(--p-side, 248px) minmax(0, 1fr);
+  }
+  body.platform-console .shell.sidemenu:not(.header-hidden) > .side-resizer {
+    display: block;
+    position: fixed;
+    top: var(--p-head-h, 84px);
+    bottom: 0;
+    left: calc(var(--p-side, 248px) - 5px);
+    width: 10px;
+    z-index: 32;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  /* a small grip so the edge can be found */
+  body.platform-console .shell.sidemenu > .side-resizer::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 3px;
+    width: 4px;
+    height: 48px;
+    margin-top: -24px;
+    border-radius: 4px;
+    background: #fff;
+    border: 1px solid #1559ad;
+    box-sizing: border-box;
+  }
+  body.platform-console .side-resizer:hover::after,
+  body.platform-console .side-resizer:focus-visible::after,
+  body.platform-console .side-dragging > .side-resizer::after {
+    background: #1559ad !important;
+  }
+  body.platform-console .side-dragging {
+    user-select: none;
+    cursor: col-resize;
+  }
+
+  /* icons only: the words stay for screen readers */
+  body.platform-console .shell.sidemenu.side-mini .topnav .nav-label,
+  body.platform-console .shell.sidemenu.side-mini .nav-place .nav-btn-text,
+  body.platform-console .shell.sidemenu.side-mini .nav-hide .nav-btn-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  :root body.platform-console .shell.sidemenu.side-mini .topnav > a {
+    justify-content: center;
+    margin: 0 8px;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  :root body.platform-console .shell.sidemenu.side-mini .topnav .nav-ico {
+    display: inline-flex;
+    justify-content: center;
+    margin: 0;
+  }
+  :root body.platform-console .shell.sidemenu.side-mini .navbar .nav-place,
+  :root body.platform-console .shell.sidemenu.side-mini .navbar .nav-hide {
+    justify-content: center;
+    margin-left: 8px;
+    margin-right: 8px;
+    padding-left: 0;
+    padding-right: 0;
+    min-width: 0;
+  }
+  body.platform-console .shell.sidemenu.side-mini > .navbar {
+    overflow-x: hidden;
+  }
+}
+/* only while side-resize.js measures the longest name */
+body.platform-console .shell.side-measuring .topnav .nav-label {
+  white-space: nowrap !important;
+  font-weight: 700 !important;
+}
+/* eight columns beside a wide side menu: tighter cells and headings */
+body.platform-console .click-rows th {
+  letter-spacing: 0;
+}
+body.platform-console .click-rows th,
+body.platform-console .click-rows td {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+body.platform-console .click-rows .table-wrap td:first-child {
+  min-width: 0;
+}
+
+/* ---- platform console --------------------------------------------------------------------------------------------------------------- */
+body.platform-console a.tile-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+body.platform-console a.tile-link:hover,
+body.platform-console a.tile-link:focus-visible {
+  border-color: var(--brand);
+}
+/* the franchise popup is long: its buttons stay at the bottom of what is visible */
+body.platform-console .row-actions.detail-actions {
+  display: flex;
+  position: sticky;
+  bottom: -24px;
+  z-index: 5; /* above the tables' own sticky heading rows */
+  margin: 12px -24px -24px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+}
+body.platform-console .detail-actions .btn.apart {
+  order: 1;
+  margin-left: auto;
+}
+body.platform-console .form-section {
+  margin: 14px 0 8px;
+  font-size: 1em;
+}
+body.platform-console .sidemenu .topnav .nav-label {
+  white-space: normal;
+}

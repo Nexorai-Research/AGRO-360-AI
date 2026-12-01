@@ -1,6 +1,7 @@
 // The Dashboard view of the platform console's Franchises, Access control and Audit trail screens.
 import { api, qs } from '../api.js';
 import { attempt, bars, card, dashboard, nothing, tile, todo } from './dashboard-kit.js';
+import { actionLabel } from '../admin-labels.js';
 import { auditView } from './admin-dashboards.js';
 import { accessModel, auditModel, franchiseModel, windowStart } from '../admin-models.js';
 
@@ -122,5 +123,11 @@ export async function platformAuditDashboard(ctx, toScreen) {
     if (!cursor) break;
   }
   // "platform.franchise.suspend": the second part names the area, every platform action starts with "platform"
-  return auditView(auditModel(items, { now, areaPart: 1 }), Boolean(cursor), toScreen);
+  const named = items.map((e) => ({
+    ...e,
+    actorName: e.actorId ? (e.actorId === ctx.userSub ? 'You' : `Another platform user (${e.actorId.slice(0, 8)})`) : 'System',
+  }));
+  const model = auditModel(named, { now, areaPart: 1 });
+  const failedActions = model.failedActions.map((r) => ({ ...r, name: actionLabel(r.name) }));
+  return auditView({ ...model, failedActions }, Boolean(cursor), toScreen);
 }
