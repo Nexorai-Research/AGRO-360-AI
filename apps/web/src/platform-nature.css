@@ -137,3 +137,11 @@ body.platform-console.ui-nature {
   color: #fff;
   font-weight: 700;
 }
+
+/* ---- header: solid, or the menu colour painted behind it (side menu) shows through and splits it in two -------------------------------- */
+:root:root body.platform-console.ui-nature .topshell .brandbar {
+  background: #fff;
+}
+:root:root[data-theme='dark'] body.platform-console.ui-nature .topshell .brandbar {
+  background: var(--nt-canvas-1);
+}

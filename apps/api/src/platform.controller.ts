@@ -3,7 +3,16 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { DomainError, withTenant } from '#kernel';
 import type { PlatformContext } from '#kernel';
-import { createFirstAdmin, findOwnerAccount, findPrimaryAdmin, idpUsername, linkIdentity, listPermissions, reactivateUser } from '#identity';
+import {
+  createFirstAdmin,
+  findOwnerAccount,
+  findPrimaryAdmin,
+  idpUsername,
+  linkIdentity,
+  listPermissions,
+  OPT_IN_PERMISSIONS,
+  reactivateUser,
+} from '#identity';
 import type { IdentityProvider } from '#identity';
 import { decide } from '#authz';
 import { toPlatformContext } from '#auth';
@@ -283,7 +292,7 @@ export class PlatformController {
     return {
       franchise: { id: f.id, displayName: f.displayName, code: f.code, status: f.status },
       restricted: feats.restricted,
-      allowed: feats.restricted ? feats.allowed : cat.map((p) => p.code),
+      allowed: feats.restricted ? feats.allowed : cat.map((p) => p.code).filter((c) => !OPT_IN_PERMISSIONS.includes(c)),
       catalogue: cat.map((p) => ({ code: p.code, module: p.module, description: p.description, enabled: true })),
     };
   }

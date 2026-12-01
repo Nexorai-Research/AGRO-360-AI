@@ -300,3 +300,28 @@ test('no plan is chosen: a new franchise starts with Administration only, and th
   );
   assert.ok(audit.rows[0].n >= 3);
 });
+
+test('screen look: off for a franchise until the platform switches it on, also for a franchise with no feature list', async () => {
+  const LOOK = 'org.screen_look.choose';
+  const f = await newFranchise(false);
+  const mine = async () => (await call('GET', '/me', f.ownerTok)).body.permissions as string[];
+  const start = (await call('GET', `/platform/franchises/${f.id}/access`, opTok)).body;
+  assert.ok(
+    start.catalogue.some((p: { code: string }) => p.code === LOOK),
+    'the platform can see the switch',
+  );
+  assert.ok(!start.allowed.includes(LOOK) && !(await mine()).includes(LOOK), 'a new franchise does not start with it');
+  assert.equal((await call('PUT', `/platform/franchises/${f.id}/access`, opTok, { permissions: [...start.allowed, LOOK] }, key())).status, 200);
+  assert.ok((await mine()).includes(LOOK), 'switched on');
+  // it is a franchise-wide switch: no role holds it, and the franchise is not offered it for a role or a person
+  const roles = (await call('GET', '/roles', f.ownerTok)).body.items as { permissions: string[] }[];
+  assert.ok(roles.every((r) => !r.permissions.includes(LOOK)));
+  const offered = (await call('GET', '/permissions', f.ownerTok)).body.items as { code: string; enabled: boolean }[];
+  assert.equal(offered.find((p) => p.code === LOOK)!.enabled, false);
+  // a franchise made before feature lists existed has none: everything else is allowed, this one is not
+  await db.admin.query(`DELETE FROM platform.franchise_feature WHERE tenant_id = $1`, [f.id]);
+  const open = (await call('GET', `/platform/franchises/${f.id}/access`, opTok)).body;
+  assert.equal(open.restricted, false);
+  assert.ok(open.allowed.includes('sales.view') && !open.allowed.includes(LOOK));
+  assert.ok((await mine()).includes('sales.view') && !(await mine()).includes(LOOK));
+});

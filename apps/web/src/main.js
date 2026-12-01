@@ -12,7 +12,7 @@ import { mountAssistant } from './assistant.js';
 import { accessDenied, breadcrumbs, notFound, commandPalette, headerTools, watchIdle, renderNav } from './shell.js';
 import { menuOnSide, setMenuOnSide } from './menu-place.js';
 import { menuResizer } from './menu-width.js';
-import { applyPlatformUi, uiStyleButton } from './platform-ui.js';
+import { applyPlatformUi, applyShopLook, LOOK_PERMISSION, uiStyleButton } from './platform-ui.js';
 import { watchToolbars } from './toolbar-merge.js';
 import { watchTabRows } from './tabs-scroll.js';
 import { watchEmptyLists } from './empty-hint.js';
@@ -238,6 +238,8 @@ async function start() {
       return signInScreen(`Your account cannot use the application: ${e.message}`);
     }
   }
+  // the look this person chose on My account, for a franchise that has been given the choice; everyone else keeps the green look
+  if (!isPlatform && perms.includes(LOOK_PERMISSION)) applyShopLook(c?.sub);
 
   if (menuConfig) {
     const lang = getLang();

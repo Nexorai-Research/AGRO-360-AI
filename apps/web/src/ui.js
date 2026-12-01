@@ -920,8 +920,8 @@ if (typeof document !== 'undefined') {
       else putBack(d);
     }
   };
-  addEventListener('scroll', closeMenus, true);
-  addEventListener('resize', closeMenus);
+  globalThis.addEventListener?.('scroll', closeMenus, true); // the assistant's tests stand in a page without a window
+  globalThis.addEventListener?.('resize', closeMenus);
   // a click outside an open menu closes it, a button pressed in it does its work and then closes it, and a menu whose row was redrawn away goes with it
   document.addEventListener(
     'click',

@@ -5,6 +5,7 @@ import { action, badge, confirmDialog, fmtDate, formDialog, h, liveSearch, page,
 import { franchisesDashboard, platformAuditDashboard } from './platform-dashboards.js';
 import { actionLabel } from '../admin-labels.js';
 import { viewSwitch } from './view-switch.js';
+import { LOOK_PERMISSION } from '../platform-ui.js';
 import { STATES } from '../gst-states.js';
 
 const STATUS_KIND = { ACTIVE: 'ok', DRAFT: 'warn', SUSPENDED: 'bad', TERMINATED: 'off' };
@@ -316,8 +317,16 @@ export async function franchisesPage(ctx) {
     return true;
   }
 
+  /** Adds "choose the screen look" to what the new franchise already has. */
+  async function allowScreenLook(id) {
+    const path = `/platform/franchises/${id}/access`;
+    const { allowed } = await api('GET', path);
+    await api('PUT', path, { body: { permissions: [...allowed, LOOK_PERMISSION] } });
+  }
+
   async function create() {
     let result = null;
+    let lookFailed = false;
     await formDialog({
       title: 'New franchise',
       className: 'two-column',
@@ -341,6 +350,13 @@ export async function franchisesPage(ctx) {
           serverField: 'contact.email',
           hint: 'Use an email address that no other account or franchise already uses',
         },
+        {
+          name: 'screenLook',
+          label: 'Let this franchise choose its screen look (Green or Blue)',
+          type: 'checkbox',
+          section: 'Screens',
+          hint: 'Off: their screens stay in the Green look. You can change this later in Access control.',
+        },
       ],
       submit: async (v) => {
         const body = {
@@ -354,6 +370,8 @@ export async function franchisesPage(ctx) {
         if (v.city) body.city = v.city;
         if (v.code) body.code = v.code;
         result = await api('POST', '/platform/franchises', { body });
+        // the franchise exists by now: a failure here is said, and never makes the form create it a second time
+        if (v.screenLook && result.status === 'ACTIVE') await allowScreenLook(result.id).catch(() => (lookFailed = true));
       },
     });
     if (result) {
@@ -363,6 +381,7 @@ export async function franchisesPage(ctx) {
           : `Franchise ${result.code} created but provisioning is incomplete - open it and retry`,
         result.status === 'ACTIVE' ? 'ok' : 'err',
       );
+      if (lookFailed) toast('The screen look could not be switched on. Please switch it on in Access control.', 'err');
       await load();
       if (result.adminCredentials) showCredentials(result.adminCredentials, result.displayName);
     }

@@ -26,6 +26,12 @@ export interface SubjectAccess {
 /** Permissions that every person of every franchise keeps (their own profile and sessions), whatever the platform allows. */
 export const BASELINE_PERMISSIONS: readonly string[] = ['identity.session.view'];
 
+/**
+ * Switches for the whole franchise, not for roles or people: only a franchise whose list has one gets it, and then everyone in it does. A franchise nobody has
+ * restricted does not get these by default.
+ */
+export const OPT_IN_PERMISSIONS: readonly string[] = ['org.screen_look.choose'];
+
 /** The permissions the platform allows the current franchise to use; null = the franchise is not restricted. */
 export async function franchiseCeiling(tx: Tx): Promise<Set<string> | null> {
   const r = await tx.query<{ permission_code: string }>(`SELECT permission_code FROM platform.franchise_feature`);
@@ -59,6 +65,10 @@ export async function resolveSubjectAccess(tx: Tx, sub: string): Promise<Subject
   // what the platform allows this franchise to use: a franchise the platform has restricted can never hold a permission outside its list (see migration 0095)
   const ceiling = await franchiseCeiling(tx);
   if (ceiling) for (const c of [...effective]) if (!ceiling.has(c)) effective.delete(c);
+  for (const c of OPT_IN_PERMISSIONS) {
+    if (ceiling?.has(c)) effective.add(c);
+    else effective.delete(c);
+  }
   const branches = await tx.query<{ branch_id: string }>(`SELECT branch_id FROM identity.user_branch WHERE user_id = $1`, [row.id]);
   // the policy row may not exist yet: the source default (franchise_admin, accountant) applies then, as the Settings screen shows
   const mfa = await tx.query<{ required: boolean }>(

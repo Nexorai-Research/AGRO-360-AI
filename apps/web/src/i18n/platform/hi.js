@@ -1,5 +1,11 @@
 // Hindi for the platform console only (i18n-dom.js lays these over hi.js there). Franchise screens never read this file.
 export const D = {
+ "Let this franchise choose its screen look (Green or Blue)": "इस फ्रैंचाइज़ी को अपनी स्क्रीन का रूप चुनने दें (हरा या नीला)",
+ "Off: their screens stay in the Green look. You can change this later in Access control.": "बंद रहने पर उनकी स्क्रीन हरे रूप में ही रहेंगी। इसे बाद में एक्सेस कंट्रोल में बदल सकते हैं।",
+ "The screen look could not be switched on. Please switch it on in Access control.": "स्क्रीन का रूप चालू नहीं हो सका। कृपया इसे एक्सेस कंट्रोल में चालू करें।",
+ "Let people choose their screen look (Green or Blue)": "लोगों को अपनी स्क्रीन का रूप चुनने दें (हरा या नीला)",
+ "Screen look": "स्क्रीन का रंग-रूप",
+ "Screens": "स्क्रीन",
  "Design: Soft": "डिज़ाइन: सॉफ्ट",
  "Design: Nature": "डिज़ाइन: नेचर",
  "Change the design": "डिज़ाइन बदलें",

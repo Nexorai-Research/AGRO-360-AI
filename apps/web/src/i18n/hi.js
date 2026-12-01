@@ -1,5 +1,9 @@
 // Machine translation (Google Translate web endpoint) plus hand-written phrases, of the English text in apps/web/i18n/source.json. Review with a native speaker.
 export const D = {
+ "Screen look": "स्क्रीन का रंग-रूप",
+ "Green look": "हरा रूप",
+ "Blue look": "नीला रूप",
+ "Changes the colours and style of your screens on this device.": "इस डिवाइस पर आपकी स्क्रीन के रंग और अंदाज़ बदलता है।",
   "Sell from": "किस गोदाम से बेचें",
  "- choose a person -": "- एक व्यक्ति चुनें -",
  "- committed": "- प्रतिबद्ध",

@@ -43,13 +43,17 @@ const AREAS = {
   hr: ['Staff & payroll', 'Staff and payroll'],
 };
 const placeOf = (code) => {
+  if (code.startsWith('org.screen_look')) return ['Setup', 'Screen look']; // its own card, so it is easy to find
   const area = code.split('.')[0];
   if (area === 'org') return code.startsWith('org.document') ? ['Administration', 'Documents'] : ['Setup', 'Settings and configuration'];
   return AREAS[area] ?? ['Other features', 'Other'];
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 // codes whose automatic name would read badly
-const FEATURE_NAMES = { 'tax.gst_calculator.use': 'Use the GST calculator (button in the top bar)' };
+const FEATURE_NAMES = {
+  'tax.gst_calculator.use': 'Use the GST calculator (button in the top bar)',
+  'org.screen_look.choose': 'Let people choose their screen look (Green or Blue)',
+};
 const SHORT_WORDS = { pos: 'billing counter', uom: 'units' };
 const shortName = (code) =>
   code

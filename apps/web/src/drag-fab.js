@@ -84,5 +84,5 @@ export function makeDraggable(btn) {
     save();
   });
   // a smaller window keeps the button on screen
-  addEventListener('resize', () => place && put(place));
+  globalThis.addEventListener?.('resize', () => place && put(place));
 }
