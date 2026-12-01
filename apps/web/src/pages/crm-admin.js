@@ -17,12 +17,18 @@ const asPrimary = (b) => ((b.className = 'btn primary'), b);
 const opt = (list, v, l) => list.map((x) => ({ value: x[v], label: typeof l === 'function' ? l(x) : x[l] }));
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
 
-/** Tabs helper: tabs = [[key, label, allowed, render]]; remembers the last tab per screen for the session. */
+// the screen the app was loaded on: a reload of it keeps its tab; once the person moves to another screen this is cleared
+let loadedOn = typeof location === 'undefined' ? null : location.hash;
+if (typeof window !== 'undefined') window.addEventListener('hashchange', () => (loadedOn = null), { once: true });
+
+/** Tabs helper: tabs = [[key, label, allowed, render]]; remembers the last tab per screen for the session.
+ *  A screen whose first tab is its Dashboard opens on the Dashboard when it is opened from another screen (the remembered tab is kept on a reload). */
 export function tabbed(ctx, name, title, sub, tabs) {
   const ok = tabs.filter((t) => t[2]);
   const host = h('div');
   const bar = h('div', { class: `tabs${tabs.length > 8 ? ' tabs-fill' : ''}`, role: 'tablist' });
   let cur = sessionStorage.getItem(`agro360.tab.${name}`);
+  if (ok[0]?.[0] === 'dashboard' && location.hash !== loadedOn) cur = 'dashboard';
   if (!ok.some((t) => t[0] === cur)) cur = ok[0]?.[0];
   // show() redraws the tab on screen; show('key') first moves to that tab (a name that is not a tab of this screen is ignored)
   const show = async (to) => {

@@ -2,7 +2,7 @@
 // (permissions, branch scope, locks, validation); this file only collects input and shows what the API answers.
 import { accessSection } from './access.js';
 import { api, qs } from '../api.js';
-import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, rowActions, searchableSelect, section, table, toast } from '../ui.js';
+import { action, badge, confirmDialog, formDialog, h, htmlPreview, page, pctText, rowActions, searchableSelect, section, table, toast } from '../ui.js';
 import { openWarehouseDashboard } from './record-dashboards.js';
 import { settingsDashboard } from './setup-dashboards.js';
 import { words } from '../area-models.js';
@@ -534,7 +534,7 @@ export async function settingsPage(ctx) {
             [
               { title: 'Code', render: (r) => r.code },
               { title: 'Name', render: (r) => r.name },
-              { title: 'Rate %', render: (r) => r.ratePct },
+              { title: 'Rate %', render: (r) => pctText(r.ratePct) },
               { title: 'Effective from', render: (r) => r.effectiveFrom },
               {
                 heading: 'Actions',
@@ -545,7 +545,7 @@ export async function settingsPage(ctx) {
                         ['Code', r.code],
                         ['Name', r.name],
                         ['Kind', r.kind],
-                        ['Rate %', r.ratePct],
+                        ['Rate %', pctText(r.ratePct)],
                         ['Effective from', r.effectiveFrom],
                         ['Note', r.reason],
                       ]),
@@ -564,7 +564,7 @@ export async function settingsPage(ctx) {
             table(
               [
                 { title: 'Code', render: (r) => r.code },
-                { title: 'Rate %', render: (r) => r.ratePct },
+                { title: 'Rate %', render: (r) => pctText(r.ratePct) },
                 { title: 'From', render: (r) => r.effectiveFrom },
                 { title: 'Note', render: (r) => r.reason ?? '-' },
               ],
@@ -1496,7 +1496,7 @@ export async function settingsPage(ctx) {
         inputs.code.addEventListener('input', () => (inputs.code.value = inputs.code.value.toUpperCase()));
         const codeNote = liveNote(inputs.code, (v) => {
           const hit = current.find((r) => r.code === v.trim().toUpperCase());
-          return hit ? `Code in use (${hit.ratePct}% from ${hit.effectiveFrom}). Saving adds a new rate for this code.` : null;
+          return hit ? `Code in use (${pctText(hit.ratePct)}% from ${hit.effectiveFrom}). Saving adds a new rate for this code.` : null;
         });
         codeNote.note.className = 'live-hint';
         inputs.code.after(codeNote.note);
@@ -1524,7 +1524,7 @@ export async function settingsPage(ctx) {
           label: 'Tax code',
           type: 'select',
           required: true,
-          options: current.map((r) => ({ value: r.code, label: `${r.code} (${r.ratePct}%)` })),
+          options: current.map((r) => ({ value: r.code, label: `${r.code} (${pctText(r.ratePct)}%)` })),
         },
         { name: 'effectiveFrom', label: 'Effective from', type: 'date', required: true },
       ],

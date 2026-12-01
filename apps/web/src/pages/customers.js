@@ -2,6 +2,7 @@
 // household and groups, inputs applied, loyalty. Every number comes from the API; every button is shown only when the signed-in role holds the permission (the API checks again).
 import { words } from '../area-models.js';
 import { customersDashboard } from './customers-dashboard.js';
+import { findTaken } from './counter-customer.js';
 import { customerNameProblem, CONTACT_RELATIONS, contactMobileProblem, personNameProblem, wholeField } from '../customer-rules.js';
 import { statementViewer } from './statement-view.js';
 import { api, apiText, qs } from '../api.js';
@@ -42,11 +43,21 @@ const KIND = {
   HARVESTED: 'ok',
   ABANDONED: 'bad',
 };
-const st = (v) => badge(String(v).replace(/_/g, ' '), KIND[v] ?? 'off');
+const st = (v) => {
+  const words = String(v ?? '')
+    .replace(/_/g, ' ')
+    .toLowerCase();
+  return badge(words.charAt(0).toUpperCase() + words.slice(1), KIND[v] ?? 'off');
+};
 const SEASONS = ['KHARIF', 'RABI', 'ZAID', 'PERENNIAL'];
 const seasonOpts = SEASONS.map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }));
 const n = (v) => (v === null || v === undefined || v === '' ? '-' : String(Number(v)));
 const today = () => new Date().toISOString().slice(0, 10);
+// the person's own calendar day (the UTC day is yesterday in India before 5:30 am)
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const IRRIGATION = ['RAINFED', 'WELL', 'BOREWELL', 'CANAL', 'DRIP', 'SPRINKLER', 'RIVER_TANK', 'OTHER'];
 const irrigationOpts = IRRIGATION.map((x) => ({ value: x, label: x.toLowerCase().replace('_', ' ') }));
@@ -93,13 +104,21 @@ async function editCustomerDialog(id, cats) {
 }
 
 /** One list screen of customers with the filters of the territory model; a row opens the customer page. */
-// which of the two views of the Customers screen is open (kept while the app stays loaded)
-let customersView = 'list';
+// which of the two views of the Customers screen is open; the screen opens on its Dashboard, as the other screens do
+let customersView = 'dashboard';
+// leaving for another screen: the next visit starts on the Dashboard again
+if (typeof window !== 'undefined')
+  window.addEventListener('hashchange', () => {
+    if (!/^#\/customers(\/|$)/.test(location.hash)) customersView = 'dashboard';
+  });
 
 export async function customersPage(ctx) {
   const can = (p) => ctx.perms.includes(p);
   const id = ctx.sub?.[0];
-  if (id) return customerPage(ctx, id);
+  if (id) {
+    customersView = 'list'; // back from a customer goes to the list it was opened from
+    return customerPage(ctx, id);
+  }
   const root = h('div');
   const f = { q: '', categoryId: '', villageId: '', territoryId: '', officerId: '', status: '' };
   const [cats, villages, territories] = await Promise.all([
@@ -112,8 +131,8 @@ export async function customersPage(ctx) {
       'div',
       { class: 'tabs', role: 'tablist' },
       [
-        ['list', 'Customer list'],
         ['dashboard', 'Dashboard'],
+        ['list', 'Customer list'],
       ].map(([key, label]) =>
         h(
           'button',
@@ -227,16 +246,22 @@ export async function customersPage(ctx) {
       try {
         c = await api('POST', '/customers', { body });
       } catch (e) {
-        const m = e.body?.matches?.[0];
-        if (m && e.body?.title === 'DUPLICATE_MOBILE') throw new Error(`${e.message} Open ${m.code} ${m.name} instead, or tick "shared phone".`, { cause: e });
-        if (m && e.body?.title === 'DUPLICATE_WARNING') throw new Error(`${e.message} (${m.code} ${m.name})`, { cause: e });
-        throw e;
+        // N1: plain words and the owner of the number, not the API's "send sharedMobile=true". The API does not say who it is, so it is looked up.
+        if (e.body?.title !== 'DUPLICATE_MOBILE' && e.body?.title !== 'DUPLICATE_WARNING') throw e;
+        const m = await findTaken(e.body.title, body);
+        if (e.body.title === 'DUPLICATE_MOBILE')
+          throw new Error(
+            `${m ? `This mobile already belongs to ${m.name} (${m.code}).` : 'This mobile number is already registered.'} Open that customer instead, or tick "This phone is shared by family members" and save again.`,
+            { cause: e },
+          );
+        throw new Error(m ? `${e.message} (${m.code} ${m.name})` : e.message, { cause: e });
       }
       toast(`Customer ${c.code} registered`);
       // Land and farm details are saved with the customer so the profile opens with its acreage; a failure here never undoes the registration
       if (land && land.areaValue !== '' && Number(land.areaValue) > 0) {
+        let plot = null;
         try {
-          const plot = await api('POST', `/customers/${c.id}/plots`, {
+          plot = await api('POST', `/customers/${c.id}/plots`, {
             body: Object.fromEntries(
               Object.entries({
                 name: land.plotName || 'Main plot',
@@ -247,20 +272,26 @@ export async function customersPage(ctx) {
               }).filter(([, x]) => x !== '' && x !== undefined),
             ),
           });
-          if (land.cropId && plot?.id)
+        } catch (e) {
+          toast(`Customer registered, but the land details were not saved: ${e.message}. Add them from Farms & crops.`, 'err');
+        }
+        // C1: a crop plan needs its sowing date (the server refuses one without it); a crop that fails is reported as the crop, because the land is already saved
+        if (plot?.id && land.cropId)
+          try {
             await api('POST', `/customers/${c.id}/crop-plans`, {
               body: {
                 season: land.season || 'KHARIF',
-                seasonYear: new Date().getFullYear(),
+                seasonYear: Number(String(land.sowingDate || localToday()).slice(0, 4)),
                 cropId: land.cropId,
                 plotId: plot.id,
                 areaValue: land.areaValue,
                 areaUnit: land.areaUnit || 'ACRE',
+                sowingDate: land.sowingDate || localToday(),
               },
             });
-        } catch (e) {
-          toast(`Customer registered, but the land details were not saved: ${e.message}. Add them from Farms & crops.`, 'err');
-        }
+          } catch (e) {
+            toast(`Customer and land saved, but the crop was not saved: ${e.message}. Add it from Farms & crops > Add crop plan.`, 'err');
+          }
       }
       saved = true;
       if (addAnother) await load();
@@ -359,6 +390,9 @@ export async function customersPage(ctx) {
           ? { name: 'cropId', label: 'Primary crop', type: 'select', options: [{ value: '', label: '-' }, ...opt(crops.items, 'id', 'name')] }
           : null,
         crops.items.length ? { name: 'season', label: 'Season', type: 'select', value: 'KHARIF', options: seasonOpts } : null,
+        crops.items.length
+          ? { name: 'sowingDate', label: 'Sowing date', type: 'date', value: localToday(), hint: 'Used only when a primary crop is chosen' }
+          : null,
       ].filter(Boolean),
       submit: (land) => register(basic, land),
       secondary: { label: 'Skip for now', submit: () => register(basic, null) },
@@ -1429,7 +1463,10 @@ async function customerPage(ctx, id) {
             { title: 'Note', render: (x) => x.note ?? '' },
           ],
           r.promises ?? [],
-          'No promises recorded.',
+          // B7: say which button adds one (the automatic hint used to point at "Set credit limit", the nearest button)
+          can('credit.promise')
+            ? 'No promises yet. Use More actions > Promise to pay to record one.'
+            : 'No promises to pay have been recorded for this customer.',
         ),
       ),
       accordion(
@@ -1450,7 +1487,7 @@ async function customerPage(ctx, id) {
             },
           ],
           r.guarantors ?? [],
-          'No guarantor recorded.',
+          can('credit.guarantor') ? 'No guarantor yet. Use More actions > Add guarantor to add one.' : 'No guarantor has been recorded for this customer.',
         ),
       ),
       accordion(

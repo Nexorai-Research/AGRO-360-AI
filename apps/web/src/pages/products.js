@@ -15,6 +15,7 @@ import {
   formDialog,
   h,
   page,
+  pctText,
   rowBtns,
   searchableSelect,
   section,
@@ -23,6 +24,9 @@ import {
   money,
   viewDialog,
 } from '../ui.js';
+
+/** 50.0000 -> "50", 0.5000 -> "0.5": the server keeps four decimals, a pack is read as a plain number. */
+const packNum = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 4 });
 
 const TABS = [
   ['dashboard', 'Dashboard'],
@@ -147,7 +151,8 @@ export async function productsPage(ctx) {
 
   // ---- product form --------------------------------------------------------------------------------------------------------------------
   async function productForm(p) {
-    const r = refs ?? (await loadRefs());
+    // B5: read the lists afresh each time the form opens, so a brand, category or unit added a moment ago on its own tab is already in the list
+    const r = await loadRefs();
     const f = (name, label, o = {}) => ({ name, label, value: p?.[name] ?? '', ...o });
     const fields = [
       f('name', 'Name', { required: true }),
@@ -459,7 +464,7 @@ export async function productsPage(ctx) {
           h(
             'p',
             {},
-            `Today: HSN ${t.current?.hsnCode ?? '-'}, category ${t.current?.taxCode ?? '-'}; resolved: ${t.resolved?.ratePct != null ? `${t.resolved.code} ${t.resolved.ratePct}%` : (t.resolved?.problem ?? '-')}`,
+            `Today: HSN ${t.current?.hsnCode ?? '-'}, category ${t.current?.taxCode ?? '-'}; resolved: ${t.resolved?.ratePct != null ? `${t.resolved.code} ${pctText(t.resolved.ratePct)}%` : (t.resolved?.problem ?? '-')}`,
           ),
           table(
             [
@@ -773,7 +778,7 @@ export async function productsPage(ctx) {
               { title: 'Name', render: (x) => h('div', {}, h('strong', {}, x.name), h('div', { class: 'muted small' }, x.localName ?? '')) },
               { title: 'Category', render: (x) => x.categoryName ?? '-' },
               { title: 'Brand', render: (x) => x.brandName ?? '-' },
-              { title: 'Pack', render: (x) => (x.packSize ? `${x.packSize} ${x.packUomCode}` : '-') },
+              { title: 'Pack', render: (x) => (x.packSize ? `${packNum(x.packSize)} ${x.packUomCode}` : '-') },
               { title: 'MRP', render: (x) => money(x.mrp) },
               { title: 'Price', render: (x) => money(x.sellingPrice) },
               { title: 'HSN', render: (x) => x.hsnCode ?? x.taxCode ?? badge('missing', 'warn') },
@@ -1742,7 +1747,7 @@ export async function productsPage(ctx) {
                       'div',
                       { class: 'label' },
                       h('strong', {}, l.name),
-                      h('div', {}, `${l.packSize ? `${l.packSize} ${l.packUnit} ` : ''}MRP ${l.mrp ?? '-'} | ${l.sellingPrice ?? '-'}`),
+                      h('div', {}, `${l.packSize ? `${packNum(l.packSize)} ${l.packUnit} ` : ''}MRP ${l.mrp ?? '-'} | ${l.sellingPrice ?? '-'}`),
                       barcodeNode(l.barcode),
                     ),
                   ),

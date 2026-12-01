@@ -3,7 +3,7 @@ import { api, qs } from '../api.js';
 import { downloadBlob, fmtDate, h, toCsv, toast } from '../ui.js';
 import { ico } from '../icons.js';
 import { rs, tile } from './dashboard-kit.js';
-import { change, figures, initials, matching, modeLabel, monthWindows, ordered, pageNumbers, payState } from '../invoice-board-model.js';
+import { change, figures, initials, matching, modeLabel, monthWindows, ordered, pageNumbers, paidWords, payState } from '../invoice-board-model.js';
 
 const PAY = { PAID: ['Paid', 'ok'], PART: ['Part credit', 'warn'], CREDIT: ['On credit', 'warn'] };
 const STATUS = { FINALIZED: ['Finalized', 'ok'], CANCELLED: ['Cancelled', 'bad'], DRAFT: ['Draft', 'off'] };
@@ -213,7 +213,7 @@ export async function invoiceBoard({ today, view, menu, create, branchName }) {
       cell(
         'Payment',
         i.status === 'CANCELLED' ? h('span', { class: 'muted' }, '—') : pill(PAY[payState(i)]),
-        h('small', { class: 'ib-sub' }, modeLabel(i.tenderMode)),
+        h('small', { class: 'ib-sub' }, ...paidWords(i).flatMap((w, k) => (k ? [' + ', w] : [w]))),
       ),
       cell('Status', pill(STATUS[i.status] ?? [i.status, 'off'])),
       cell(
@@ -259,7 +259,7 @@ export async function invoiceBoard({ today, view, menu, create, branchName }) {
               branchName(i.branchId) ?? '',
               i.total,
               i.creditAmount,
-              modeLabel(i.tenderMode),
+              paidWords(i).join(' + '),
               i.status,
             ]),
           ),

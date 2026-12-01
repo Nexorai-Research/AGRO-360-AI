@@ -1,5 +1,7 @@
 // A slide-over side window: the dashboard stays behind it, so a quick action can be finished without losing the page. Esc, the Close button or a click outside closes it.
-import { h } from './ui.js';
+// G2: a click outside or Esc is easy to do by mistake, so while the window holds work in progress (an element marked data-unsaved="true", such as a bill with
+// items) the person is asked first. The Close and Back buttons close it at once.
+import { confirmDialog, h } from './ui.js';
 
 let open = null;
 
@@ -18,8 +20,22 @@ export function openDrawer({ title, run }) {
     open = null;
     returnTo?.focus?.();
   };
-  const onKey = (e) => e.key === 'Escape' && !document.querySelector('dialog[open]') && close();
-  const scrim = h('div', { class: 'drawer-scrim', onClick: close });
+  let asking = false;
+  const closeByAccident = async () => {
+    if (asking) return;
+    if (body.querySelector('[data-unsaved="true"]')) {
+      asking = true;
+      const leave = await confirmDialog(
+        'Close this window?',
+        'The bill you started is kept on the counter: open New bill again, or Sales > Counter, to finish it.',
+        'Close',
+      ).finally(() => (asking = false));
+      if (!leave) return;
+    }
+    close();
+  };
+  const onKey = (e) => e.key === 'Escape' && !document.querySelector('dialog[open]') && closeByAccident();
+  const scrim = h('div', { class: 'drawer-scrim', onClick: closeByAccident });
   const panel = h(
     'aside',
     { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },

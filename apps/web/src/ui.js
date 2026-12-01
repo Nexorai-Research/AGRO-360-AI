@@ -73,6 +73,13 @@ export const money = (v) => {
   return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
 };
 
+/** A rate or percent the way a person writes it: "5.000000" from the database reads 5, "12.500000" reads 12.5; a dash when there is no figure (N7). */
+export const pctText = (v) => {
+  if (v === null || v === undefined || v === '') return '-';
+  const n = Number(v);
+  return Number.isFinite(n) ? String(n) : String(v);
+};
+
 export const badge = (text, kind) => h('span', { class: `badge ${kind ?? String(text).toLowerCase()}` }, text);
 
 // Every date on screen goes through fmtDate so the signed-in user's "Date format" and timezone preferences apply everywhere.
@@ -850,6 +857,65 @@ if (typeof document !== 'undefined')
     { passive: true },
   );
 
+// J6: a row's More menu sits inside a table box that scrolls (and blurs its background), so in a short table (one row) the box edge cut it off and only
+// its first button showed. While it is open the menu is lifted out of the table onto the page (or the open dialog), next to its button, opening upwards when
+// there is no room below. It goes back into its row when it closes: on its own button, after one of its buttons is pressed, on a scroll or a resize.
+if (typeof document !== 'undefined') {
+  const lifted = new Map(); // details -> its menu while the menu is on the page
+  const putBack = (d) => {
+    const menu = lifted.get(d);
+    if (!menu) return;
+    lifted.delete(d);
+    menu.classList.remove('ra-menu-float');
+    for (const k of ['left', 'top']) menu.style.removeProperty(k);
+    if (d.isConnected) d.append(menu);
+    else menu.remove();
+  };
+  document.addEventListener(
+    'toggle',
+    (e) => {
+      const d = e.target;
+      if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('more-actions')) return;
+      if (!d.open) return putBack(d);
+      const menu = d.querySelector(':scope > .ra-menu');
+      const button = d.querySelector(':scope > summary');
+      if (!menu || !button) return;
+      (d.closest('dialog[open]') ?? document.body).append(menu);
+      menu.classList.add('ra-menu-float');
+      lifted.set(d, menu);
+      const r = button.getBoundingClientRect();
+      const w = menu.offsetWidth;
+      const ht = menu.offsetHeight;
+      menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+      menu.style.top = `${r.bottom + 4 + ht <= innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - 4 - ht)}px`;
+    },
+    true,
+  );
+  const closeMenus = (e) => {
+    for (const [d, menu] of lifted) {
+      if (e.target instanceof Node && menu.contains(e.target)) continue;
+      if (d.isConnected) d.open = false;
+      else putBack(d);
+    }
+  };
+  addEventListener('scroll', closeMenus, true);
+  addEventListener('resize', closeMenus);
+  // a click outside an open menu closes it, a button pressed in it does its work and then closes it, and a menu whose row was redrawn away goes with it
+  document.addEventListener(
+    'click',
+    (e) => {
+      const t = e.target instanceof Node ? e.target : null;
+      for (const [d, menu] of lifted) {
+        if (!d.isConnected) putBack(d);
+        else if (t && menu.contains(t)) {
+          if (t instanceof Element && t.closest('button')) setTimeout(() => (d.open = false), 0);
+        } else if (!t || !d.contains(t)) d.open = false;
+      }
+    },
+    true,
+  );
+}
+
 /** Number input with - / + buttons beside it. Arrow keys work too. Returns { box, input }. */
 export function stepperInput(input, step = 1) {
   const num = (x) => (x !== '' && Number.isFinite(Number(x)) ? Number(x) : 0);
@@ -1061,7 +1127,7 @@ export function tagSelect(select, { placeholder = 'Select one or more' } = {}) {
   return { box, text };
 }
 
-export function searchableSelect(select, { placeholder = 'Type to search' } = {}) {
+export function searchableSelect(select, { placeholder = 'Type to search', openOnFocus = true } = {}) {
   const opts = () => [...select.options];
   const labelOf = () => (select.selectedOptions[0]?.textContent ?? '').trim(); // indent (no-break spaces) is for the list only
   const first = select.options[0];
@@ -1127,7 +1193,7 @@ export function searchableSelect(select, { placeholder = 'Type to search' } = {}
     // bring the box to the top of the scrolling form so the list has room below it
     requestAnimationFrame(() => box.closest('.field')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
-  text.addEventListener('focus', () => (text.select(), open()));
+  text.addEventListener('focus', () => (text.select(), openOnFocus && open()));
   text.addEventListener('click', open);
   text.addEventListener('input', () => {
     if (list.hidden) open();

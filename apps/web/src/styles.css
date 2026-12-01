@@ -3003,6 +3003,11 @@ dialog.modal::backdrop {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* in a table the figure keeps its cell: inline-block on a th/td took it out of the row and stacked the columns (the bill's items) */
+th.num,
+td.num {
+  display: table-cell;
+}
 .vlines {
   width: 100%;
 }
@@ -6368,7 +6373,8 @@ main {
   right: 0;
   bottom: 0;
   z-index: 91;
-  width: min(760px, 94vw);
+  /* J5: wide enough for the billing counter's line table (product, quantity, rate, price, discount, amount) without scrolling sideways */
+  width: min(1080px, 96vw);
   display: flex;
   flex-direction: column;
   background: var(--glass-solid, #fff);

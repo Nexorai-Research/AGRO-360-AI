@@ -18,7 +18,8 @@ import { emptyState } from './report-kit.js';
 import { branchOptions, employeeOptions, emptyToNull, hrst, rangeView } from './hr-ui.js';
 import { bankOptions, ifscProblem } from '../banks.js';
 
-const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE', 'PART_TIME'].map((v) => ({ value: v, label: plain(v) }));
+// only the kinds the server accepts (modules/hr employees.ts): offering one it refuses lets a person fill the whole form and then lose it
+const EMPLOYMENT = ['PERMANENT', 'CONTRACT', 'DAILY_WAGE'].map((v) => ({ value: v, label: plain(v) }));
 // the server sends an instant in UTC; show it as the wall-clock time of this device (09:30, not 04:00)
 const rs = (v) => h('span', { class: 'num' }, rupee(v));
 const TIME = (v) => (v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '');

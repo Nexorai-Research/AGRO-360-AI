@@ -96,7 +96,7 @@ export function salesModel(report, { days = 7 } = {}) {
   return { today: today.net, todayBills: today.count, total, bills, avgBill: bills ? Math.round(paise(total) / bills) / 100 : null, series };
 }
 
-const TENDER = { CASH: 'Cash', UPI_MANUAL: 'UPI', CARD_SLIP: 'Card', CREDIT: 'Credit (udhari)', MIXED: 'Mixed' };
+const TENDER = { CASH: 'Cash', UPI_MANUAL: 'UPI', CARD_SLIP: 'Card', CREDIT: 'Credit', MIXED: 'Split' };
 
 /** How the bills of a list were paid, by bill value. Cancelled bills are left out. */
 export function tenderModel(invoices) {

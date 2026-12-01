@@ -1,7 +1,7 @@
 // M12 payroll side: payroll runs (prepare, calculate, review, approve by someone else, pay, reverse), payslips, salary payments, incentives. Salary figures only reach people holding the salary permissions;
 // the API decides what each user may see, this file only draws what it is given.
 import { api, qs } from '../api.js';
-import { action, confirmDialog, formDialog, h, table, toast } from '../ui.js';
+import { action, confirmDialog, formDialog, h, pctText, table, toast } from '../ui.js';
 import { kpiGrid } from './finance-ui.js';
 import {
   amt,
@@ -448,7 +448,7 @@ export function payrollTabs(ctx) {
           { title: 'Rule', render: (r) => r.name },
           { title: 'Basis', render: (r) => plain(r.basis) },
           { title: 'Category', render: (r) => (r.categoryId ? catName(r.categoryId) : 'All categories') },
-          { title: 'Rate / slabs', render: (r) => (r.ratePct ? `${r.ratePct} %` : `${(r.slabs ?? []).length} slabs`) },
+          { title: 'Rate / slabs', render: (r) => (r.ratePct ? `${pctText(r.ratePct)} %` : `${(r.slabs ?? []).length} slabs`) },
           { title: 'From', render: (r) => r.effectiveFrom },
           { title: 'Status', render: (r) => hrst(r.status) },
         ],
@@ -552,7 +552,7 @@ export function payrollTabs(ctx) {
               { title: 'Employee', render: (c) => `${c.employeeCode ?? ''} ${c.employeeName ?? ''}`.trim() },
               { title: 'Rule', render: (c) => c.ruleCode },
               { title: 'Sales / receipts', render: (c) => amt(c.result?.netBase) },
-              { title: 'Rate %', render: (c) => c.result?.ratePct },
+              { title: 'Rate %', render: (c) => pctText(c.result?.ratePct) },
               { title: 'Incentive', render: (c) => amt(c.result?.amount) },
               { title: 'Status', render: (c) => hrst(c.status) },
               {

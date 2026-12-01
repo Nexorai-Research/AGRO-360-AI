@@ -129,7 +129,9 @@ export async function searchCustomers(
   const where: string[] = [];
   if (f.q?.trim()) {
     p.push(ilike(f.q.trim()));
-    where.push(`(c.name ILIKE $${p.length} OR c.mobile LIKE $${p.length} OR c.village ILIKE $${p.length} OR c.code ILIKE $${p.length})`);
+    where.push(
+      `(c.name ILIKE $${p.length} OR c.mobile LIKE $${p.length} OR c.alt_mobile LIKE $${p.length} OR c.village ILIKE $${p.length} OR c.code ILIKE $${p.length})`,
+    );
   }
   if (f.categoryId) {
     p.push(f.categoryId);
