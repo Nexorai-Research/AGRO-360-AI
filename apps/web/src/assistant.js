@@ -17,6 +17,7 @@ import { login } from './auth.js';
 import { voiceState, bargeIn, unlockAudio, cycleTimer } from './assistant-audio.js';
 import { keepTurns } from './assistant-memory.js';
 import { readiness, browserFacts, permissionNotice, permissionState } from './assistant-env.js';
+import { makeDraggable } from './drag-fab.js';
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const num = (v) => Number(v ?? 0);
@@ -132,11 +133,18 @@ export function mountAssistant(ctx) {
   );
   const fab = h(
     'button',
-    { type: 'button', class: 'ai-fab', 'aria-label': 'Open the AI assistant (Ctrl+J)', title: 'AI assistant (Ctrl+J)', 'data-assistant-ignore': '' },
+    {
+      type: 'button',
+      class: 'ai-fab',
+      'aria-label': 'Open the AI assistant (Ctrl+J)',
+      title: 'AI assistant (Ctrl+J). Drag it anywhere on the screen.',
+      'data-assistant-ignore': '',
+    },
     ico('sparkle'),
     h('span', {}, 'Ask AI'),
   );
   document.body.append(fab, panel);
+  makeDraggable(fab); // it can be moved off whatever it covers
 
   // ---- messages ----
   const scroll = () => (log.scrollTop = log.scrollHeight);

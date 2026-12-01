@@ -9572,5 +9572,6 @@ export const D = {
  "Next 90 days, in windows": "अगले 90 दिन, हिस्सों में",
  "Batches to sell first": "पहले बेचने वाले बैच",
  "batch {0}": "बैच {0}",
- "expires {0}": "समाप्ति {0}"
+ "expires {0}": "समाप्ति {0}",
+ "AI assistant (Ctrl+J). Drag it anywhere on the screen.": "AI सहायक (Ctrl+J)। इसे स्क्रीन पर कहीं भी खींचकर रखें।"
 };

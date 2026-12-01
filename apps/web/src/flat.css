@@ -2136,3 +2136,39 @@ body:has(.counter-screen) .ai-fab {
 .pd-main .pd-chart {
   max-height: 260px;
 }
+
+/* the Ask AI button can be dragged anywhere (drag-fab.js): a finger drags it instead of scrolling the page, and it does not lift or pulse while it moves */
+.ai-fab {
+  touch-action: none;
+  user-select: none;
+}
+.ai-fab.dragging,
+.ai-fab.dragging:hover {
+  cursor: grabbing;
+  transition: none;
+  animation: none;
+  transform: scale(1.06);
+}
+
+/* side menu: its scrollbar sits on the screen's outer edge (left; right in a right-to-left language), thin and faint, not between the menu and the page.
+   The menu flips its direction only to move the scrollbar; everything in it reads in the page's own direction. */
+@media (min-width: 901px) {
+  .sidemenu .navbar {
+    direction: rtl;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--ink) 18%, transparent) transparent;
+  }
+  .sidemenu .navbar:hover,
+  .sidemenu .navbar:focus-within {
+    scrollbar-color: color-mix(in srgb, var(--ink) 40%, transparent) transparent;
+  }
+  .sidemenu .navbar > * {
+    direction: ltr;
+  }
+  :root[dir='rtl'] .sidemenu .navbar {
+    direction: ltr;
+  }
+  :root[dir='rtl'] .sidemenu .navbar > * {
+    direction: rtl;
+  }
+}

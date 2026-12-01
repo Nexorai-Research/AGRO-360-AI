@@ -9434,5 +9434,6 @@ export const D = {
  "Batches to sell first": "आधी विकायचे बॅच",
  "batch {0}": "बॅच {0}",
  "expires {0}": "एक्सपायरी {0}",
- "UPI": "यूपीआय"
+ "UPI": "यूपीआय",
+ "AI assistant (Ctrl+J). Drag it anywhere on the screen.": "AI सहाय्यक (Ctrl+J). हे स्क्रीनवर कुठेही ओढून ठेवा."
 };
